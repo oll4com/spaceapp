@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, open, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { memoryGraphSnapshotSchema } from "@space/contracts";
 import {
   buildMemoryGraphSnapshot,
@@ -523,6 +523,23 @@ describe("createMemoryGraphSnapshotStore", () => {
     expect(parentDirectorySyncs).toBe(1);
     await store.invalidate();
     expect(parentDirectorySyncs).toBe(2);
+  });
+
+  it("writes a snapshot on Windows, which refuses to sync a folder", async () => {
+    const root = await mkdtemp(join(tmpdir(), "space-memory-graph-windows-"));
+    cleanupRoots.push(root);
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const store = createMemoryGraphSnapshotStore({
+        rootDir: root,
+        openFile: async (path, flags, mode) => {
+          if (flags === "r") throw Object.assign(new Error("EPERM: operation not permitted, fsync"), { code: "EPERM" });
+          return open(path, flags, mode);
+        }
+      });
+      await store.write(buildMemoryGraphSnapshot({ generatedAt: "2026-07-13T08:00:00.000Z", sources: sources() }));
+      expect(await store.read()).not.toBeNull();
+    } finally { platform.mockRestore(); }
   });
 
   it("removes its temporary file when an injected file sync failure aborts the write", async () => {

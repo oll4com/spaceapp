@@ -22,7 +22,7 @@
 .nous-inbox-done-all, .nous-inbox-rebuild { margin-inline-start: auto; }
 /* Operator 22/12: tabs, search, order and the tab's action in one row that wraps on a narrow dock. */
 .nous-inbox-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--dock-border); }
-.nous-inbox-bar > .dock-kit-search { flex: 1 1 14rem; max-width: 28rem; }
+.nous-inbox-bar > .dock-kit-search { flex: 1 1 14rem; }
 .nous-inbox-bar > .nous-inbox-sort { flex: 0 1 auto; width: auto; max-width: 18rem; }
 /* Plan JD8EbQgQdRls: copilot and system alerts, one fold at the end of Updates; its cards keep the list's gap. */
 .nous-inbox-alerts[open] { display: grid; gap: 0.6rem; }

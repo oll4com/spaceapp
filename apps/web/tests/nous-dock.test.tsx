@@ -1246,8 +1246,10 @@ describe("Nous dock", () => {
     fireEvent.click(power);
     await waitFor(() => expect(calls.find((call) => call.url === "/api/nous/settings")?.body).toEqual({ enabled: true }));
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-    expect(await screen.findByRole("progressbar", { name: "Nous progress" })).toBeTruthy();
+    const plan = await screen.findByRole("button", { name: "Open the plan Nous, 40%" });
     expect(screen.getByText("Nous blocks the release plan.")).toBeTruthy();
+    fireEvent.click(plan);
+    await waitFor(() => expect(screen.queryByText("Nous blocks the release plan.")).toBeNull());
   });
 
   it("turns Turbo on beside the power switch and shows it on (plan clipboard:CvoNv3ZFQFZC)", async () => {
@@ -1545,7 +1547,25 @@ describe("Nous dock", () => {
     await waitFor(() => expect(screen.getByRole("region", { name: "Nous" }).className).not.toContain("is-fullscreen"));
   });
 
-  it("keeps the side board reachable: its button opens it over the stage and a new view closes it (nous_msg:b44f379a)", async () => {
+  it("closes and opens the side board with one click and remembers it (operator 24/12)", async () => {
+    serve();
+    const first = render(<NousDock canRun />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Nous fullscreen" }));
+    const board = () => screen.queryByRole("complementary", { name: "Live and the plans" });
+    expect(board()).toBeTruthy();
+    expect(within(board()!).queryByText("Needs your hands")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Side board" }));
+    expect(board()).toBeNull();
+    first.unmount();
+    render(<NousDock canRun />);
+    const toggle = await screen.findByRole("button", { name: "Side board" });
+    expect(board()).toBeNull();
+    fireEvent.click(toggle);
+    expect(board()).toBeTruthy();
+  });
+
+  it("starts the side board closed in a small window: its button opens it over the stage and a new view closes it (nous_msg:b44f379a, operator 24/12)", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 1279px)", addEventListener() {}, removeEventListener() {} }));
     serve();
     render(<NousDock canRun />);
     fireEvent.click(await screen.findByRole("button", { name: "Open Nous fullscreen" }));
@@ -1557,6 +1577,7 @@ describe("Nous dock", () => {
     expect(region.className).toContain("is-board-open");
     fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
     await waitFor(() => expect(region.className).not.toContain("is-board-open"));
+    expect(screen.queryByRole("complementary", { name: "Live and the plans" })).toBeNull();
   });
 
   it("returns to the Inbox view in fullscreen after a visit, and forgets an abandoned visit", async () => {
@@ -1700,8 +1721,8 @@ describe("Nous dock", () => {
     // Closed with work left, after the open ones (operator nous_msg:8076f33e).
     expect(section.querySelector("h4.nous-board-subhead")?.textContent).toBe("Closed with work left1");
     expect(within(section).getByRole("button", { name: "Open the plan Lumora stock, 69%" }).textContent).toContain("parked · pane closed");
-    expect(within(section).getByText("Why: Waits for phase 2.")).toBeTruthy();
-    expect(within(section).getByRole("list", { name: "Conditions to reopen" }).textContent).toMatch(/^OPENDATE · Phase 2 · /);
+    // The same card as the open ones (operator 24/12): why it waits is in the plan itself and in the Plans view.
+    expect(within(section).queryByText("Why: Waits for phase 2.")).toBeNull();
     const search = within(section).getByRole("searchbox", { name: "Search plans" });
     fireEvent.change(search, { target: { value: "σχεδιο" } });
     expect(within(section).getAllByRole("button", { name: /^Open the plan/ }).map((button) => button.querySelector("strong")?.textContent)).toEqual(["Σχέδιο φόρων"]);
@@ -2200,18 +2221,22 @@ describe("Nous dock", () => {
     expect(css).not.toMatch(/\.nous-decision > \.ny-files/);
   });
 
-  it("keeps a readable column in fullscreen for the conversation, decisions and overview", () => {
+  it("fills the stage in fullscreen with every view, and keeps a readable column only for an open plan (operator 24/12)", () => {
     const css = readFileSync(resolve(__dirname, "../src/features/nous/nous.css"), "utf8");
-    const rule = /\.dock-panel\.nous-dock\.is-fullscreen :is\(([^)]*)\)\s*\{\s*padding-inline: max\(0\.5rem, calc\(\(100% - (\d+)ch\) \/ 2\)\);/.exec(css);
-    expect(rule?.[1]).toContain(".nous-messages");
-    expect(rule?.[1]).toContain(".nous-decisions");
-    expect(rule?.[1]).toContain(".nous-overview");
-    expect(rule?.[1]).toContain(".nous-plan-view");
-    expect(Number(rule?.[2])).toBeGreaterThanOrEqual(72);
-    expect(Number(rule?.[2])).toBeLessThanOrEqual(80);
-    // The wide views (Load's graph, the pane board) keep a gutter instead of touching the stage's borders (nous_msg:e39eba86).
-    const wide = /\.dock-panel\.nous-dock\.is-fullscreen :is\(([^)]*)\)\s*\{\s*padding-inline: 1\.25rem; \}/.exec(css);
-    expect(wide?.[1]?.split(/,\s*/)).toEqual([".nous-load", ".nous-pane-board"]);
+    // One layout per card made 553 programs open in 10 s.
+    expect(readFileSync(resolve(__dirname, "../src/features/nous/nous-pages.css"), "utf8")).toContain(".nous-stage .nous-program { content-visibility: visible; }");
+    // One edge on all sides: the scrollbar's width comes out of the right gutter, so cards end where the corner buttons and the composer do.
+    const wide = /\.dock-panel\.nous-dock\.is-fullscreen :is\(([^)]*)\) \{ padding-inline: var\(--nous-edge\) var\(--nous-edge-end\); scrollbar-gutter: stable; \}/.exec(css);
+    expect(wide?.[1]?.split(/,\s*/)).toEqual([".nous-messages", ".nous-decisions", ".nous-overview", ".nous-load", ".nous-pane-board"]);
+    expect(css).toMatch(/\[data-workspace-rail="true"\] \.dock-panel\.nous-dock\.is-fullscreen \{ right: calc\(var\(--rail-width, 50px\) \+ 2px/);
+    expect(css).toContain("--nous-edge-end: calc(var(--nous-edge) - var(--dock-scrollbar, 0px))");
+    expect(css).toMatch(/:is\(\.nous-composer, \.nous-files\.is-pending\) \{ padding-inline: var\(--nous-edge\); \}/);
+    // The heading over an open plan shares the column's edge, also in a small window where the text is smaller (operator 24/12).
+    expect(css).toMatch(/\.has-plan \.nous-stage-head \{[^}]*padding-inline: max\(var\(--nous-edge\), calc\(\(100% - var\(--nous-measure, 76ch\)\) \/ 2\)\);/);
+    expect(css).toMatch(/--nous-measure: \d+rem;/);
+    const plan = /\.dock-panel\.nous-dock\.is-fullscreen \.nous-plan-view \{\s*--nous-column: max\(var\(--nous-edge\), calc\(\(100% - var\(--nous-measure, (\d+)ch\)\) \/ 2\)\);/.exec(css);
+    expect(Number(plan?.[1])).toBeGreaterThanOrEqual(72);
+    expect(Number(plan?.[1])).toBeLessThanOrEqual(80);
   });
 
   it("attaches the snips the Snip Tool hands over on Ctrl+V, through the composer's own uploads", async () => {

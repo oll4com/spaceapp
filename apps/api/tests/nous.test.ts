@@ -45,6 +45,7 @@ import { overtakenEvidence, type OvertakenFacts } from "../src/nous/overtaken.js
 import { NOUS_CLOUD_NO_MODEL, NOUS_CLOUD_OPERATOR_PROMPT_CHARS, NOUS_CLOUD_BROWSER, NOUS_CLOUD_BROWSER_TOOLS, NOUS_CLOUD_NO_BROWSER, NOUS_CLOUD_OPERATOR_TOOLS, NOUS_CLOUD_PERSONA, NOUS_CLOUD_QUICK_NOTE, NOUS_CLOUD_WELCOME, nousCloudModelFamily } from "../src/nous/nous-cloud-operator.js";
 import { NOUS_CLOUD_SIMPLE_NOTE, shownInSimple } from "../src/nous/nous-cloud-simple.js";
 import { NOUS_CHARACTER_DEFAULT_SWITCHED, NOUS_CHARACTER_NOTES } from "../src/nous/character-mode.js";
+import { OWN_SAVE_NOTE } from "../src/nous/work-own-save.js";
 
 // Nous's own folder (helper-runs, upgrades) follows the artifact root: the default is stable's live /opt/spaceapp/var.
 const varRoot = mkdtempSync(join(tmpdir(), "nous-test-var-"));
@@ -217,7 +218,7 @@ describe("Nous's world", () => {
     const f = toolFixture();
     const sent = await f.tools.execute("space_send_to_pane", { room: "Main", pane: "Andy", text: "Next step." }, ctx);
     expect(sent.ok).toBe(true);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001"], text: "Next step." }, expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001"], text: `Next step.${OWN_SAVE_NOTE}` }, expect.anything());
   });
 
   it("briefs copilot panes, which a CLI prompt does not reach", async () => {
@@ -238,7 +239,7 @@ describe("Nous's world", () => {
     const mixed = await createNousTools({ ...f.deps, copilots: { items: async () => [], answerQuestion: async () => "", brief } })
       .execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Cody"], text: "Next step." }, ctx);
     expect(mixed.ok).toBe(true);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:cody0001"], text: "Next step." }, expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:cody0001"], text: `Next step.${OWN_SAVE_NOTE}` }, expect.anything());
     expect(brief).toHaveBeenCalledTimes(3);
     // Queue item 45f (27/10 17:23: a brief over 2,000 characters answered only "invalid arguments"): clipped at a word and said.
     const long = await tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Find leads. ".repeat(200) }, ctx);
@@ -524,7 +525,8 @@ describe("Nous's world", () => {
     const answer = (at: string, paneId = "pane:andy0001") => ({ id: "nous_msg:answer01", ownerUserId: "user:operator", turnId: null, kind: "OPERATOR", status: "DONE",
       content: "[Main · Andy] My answer to \"hirelo1\": δεν με ενδιαφέρει", meta: { person: true, refs: { paneId } }, createdAt: at, updatedAt: at });
     let messages = [answer(new Date(Date.now() - 120_000).toISOString()), answer(new Date().toISOString(), "pane:other001")];
-    f.deps.listConversation = async () => messages as never;
+    // The dialogue answers its newest 500 rows (hours); an answer older than those comes only with `since` (plan clipboard:xCBrZwhCTzmC step 7).
+    f.deps.listConversation = async (_owner, read) => read?.since === asked ? messages as never : [];
     const tools = createNousTools(f.deps);
     const send = (text: string) => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
     // An answer older than the card, or about another pane, answers nothing.
@@ -563,7 +565,7 @@ describe("Nous's world", () => {
     const sent = await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Redraft the Banggood mails" }, ctx);
     expect(sent.result).toContain("Not sent to Andy (1 unanswered Needs you item");
     expect(sent.result).not.toContain("Mail review");
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:bob00001"], text: "Redraft the Banggood mails" }), expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:bob00001"], text: `Redraft the Banggood mails${OWN_SAVE_NOTE}` }), expect.anything());
     expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: expect.arrayContaining(["pane:andy0001"]) }), expect.anything());
   });
 
@@ -653,7 +655,7 @@ describe("Nous's world", () => {
     await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob", "Cody"], text: "Next piece: fix the flaky login test" }, ctx);
     expect(savedUnprompted).toHaveBeenCalledWith("user:operator", ["pane:andy0001", "pane:bob00001"]);
     expect(pressKeys.mock.calls).toEqual([["session:pane:andy0001", "/clear", expect.anything()], ["session:pane:andy0001", "\r", expect.anything()]]);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ text: "Next piece: fix the flaky login test" }), expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ text: `Next piece: fix the flaky login test${OWN_SAVE_NOTE}` }), expect.anything());
     pressKeys.mockClear();
     await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "save to memory" }, ctx);
     f.deps.inspectPane = async () => ({ text: "✻ Working… (esc to interrupt)", state: "RUNNING", sessionId: "session:1", tasks: [] } as never);
@@ -1009,9 +1011,9 @@ describe("Nous's world", () => {
     expect(f.ask).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Asleep" }), expect.anything());
     expect((await f.tools.execute("space_ask_operator", { ...base, title: "Wake", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" } }, ctx)).ok).toBe(true);
     // Names in refs become ids (the notification links them); a room that is not the operator's drops.
-    await f.tools.execute("space_ask_operator", { ...base, title: "Named", refs: { roomId: "Main", paneId: "Andy", planId: "clipboard:plan01" }, checked }, ctx);
+    await f.tools.execute("space_ask_operator", { ...base, title: "Named", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" }, refs: { roomId: "Main", paneId: "Andy", planId: "clipboard:plan01" }, checked }, ctx);
     expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: { planId: "clipboard:plan01", roomId: "room:main0001", paneId: "pane:andy0001", prediction: { optionId: "approve", confidence: 80 } } }), { checked });
-    await f.tools.execute("space_ask_operator", { ...base, title: "Elsewhere", refs: { roomId: "Vault", paneId: "Andy" }, checked }, ctx);
+    await f.tools.execute("space_ask_operator", { ...base, title: "Elsewhere", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" }, refs: { roomId: "Vault", paneId: "Andy" }, checked }, ctx);
     expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: { prediction: { optionId: "approve", confidence: 80 } } }), { checked });
     // Stable 2026-10-22: "REJECT" failed on the operator's yes and came back as a new card; copilots take lower case.
     await f.tools.execute("space_ask_operator", { ...base, category: "EXTERNAL", title: "Reject the reply",
@@ -1846,7 +1848,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const id = /Plan (clipboard:[^ ]+) recorded/.exec(created!.result)![1]!;
       const [waits, checked, card, step] = await f.run(["space_plan_update", { plan: id, waitsOn: { kind: "THIRD_PARTY", what: long }, reason: "both steps need the relay" }],
         ["space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING", note: long }],
-        ["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: [{ hands: "SIGN_IN", text: long, about: "The synthetic mail relay of the test host", why: "Only the operator can do this synthetic step himself" }], checked: ["Vault: no login for the bank"] }],
+        ["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: [{ hands: "HARDWARE", text: long, about: "The synthetic mail relay of the test host", why: "Only the operator can do this synthetic step himself" }], checked: ["Vault: no login for the bank"] }],
         ["space_plan_update", { plan: id, step: 2, status: "COMPLETED" }]);
       // 31/10: a plan's wait is whole (stored as JSON); until then clipped at 200.
       expect(waits).toMatchObject({ ok: true });
@@ -1857,7 +1859,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(checked!.result).not.toContain("Clipped");
       expect(card).toMatchObject({ ok: true, result: expect.stringContaining("(Clipped to fit: items.0.text 200 of 292 characters;") });
       // Step log 9/12: items sent as a JSON string were parsed after the clip and refused; its about is a card line too.
-      const [asString] = await f.run(["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: JSON.stringify([{ hands: "SIGN_IN", text: long, about: `${"Acme invoice 114 for March hosting, billed to the company account. ".repeat(4)}end.`, why: "Only the operator can do this synthetic step himself" }]), checked: ["Vault: no login for the bank"] }]);
+      const [asString] = await f.run(["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: JSON.stringify([{ hands: "HARDWARE", text: long, about: `${"Acme invoice 114 for March hosting, billed to the company account. ".repeat(4)}end.`, why: "Only the operator can do this synthetic step himself" }]), checked: ["Vault: no login for the bank"] }]);
       expect(asString).toMatchObject({ ok: true, result: expect.stringContaining("items.0.text 200 of 292 characters, items.0.about 200 of 272 characters") });
       expect(step).toMatchObject({ ok: true, result: expect.stringMatching(/^IN_PROGRESS 50%/) });
       expect(step!.result).not.toContain("Clipped");
@@ -2166,7 +2168,9 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const ask = { category: "DESTRUCTIVE", title: "Delete the old export", body: "Old export: a week-old file nobody uses.", recommendation: "Delete it.", prediction: { optionId: "approve", confidence: 80 }, action: { type: "SPACE_CONTROL", roomId: f.room.id, actions },
         checked: ["Agent Files: the export is a week old"] };
       // R12-1: a similar title over another file is another decision.
-      await f.run(["space_ask_operator", ask], ["space_ask_operator", { ...ask, title: "Delete the other export",
+      await f.run(["space_ask_operator", ask]);
+      const [open] = await f.wiring.service.decisions(owner);
+      await f.run(["space_ask_operator", { ...ask, title: "Delete the other export", distinctFrom: [open!.id],
         action: { ...ask.action, actions: [{ kind: "resource", operation: "files.delete", id: "artifact:def456" }] } }]);
       const [first, second] = (await f.wiring.service.decisions(owner)).sort((a, b) => a.title.localeCompare(b.title));
       expect(f.execute).not.toHaveBeenCalled();
@@ -2714,7 +2718,7 @@ describe("Nous's turns", () => {
     const answers: string[] = [];
     await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: prices 10.00EUR -> 12.50EUR", async (answer) => { answers.push(answer); });
     await vi.waitFor(() => expect(answers).toHaveLength(1));
-    await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: stock words none -> in stock", async (answer) => { answers.push(answer); });
+    await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: stock OutOfStock -> InStock", async (answer) => { answers.push(answer); });
     await vi.waitFor(() => expect(answers).toHaveLength(2));
     expect(answers).toEqual(["Η τιμή άλλαξε: 12,50 €.", ""]);
   });
@@ -3612,14 +3616,14 @@ describe("Nous's turns", () => {
     expect(unprovenClaim(ready, [], BOX_CLAIMS)).toBeNull();
   });
 
-  it("Daily Nous errors 29/11 (61575688, e1cf06a2): an operator message asking several things lists each ask for the answer", () => {
+  it("Daily Nous errors 29/11 (61575688, e1cf06a2): an operator message asking several things gets an answer to each", () => {
     const message = { id: "nous_msg:asks1", kind: "OPERATOR", status: "DONE", meta: {}, createdAt: "2026-11-28T06:34:00Z",
       content: "σου ειχα ζητησει ενα συνολικο πλανο? αρχικα που πηγε αυτο το reguest δευτερον υπαρχουν και αλλα request Που εχουν χαθη;;; τριτον θελω πληρη σχεδιο!!" } as never;
     const text = renderOperatorMessages([message], "UTC");
-    expect(text).toContain("It asks 4 things; your answer covers each, numbered in this order: (1) «σου ειχα ζητησει ενα συνολικο πλανο?» (2) «αρχικα που πηγε");
-    expect(text).toContain("(4) «τριτον θελω πληρη σχεδιο!!»");
-    const single = renderOperatorMessages([{ ...(message as object), content: "Γιατί δεν έχεις βάλει την δημιουργία του νέου apk?? Έπρεπε να το έχεις βάλει ώρες πριν!!" } as never], "UTC");
-    expect(single).not.toContain("It asks");
+    expect(text).toContain("τριτον θελω πληρη σχεδιο!!");
+    // The order to answer each part stands in the persona for every message; Space no longer splits the text by its words.
+    expect(text).not.toContain("It asks");
+    expect(NOUS_PERSONA).toContain("a message that asks several things gets an answer to each, numbered in its order");
   });
 
   it("correction 25/11 Golf Plus (queue.md 2026-11-26 REVIEW): states a listing's spec only in a turn that read the live listing", async () => {
@@ -5125,9 +5129,9 @@ describe("Nous's turns", () => {
       body: "", options: [], recommendation: "Approve.", refs: {}, action: null, ...extra });
     const pane = (text: string, refs: NousDecision["refs"] = {}): Partial<NousDecision> => ({ refs, action: { type: "PANE_TEXT", roomId: "room:main", paneId: "pane:andy", text, mode: "PROMPT" } });
     const mail = await decide("Send the reply to Temu", "EXTERNAL", { refs: { mailThread: { account: "op@example.com", threadId: "t1" } } });
-    const browser = await decide("Restart the Browser Host", "RELEASE", pane("Run the guarded Browser Host restart for commit 1a2b3c4d5e."));
-    const paneHost = await decide("Restart the pane host", "RELEASE", pane("Run the guarded pane host restart."));
-    const work = await decide("Let Andy finish the fix", "DESTRUCTIVE", pane("Finish the fix.", { planId: "clipboard:plan-a" }));
+    const browser = await decide("Restart the Browser Host", "RELEASE", pane("Run server-ops restart browser-host for commit 1a2b3c4d5e."));
+    const paneHost = await decide("Restart the pane host", "RELEASE", pane("Run server-ops restart pane-hosts."));
+    const work = await decide("Let Andy finish the fix", "DIRECTION", pane("Finish the fix.", { planId: "clipboard:plan-a" }));
     const quiet = await decide("Pick the logo", "DIRECTION");
     const gone = await decide("Tell Bob to restart", "RELEASE", { action: { type: "PANE_TEXT", roomId: "room:gone", paneId: "pane:bob", text: "Restart.", mode: "PROMPT" } });
     const unread = await decide("Tell Cody to restart", "RELEASE", { action: { type: "PANE_TEXT", roomId: "room:unknown", paneId: "pane:cody", text: "Restart.", mode: "PROMPT" } });
@@ -5176,7 +5180,7 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
   });
 
-  it("Nous 5/12 (b1c84969): a done report or turn end never withdraws an unanswered EXTERNAL ask it names as its blocker; only a void report or a closed plan does", async () => {
+  it("Nous 5/12 (b1c84969): a done report or turn end never withdraws an unanswered EXTERNAL ask it names as its blocker; only a closed plan does", async () => {
     const f = serviceFixture([]);
     const action = { type: "PANE_TEXT" as const, roomId: "room:main", paneId: "pane:leo", text: "Submit to the 31 free directories.", mode: "PROMPT" as const };
     const external = await f.repository.createDecision({ ownerUserId: owner, category: "EXTERNAL", title: "Submit ExampleStore to 31 directories", body: "", options: [],
@@ -5197,8 +5201,20 @@ describe("Nous's turns", () => {
     reports.unshift({ at: later(90), status: "DONE", source: "AGENT", summary: "Plan clipboard:seo finished.", body: null, planId: "clipboard:seo", percent: 100 });
     expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(0);
     reports.unshift({ at: later(120), status: "DONE", source: "AGENT", summary: `Directories dropped from the plan; decision ${short} superseded.`, body: null, planId: "clipboard:seo", percent: 100 });
+    // Nor one saying it is void (Φ6 (39)): those words withdrew two asks over other work.
+    expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(0);
+    expect((await f.repository.getDecision(owner, external.id))?.status).toBe("OPEN");
+    // An ask that is not gated goes with its pane's newest report on it: done and nothing left.
+    const direction = await f.repository.createDecision({ ownerUserId: owner, category: "DIRECTION", title: "Which directories first?", body: "", options: [], recommendation: "Free ones.", refs: {}, action });
+    const names = direction.id.split(":").at(-1)!.slice(0, 8);
+    const said = (status: string, left: string[] | null) => reports.unshift({ at: later(150), status, source: "AGENT", summary: `Directories (${names}).`, body: null, planId: null, percent: null, left } as never);
+    for (const [status, left] of [["DONE", ["Submit the rest"]], ["WAITING", null]] as const) {
+      said(status, left as string[] | null);
+      expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(0);
+    }
+    said("DONE", []);
     expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(1);
-    expect((await f.repository.getDecision(owner, external.id))?.answer).toMatch(/the pane reported done at .*: Directories dropped from the plan/);
+    expect((await f.repository.getDecision(owner, direction.id))?.answer).toMatch(/the pane reported done at .*: Directories \(/);
     await f.service.idle(owner);
     expect(f.executeAction).not.toHaveBeenCalled();
   });

@@ -150,7 +150,7 @@ export function createDesignService(options: DesignServiceOptions) {
     await options.notifications.raise(withStated({ ownerUserId: owner, roomId: roomId ?? null, paneId: pane?.id ?? null, source: "DESIGN", kind: `DESIGN_${kind.toUpperCase()}`,
       severity: kind === "ready" ? "INFO" : "ATTENTION", title: trimmed(title, 200), body: trimmed(body, 2000),
       link: { ...(roomId ? { roomId } : {}), ...(pane ? { paneId: pane.id, target: `request:${request.id}` } : {}) }, dedupeKey: `design:${kind}:${request.id}`,
-      payload: { requestId: request.id, ...(kind === "question" ? { ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "DESIGN", questionId: request.id }, choices) } : {}) },
+      payload: { requestId: request.id, ...(kind === "question" ? { asker: null, ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "DESIGN", questionId: request.id }, choices) } : {}) },
       telegram: settings.telegram ? true : null }, { payload: { stated } })).catch(() => undefined);
   }
   const clearNotices = (owner: string, requestId: string, kinds: NoticeKind[]) =>
@@ -299,7 +299,7 @@ export function createDesignService(options: DesignServiceOptions) {
     return false;
   }
   /**
-   * The queue pass (once a minute): QUEUED work goes to an idle, unpaused Design pane whose designer is at an empty prompt: the pane it
+   * The queue pass (pane-work-trigger.ts): QUEUED work goes to an idle, unpaused Design pane whose designer is at an empty prompt: the pane it
    * was routed to, and for requests routed to no pane the first such pane of the owner's rooms.
    */
   async function dispatchQueued(): Promise<number> {

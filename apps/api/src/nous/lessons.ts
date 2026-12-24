@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { NousNote } from "@space/db";
+import type { TextClassify } from "../text-classifier.js";
 import { fitWhole, foldWords, NOUS_RETRIEVED_SECTION_CHARS } from "./retrieval.js";
 import { nousProtectedNote } from "./memory-authority.js";
 import { LESSON_INCIDENT, LESSON_MERGED } from "../space-lines.js";
@@ -81,6 +82,7 @@ export interface NousLessonsDeps {
   /** Space Memory's embeddings (bge-m3 on Space Gateway's local CPU model); absent or failing: keywords alone. */
   embed?(texts: string[], purpose: "document" | "query"): Promise<number[][]>;
   setNote?(owner: string, key: string, text: string | null): Promise<void>;
+  classify?: TextClassify;
   warn?(error: unknown, message: string): void;
   queryWaitMs?: number;
 }
@@ -209,10 +211,11 @@ export function createNousLessons(deps: NousLessonsDeps) {
     const found = sources.filter((note): note is NousNote => Boolean(note));
     if (!found.length) return { merged: false, text: `Nothing merged: ${missing.join(", ") || "no source"} ${missing.length === 1 ? "is" : "are"} not a lesson.` };
     // 9/11 REVIEW (9 of 12 groups refused): the one operator instruction of a group is the target, so it keeps its own source and note.
-    const kept = [target, ...found].filter((note) => nousProtectedNote(note.key, note.text));
+    const all = [target, ...found], held = await Promise.all(all.map((note) => nousProtectedNote(note.key, note.text, [], deps.classify)));
+    const kept = all.filter((_, position) => held[position]);
     if (kept.length > 1) return { merged: false, refused: true, text: `Nothing merged: operator instructions keep their own source and note (${kept.map((note) => note.key).join(", ")}); merge the others into one of them.` };
     const head = kept[0] ?? target;
-    const rest = [target, ...found].filter((note) => note.key !== head.key);
+    const rest = all.filter((note) => note.key !== head.key);
     await deps.setNote(owner, head.key, [head.text.trim(), ...rest.map((note) => `${LESSON_INCIDENT} (${LESSON_MERGED} ${note.key}, ${note.createdAt ?? note.updatedAt}):\n${note.text.trim()}`)].join("\n\n"));
     for (const note of rest) await deps.setNote(owner, note.key, null);
     return { merged: true, text: `Merged ${rest.map((note) => note.key).join(", ")} into ${head.key}${head === target ? "" : ` (the operator's instruction stays the target, not ${into})`}.${missing.length ? ` Not lessons: ${missing.join(", ")}.` : ""}` };

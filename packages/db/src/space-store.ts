@@ -1,10 +1,11 @@
 import { withHoldCode } from "@space/contracts";
+import { roomAgentPaneId, roomAgentTranscriptClearedAt } from "./room-agent-pane.js";
 import { keepConnectionError, rollbackKeepingError } from "./rollback.js";
 import { databaseDown, tagCheckoutFailures } from "./checkout-cause.js";
 import { freelanceEgressRouteSchema, t3CodePaneMetadataSchema, type FreelanceEgressRoute, type T3CodePaneMetadata } from "@space/contracts";
 import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
 import type { PlanExecutionEvent } from "@space/runtime";
-import { foldTerminalModes, managedPlanProjection, redactSecretText } from "@space/runtime";
+import { foldTerminalModes, holdsSecretText, managedPlanProjection, redactSecretText } from "@space/runtime";
 import { managedPlanExecutionSchema, type EngineerTabMark, isLightCodexPane, NEEDS_YOU_KINDS, panesTowardCap, roomBrowserPaneRefusal } from "@space/contracts";
 import { SPACE_INSTALL_ROOT, mergeDateTimeSettings } from "@space/contracts";
 import { PostgresPlanExecutionRepository } from "./plan-execution-repository.js";
@@ -48,6 +49,7 @@ import {
   planStepsPercentage,
   closeOpenPlanSteps,
   holdPlanForChecks,
+  planStepSettled,
   planChecksProblem,
   planIsParked,
   planParkedSchema,
@@ -387,7 +389,7 @@ import {
 import {
   ACTIVE_PANE_CAP,
   PANE_CLI_TRANSCRIPT_CHUNK_CAP,
-  SpaceConflictError,
+  ROOM_AGENT_PANE_HIDDEN, SpaceConflictError,
   createSetupCompletion,
   type CompleteSetupExecutionInput,
   roomAgentMissionGuardMatches,
@@ -4373,8 +4375,8 @@ export interface PostgresSpaceStoreOptions {
   tolerantPaneRows?: boolean;
 }
 
-/** steps_json with every step neither COMPLETED nor FAILED closed as COMPLETED (closeOpenPlanSteps in SQL; migration 0355 ran it once). */
-const CLOSE_OPEN_STEPS_SQL = `(SELECT jsonb_agg(CASE WHEN step->>'status' IN ('COMPLETED', 'FAILED') THEN step
+/** steps_json with every open step closed as COMPLETED (closeOpenPlanSteps in SQL; migration 0355 ran it once). */
+const CLOSE_OPEN_STEPS_SQL = `(SELECT jsonb_agg(CASE WHEN step->>'status' IN ('COMPLETED', 'FAILED', 'CANCELLED') THEN step
   ELSE step || jsonb_build_object('status', 'COMPLETED', 'progress', 100, 'completedAt', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END
   ORDER BY position) FROM jsonb_array_elements(steps_json) WITH ORDINALITY AS each_step(step, position))`;
 
@@ -5360,12 +5362,16 @@ export class PostgresSpaceStore implements SpaceStore {
           parsed.dueAt ?? null
         ]
       );
-      // Only COPY/PASTE history is capped (newest 100); plans and notes go only by an explicit delete.
+      // Only COPY/PASTE history goes, past the newest 100 and the longest history period (a clip with a credential: past the newest 100); plans and notes go only by an explicit delete.
+      // One save moves at most one clip past the newest 100, so only that one is read. shortcut: a clipboard import of 100+ clips leaves its older ones to the 90 days, read them all when imports carry credentials.
+      const passed = (await client.query<{ id: string; text: string }>(
+        "SELECT id, text FROM clipboard_items WHERE owner_user_id = $1 AND source IN ('COPY', 'PASTE') ORDER BY last_used_at DESC, id DESC OFFSET 100 LIMIT 1", [parsed.ownerUserId])).rows[0];
       await client.query(
         `
           DELETE FROM clipboard_items
           WHERE owner_user_id = $1
             AND source IN ('COPY', 'PASTE')
+            AND last_used_at < now() - make_interval(days => CASE WHEN id = $2 THEN 0 ELSE ${HISTORY_PERIOD_DEFAULT_DAYS} END)
             AND id NOT IN (
               SELECT id
               FROM clipboard_items
@@ -5375,7 +5381,7 @@ export class PostgresSpaceStore implements SpaceStore {
               LIMIT 100
             )
         `,
-        [parsed.ownerUserId]
+        [parsed.ownerUserId, passed && holdsSecretText(passed.text) ? passed.id : null]
       );
       return mapClipboardItem(firstOrNotFound(result.rows, "Clipboard item was not stored."));
     });
@@ -5421,7 +5427,7 @@ export class PostgresSpaceStore implements SpaceStore {
       conditions.push(`pane_id = $${values.length}`);
     }
     if (parsed.parked) conditions.push("parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL");
-    if (parsed.unfinished) conditions.push("(is_completed = false OR progress_percentage < 100 OR (parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL) OR jsonb_path_exists(COALESCE(steps_json, '[]'::jsonb), '$[*] ? (@.status != \"COMPLETED\" && @.status != \"FAILED\")'))");
+    if (parsed.unfinished) conditions.push("(is_completed = false OR progress_percentage < 100 OR (parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL) OR jsonb_path_exists(COALESCE(steps_json, '[]'::jsonb), '$[*] ? (@.status != \"COMPLETED\" && @.status != \"FAILED\" && @.status != \"CANCELLED\")'))");
     if (parsed.q) {
       const escapedSearch = parsed.q.replace(/[\\%_]/g, "\\$&");
       values.push(`%${escapedSearch}%`);
@@ -5529,7 +5535,7 @@ export class PostgresSpaceStore implements SpaceStore {
           execution_status = CASE WHEN $3 = TRUE THEN 'COMPLETED' ELSE 'IN_PROGRESS' END,
           -- A plan parked now keeps its open steps, so closing it must not claim 100% while one is open (engproj:KPoP9TbbO5Pl).
           progress_percentage = CASE WHEN $3 = TRUE AND (parked_json IS NULL OR parked_json->>'resumedAt' IS NOT NULL
-              OR NOT jsonb_path_exists(CASE WHEN jsonb_typeof(steps_json) = 'array' THEN steps_json ELSE '[]'::jsonb END, '$[*] ? (@.status != "COMPLETED" && @.status != "FAILED")'))
+              OR NOT jsonb_path_exists(CASE WHEN jsonb_typeof(steps_json) = 'array' THEN steps_json ELSE '[]'::jsonb END, '$[*] ? (@.status != "COMPLETED" && @.status != "FAILED" && @.status != "CANCELLED")'))
             THEN 100 ELSE progress_percentage END,
           -- Operator 22/11: closing takes the open steps with it (not a parked plan's: Space reopens it when its conditions are met).
           steps_json = CASE WHEN $3 = TRUE AND jsonb_typeof(steps_json) = 'array' AND jsonb_array_length(steps_json) > 0 AND (parked_json IS NULL OR parked_json->>'resumedAt' IS NOT NULL)
@@ -5623,7 +5629,7 @@ export class PostgresSpaceStore implements SpaceStore {
     let finalPercentage = Math.max(0, Math.min(100, calculatedPercentage ?? existing.progressPercentage));
 
     let executionStatus = input.executionStatus ?? existing.executionStatus;
-    if (finalPercentage === 100 || (steps.length > 0 && steps.every((s) => s.status === "COMPLETED"))) {
+    if (finalPercentage === 100 || (steps.length > 0 && steps.every(planStepSettled))) {
       executionStatus = "COMPLETED";
     } else if (finalPercentage > 0 && executionStatus === "PLANNED") {
       executionStatus = "IN_PROGRESS";
@@ -5790,13 +5796,14 @@ export class PostgresSpaceStore implements SpaceStore {
           parsed.planId !== undefined
         ]
       );
-      // Only finished, unscheduled tasks are capped (newest 100); open and scheduled tasks go only by an explicit delete.
+      // Only finished, unscheduled tasks go, past the newest 100 and the longest history period; open and scheduled tasks go only by an explicit delete.
       await client.query(
         `
           DELETE FROM task_items
           WHERE owner_user_id = $1
             AND status IN ('DONE', 'ARCHIVED')
             AND recurrence IS NULL
+            AND last_used_at < now() - make_interval(days => ${HISTORY_PERIOD_DEFAULT_DAYS})
             AND id NOT IN (
               SELECT id
               FROM task_items
@@ -7705,6 +7712,7 @@ export class PostgresSpaceStore implements SpaceStore {
     });
   }
 
+  async getRoomAgentPaneId(roomId: string): Promise<string | null> { return roomAgentPaneId(this.pool, roomId); }
   async getOrCreateRoomAgentPane(roomId: string, traceId = makeSpaceId("trace")): Promise<Pane> {
     return this.withTransaction(async (client) => {
       await this.getRoomForUpdate(client, roomId);
@@ -7798,21 +7806,6 @@ export class PostgresSpaceStore implements SpaceStore {
     });
   }
 
-  async interruptRoomAgentChatTurns(note: string): Promise<number> {
-    const result = await this.pool.query(
-      `
-        UPDATE space_agent_messages AS message
-        SET status = 'INTERRUPTED', content = left(message.content || $1, 50000), updated_at = now()
-        FROM room_agent_requests AS request
-        WHERE request.response_message_id = message.message_id
-          AND request.direct_action->>'type' = 'CHAT'
-          AND message.status = 'RUNNING'
-      `,
-      [note]
-    );
-    return result.rowCount ?? 0;
-  }
-
   async getRoomAgentRequest(roomId: string, clientRequestId: string): Promise<RoomAgentRequestRecord | null> {
     const result = await this.pool.query<RoomAgentRequestRow>(
       `
@@ -7837,11 +7830,7 @@ export class PostgresSpaceStore implements SpaceStore {
   }
 
   async getRoomAgentTranscriptClearedAt(roomId: string): Promise<string | null> {
-    const result = await this.pool.query<{ transcriptClearedAt: Date | string | null }>(
-      `SELECT transcript_cleared_at AS "transcriptClearedAt" FROM room_agent_bindings WHERE room_id = $1`,
-      [roomId]
-    );
-    return toIso(result.rows[0]?.transcriptClearedAt ?? null);
+    return toIso(await roomAgentTranscriptClearedAt(this.pool, roomId));
   }
 
   async clearRoomAgentTranscript(roomId: string, clearedAt: string): Promise<string> {
@@ -8867,6 +8856,7 @@ export class PostgresSpaceStore implements SpaceStore {
       const current = await this.getPaneForUpdate(client, paneId);
       let nextOpenOrder: number | null = null;
       if (input.isClosed === false && current.isClosed) {
+        if (await roomAgentPaneId(client, current.roomId) === paneId) throw new SpaceConflictError(ROOM_AGENT_PANE_HIDDEN);
         const room = await this.getRoomForUpdate(client, current.roomId);
         await this.assertRoomTakes(client, room, [current]);
         nextOpenOrder = await this.getNextOpenPaneOrder(client, current.roomId);
@@ -16070,6 +16060,8 @@ export class PostgresSpaceStore implements SpaceStore {
           AND expires_at <= $1
           AND pinned_at IS NULL
           AND deleted_at IS NULL
+          -- The CV and cover letter a Job Copilot profile names outlive their deleted room (23/12: the CV was swept 7 days after it).
+          AND NOT EXISTS (SELECT 1 FROM job_apply_profiles WHERE artifacts.id IN (cv_artifact_id, cover_letter_artifact_id))
         RETURNING
           id, room_id AS "roomId", pane_id AS "paneId", turn_id AS "turnId", workflow_id AS "workflowId",
           kind, mime_type AS "mimeType", storage_uri AS "storageUri", sha256, byte_size AS "byteSize", metadata,

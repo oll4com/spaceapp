@@ -30,7 +30,7 @@ describe("the unified inbox", () => {
       { messageId: "nous_msg:00000002", createdAt: at(200), text: "Fix the bell", status: "DONE", doneSummary: "Fixed" },
       { messageId: "nous_msg:00000001", createdAt: at(400), text: "Old ask", status: "ANSWERED" }];
     const send = vi.fn(async () => ({}) as NousMessage);
-    const answerDecision = vi.fn(async (_owner: string, _id: string, input: { answer: string }) => ({ ...decision, status: input.answer === "DECLINE" ? "DECLINED" : "APPROVED", answer: input.answer }) as NousDecision);
+    const answerDecision = vi.fn(async (_request: unknown, _owner: string, _id: string, input: { answer: string }) => ({ ...decision, status: input.answer === "DECLINE" ? "DECLINED" : "APPROVED", answer: input.answer }) as NousDecision);
     const page = vi.fn(async (_owner: string, options: { before?: string; limit: number; status?: string; q?: string }) => {
       const matching = requests.filter((request) => (!options.status || request.status === options.status) && (!options.q || request.text.includes(options.q)));
       const start = options.before ? matching.findIndex((request) => request.messageId === options.before) + 1 : 0;
@@ -117,9 +117,9 @@ describe("the unified inbox", () => {
     expect(answered.json()).toMatchObject({ item: { status: "RESOLVED" }, display: expect.any(String), badge: 1 });
     expect(f.send).toHaveBeenCalledWith(owner, expect.stringContaining("red"), expect.objectContaining({ person: true }));
     expect((await f.act("decision:nousdec:abc000001", { action: "ANSWER", option: "Approve" })).json()).toMatchObject({ item: { status: "RESOLVED" } });
-    expect(f.answerDecision).toHaveBeenLastCalledWith(owner, "nousdec:abc000001", { answer: "APPROVE" });
+    expect(f.answerDecision).toHaveBeenLastCalledWith(expect.anything(), owner, "nousdec:abc000001", { answer: "APPROVE" });
     await f.act("decision:nousdec:abc000001", { action: "ANSWER", text: "Wait until Monday" });
-    expect(f.answerDecision).toHaveBeenLastCalledWith(owner, "nousdec:abc000001", { answer: "ANSWER", text: "Wait until Monday" });
+    expect(f.answerDecision).toHaveBeenLastCalledWith(expect.anything(), owner, "nousdec:abc000001", { answer: "ANSWER", text: "Wait until Monday" });
     expect((await f.act("decision:nousdec:abc000001", { action: "DISMISS" })).statusCode).toBe(409);
     expect((await f.act("request:nous_msg:00000003", { action: "ACKNOWLEDGE" })).statusCode).toBe(409);
     expect((await f.act("notification:notif:missing", { action: "MARK_READ" })).statusCode).toBe(404);

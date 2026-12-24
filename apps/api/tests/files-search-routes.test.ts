@@ -49,12 +49,15 @@ describe("file search HTTP semantics", () => {
   });
 
   it("returns PERMISSION_DENIED when the tool reports a permission failure", async () => {
-    await writeFile(path.join(bin, "rg"), "#!/bin/sh\necho 'rg: /secret/path: Permission denied (os error 13)' >&2\nexit 2\n");
+    await writeFile(path.join(bin, "rg"), "#!/bin/sh\n[ \"$1\" = --no-messages ] || echo 'rg: /secret/path: Permission denied (os error 13)' >&2\nexit 2\n");
     await chmod(path.join(bin, "rg"), 0o700);
     vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
     const reply = await app.inject(`/api/files/search?mode=admin&path=${encodeURIComponent(root)}&query=anything`);
     expect(reply.statusCode).toBe(403);
     expect(reply.json().error).toMatchObject({ code: "PERMISSION_DENIED", category: "PERMISSION_DENIED" });
     expect(reply.body).not.toContain("/secret/path");
+    // Any other failure still writes its error and stays a failed search.
+    await writeFile(path.join(bin, "rg"), "#!/bin/sh\necho 'rg: error parsing glob' >&2\nexit 2\n");
+    expect((await app.inject(`/api/files/search?mode=admin&path=${encodeURIComponent(root)}&query=anything`)).statusCode).toBe(502);
   });
 });

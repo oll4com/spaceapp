@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CredentialHost } from "../cli-auth-transfer.js";
+import { saysInstallRunning } from "../cli-adapters/notices.js";
 import type { NousRunResult } from "./service.js";
 import { nousCloudModelFamily } from "./nous-cloud-operator.js";
 import { NOUS_CLOUD_BUILT_IN_ROUTES } from "./nous-cloud-policy.js";
@@ -40,7 +41,6 @@ export function nousCloudGatewaySteps(gateway: { baseUrl: string; apiKey: string
 }
 
 
-const INSTALL_RUNNING = /installation is already running/;
 const INSTALL_POLL_MS = 2_000;
 /**
  * A box's Claude Code step waits out an install another turn started (30/11 lab, reset box: a background turn installed Claude Code, the operator's
@@ -48,8 +48,8 @@ const INSTALL_POLL_MS = 2_000;
  */
 export async function afterRunningInstall(run: () => Promise<NousRunResult>, step: AbortSignal, poll = INSTALL_POLL_MS): Promise<NousRunResult> {
   for (;;) {
-    const result = await run().catch((error: unknown) => { if (!INSTALL_RUNNING.test(error instanceof Error ? error.message : String(error))) throw error; return null; });
-    if (result && !(result.isError && INSTALL_RUNNING.test(result.text))) return result;
+    const result = await run().catch((error: unknown) => { if (!saysInstallRunning(error instanceof Error ? error.message : String(error))) throw error; return null; });
+    if (result && !(result.isError && saysInstallRunning(result.text))) return result;
     await delay(poll, undefined, { signal: step });
   }
 }

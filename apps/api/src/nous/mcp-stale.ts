@@ -7,7 +7,8 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 /**
  * R11-6 (a) (28/10 15:10 BKK promote: Cleo/Finn kept the OLD space_browser_cloudflare 35 minutes: a pane's MCP servers load their code
  * when its CLI starts): when stable's `scripts/space-*-mcp.mjs` change (a promote or a hotfix writes them), Space tells Nous once which open
- * CLI panes started before, so it restarts them at an empty prompt. Same shape as the Browser Host line of round 9 item 4.
+ * copilot panes started before, so it restarts them at an empty prompt (operator 24/12: copilots only, not every CLI pane). Same shape as the
+ * Browser Host line of round 9 item 4.
  */
 const MCP_SERVER = /^space-[\w-]+-mcp\.mjs$/;
 
@@ -23,8 +24,10 @@ export async function mcpServersChangedAt(root = SPACE_INSTALL_ROOT): Promise<{ 
 
 export interface McpStalePane { owner: string; room: Room; pane: Pane; startedAt: string }
 
-export function createMcpStaleWatch(deps: { changedAt(): Promise<{ at: number; files: string[] } | null>; panes(): Promise<McpStalePane[]>; now?: () => number }) {
-  let told = 0;
+export function createMcpStaleWatch(deps: { changedAt(): Promise<{ at: number; files: string[] } | null>; panes(): Promise<McpStalePane[]>; now?: () => number;
+  /** The script change last told, kept across API restarts: every promote restarts the API (22-24/12: 2 lines for 19 promotes). */
+  told?: { read(): string | null; write(at: string): void } }) {
+  let told = Date.parse(deps.told?.read() ?? "") || 0;
   let checkedAt = 0;
   return {
     /** Per owner, the line to send now (once per change of the scripts), checked at most every 10 minutes. */
@@ -35,16 +38,15 @@ export function createMcpStaleWatch(deps: { changedAt(): Promise<{ at: number; f
       checkedAt = now;
       const changed = await deps.changedAt().catch(() => null);
       if (!changed || changed.at <= told) return lines;
-      // The first look after an API start only remembers the scripts' time: panes started before it are not the promote's.
-      if (!told) { told = changed.at; return lines; }
       told = changed.at;
+      deps.told?.write(new Date(told).toISOString());
       const stale = (await deps.panes().catch(() => [] as McpStalePane[])).filter((entry) => Date.parse(entry.startedAt) < changed.at);
       const hhmm = new Date(changed.at).toISOString().slice(11, 16);
       for (const owner of new Set(stale.map((entry) => entry.owner))) {
         const mine = stale.filter((entry) => entry.owner === owner);
-        lines.set(owner, `Space's MCP tools changed on stable at ${hhmm} UTC (${changed.files.join(", ")}): ${mine.length} open CLI `
+        lines.set(owner, `Space's MCP tools changed on stable at ${hhmm} UTC (${changed.files.join(", ")}): ${mine.length} open copilot `
           + `pane${mine.length === 1 ? "" : "s"} started before and still run${mine.length === 1 ? "s" : ""} the old code: ${mine.map((entry) => `${paneLabel(entry.pane)} in ${entry.room.name} (${entry.pane.id})`).join(", ")}`
-          + `. Restart each at an empty prompt (space_restart_pane; a copilot pane: space_copilot_control stop_agent then start_agent) so its tools load the new code.`);
+          + `. Restart each at an empty prompt (space_copilot_control stop_agent then start_agent) so its tools load the new code.`);
       }
       return lines;
     }

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRuntime, JobApplication, JobApplyPaneMetadata, JobApplyProfile, Pane } from "@space/contracts";
 import { JobCopilotPane } from "../src/features/job-apply-pane/JobCopilotPane.js";
@@ -8,7 +8,7 @@ import { defaultJobCopilotRuntimeId, jobCopilotLaunchDecision, jobCopilotRuntime
 import { applicationWhen, postingsFromText, QUEUE_PAGE_ROWS, QueueTab } from "../src/features/job-apply-pane/QueueTab.js";
 import { profileCompleteness } from "../src/features/job-apply-pane/SetupWizard.js";
 import { StartOver } from "../src/features/job-apply-pane/StartOver.js";
-import { handoffPostingFor, todayCounts } from "../src/features/job-apply-pane/useJobApply.js";
+import { handoffPostingFor, todayCounts, useJobApplyData } from "../src/features/job-apply-pane/useJobApply.js";
 import { SpaceToggle } from "../src/features/ui-controls/SpaceToggle.js";
 import { resetNousReviewing } from "../src/features/copilot-kit/nous-reviewing.js";
 
@@ -540,6 +540,23 @@ describe("JobCopilotPane", () => {
     await waitFor(() => expect(apiMock.jobApplyFields).toHaveBeenCalledWith("jobapp:a00002"));
     expect(screen.queryByText("Pick an application")).toBeNull();
     expect(screen.getByText("Globex")).toBeTruthy();
+  });
+
+  it("merges the applications written since into the tracker it holds, and reads it whole when one was removed", async () => {
+    const [first, ...rest] = applications;
+    apiMock.jobApplications.mockResolvedValueOnce({ applications, version: "v1" })
+      .mockResolvedValueOnce({ applications: [{ ...rest[0]!, company: "Renamed" }], version: "v2", total: applications.length })
+      .mockResolvedValueOnce({ applications: [], version: "v3", total: applications.length - 1 })
+      .mockResolvedValue({ applications: [first!], version: "v3" });
+    const { result } = renderHook(() => useJobApplyData(pane, true));
+    await waitFor(() => expect(result.current.applications).toHaveLength(applications.length));
+    await act(() => result.current.refresh());
+    expect(apiMock.jobApplications).toHaveBeenLastCalledWith(undefined, "v1", first!.updatedAt);
+    expect(result.current.applications.map((row) => row.company).sort()).toEqual([first!.company, "Renamed", ...rest.slice(1).map((row) => row.company)].sort());
+    await act(() => result.current.refresh());
+    expect(apiMock.jobApplications).toHaveBeenLastCalledWith(undefined, undefined, undefined);
+    expect(result.current.applications).toEqual([first]);
+    expect(apiMock.browserSession).toHaveBeenCalledWith(pane.id, false);
   });
 
   it("keeps imported tracker history out of the Queue counts until the operator asks for it", async () => {

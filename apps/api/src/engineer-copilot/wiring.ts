@@ -11,7 +11,7 @@ import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { NotificationService } from "../notifications/service.js";
 import { engineerLead } from "./intake.js";
 import { createEngineerPool, type EngineerPoolDeps } from "./pool.js";
-import { checkEngineerEvidence, engineerBaseOnTarget, engineerWorktreeHead, readEngineerDiff, runEngineerReviewPanel, type EngineerModelCaller } from "./review-panel.js";
+import { checkEngineerEvidence, engineerBaseOnTarget, engineerReviewModels, engineerWorktreeHead, readEngineerDiff, runEngineerReviewPanel, type EngineerModelCaller } from "./review-panel.js";
 import { registerEngineerCopilotRoutes, type EngineerCopilotRouteDependencies } from "./routes.js";
 import { createEngineerCopilotService, type EngineerCopilotService } from "./service.js";
 
@@ -37,7 +37,7 @@ export function registerEngineerCopilot(app: FastifyInstance, deps: EngineerCopi
   const { callModel } = deps;
   const reviewer = callModel && { head: engineerWorktreeHead, read: readEngineerDiff, onTarget: (worktree: string, baseCommit: string) => engineerBaseOnTarget(worktree, baseCommit), checkEvidence: (evidence: Parameters<typeof checkEngineerEvidence>[0]) => checkEngineerEvidence(evidence),
     // A technical bound: a hung CLI turn would hold the panel forever; the worker requests a new review after REVIEW_FAILED.
-    run: (project: Parameters<typeof runEngineerReviewPanel>[0]["project"], commit: string, diff: string) => runEngineerReviewPanel({ project, commit, diff, call: callModel, signal: AbortSignal.timeout(REVIEW_TIMEOUT_MS) }) };
+    run: async (project: Parameters<typeof runEngineerReviewPanel>[0]["project"], commit: string, diff: string) => runEngineerReviewPanel({ project, commit, diff, models: await engineerReviewModels(), call: callModel, signal: AbortSignal.timeout(REVIEW_TIMEOUT_MS) }) };
   const service = createEngineerCopilotService({ repository, store: deps.store, reviewer: reviewer || undefined });
   deps.notifications.setEngineerLead(async (owner, paneId) => isEngineerTab(await deps.store.getPane(paneId)) ? engineerLead(deps.store, owner) : null);
   registerEngineerCopilotRoutes(app, service, deps);

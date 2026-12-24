@@ -77,18 +77,18 @@ export function InlineSideSurface({ sideSurfaces, launcherActions, renderSurface
   );
 }
 
-/** The modal dock drawer of compact shells. */
+/** The dock drawer of compact shells; modal only on a phone. */
 export function CompactSideSurfaceDrawer({ sideSurfaces, launcherActions, renderSurface, fallback }: SideSurfaceFrameProps) {
-  const { showOverlaySideSurface, retainCompactSideSurface, activeSideSurface, activeSideSurfaceLabel, activeSideSurfaceCloseLabel, closeCompactSideSurface, compactSideSurfaceRef } = sideSurfaces;
+  const { showOverlaySideSurface, isSideSurfaceModal, isSideSurfaceDismissible, retainCompactSideSurface, activeSideSurface, activeSideSurfaceLabel, activeSideSurfaceCloseLabel, closeCompactSideSurface, compactSideSurfaceRef } = sideSurfaces;
   if (!showOverlaySideSurface && !retainCompactSideSurface) return null;
   return (
     <>
-      {showOverlaySideSurface ? <button className="surface-dismiss-layer" type="button" aria-label={activeSideSurfaceCloseLabel} onClick={closeCompactSideSurface} /> : null}
+      {isSideSurfaceDismissible ? <button className="surface-dismiss-layer" type="button" aria-label={activeSideSurfaceCloseLabel} onClick={closeCompactSideSurface} /> : null}
       <aside
         ref={compactSideSurfaceRef}
         className="side-surface side-surface-drawer"
         role="dialog"
-        aria-modal={showOverlaySideSurface ? true : undefined}
+        aria-modal={isSideSurfaceModal ? true : undefined}
         aria-hidden={showOverlaySideSurface ? undefined : true}
         inert={showOverlaySideSurface ? undefined : true}
         style={showOverlaySideSurface ? undefined : { display: "none" }}

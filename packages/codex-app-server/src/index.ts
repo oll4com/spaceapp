@@ -2034,18 +2034,14 @@ class CodexUnmaterializedHistoryError extends Error {
   constructor(readonly threadId: string) { super("Native thread history is not materialized yet."); }
 }
 
-function socketRemoteRpcError(method: CodexAppServerSocketRpcMethod, error?: unknown): Error {
+function socketRemoteRpcError(method: CodexAppServerSocketRpcMethod, error?: unknown, threadId?: unknown): Error {
   const remote = asRecord(error);
   if (method === "thread/turns/list" && remote?.code === -32601 && remote.message === "list_turns is not supported yet") {
     return new CodexFirstTurnHistoryUnavailableError("Native turn history is not available yet.");
   }
-  if ((method === "thread/read" || method === "thread/turns/list") && remote?.code === -32600 && typeof remote.message === "string") {
+  if ((method === "thread/read" || method === "thread/turns/list") && remote?.code === -32600 && typeof threadId === "string") {
     const suffix = method === "thread/read" ? "includeTurns" : "thread/turns/list";
-    const ending = ` is not materialized yet; ${suffix} is unavailable before first user message`;
-    if (remote.message.endsWith(ending)) {
-      const id = remote.message.slice(0, -ending.length).replace(/^thread /, "");
-      if (id && id.length <= 200 && !/\s/.test(id)) return new CodexUnmaterializedHistoryError(id);
-    }
+    if (remote.message === `thread ${threadId} is not materialized yet; ${suffix} is unavailable before first user message`) return new CodexUnmaterializedHistoryError(threadId);
   }
   return new Error(`Codex App Server ${method} returned an error.`);
 }
@@ -2072,6 +2068,7 @@ function runCodexAppServerSocketProtocol<T>(
     let pending: {
       id: number;
       method: CodexAppServerSocketRpcMethod;
+      threadId: unknown;
       resolve(value: unknown): void;
       reject(error: Error): void;
     } | null = null;
@@ -2108,7 +2105,7 @@ function runCodexAppServerSocketProtocol<T>(
         if (pending) return Promise.reject(new Error("Codex App Server socket requests must be sequential."));
         const id = nextRequestId++;
         return new Promise<unknown>((resolveRequest, rejectRequest) => {
-          pending = { id, method, resolve: resolveRequest, reject: rejectRequest };
+          pending = { id, method, threadId: asRecord(params)?.threadId, resolve: resolveRequest, reject: rejectRequest };
           send(params === undefined ? { method, id } : { method, id, params });
         });
       }
@@ -2129,7 +2126,7 @@ function runCodexAppServerSocketProtocol<T>(
       pending = null;
       if (message.error) request.reject(request.method === "thread/settings/update"
         ? new CodexSettingsRejectedError(codexRetryableFailure(message.error))
-        : socketRemoteRpcError(request.method, message.error));
+        : socketRemoteRpcError(request.method, message.error, request.threadId));
       else request.resolve(message.result);
     }
 

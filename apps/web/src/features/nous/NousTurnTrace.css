@@ -7,7 +7,7 @@
 .nous-trace-link:hover { color: var(--dock-accent); text-decoration: underline; }
 .nous-trace-link:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; border-radius: var(--space-radius-sm); }
 
-.nous-turn-trace { container-type: inline-size; display: flex; flex-direction: column; gap: 0.75rem; }
+.nous-turn-trace { container-type: inline-size; display: flex; flex-direction: column; align-content: start; gap: 0.75rem; }
 .nous-turn-trace-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .nous-turn-trace-head svg { width: 0.9rem; height: 0.9rem; }
 .nous-turn-trace-day { width: auto; color-scheme: dark; }
@@ -24,7 +24,7 @@
 .nous-turn-trace-stats > div {
   min-width: 4.5rem; padding: 0.35rem 0.6rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-raised);
 }
-.nous-turn-trace-stats dt { color: var(--dock-muted); font-size: var(--dock-font-sm); letter-spacing: 0.04em; text-transform: uppercase; }
+.nous-turn-trace-stats dt { color: var(--dock-muted); font-size: var(--dock-font-sm); }
 .nous-turn-trace-stats dd { margin: 0.1rem 0 0; color: var(--dock-text); font-size: var(--space-font-size-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* Waterfall timeline: a name column and a track per step, an axis of clock times above, a legend below */
@@ -74,7 +74,7 @@
   background: var(--dock-surface); color: var(--dock-text); font-size: var(--dock-font-sm); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
-.nous-turn-trace-table { display: grid; grid-template-columns: repeat(3, max-content) minmax(0, 1fr) repeat(2, max-content); border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); overflow: hidden; }
+.nous-turn-trace-table { display: grid; grid-template-columns: repeat(3, max-content) minmax(0, max-content) minmax(0, 1fr) repeat(2, max-content); border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); overflow: hidden; }
 .nous-turn-trace-row {
   display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; gap: 0.75rem; align-items: center;
   padding: 0.45rem 0.7rem; border: 0; border-top: 1px solid var(--dock-border); background: none; color: var(--dock-text); font: inherit; font-size: var(--dock-font-sm); text-align: left; cursor: pointer;
@@ -82,8 +82,14 @@
 .nous-turn-trace-row:hover { background: var(--dock-soft); }
 .nous-turn-trace-row:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: -2px; }
 .nous-turn-trace-row time { color: var(--dock-muted); font-variant-numeric: tabular-nums; }
-.nous-turn-trace-row.is-head { border-top: 0; background: var(--dock-raised); color: var(--dock-muted); font-size: var(--dock-font-sm); letter-spacing: 0.04em; text-transform: uppercase; cursor: default; }
-.nous-turn-trace-row.is-head span:nth-child(n+5) { text-align: right; }
+.nous-turn-trace-row.is-head { border-top: 0; background: var(--dock-raised); color: var(--dock-muted); font-size: var(--dock-font-sm); cursor: default; }
+.nous-turn-trace-row.is-head span:nth-child(n+6) { text-align: right; }
+/* The list says kind and status in words, not in code capitals. */
+.nous-turn-trace-table .dock-kit-badge { display: inline-block; text-transform: lowercase; }
+.nous-turn-trace-table .dock-kit-badge::first-letter { text-transform: uppercase; }
+.nous-turn-trace-table .nous-turn-trace-track { height: 0.4rem; border-radius: var(--space-radius-full); background: var(--dock-soft); }
+.nous-turn-trace-table .nous-turn-trace-bar { border-radius: inherit; }
+.nous-turn-trace-table .nous-turn-trace-bar.is-turn { background: color-mix(in srgb, var(--dock-accent) 60%, transparent); }
 .nous-turn-trace-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Phone width or a narrow dock */
@@ -93,6 +99,6 @@
   .nous-turn-trace-steps summary { grid-template-columns: 0.9rem 4.6rem minmax(0, 1fr) auto; }
   .nous-turn-trace-steps summary > :nth-child(3), .nous-turn-trace-steps summary > .nous-turn-trace-num { display: none; }
   .nous-turn-trace-table { grid-template-columns: max-content max-content minmax(0, 1fr) max-content; }
-  .nous-turn-trace-row > :nth-child(2), .nous-turn-trace-row > :nth-child(6) { display: none; }
+  .nous-turn-trace-row > :is(:nth-child(2), :nth-child(5), :nth-child(7)) { display: none; }
   .nous-turn-trace-rerun { margin-left: 0; }
 }

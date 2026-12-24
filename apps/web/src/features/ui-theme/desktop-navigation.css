@@ -1,7 +1,8 @@
 .desktop-navigation { display: flex; align-items: center; flex-wrap: nowrap; gap: .25rem; min-width: 0; }
 .desktop-create-rail { display: contents; }
 .desktop-navigation > button { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; flex: 0 0 auto; min-height: 2.25rem; padding: .4rem .65rem; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--room-text, #eceef2); font-size: .8rem; white-space: nowrap; }
-.desktop-navigation > button:hover, .desktop-navigation > button[aria-expanded="true"] { background: var(--room-surface-soft, #202425); border-color: var(--room-border, #343638); }
+@media (hover: hover) { .desktop-navigation > button:hover { background: var(--room-surface-soft, #202425); border-color: var(--room-border, #343638); } }
+.desktop-navigation > button[aria-expanded="true"] { background: var(--room-surface-soft, #202425); border-color: var(--room-border, #343638); }
 .desktop-navigation > button svg { width: .9rem; height: .9rem; }
 .desktop-menu-chevron { transform: rotate(90deg); }
 .space-shell.shell-desktop .toolbar-actions .desktop-navigation > button {
@@ -14,18 +15,19 @@
   flex: 0 0 auto; padding: .4rem .6rem; gap: .4rem; white-space: nowrap;
 }
 .space-shell.shell-desktop .toolbar-actions > .resources-trigger svg { width: 1rem; height: 1rem; flex: 0 0 auto; }
+@media (pointer: coarse) { .space-shell.shell-desktop .toolbar-actions :is(.desktop-navigation > button, .resources-trigger) { min-height: 44px; } }
 .desktop-navigation .desktop-mode-switch { border-color: var(--room-border, #343638); margin-left: .35rem; }
 .desktop-mode-switch[aria-pressed="true"] { color: var(--room-accent, #79b8ff); }
 .space-shell.shell-desktop .toolbar-actions .desktop-navigation > button:is([aria-expanded="true"], [aria-pressed="true"]) {
   border-color: var(--room-accent, #79b8ff); background: var(--room-accent-soft, #202425); color: var(--room-text, #eceef2);
 }
 .desktop-navigation-menu { position: fixed; z-index: 350; width: min(280px, calc(100vw - 16px)); display: flex; flex-direction: column; overflow: hidden; padding: 4px; border: 1px solid var(--room-border, #343638); border-radius: 14px; color: var(--room-text, #eceef2); background: var(--room-surface, #141617); box-shadow: 0 14px 45px #0005; }
-.desktop-navigation-menu[data-ui-theme="modern"] { --room-surface: var(--modern-surface); --room-text: var(--modern-text); --room-muted: var(--modern-muted); --room-border: var(--modern-border); --room-surface-soft: var(--modern-accent-soft); --room-accent: var(--modern-accent); }
+.desktop-navigation-menu[data-ui-theme="modern"] { --room-bg: var(--modern-bg); --room-surface: var(--modern-surface); --room-text: var(--modern-text); --room-muted: var(--modern-muted); --room-border: var(--modern-border); --room-surface-soft: var(--modern-accent-soft); --room-accent: var(--modern-accent); }
 .desktop-menu-header { display: flex; align-items: center; gap: .35rem; border-bottom: 1px solid var(--room-border, #343638); padding-bottom: .2rem; }
 .desktop-menu-search { display: flex; align-items: center; gap: .5rem; padding: .4rem; flex: 1; min-width: 0; }
 .desktop-menu-search svg { width: 1rem; height: 1rem; color: var(--room-muted, #a2a7ad); flex: 0 0 auto; }
 /* Outranks the global `label input:not(...)` field style, which painted this borderless input dark (black in Light). */
-.desktop-menu-search input:not([type="checkbox"]):not([type="radio"]):not([role="switch"]) { width: 100%; min-width: 0; padding: .45rem; border: 0; background: transparent; color: inherit; }
+.desktop-menu-search input:not([type="checkbox"]):not([type="radio"]):not([role="switch"]) { width: 100%; min-width: 0; padding: .45rem; border: 0; background: transparent; color: var(--room-text, #eceef2); }
 .desktop-menu-close { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; padding: .35rem; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--room-muted, #a2a7ad); cursor: pointer; flex: 0 0 auto; }
 .desktop-menu-close:hover, .desktop-menu-close:focus-visible { background: var(--room-surface-soft, #202425); border-color: var(--room-border, #343638); color: var(--room-text, #eceef2); }
 .desktop-menu-close svg { width: 1.1rem; height: 1.1rem; }

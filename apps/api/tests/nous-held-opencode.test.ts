@@ -3,6 +3,7 @@ import type { Pane } from "@space/contracts";
 import { InMemoryControlRepository } from "@space/db";
 import { createHeldDispatch, type HeldDispatch } from "../src/nous/held-dispatch.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { OWN_SAVE_NOTE } from "../src/nous/work-own-save.js";
 import { deliverHeldPane } from "../src/nous/unavailable-send-target.js";
 
 const ctx = { owner: "user:operator", turnId: "nous_turn:one", callId: "call:one", traceId: "trace:one" };
@@ -56,7 +57,7 @@ describe("OpenCode paid-model holds", () => {
     expect(after.roomTool).not.toHaveBeenCalled();
     after.view.usageLimited = false;
     await Promise.all([after.held.tick(), after.held.tick()]);
-    expect(after.roomTool).toHaveBeenCalledExactlyOnceWith("send_to_pane", { panes: [target.paneId], text, when: "now" }, expect.anything());
+    expect(after.roomTool).toHaveBeenCalledExactlyOnceWith("send_to_pane", { panes: [target.paneId], text: `${text}${OWN_SAVE_NOTE}`, when: "now" }, expect.anything());
     expect(await after.held.summary(ctx.owner)).toBeNull();
   });
 

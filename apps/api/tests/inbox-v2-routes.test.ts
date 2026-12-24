@@ -32,7 +32,7 @@ describe("the v2 inbox routes", () => {
       decisions: { list: async (_owner, query) => [...decisions.values()].filter((item) => !query.statuses || query.statuses.includes(item.status)), get: async (_owner, id) => decisions.get(id) ?? null },
       paneKept: async (id) => id === pane.id, panePlans: async () => new Map(), onChange: changed, ownAddresses: async () => ["me@gmail.com"] });
     const settle = (id: string, status: NousDecision["status"], answer: string) => { const item = { ...decisions.get(id)!, status, answer }; decisions.set(id, item); return item; };
-    const answerDecision = vi.fn(async (_owner: string, id: string, input: { answer: string }) => {
+    const answerDecision = vi.fn(async (_request: unknown, _owner: string, id: string, input: { answer: string }) => {
       if (decisions.get(id)!.status !== "OPEN") throw new SpaceConflictError("This decision was already answered.");
       return settle(id, input.answer === "DECLINE" ? "DECLINED" : "APPROVED", input.answer);
     });
@@ -87,7 +87,7 @@ describe("the v2 inbox routes", () => {
 
     const approved = await f.act(await f.threadOf("nous_decision:d1"), { verb: "APPROVE", askId: "nous_decision:d1" });
     expect(approved.json()).toMatchObject({ badge: 1, attention: false });
-    expect(f.answerDecision).toHaveBeenCalledWith(owner, "nous_decision:d1", { answer: "APPROVE" });
+    expect(f.answerDecision).toHaveBeenCalledWith(expect.anything(), owner, "nous_decision:d1", { answer: "APPROVE" });
 
     const done = await f.act(await f.threadOf(alert), { verb: "DONE" });
     expect(done.json()).toMatchObject({ badge: 0, thread: { closedBy: "OPERATOR" } });
@@ -206,7 +206,7 @@ describe("the v2 inbox routes", () => {
     const decision = await f.threadOf("nous_decision:o1");
     expect((await f.act(decision, { verb: "ANSWER", askId: "nous_decision:o1", option: "Maybe" })).statusCode).toBe(409);
     await f.act(decision, { verb: "ANSWER", askId: "nous_decision:o1", option: "Decline", text: "not yet" });
-    expect(f.answerDecision).toHaveBeenLastCalledWith(owner, "nous_decision:o1", { answer: "ANSWER", optionId: "o1", text: "not yet" });
+    expect(f.answerDecision).toHaveBeenLastCalledWith(expect.anything(), owner, "nous_decision:o1", { answer: "ANSWER", optionId: "o1", text: "not yet" });
   });
 
   it("DISMISS cancels a decision unanswered and closes its Thread; done-all skips what still waits for an answer", async () => {

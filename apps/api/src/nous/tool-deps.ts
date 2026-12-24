@@ -5,7 +5,7 @@ import type { NousMessage, FreelanceEgressRoute, NousDecisionAnswerInput } from 
 import type { MailCampaignsService } from "../mail-campaigns/service.js";
 import type { SocialConnections } from "../social-connections.js";
 import type { SiteSigninsRepository } from "@space/db";
-import type { TextClassify } from "../text-classifier.js";
+import type { TextClassify, TextRead } from "../text-classifier.js";
 import type { ListPages } from "../site-signin-account.js";
 import type { NousReportedOutcome, NousRequestDone } from "./request-done.js";
 import type { NousRequests } from "./requests.js";
@@ -33,6 +33,7 @@ import type { RoomAgentToolContext, RoomAgentToolOutcome } from "../room-agent-t
 import type { ErrorCauseCode } from "../error-cause.js";
 import type { VaultProtection } from "../vault/protection.js";
 import type { NousAllowances } from "./guardrails.js";
+import type { PanePlacement } from "./pane-placement.js";
 import type { NousFollowups } from "./followups.js";
 import type { CloseoutSkip, PlanOpenCause } from "./save-request.js";
 import type { NousPaneNotices
@@ -157,6 +158,8 @@ export interface NousToolDeps {
   createRoom?(owner: string, name: string, traceId: string): Promise<unknown>;
   /** Every pane of the room, closed ones too (the closed-pane paths of round 9 item 2, 45d and R10-7 need them). */
   listPanes(roomId: string): Promise<Pane[]>;
+  /** The Engineer Copilot's open CLI tabs (engineer-tabs.ts), which `listPanes` leaves out. */
+  engineerTabs?(owner: string): Promise<Pane[]>;
   inspectPane(pane: Pane): Promise<RoomPaneObservation>;
   paneActivity?(pane: Pane): Promise<import("../agents-dashboard.js").DashboardActivityDetail | undefined>;
   roomTool(name: string, args: Record<string, unknown>, ctx: RoomAgentToolContext): Promise<RoomAgentToolOutcome>;
@@ -215,16 +218,23 @@ export interface NousToolDeps {
   auditNoteReplaced?(owner: string, key: string, change: { operatorMessageId: string; previousText: string }): Promise<void>;
   /** The lesson memory (lessons.ts): every lesson recalled by relevance, merged by cause. */
   lessons?: NousLessons;
-  /** The owner's dialogue with Nous, oldest first (space_conversation). */
-  listConversation?(owner: string): Promise<NousMessage[]>;
+  /** The owner's dialogue with Nous, oldest first: the newest page, or the one before the message `before`; `ids` adds the operator's own messages with those ids (or id prefixes), however old; `since` adds all of theirs back to that time; `q` adds, last, their older messages matching the words and the answers to them. */
+  listConversation?(owner: string, read?: { before?: string | undefined; ids?: readonly string[]; since?: string; q?: string | undefined }): Promise<NousMessage[]>;
   /** What a text means, asked of the model as one typed kind (text-classifier.ts). */
   classify?: TextClassify;
+  read?: TextRead;
+  /** The same reading, its answers kept on disk: for texts asked again on every send. */
+  readKept?: TextRead;
+  /** The operator's card answer that asks npm for this version (release-channel.ts cardNpmRequest): its message id. */
+  npmCard?(owner: string, train: { product: string; version?: string }): Promise<string | null>;
   /** The operator message asking to see this send first (preview-first.ts), null when none holds it. */
   previewHold?(owner: string, ask: Pick<NousDecision, "category" | "title" | "body" | "refs" | "action">): Promise<string | null>;
   /** Every note of the owner (space_notes). */
   listNotes?(owner: string): Promise<Array<{ key: string; text: string; updatedAt: string }>>;
   /** What the operator lets Nous do on its own (settings mayPromote, mayApproveWarm). */
   allowances(owner: string): Promise<NousAllowances>;
+  /** Where the operator wants new panes (settings panePlacement). */
+  panePlacement?(owner: string): Promise<PanePlacement | undefined>;
   /** Nous is on with "May send to third parties" (operator 2/11 15:08 BKK): the approvals it covers, a Mail campaign's too, are Nous's. */
   coversApproval?(owner: string): Promise<boolean>;
   /** Rooms whose finished and waiting panes do not wake Nous for a while. */
@@ -246,6 +256,8 @@ export interface NousToolDeps {
   answerCard?(owner: string, card: SpaceNotification, option: string): Promise<{ display: string }>;
   /** space_settle_decision (goal 84ba917a): writes the outcome and audits it only when the decision is APPROVED; answers the decision as it was. */
   settleDecision?(owner: string, id: string, settlement: { state: "DONE" | "VOID"; proof: string | null; reason: string }): Promise<NousDecision | null>;
+  /** space_send_to_pane sent an approved decision's work (operatorDecisionId): its outcome, so the yes counts once. */
+  decisionSent?(owner: string, id: string, outcome: string): Promise<unknown>;
   /**
    * Operator nous_msg:1d430271 (approved-pane-delivery.ts): the same text for the same pane (and question) the operator approved within 24 h,
    * which never reached it, is carried out on that approval instead of a new ask or hold; null when there is no such approval.

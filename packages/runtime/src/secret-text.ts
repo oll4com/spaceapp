@@ -14,6 +14,8 @@ const secretTextPatterns: Array<[RegExp, string]> = [
   [/\b(access_token|refresh_token|token|apikey|api_key|api-key|password|passwd|secret|client_secret)(["']?\s*[=:]\s*["']?)[^\s",;'&]{4,}/gi, "$1$2[REDACTED]"],
   [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@"]
 ];
+/** Text with a credential in one of the forms above. */
+export const holdsSecretText = (text: string): boolean => redactSecretText(text) !== text;
 export function redactSecretText(text: string): string {
   return secretTextPatterns.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text);
 }

@@ -11,6 +11,8 @@ import { BROWSER_START_GRACE_MS, heldPanes, idleRoomBrowser, operatorFirstBrowse
 import { registerCliBrowserBridgeRoutes } from "./cli-browser-bridge-routes.js";
 import { browserHandoffPendingReason, createCliBrowserCdpProxy, createCliBrowserDocumentMarks } from "./cli-browser-cdp.js";
 import type { SpaceApiConfig } from "./config.js";
+import { claudeTextRead } from "./claude-text-read.js";
+import { createTextClassifier } from "./text-classifier.js";
 import { CliVpnBrokerClient, type CliVpnBroker } from "./cli-vpn.js";
 import { registerInternalAgentActionRoutes } from "./internal-agent-action-routes.js";
 import { createNeedsYouPageWatch } from "./needs-you-page-watch.js";
@@ -44,7 +46,7 @@ type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "publicSites" | "m
     | "assertPaneCliRuntimeEnabled" | "cliAccountBalancer" | "cliPaneReopener" | "claudeDirectPins" | "resolveCliSessionAccountProfile" | "loadNativeCliModels">
   & {
     config: SpaceApiConfig; store: SpaceStore; eventBus: SpaceEventBus; auth: Vault["auth"];
-    options: Bridge["options"] & { vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"]; readCodexProviderCatalog?: typeof readCodexProviderCatalog; cliVpnBroker?: Pick<CliVpnBroker, "inspectRuntimes"> } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
+    options: Bridge["options"] & { browserPageClassify?: Bridge["classifyPage"]; vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"]; readCodexProviderCatalog?: typeof readCodexProviderCatalog; cliVpnBroker?: Pick<CliVpnBroker, "inspectRuntimes"> } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
     browserSessionManager: Bridge["browserSessionManager"] & PaneBrowser["browserSessionManager"] & Vault["browser"] & Census["browserSessionManager"];
     cliRuntimeVisibility: Bridge["cliRuntimeVisibility"] & CliSessions["cliRuntimeVisibility"] & AgentActions["cliRuntimeVisibility"];
     browserControlActivity: NonNullable<Bridge["controlActivity"]> & PaneBrowser["controlActivity"] & Census["controlActivity"] & Pick<BrowserControlActivity, "onUse" | "agentFor">;
@@ -105,10 +107,11 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
   };
   const needsYou: NeedsYouCards = (owner) => allNotifications(notificationService.list, owner, { status: "NEEDS_YOU" });
   registerCliBrowserBridgeRoutes(app, {
+    classifyPage: options.browserPageClassify ?? createTextClassifier({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: claudeTextRead(config) }),
     idleBrowser: async (roomId) => idleRoomBrowser((await census()).sessions, roomId, { store, usedAt, scheduled: await heldPanes(store, needsYou), release }),
     // The reaper is made below; a report reads it long after start.
     releaseOwnBrowsers: (paneId) => reaper.releaseFor(paneId),
-    options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity: browserControlActivity, vault, nous: nousRef, publicSites,
+    options, config, connectorCrypto, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity: browserControlActivity, vault, nous: nousRef, publicSites,
     dropOtherAgents: (paneId, keep) => { cliBrowserCdpProxy.closeForPane(paneId, "BROWSER_HANDOFF_PENDING", browserHandoffPendingReason, keep); },
     routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService, appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService: config.optionalModules.has("job-copilot") ? jobApplyService : undefined, mailCopilotService: config.optionalModules.has("mail-copilot") ? mailCopilotService : undefined
   });

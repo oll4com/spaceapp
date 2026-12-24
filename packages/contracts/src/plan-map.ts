@@ -91,6 +91,11 @@ export type PlanResumeCondition = PlanParked["conditions"][number];
 /** Parked now: a record that Space has not resumed. */
 export const planIsParked = <T extends { parked?: PlanParked | null }>(plan: T): plan is T & { parked: PlanParked } => Boolean(plan.parked && !plan.parked.resumedAt);
 
+/** Operator 23/12: a CANCELLED step was not done and never will be: no work left, never counted in the plan's percentage. */
+export const planStepSettled = (step: { status: string }) => step.status === "COMPLETED" || step.status === "CANCELLED";
+/** No longer open: settled, or FAILED (which still keeps the plan under 100%). */
+export const planStepClosed = (step: { status: string }) => planStepSettled(step) || step.status === "FAILED";
+
 /**
  * What a plan reads as (operator 23/11, phone: a plan parked at 69% read "Done"). Parking closes a plan (COMPLETED), so COMPLETED alone
  * is not done: a parked plan, or a closed one with work left, reads PARKED with its reason and the first open condition it waits on.
@@ -100,14 +105,14 @@ export function planShownStatus(plan: {
   parked?: { reason: string; resumedAt?: string | null; conditions?: ReadonlyArray<{ what: string; state: string }> } | null;
 }): { status: string; reason: string | null; waitsOn: string | null } {
   const parked = plan.parked && !plan.parked.resumedAt ? plan.parked : null;
-  const workLeft = plan.progress < 100 || Boolean(plan.steps?.some((step) => step.status !== "COMPLETED"));
+  const workLeft = plan.progress < 100 || Boolean(plan.steps?.some((step) => !planStepSettled(step)));
   if (!parked && !(plan.status === "COMPLETED" && workLeft)) return { status: plan.status, reason: null, waitsOn: null };
   return { status: "PARKED", reason: parked?.reason ?? null, waitsOn: parked?.conditions?.find((condition) => condition.state !== "MET")?.what ?? null };
 }
 
 /** Operator 22/11 (50 plans closed at 100% with steps still PENDING/IN_PROGRESS/BLOCKED): a plan that closes takes its open steps with it. */
 export function closeOpenPlanSteps<S extends { status: string; progress: number; completedAt?: string | null }>(steps: S[], at = new Date().toISOString()): S[] {
-  return steps.map((step) => step.status === "COMPLETED" || step.status === "FAILED" ? step : { ...step, status: "COMPLETED", progress: 100, completedAt: at });
+  return steps.map((step) => planStepClosed(step) ? step : { ...step, status: "COMPLETED", progress: 100, completedAt: at });
 }
 
 /** A plan's own task still to run: the check the plan waits for. `nextRunAt` null: its trigger starts it, not a date. */
@@ -138,14 +143,16 @@ export function holdPlanForChecks<S extends { id: string; order: number }>(steps
 
 /** Never report 100% when open steps remain unclosed (for example on a parked plan). */
 export function clampOpenPlanProgress(percentage: number, steps: ReadonlyArray<{ status: string; progress: number }>): number {
-  if (percentage < 100 || !steps.some((step) => step.status !== "COMPLETED" && step.status !== "FAILED")) return percentage;
+  if (percentage < 100 || steps.every(planStepClosed)) return percentage;
   return planStepsPercentage(steps);
 }
 
-/** A plan's percentage from its steps (COMPLETED counts 100); task:jtb3OpgyqU99: under 100 until every step is COMPLETED, since 100 closes the plan. */
+/** A plan's percentage from its steps (COMPLETED counts 100, CANCELLED is left out); task:jtb3OpgyqU99: under 100 until every step is settled, since 100 closes the plan. */
 export function planStepsPercentage(steps: ReadonlyArray<{ status: string; progress: number }>): number {
-  const sum = steps.reduce((acc, step) => acc + (step.status === "COMPLETED" ? 100 : step.progress), 0);
-  return Math.min(steps.every((step) => step.status === "COMPLETED") ? 100 : 99, Math.round(sum / steps.length));
+  if (steps.every(planStepSettled)) return 100;
+  const counted = steps.filter((step) => step.status !== "CANCELLED");
+  const sum = counted.reduce((acc, step) => acc + (step.status === "COMPLETED" ? 100 : step.progress), 0);
+  return Math.min(99, Math.round(sum / counted.length));
 }
 
 /** Why `planId` may not depend on `dependsOn` (itself, a plan that is not open, a loop); null when it may. */

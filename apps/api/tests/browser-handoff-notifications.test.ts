@@ -181,6 +181,58 @@ describe("browser handoff notifications", () => {
     stop();
   });
 
+  it("tells a day handoff's agent once the browser is back or nobody took it, also after a busy CLI and an answered card, never one that went on (operator 23/12)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const { store, repository, notifications, room, complete } = setup();
+    const agent = store.createPane({ roomId: room.id, title: "Kate", mode: "TERMINAL", terminalRuntimeId: "cli:gemini" });
+    const cli = store.createPaneCliSession({ paneId: agent.id, roomId: room.id, runtimeId: "cli:gemini", providerId: "gemini", agentId: "gemini", status: "RUNNING", purpose: "NORMAL" });
+    const eventBus = new SpaceEventBus();
+    const ask = async (name: string) => {
+      const pane = store.createPane({ roomId: room.id, title: name, mode: "BROWSER" });
+      const sessionId = `browser_session:${name}`;
+      store.createPaneBrowserSession({ sessionId, paneId: pane.id, roomId: room.id, ownerAgentId: "agent:1", agentNumber: 1, profileId: `profile:${name}`,
+        profilePath: `/tmp/${name}`, viewport: "desktop", targetUrl: "https://example.test/", currentUrl: "https://example.test/", title: name, status: "READY", isActive: true });
+      const handoff = store.createBrowserHandoffRequest({ sessionId, paneId: pane.id, roomId: room.id, requestedByType: "AGENT", requestedById: `cli:${cli.sessionId}`, reason: `LOGIN: ${name}: sign in`, ttlSeconds: 1800 });
+      eventBus.publish(store.listEvents(room.id).find((event) => event.traceId === handoff.handoffRequestId)!);
+      const card = () => repository.list(owner, { status: "ALL", dedupeKey: browserHandoffNotificationKey(pane.id), limit: 1 }).then((cards) => cards[0]);
+      await vi.waitFor(async () => expect((await card())?.payload).toMatchObject({ codePane: agent.id, ask: { options: ["Go now", "Done", "Failed"] } }));
+      return { pane, handoff, card };
+    };
+    let busy = true;
+    const tell = vi.fn<(cliSessionId: string, text: string) => Promise<void>>(async () => { if (busy) throw new Error("busy"); });
+    const drivers = new Map<string, { paneId: string; at: number }>();
+    const reported = new Set<string>();
+    const stop = startBrowserHandoffNotifications({ store, notifications, eventBus, roomOwner: async () => owner, log: { warn: () => {} },
+      reportedDone: async (_owner, paneId, since) => { expect(paneId).toBe(agent.id); return reported.has(since); },
+      wake: { quiet: async () => true, tell, lastDriver: (paneId) => drivers.get(paneId) ?? null } });
+    const back = await ask("Back");
+    vi.setSystemTime(Date.now() + 1_000);
+    const drove = await ask("Drove");
+    vi.setSystemTime(Date.now() + 1_000);
+    const done = await ask("Reported");
+    vi.setSystemTime(Date.now() + 1_000);
+    await ask("Untaken");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(tell).not.toHaveBeenCalled();
+    for (const taken of [back, drove, done]) complete(taken);
+    drivers.set(back.pane.id, { paneId: agent.id, at: Date.now() - 1_000 }); // its own last look before the browser came back
+    drivers.set(drove.pane.id, { paneId: agent.id, at: Date.now() + 1_000 });
+    reported.add(done.handoff.requestedAt);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.waitFor(() => expect(tell).toHaveBeenCalledTimes(1));
+    // Done on the card while the CLI is busy: it is still told once it is free.
+    await repository.setStatus(owner, (await back.card())!.id, "ACKED");
+    busy = false;
+    tell.mockClear();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.waitFor(() => expect(tell).toHaveBeenCalledTimes(1));
+    expect(tell).toHaveBeenCalledWith(cli.sessionId, expect.stringMatching(/"Back: sign in".* The operator gave the browser back/));
+    await vi.advanceTimersByTimeAsync(1_800_000);
+    await vi.waitFor(() => expect(tell).toHaveBeenCalledTimes(2));
+    expect(tell).toHaveBeenLastCalledWith(cli.sessionId, expect.stringMatching(/"Untaken: sign in".* did not take it in time/));
+    stop();
+  });
+
   it("titles the notification with the agent's reason (site and what to click) and keeps room and pane", async () => {
     expect(browserHandoffTitle("CAPTCHA: Upwork: Cloudflare check, tick the box\nmore")).toBe("Upwork: Cloudflare check, tick the box");
     expect(browserHandoffTitle(null)).toBe("The browser needs you");
@@ -192,9 +244,12 @@ describe("browser handoff notifications", () => {
     expect(cut).toMatch(/ \S+…$/u);
     expect(cut.endsWith("λογαριασμού…") || cut.endsWith("στο…") || cut.endsWith("του…") || cut.endsWith("παράθυρο…") || cut.endsWith("Συνδέσου…")).toBe(true);
     // An agent that asks in Greek is the question whole, no English phrase joined to it; an English one keeps Space's phrase.
+    // 23/12 («για να υποβολή της αγγελίας»): the purpose stands in the agent's own words, no lead of Space's before it.
+    const asked = handoffReasonWithPurpose("LOGIN: Συνδέσου στο example.com. Μην πατήσεις Resend.", "υποβολή της\nαίτησης.");
+    expect(asked).toBe("LOGIN: Συνδέσου στο example.com. Μην πατήσεις Resend.\nFor: υποβολή της αίτησης.");
+    expect(browserHandoffQuestion(`${asked}\nHeld for the morning`, "example.com")).toBe("Συνδέσου στο example.com: υποβολή της αίτησης");
+    expect(browserHandoffQuestion(handoffReasonWithPurpose("LOGIN: Log in as the shop admin.", "submit the order"), "example.com")).toBe("Sign in to example.com: submit the order");
     expect(browserHandoffQuestion("LOGIN: Συνδέσου στο example.com για να σταλεί η αίτηση.", "example.com")).toBe("Συνδέσου στο example.com για να σταλεί η αίτηση");
-    expect(browserHandoffQuestion("LOGIN: Log in as the shop admin so I can submit the order.", "example.com")).toBe("Sign in to example.com so I can submit the order");
-    expect(handoffReasonWithPurpose("LOGIN: Συνδέσου στο example.com", "να σταλεί η αίτηση")).toBe("LOGIN: Συνδέσου στο example.com για να σταλεί η αίτηση.");
     expect(withHandoffAccount(`Sign in to example.com ${"so that the order goes out ".repeat(12)}`, "someone@example.invalid")).toMatch(/ \S+… \(someone@example\.invalid\)$/);
     const { store, repository, notifications, room } = setup();
     const eventBus = new SpaceEventBus();
@@ -332,8 +387,8 @@ describe("browser handoff notifications", () => {
     expect(mfa.body.split("\n\n")).toEqual(["MFA: The page asks for the code from your authenticator app or MFA device. Enter the AWS root code\n1) Open the authenticator\n2) Type the code",
       expect.stringMatching(/^Space: Google account \S+ \(site sign-in recipe for amazon\.com\), signed in\. Stored method VAULT_LOGIN, account \S+\.$/)]);
     // Stage 5: the question carries what the sign-in is for when the agent says it, and neither it nor a bare phrase counts as fixed.
-    const purpose = browserHandoffFocus(null, "CAPTCHA: [site:shop.example.test] Tick the box on shop.example.test so I can submit the order 1) Tick 2) Wait");
-    expect(purpose.ask.question).toBe("Solve the check on shop.example.test so I can submit the order");
+    const purpose = browserHandoffFocus(null, "CAPTCHA: [site:shop.example.test] Tick the box on shop.example.test 1) Tick 2) Wait\nFor: submit the order");
+    expect(purpose.ask.question).toBe("Solve the check on shop.example.test: submit the order");
     expect(fixedQuestion({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", title: "Tick the box", body: purpose.body, payload: { ask: purpose.ask } })).toEqual(NOT_FIXED);
     expect(fixedQuestion({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", title: "Upwork", body: mfa.body, payload: { ask: mfa.ask } })).toEqual(NOT_FIXED);
     expect(browserHandoffTitle("MFA: [site:amazon.com] Enter the AWS root code\nSpace: Google account someone@gmail.com")).toBe("Enter the AWS root code");

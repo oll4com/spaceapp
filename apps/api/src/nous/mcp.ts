@@ -15,6 +15,7 @@ import { NOUS_HELPER_EXCLUDED, NOUS_HELPER_PREFIX, nousSubagentTools, type NousS
 import { NOUS_CLOUD_BROWSER_TOOLS, NOUS_CLOUD_OPERATOR_TOOLS } from "./nous-cloud-operator.js";
 import { NOUS_SELFTEST_TURN_PREFIX } from "./selftest.js";
 import { isNousEvalTurn, nousEvalToolsEnabled } from "./eval-tools.js";
+import { ROOM_AGENT_TURN_PREFIX, type RoomAgentNous } from "../room-agent-nous.js";
 
 /**
  * Nous's tools over HTTP MCP for its headless Claude Code turn. The CLI reaches the API with the turn's token (an HMAC
@@ -127,6 +128,8 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
   attachments?: Pick<NousAttachments, "tools" | "handles" | "callTool">;
   /** The turn's helpers: a helper's token works only while it and its parent turn run, with the helpers' tools only. */
   subagents?: Pick<NousSubagents, "running" | "countCall">;
+  /** The Room Agent's turns on Nous's models: their token gets only the Room Agent's tools, never Nous's. */
+  roomAgent?: Pick<RoomAgentNous, "running">;
   answerMs?: number;
   /** Nous Computer: does this x-space-cell proof come from the tenant's own cell? Without it, a cell turn's token is refused. */
   cellProven?: (tenantId: string, proof: string | string[] | undefined) => boolean;
@@ -165,9 +168,11 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
     if (claims.tenant && !deps.cellProven?.(claims.tenant, request.headers["x-space-cell"])) return reply.code(403).send({ error: "This Nous turn runs in a cell; call through its relay." });
     const helper = claims.turnId.startsWith(NOUS_HELPER_PREFIX) ? deps.subagents?.running(claims.owner, claims.turnId) ?? null : undefined;
     if (helper === null) return reply.code(403).send({ error: "This Nous helper is over." });
+    const room = claims.turnId.startsWith(ROOM_AGENT_TURN_PREFIX) ? deps.roomAgent?.running(claims.owner, claims.turnId) ?? null : undefined;
+    if (room === null) return reply.code(403).send({ error: "This Room Agent turn is over." });
     // run-spaceapp selftest (1.2.6 lab: a 403 here failed it on the free model): its server-signed turn gets the server, no tools.
     const selftest = !helper && claims.turnId.startsWith(NOUS_SELFTEST_TURN_PREFIX);
-    if (!helper && !selftest && !isNousEvalTurn(evalTools, claims.turnId) && !deps.service.turnRunning(claims.owner, claims.turnId)) return reply.code(403).send({ error: "This Nous turn is over." });
+    if (!helper && !room && !selftest && !isNousEvalTurn(evalTools, claims.turnId) && !deps.service.turnRunning(claims.owner, claims.turnId)) return reply.code(403).send({ error: "This Nous turn is over." });
     const parsed = rpcSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } });
     const { id, method, params } = parsed.data;
@@ -177,6 +182,12 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
       return answer({ protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "space-nous", version: "1.0.0" } });
     }
     if (method === "ping") return answer({});
+    if (room && method === "tools/list") return answer({ tools: room.tools });
+    if (room && method === "tools/call") {
+      const call = callSchema.safeParse(params);
+      if (!call.success) return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid tool call." } };
+      return answer({ content: [{ type: "text", text: await room.call(call.data.name) }] });
+    }
     const visibleTools = async () => {
       const tools = typeof deps.tools === "function" ? await deps.tools() : deps.tools;
       const lane = helper ? null : deps.service.turnLaneTools?.(claims.owner, claims.turnId) ?? null;

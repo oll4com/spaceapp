@@ -69,7 +69,8 @@ export async function geminiEmbed(apiKey: string, model: string, request: Gemini
 /** What a failed answer says about the key: a refused key, an empty prepay or billing account, a rate limit, or a provider fault. */
 export function classifyGoogleAiFailure(status: number, text: string): "rejected" | "quota" | "rate_limit" | "transient" | "surface" {
   if (status === 401 || status === 403 || text.includes("API_KEY_INVALID")) return "rejected";
-  if (status === 402 || /prepayment credits|billing/i.test(text)) return "quota";
+  // Google's FAILED_PRECONDITION: the project needs billing (or is not served here), so the key is out until that changes.
+  if (status === 402 || text.includes("FAILED_PRECONDITION")) return "quota";
   if (status === 429) return "rate_limit";
   if (status >= 500) return "transient";
   return "surface";

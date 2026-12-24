@@ -259,7 +259,7 @@ export const gatewayApiKeyLimitSchema = z.object({
  * slug (gemini, groq, ...). Empty or absent: every provider. A scoped key reaches nothing else, and /pools/space auto skips the rest.
  */
 export const GATEWAY_KEY_PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_-]{1,39}$/;
-const gatewayKeyProvidersSchema = z.array(z.string().trim().regex(GATEWAY_KEY_PROVIDER_PATTERN)).max(100);
+const gatewayKeyProvidersSchema = z.array(z.string().trim().regex(GATEWAY_KEY_PROVIDER_PATTERN));
 
 export const gatewayApiKeySchema = z.object({
   id: gatewayIdSchema,
@@ -267,13 +267,13 @@ export const gatewayApiKeySchema = z.object({
   keyPrefix: z.string().min(4).max(20),
   isActive: z.boolean(),
   trafficClass: gatewayTrafficClassSchema,
-  allowedModels: z.array(z.string().min(1).max(120)).max(100),
+  allowedModels: z.array(z.string().min(1).max(120)),
   allowedProviders: gatewayKeyProvidersSchema.optional(),
   enforcedModel: z.string().max(120).nullable(),
   allowedReasoningEfforts: z.array(gatewayReasoningEffortSchema).max(8),
   enforcedReasoningEffort: gatewayReasoningEffortSchema.nullable(),
   accountScopeEnabled: z.boolean(),
-  accountIds: z.array(gatewayIdSchema).max(500),
+  accountIds: z.array(gatewayIdSchema),
   compressionOverride: gatewayCompressionModeSchema.nullable(),
   /** Overrides the provider's output policy for this key (OFF keeps Space's own jobs out of it); null follows the provider. */
   outputPolicyOverride: gatewayOutputPolicySchema.nullable(),
@@ -286,12 +286,12 @@ export const gatewayApiKeySchema = z.object({
 export const gatewayApiKeyCreateRequestSchema = z.object({
   name: z.string().trim().min(1).max(120),
   trafficClass: gatewayTrafficClassSchema.default("INTERACTIVE"),
-  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100).default([]),
+  allowedModels: z.array(z.string().trim().min(1).max(120)).default([]),
   allowedProviders: gatewayKeyProvidersSchema.default([]),
   enforcedModel: z.string().trim().min(1).max(120).nullable().default(null),
   allowedReasoningEfforts: z.array(gatewayReasoningEffortSchema).max(8).default([]),
   enforcedReasoningEffort: gatewayReasoningEffortSchema.nullable().default(null),
-  accountIds: z.array(gatewayIdSchema).max(500).default([]),
+  accountIds: z.array(gatewayIdSchema).default([]),
   compressionOverride: gatewayCompressionModeSchema.nullable().default(null),
   outputPolicyOverride: gatewayOutputPolicySchema.nullable().default(null),
   limits: z.array(z.object({
@@ -319,12 +319,12 @@ export const gatewayApiKeyUpdateRequestSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   isActive: z.boolean().optional(),
   trafficClass: gatewayTrafficClassSchema.optional(),
-  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
+  allowedModels: z.array(z.string().trim().min(1).max(120)).optional(),
   allowedProviders: gatewayKeyProvidersSchema.optional(),
   enforcedModel: z.string().trim().min(1).max(120).nullable().optional(),
   allowedReasoningEfforts: z.array(gatewayReasoningEffortSchema).max(8).optional(),
   enforcedReasoningEffort: gatewayReasoningEffortSchema.nullable().optional(),
-  accountIds: z.array(gatewayIdSchema).max(500).optional(),
+  accountIds: z.array(gatewayIdSchema).optional(),
   compressionOverride: gatewayCompressionModeSchema.nullable().optional(),
   outputPolicyOverride: gatewayOutputPolicySchema.nullable().optional(),
   limits: z.array(gatewayApiKeyLimitInputSchema).max(20).optional(),
@@ -352,7 +352,7 @@ const nousCloudRouteOrderSchema = z.array(z.enum(NOUS_CLOUD_ROUTES)).min(1).max(
 export const nousCloudPolicySchema = z.object({
   turns: z.object({ operator: nousCloudRouteOrderSchema, background: nousCloudRouteOrderSchema }).partial().strict(),
   /** Models a box may name; others are refused 403 by the box Gateway route ("auto" is the key's own pick and always passes). */
-  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100),
+  allowedModels: z.array(z.string().trim().min(1).max(120)),
   /** Box Live voice through stable (apps/api/src/nous-cloud-live.ts): a US$ cap per account and UTC day; an account not listed has none (operator 27/11: no unasked limit). */
   live: z.object({ usdPerDay: z.record(z.string().regex(/^[a-z0-9]{8,64}$/), z.number().positive().max(10_000)) }).partial().strict()
 }).partial().strict();
@@ -424,7 +424,7 @@ export const gatewaySettingsSchema = z.object({
   lanMode: gatewayLanModeSchema,
   lanHost: z.string().trim().min(7).max(45).nullable(),
   lanPort: z.number().int().min(1024).max(65535).nullable(),
-  lanAllowedSources: z.array(z.string().trim().min(7).max(49)).max(20),
+  lanAllowedSources: z.array(z.string().trim().min(7).max(49)),
   disabledModels: z.array(z.string().trim().min(1).regex(/^\S+$/)),
   /** Live voice providers turned off here (LIVE_AUDIO_PROVIDERS ids): the Live pane shows them disabled and the API refuses their sessions. */
   disabledLiveProviders: z.array(z.string().trim().min(1).max(40)).max(40),
@@ -520,24 +520,24 @@ export const gatewayRequestLogFilterSchema = z.object({
   q: z.string().trim().min(1).max(200).optional(),
   from: isoSchema.optional(),
   to: isoSchema.optional(),
-  accountIds: z.array(gatewayIdSchema).max(100).optional(),
-  apiKeyIds: z.array(gatewayIdSchema).max(100).optional(),
-  models: z.array(z.string().min(1).max(160)).max(100).optional(),
+  accountIds: z.array(gatewayIdSchema).optional(),
+  apiKeyIds: z.array(gatewayIdSchema).optional(),
+  models: z.array(z.string().min(1).max(160)).optional(),
   providers: z.array(gatewayProviderSchema).max(gatewayProviderSchema.options.length).optional(),
   statuses: z.array(gatewayLogStatusCategorySchema).max(5).optional(),
-  clients: z.array(z.string().min(1).max(80)).max(50).optional()
+  clients: z.array(z.string().min(1).max(80)).optional()
 }).strict();
 
 const gatewayFacetSchema = z.object({ value: z.string().max(200), count: z.number().int().min(0) }).strict();
 
 /** The values present in a time range, with counts, for the request log filters. */
 export const gatewayRequestLogFacetsSchema = z.object({
-  models: z.array(gatewayFacetSchema).max(500),
+  models: z.array(gatewayFacetSchema),
   providers: z.array(gatewayFacetSchema),
-  statuses: z.array(gatewayFacetSchema).max(5),
-  accounts: z.array(gatewayFacetSchema).max(1000),
-  apiKeys: z.array(gatewayFacetSchema).max(1000),
-  clients: z.array(gatewayFacetSchema).max(100)
+  statuses: z.array(gatewayFacetSchema),
+  accounts: z.array(gatewayFacetSchema),
+  apiKeys: z.array(gatewayFacetSchema),
+  clients: z.array(gatewayFacetSchema)
 }).strict();
 
 const gatewayTimingSchema = z.object({
@@ -639,7 +639,7 @@ export const gatewayAnthropicBillingDaySchema = z.object({
   gatewayEstimateUsd: z.number().min(0),
   /** The estimate times each model's factor: what the daily COST_USD caps count. */
   gatewayBilledUsd: z.number().min(0),
-  models: z.array(gatewayAnthropicBillingModelSchema).max(50)
+  models: z.array(gatewayAnthropicBillingModelSchema)
 }).strict();
 
 export const gatewayAnthropicBillingReportSchema = z.object({
@@ -745,8 +745,8 @@ export const gatewayReportSchema = z.object({
   from: reportDaySchema,
   to: reportDaySchema,
   days: z.array(gatewayReportRowSchema).max(400),
-  models: z.array(gatewayReportRowSchema).max(500),
-  accounts: z.array(gatewayReportRowSchema).max(1000),
+  models: z.array(gatewayReportRowSchema),
+  accounts: z.array(gatewayReportRowSchema),
   providers: z.array(gatewayReportRowSchema),
   totals: gatewayReportRowSchema,
   /** Space-pool requests one provider refused and another was tried for (one request id logged on both). */
@@ -822,7 +822,7 @@ export const gatewayPoolWindowSchema = z.object({
   resetAt: isoSchema.nullable(),
   /** Projected account-equivalents used by the end of the window at the current pace (codex-lb burn projection). */
   burnAccounts: z.number().min(0).nullable(),
-  accounts: z.array(gatewayPoolAccountSchema).max(1000)
+  accounts: z.array(gatewayPoolAccountSchema)
 }).strict();
 
 export const gatewayPoolSchema = z.object({
@@ -891,7 +891,7 @@ export const gatewayDashboardSchema = z.object({
   latencyByModel: z.array(gatewayLatencyRowSchema),
   routes: z.array(gatewayLatencyRowSchema),
   pools: z.array(gatewayPoolSchema),
-  live: z.array(gatewayLiveAccountSchema).max(50),
+  live: z.array(gatewayLiveAccountSchema),
   recent: z.array(gatewayRequestLogSchema).max(20)
 }).strict();
 
@@ -1072,7 +1072,7 @@ export const gatewayHeadroomHistorySchema = z.object({
   retention: z.object({ requestLogDays: count, rollups: z.literal("kept") }).strict()
 }).strict();
 
-export const gatewayAccountListSchema = z.object({ data: z.array(gatewayAccountSchema).max(1000) }).strict();
+export const gatewayAccountListSchema = z.object({ data: z.array(gatewayAccountSchema) }).strict();
 /** Every key pool's supported models as the gateway lists them live through its first active key (`models` null, with `error`, when it could not). */
 export const gatewayPoolModelsSchema = z.object({
   data: z.array(z.object({ provider: gatewayProviderSchema, models: z.array(z.string()).nullable(), error: z.string().nullable() }).strict()),
@@ -1104,7 +1104,7 @@ export const GATEWAY_PROGRAM_PROVIDERS: Readonly<Record<string, GatewayProvider>
   "mixedbread-starter-credits": "MIXEDBREAD", "agentrouter-free-credits": "AGENTROUTER", "freeai-startup": "FREEAI",
   "make-startups": "MAKE", "nvidia-partner-aws-10k": "BEDROCK", "aws-activate-nouscloud": "BEDROCK"
 };
-export const gatewayApiKeyListSchema = z.object({ data: z.array(gatewayApiKeySchema).max(1000) }).strict();
+export const gatewayApiKeyListSchema = z.object({ data: z.array(gatewayApiKeySchema) }).strict();
 
 /**
  * The free tokens and credits each Space Gateway pool spends (operator 7/11, nous_msg:d9b67550: "a record of the free tokens we have and of

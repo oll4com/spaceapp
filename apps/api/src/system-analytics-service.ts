@@ -8,7 +8,6 @@ import {
   cliToggleRuntimeIds,
   systemAnalyticsCliSessionsResponseSchema,
   systemAnalyticsModelsResponseSchema,
-  systemAnalyticsOverviewResponseSchema,
   systemAnalyticsProcessesResponseSchema,
   systemAnalyticsResourcesResponseSchema,
   type Pane,
@@ -20,7 +19,6 @@ import {
   type SystemAnalyticsCoverage,
   type SystemAnalyticsModel,
   type SystemAnalyticsModelsResponse,
-  type SystemAnalyticsOverviewResponse,
   type SystemAnalyticsProcess,
   type SystemAnalyticsProcessesResponse,
   type SystemAnalyticsProvider,
@@ -524,6 +522,9 @@ function tokenTotals(groups: SystemAnalyticsModelEventGroup[]): SystemAnalyticsT
   return { ...totals, costUsd: roundUsd(totals.costUsd) };
 }
 
+/** Periods served from memory, and how old a `fresh` answer may be. */
+const cachedUsageRanges: SystemAnalyticsRange[] = ["24h", "7d", "30d"];
+const usageFreshMs = 60_000;
 const timelineBucketSeconds: Record<SystemAnalyticsRange, number> = { "10m": 60, "1h": 300, "24h": 3600, "7d": 21_600, "30d": 86_400 };
 
 /** Tokens per bucket (by the time each call ended), oldest first, empty buckets included so the bars stay evenly spaced. */
@@ -601,6 +602,9 @@ export class SystemAnalyticsService {
   private previousCpu: ProcCpuSample | null = null;
   private lastReadAt = 0;
   private lastModelIngestAt = 0;
+  /** The long periods' groups as last read (seconds of SQL each); short periods are read live. */
+  private readonly usageCache = new Map<SystemAnalyticsRange, { groups: SystemAnalyticsModelEventGroup[]; at: number }>();
+  private readonly usageReads = new Map<SystemAnalyticsRange, Promise<{ groups: SystemAnalyticsModelEventGroup[]; at: number }>>();
   private disposed = false;
   private readonly tokenSources: TokenUsageSourceOptions | null;
   private tokenSourcesInFlight: Promise<void> | null = null;
@@ -1156,12 +1160,7 @@ export class SystemAnalyticsService {
             for (const line of lines) {
               try {
                 const parsed = JSON.parse(line);
-                if (parsed.content && typeof parsed.content === "string") {
-                  if (parsed.content.includes("Gemini 3.8 Flash")) detectedModel = "gemini-3.8-flash";
-                  else if (parsed.content.includes("Gemini 3.6 Flash")) detectedModel = "gemini-3.6-flash";
-                  else if (parsed.content.includes("Gemini 2.5 Pro")) detectedModel = "gemini-2.5-pro";
-                  else if (parsed.content.includes("Claude Opus 4.6")) detectedModel = "claude-opus-4.6";
-                }
+                if (typeof parsed.model === "string" && parsed.model) detectedModel = parsed.model;
                 const createdMs = parsed.created_at ? Date.parse(parsed.created_at) : null;
                 if (parsed.type === "USER_INPUT") {
                   turnCount += 1;
@@ -1582,15 +1581,35 @@ export class SystemAnalyticsService {
     return this.repository.getBackfill();
   }
 
-  async models(range: SystemAnalyticsRange, route: SystemAnalyticsTokenRoute = "all"): Promise<SystemAnalyticsModelsResponse> {
-    const current = await this.ensureFresh(true);
-    if (this.now().getTime() - this.lastModelIngestAt >= modelIngestIntervalMs) await this.ingestModels();
-    const currentSessionIds = new Set(current.sessions.map((identity) => identity.live.cliSessionId));
-    // Groups, not events: 30 days are ~300k events on stable (2026-10-19), too many to hold in the API's heap.
-    const [groups, backfill] = await Promise.all([
-      this.repository.summarizeModelEvents({ since: this.since(range), liveSessionIds: [...currentSessionIds], bucketMs: timelineBucketSeconds[range] * 1000 }),
-      this.backfillStatus()
-    ]);
+  /** One period's groups. Without `fresh` a long period answers from its last read, whatever its age. */
+  private async usageGroups(range: SystemAnalyticsRange, fresh: boolean) {
+    const cached = this.usageCache.get(range);
+    if (cached && (!fresh || this.now().getTime() - cached.at < usageFreshMs)) return cached;
+    const running = this.usageReads.get(range);
+    if (running) return running;
+    const read = (async () => {
+      const current = await this.ensureFresh(true);
+      if (this.now().getTime() - this.lastModelIngestAt >= modelIngestIntervalMs) await this.ingestModels();
+      const at = this.now().getTime();
+      // Groups, not events: 30 days are ~300k events on stable (2026-10-19), too many to hold in the API's heap.
+      const groups = await this.repository.summarizeModelEvents({
+        since: this.since(range), liveSessionIds: current.sessions.map((identity) => identity.live.cliSessionId), bucketMs: timelineBucketSeconds[range] * 1000
+      });
+      if (cachedUsageRanges.includes(range)) this.usageCache.set(range, { groups, at });
+      return { groups, at };
+    })().finally(() => this.usageReads.delete(range));
+    this.usageReads.set(range, read);
+    return read;
+  }
+
+  /** After the boot backfill: the first open of Token usage finds every long period ready. */
+  async warmUsage(): Promise<void> {
+    for (const range of cachedUsageRanges) if (!this.disposed) await this.usageGroups(range, true);
+  }
+
+  async models(range: SystemAnalyticsRange, route: SystemAnalyticsTokenRoute = "all", fresh = true): Promise<SystemAnalyticsModelsResponse> {
+    const { groups, at: readAt } = await this.usageGroups(range, fresh);
+    const [current, backfill] = await Promise.all([this.ensureFresh(true), this.backfillStatus()]);
     // A live session's model: its last running event's, else its first event's.
     const nativeIdentityBySession = new Map<string, { providerId: string; modelId: string; running: boolean; seq: number }>();
     for (const group of groups) {
@@ -1805,7 +1824,7 @@ export class SystemAnalyticsService {
     }
     return systemAnalyticsModelsResponseSchema.parse({
       range,
-      sampledAt: current.sampledAt,
+      sampledAt: new Date(readAt).toISOString(),
       providers: [...providerMap.values()].sort((left, right) => right.activeSessions - left.activeSessions || right.completedTurns - left.completedTurns),
       models,
       backfill,
@@ -1815,7 +1834,7 @@ export class SystemAnalyticsService {
         direct: tokenTotals(countedGroups.filter((group) => !group.gateway))
       },
       accounts: await this.tokenAccounts(routedGroups),
-      timeline: tokenTimeline(routedGroups, range, Date.parse(this.since(range)), this.now().getTime()),
+      timeline: tokenTimeline(routedGroups, range, readAt - rangeSettings[range].durationMs, readAt),
       composition: tokenComposition(routedGroups)
     });
   }
@@ -2247,27 +2266,6 @@ export class SystemAnalyticsService {
       },
       sessions,
       backfill
-    });
-  }
-
-  async overview(range: SystemAnalyticsRange): Promise<SystemAnalyticsOverviewResponse> {
-    const [models, resources, sessions] = await Promise.all([
-      this.models(range),
-      this.resources(range),
-      this.cliSessions(range)
-    ]);
-    return systemAnalyticsOverviewResponseSchema.parse({
-      range,
-      sampledAt: resources.sampledAt,
-      modelCount: models.models.length,
-      providerCount: models.providers.length,
-      runningCliSessions: sessions.summary.running,
-      cpuUsagePercent: resources.current.cpuUsagePercent,
-      memoryUsagePercent: resources.current.memoryUsagePercent,
-      swapUsagePercent: resources.current.swapUsagePercent,
-      // The overview tile shows the top 10 by memory; Resources lists every entity.
-      topEntities: resources.entities.slice(0, 10),
-      backfill: models.backfill
     });
   }
 

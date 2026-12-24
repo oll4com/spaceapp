@@ -5,7 +5,7 @@ import { eventSchema, makeNeedsYouAsk, needsOperatorHandsText, type Notification
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceEventBus, makeSpaceId } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
-import { cardStems, createNousPaneNotices, ruleRecommendation } from "../src/nous/pane-notices.js";
+import { cardStems, createNousPaneNotices } from "../src/nous/pane-notices.js";
 import { askRefusal, cardAsk, createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 const owner = "user:operator";
@@ -47,13 +47,9 @@ describe("a question only the operator's own person can answer is never held (27
     expect(again.payload.heldForNous).toBeUndefined();
   });
 
-  it("never answers an identity check with the operator's rule; a rule that only groups mail into a list answers no question", async () => {
+  it("never answers an identity check with the operator's rule", async () => {
     const rule = { id: "space_memory:a0e41759", title: RULE, body: RULE, rule: true, stems: cardStems(RULE) };
     const question = "Mail Copilot: what should it do with the Crosschq ID.me identity verification mail?";
-    // The incident: the rule names "I handled it", so without the hands check it was held as "Your rule already answers this".
-    expect(ruleRecommendation({ question, options: ["I handled it", "Ignore it"] }, [rule])).toMatchObject({ option: "I handled it" });
-    const grouping = "Fold Mail Copilot's personal, identity and government mail into the one list";
-    expect(ruleRecommendation({ question, options: ["I handled it", "Ignore it"] }, [{ id: "space_memory:group", title: grouping, body: grouping }])).toBeNull();
     const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
     const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], paneNotices: { notify }, cardMemory: async () => [rule] } as unknown as NousToolDeps);
     const outcome = await tools.execute("space_notify_operator", { room: "Felix", pane: "Bob", title: "Crosschq identity check", checked: ["Mail: Crosschq reminder, ID.me link unopened"],

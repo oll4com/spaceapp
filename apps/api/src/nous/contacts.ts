@@ -86,9 +86,9 @@ export function createNousContacts(deps: NousContactsDeps) {
     const [companies, domains, addresses] = await Promise.all([repository.companies(owner), repository.domains(owner), repository.addresses(owner)]);
     return { companies: new Map(companies.map((row) => [row.id, row])), domains: new Map(domains.map((row) => [row.domain, row.companyId])), addresses: new Map(addresses.map((row) => [row.address, row])) };
   }
-  async function newCompany(owner: string, directory: Directory, id: string, name: string, source: NousContactSource, category?: NousContactCategory): Promise<NousContactCompanyRow> {
+  async function newCompany(owner: string, directory: Directory, id: string, name: string, domains: string[], source: NousContactSource, category?: NousContactCategory): Promise<NousContactCompanyRow> {
     const stamp = now().toISOString();
-    const row: NousContactCompanyRow = { id, name, category: category ?? nousContactCategoryGuess(name, source), pinned: false, note: null, source, createdAt: stamp, updatedAt: stamp };
+    const row: NousContactCompanyRow = { id, name, category: category ?? nousContactCategoryGuess(domains, source), pinned: false, note: null, source, createdAt: stamp, updatedAt: stamp };
     await repository.putCompany(owner, row);
     directory.companies.set(id, row);
     return row;
@@ -132,7 +132,7 @@ export function createNousContacts(deps: NousContactsDeps) {
       if (!unmapped.length) continue;
       const group = groups.get(key)!;
       const existing = domains.map((domain) => directory.domains.get(domain)).find((id): id is string => Boolean(id && directory.companies.has(id)));
-      const companyId = existing ?? directory.companies.get(`registry:${slug(group.name)}`)?.id ?? (await newCompany(owner, directory, `registry:${slug(group.name)}`, group.name, group.source)).id;
+      const companyId = existing ?? directory.companies.get(`registry:${slug(group.name)}`)?.id ?? (await newCompany(owner, directory, `registry:${slug(group.name)}`, group.name, domains, group.source)).id;
       for (const domain of unmapped) await mapDomain(owner, directory, domain, companyId, false);
     }
   }
@@ -160,7 +160,7 @@ export function createNousContacts(deps: NousContactsDeps) {
         if (discover && wroteInThread && !companyOf(directory, person.address) && !nousContactFreeMail(domain) && !box.ownDomains.has(nousContactRegistrable(domain))) {
           const registrable = nousContactRegistrable(domain);
           const name = nousContactNameFromDomain(registrable);
-          await newCompany(owner, directory, `domain:${registrable}`, name, "MAIL");
+          await newCompany(owner, directory, `domain:${registrable}`, name, [registrable], "MAIL");
           await mapDomain(owner, directory, registrable, `domain:${registrable}`, false);
         }
         if (!companyOf(directory, person.address)) continue;
@@ -406,7 +406,7 @@ export function createNousContacts(deps: NousContactsDeps) {
     },
     async createCompany(owner: string, input: { name: string; domains: string[]; category: NousContactCategory; note?: string | null | undefined }) {
       const directory = await directoryOf(owner);
-      const row = await newCompany(owner, directory, `manual:${randomUUID().slice(0, 12)}`, input.name, "MANUAL", input.category);
+      const row = await newCompany(owner, directory, `manual:${randomUUID().slice(0, 12)}`, input.name, input.domains, "MANUAL", input.category);
       if (input.note) await repository.putCompany(owner, { ...row, note: input.note });
       for (const domain of input.domains) await mapDomain(owner, directory, domain, row.id, true);
       return (await this.company(owner, row.id)).company;
@@ -448,7 +448,7 @@ export function createNousContacts(deps: NousContactsDeps) {
         const domain = nousContactDomainOf(input.address);
         if (nousContactFreeMail(domain)) throw Object.assign(new Error("Choose the company of an address at a mail provider (gmail.com and the like)."), { statusCode: 400 });
         const registrable = nousContactRegistrable(domain);
-        companyId = (await newCompany(owner, directory, `manual:${randomUUID().slice(0, 12)}`, nousContactNameFromDomain(registrable), "MANUAL")).id;
+        companyId = (await newCompany(owner, directory, `manual:${randomUUID().slice(0, 12)}`, nousContactNameFromDomain(registrable), [registrable], "MANUAL")).id;
         await mapDomain(owner, directory, registrable, companyId, false);
       }
       const stamp = now().toISOString();

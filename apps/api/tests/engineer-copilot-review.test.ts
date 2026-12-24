@@ -6,7 +6,7 @@ import { InMemoryEngineerCopilotRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import { engineerCopilotPaneMetadataSchema, engineerReviewSchema, type EngineerReview } from "@space/contracts";
 import { ProviderFailure } from "../src/asteroids-arena/providers.js";
-import { ENGINEER_REVIEW_MODELS, ENGINEER_REVIEW_PROMPT_MAX_BYTES, parseEngineerVerdict, runEngineerReviewPanel, type EngineerModelCaller } from "../src/engineer-copilot/review-panel.js";
+import { ENGINEER_REVIEW_MODELS, ENGINEER_REVIEW_PROMPT_MAX_BYTES, engineerReviewModels, parseEngineerVerdict, runEngineerReviewPanel, type EngineerModelCaller } from "../src/engineer-copilot/review-panel.js";
 import { createEngineerCopilotService, type EngineerReviewer } from "../src/engineer-copilot/service.js";
 import { createCouncilModelCaller } from "../src/council/wiring.js";
 import type { CliAgentChatInput } from "../src/chess/chess-cli.js";
@@ -25,10 +25,16 @@ describe("Engineer review panel", () => {
     expect(parseEngineerVerdict("no json")).toBeNull();
   });
 
+  it("follows the live catalog for Claude and GPT and keeps Gemini on Hydrogen", async () => {
+    const models = ["codex/gpt-9-astra", "codex/gpt-6-astra", "claude/claude-sonnet-9", "claude/claude-opus-9", "antigravity/gemini-9-neon-high"].map((id) => ({ id }));
+    expect(await engineerReviewModels(async () => ({ models }))).toEqual({ CLAUDE: "claude/claude-opus-9", CODEX: "codex/gpt-9-astra", GEMINI: "antigravity/gemini-4-hydrogen-high" });
+    expect(await engineerReviewModels(async () => ({ models: [] }))).toEqual(ENGINEER_REVIEW_MODELS);
+  });
+
   it("asks one model per family in parallel and ships only when all three answer LOW", async () => {
     const asked: string[] = [];
     const call: EngineerModelCaller = async ({ modelId, prompt }) => { asked.push(modelId); expect(prompt).toContain("diff --git"); return LOW; };
-    const review = await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "diff --git a/x b/x", call, signal: new AbortController().signal });
+    const review = await runEngineerReviewPanel({ models: ENGINEER_REVIEW_MODELS, project: PROJECT, commit: SHA, diff: "diff --git a/x b/x", call, signal: new AbortController().signal });
     expect(asked.sort()).toEqual(Object.values(ENGINEER_REVIEW_MODELS).sort());
     expect(engineerReviewSchema.parse(review).outcome).toBe("SHIP");
   });
@@ -38,25 +44,25 @@ describe("Engineer review panel", () => {
       if (modelId === ENGINEER_REVIEW_MODELS.GEMINI) throw new ProviderFailure("quota", "limit");
       return modelId === ENGINEER_REVIEW_MODELS.CODEX ? "I think it is fine" : LOW;
     };
-    const review = await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "d", call: failing, signal: new AbortController().signal });
+    const review = await runEngineerReviewPanel({ models: ENGINEER_REVIEW_MODELS, project: PROJECT, commit: SHA, diff: "d", call: failing, signal: new AbortController().signal });
     expect(review.outcome).toBe("SHIP");
     expect(review.reviews.find((item) => item.family === "GEMINI")).toMatchObject({ verdict: null, failure: "quota: limit" });
     expect(review.reviews.find((item) => item.family === "CODEX")).toMatchObject({ verdict: null, failure: "invalid_answer" });
     const unknownModel: EngineerModelCaller = async () => { throw new Error("model gemini-4-neon is not recognized"); };
-    expect((await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "d", call: unknownModel, signal: new AbortController().signal })).reviews[0]?.failure).toBe("error: model gemini-4-neon is not recognized");
+    expect((await runEngineerReviewPanel({ models: ENGINEER_REVIEW_MODELS, project: PROJECT, commit: SHA, diff: "d", call: unknownModel, signal: new AbortController().signal })).reviews[0]?.failure).toBe("error: model gemini-4-neon is not recognized");
     const medium: EngineerModelCaller = async ({ modelId }) => modelId === ENGINEER_REVIEW_MODELS.CLAUDE ? LOW.replace('"LOW"', '"MEDIUM"') : LOW;
-    expect((await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "d", call: medium, signal: new AbortController().signal })).outcome).toBe("HOLD");
+    expect((await runEngineerReviewPanel({ models: ENGINEER_REVIEW_MODELS, project: PROJECT, commit: SHA, diff: "d", call: medium, signal: new AbortController().signal })).outcome).toBe("HOLD");
     const outOfTokens: EngineerModelCaller = async () => { throw new ProviderFailure("quota", "limit"); };
-    expect((await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "d", call: outOfTokens, signal: new AbortController().signal })).outcome).toBe("MISSING");
+    expect((await runEngineerReviewPanel({ models: ENGINEER_REVIEW_MODELS, project: PROJECT, commit: SHA, diff: "d", call: outOfTokens, signal: new AbortController().signal })).outcome).toBe("MISSING");
   });
 
   it("fails a diff over the agent-chat bound as too_large without calling a model", async () => {
     let calls = 0;
     const call: EngineerModelCaller = async () => { calls += 1; return LOW; };
-    const big = await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "x".repeat(ENGINEER_REVIEW_PROMPT_MAX_BYTES), call, signal: new AbortController().signal });
+    const big = await runEngineerReviewPanel({ models: ENGINEER_REVIEW_MODELS, project: PROJECT, commit: SHA, diff: "x".repeat(ENGINEER_REVIEW_PROMPT_MAX_BYTES), call, signal: new AbortController().signal });
     expect(calls).toBe(0);
     expect(big.reviews.every((item) => item.failure === "too_large")).toBe(true);
-    expect((await runEngineerReviewPanel({ project: PROJECT, commit: SHA, diff: "x".repeat(20_000), call, signal: new AbortController().signal })).outcome).toBe("SHIP");
+    expect((await runEngineerReviewPanel({ models: ENGINEER_REVIEW_MODELS, project: PROJECT, commit: SHA, diff: "x".repeat(20_000), call, signal: new AbortController().signal })).outcome).toBe("SHIP");
   });
 
   it("sends Claude and Gemini review turns to the worker with the review scope (the agent-review bound)", async () => {

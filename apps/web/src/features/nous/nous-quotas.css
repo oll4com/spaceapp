@@ -1,0 +1,181 @@
+/* Nous → Quotas (operator 23/12): one card per provider, its accounts as rows inside it. Resources' own drawer keeps its look, so every rule
+   is scoped to the page; the doubled class outranks the panel's light-theme rules. */
+.nous-overview.nous-quotas .resources-embedded-metric {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+/* Provider tabs: one segmented control. */
+.nous-overview.nous-quotas .toolbar-metric-provider-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0.2rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius);
+  background: var(--dock-surface);
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-tabs .toolbar-metric-tab-btn {
+  flex: 1 1 auto;
+  min-height: 2rem;
+  padding: 0.25rem 0.3rem;
+  border: 0;
+  border-radius: var(--dock-radius-sm);
+  background: transparent;
+  color: var(--dock-muted);
+  font-size: var(--dock-font-sm);
+  white-space: nowrap;
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-tabs .toolbar-metric-tab-btn:hover {
+  color: var(--dock-text);
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-tabs .toolbar-metric-tab-btn.is-active {
+  background: var(--dock-soft);
+  color: var(--dock-text);
+}
+
+/* Filters: small chips with their counts, never tiles. */
+.nous-overview.nous-quotas .account-availability-filter,
+.nous-overview.nous-quotas .resources-quota-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.nous-overview.nous-quotas .account-availability-filter button,
+.nous-overview.nous-quotas .resources-quota-filters button {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 1.75rem;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--space-radius-full);
+  background: transparent;
+  box-shadow: none;
+  color: var(--dock-muted);
+  font-size: var(--dock-font-sm);
+  font-weight: 500;
+}
+
+.nous-overview.nous-quotas .account-availability-filter button b {
+  font-size: inherit;
+}
+
+.nous-overview.nous-quotas .account-availability-filter button.is-active,
+.nous-overview.nous-quotas .resources-quota-filters button.is-active {
+  border-color: var(--dock-border-strong);
+  background: var(--dock-soft);
+  color: var(--dock-text);
+}
+
+/* A provider: one card, the summary on top, hairlines between its accounts. */
+.nous-overview.nous-quotas .toolbar-metric-provider-section {
+  gap: 0;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius);
+  background: var(--dock-surface);
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-section > header {
+  flex-wrap: wrap;
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-section :is(.aiq-provider-head, header) strong {
+  font-size: var(--dock-font);
+}
+
+.nous-overview.nous-quotas .resources-provider-summary .aiq-provider {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-section > .toolbar-metric-grid {
+  margin-top: 0.6rem;
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-section > .toolbar-metric-grid:empty {
+  display: none;
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-section > .toolbar-metric-list {
+  gap: 0;
+  margin-top: 0.75rem;
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-section > .toolbar-metric-list > li.account-quota-card {
+  padding: 0.65rem 0;
+  border: 0;
+  border-top: 1px solid var(--dock-border);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.nous-overview.nous-quotas .toolbar-metric-provider-section > .toolbar-metric-list > li.account-quota-card:last-child {
+  padding-bottom: 0;
+}
+
+.nous-overview.nous-quotas .account-quota-meta {
+  margin-top: 0;
+}
+
+/* The accounts behind a pooled API row (Azure 1, Azure 2) and a provider's fine print: plain lines, no boxes inside the card. */
+.nous-overview.nous-quotas .api-provider-accounts ul {
+  margin: 0;
+  padding: 0;
+}
+
+.nous-overview.nous-quotas .api-provider-card :is(.api-provider-account, .api-provider-facts span) {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* Wide: each account is one line of a table (who | 5h | week | at reset), and API providers sit in columns. */
+@container (min-width: 44rem) {
+  .nous-overview.nous-quotas .toolbar-metric-provider-tabs {
+    justify-self: start;
+  }
+
+  .nous-overview.nous-quotas .toolbar-metric-provider-tabs .toolbar-metric-tab-btn {
+    padding-inline: 0.75rem;
+  }
+
+  .nous-overview.nous-quotas .toolbar-metric-provider-section {
+    padding: 1rem 1.25rem;
+  }
+
+  .nous-overview.nous-quotas .account-quota-card:not(.api-provider-card) {
+    grid-template-columns: minmax(12rem, 1fr) minmax(0, 2.6fr);
+    column-gap: 2rem;
+  }
+
+  .nous-overview.nous-quotas .account-quota-row {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 2rem;
+  }
+
+  .nous-overview.nous-quotas .account-quota-row-label {
+    grid-column: 1 / -1;
+  }
+
+  .nous-overview.nous-quotas .account-quota-cells {
+    gap: 2rem;
+  }
+
+  .nous-overview.nous-quotas .toolbar-metric-provider-section > .toolbar-metric-list.api-provider-grid {
+    column-gap: 2rem;
+  }
+}

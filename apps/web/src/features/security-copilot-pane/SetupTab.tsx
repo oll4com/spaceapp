@@ -3,6 +3,7 @@ import type { CopilotLaunchSettings, Pane, SecurityCopilotPaneMetadata } from "@
 import { api } from "../../api.js";
 import { AgentAccountField, useCopilotAccounts } from "../copilot-kit/AgentAccountField.js";
 import { copilotAgentLabel, loadPaneAccountProfileId, type CopilotRuntimeOption } from "../copilot-kit/copilot-runtimes.js";
+import { CopilotStarters } from "../copilot-kit/CopilotCommandBar.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import type { SecurityHostView } from "./types.js";
@@ -78,6 +79,7 @@ export function SetupTab({ pane, settings, hosts, runtimeOptions, switching, acc
           <SpaceToggle label={t("Fully autonomous")} detail={t("On: backed-up package, service, config, WAF, container and code fixes run on their own. Off (Assist): every change waits for your approval. Reboots, restarts that end your sessions, deletes and free-form commands always wait for you.")}
             checked={current.autonomy === "FULL"} disabled={busy} onChange={(checked) => void patch("Autonomy", { autonomy: checked ? "FULL" : "ASSIST" })} />
           <SpaceToggle label={t("Paused")} detail={t("The copilot takes no new work and makes no change while paused.")} checked={current.paused} disabled={busy} onChange={(checked) => void patch("Paused", { paused: checked })} />
+          <CopilotStarters copilot="SECURITY" />
           <p className="jc-muted">{t("A stable hotfix of SpaceApp's own code goes ahead without you only when Nous may approve security hotfixes (Settings → Assistants & AI → Nous).")}</p>
         </div>
       ) : null}

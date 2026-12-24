@@ -1,5 +1,5 @@
 import { longQuotaWait, waitsForQuota } from "../agents-dashboard.js";
-import { cliToggleRuntimeIds, nousDecisionRunsWhen, panesTowardCap, type ClipboardItem, type NousDecision, type Pane, type Room, type SpaceNotification, type TaskItem } from "@space/contracts";
+import { cliToggleRuntimeIds, nousDecisionRunsWhen, panesTowardCap, planStepSettled, type ClipboardItem, type NousDecision, type Pane, type Room, type SpaceNotification, type TaskItem } from "@space/contracts";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import type { NousNote } from "@space/db";
 import { renderServerLoad, type NousLoadState } from "./server-load.js";
@@ -7,6 +7,7 @@ import { isLessonNote } from "./lessons.js";
 import { planMapParts } from "./plan-map.js";
 import { nameList, NOUS_RETRIEVED_SECTION_CHARS, rankByWords, references, type PromptPart } from "./retrieval.js";
 import { PANES_SHORT } from "./lanes-light.js";
+import { renderEngineerTabs } from "./engineer-tabs.js";
 import { NO_PANE } from "../space-lines.js";
 import { waitsForTrigger } from "./task-waits.js";
 
@@ -17,6 +18,8 @@ import { waitsForTrigger } from "./task-waits.js";
  */
 export interface NousWorld {
   rooms: Array<{ room: Room; sample: DashboardAgentsSample | null }>;
+  /** The Engineer Copilot's open CLI tabs (engineer-tabs.ts), which no room sample carries. */
+  engineerTabs?: Pane[];
   notifications: SpaceNotification[];
   plans: ClipboardItem[];
   tasks: TaskItem[];
@@ -99,9 +102,9 @@ export function paneKind(pane: Pane): string {
   return pane.mode.toLowerCase().replace(/_/g, " ");
 }
 
-/** The first step that is not completed, as "3. Title (IN_PROGRESS)". */
+/** The first step with work left, as "3. Title (IN_PROGRESS)". */
 export function nextPlanStep(plan: ClipboardItem): string | null {
-  const step = [...plan.steps].sort((left, right) => left.order - right.order).find((entry) => entry.status !== "COMPLETED");
+  const step = [...plan.steps].sort((left, right) => left.order - right.order).find((entry) => !planStepSettled(entry));
   return step ? `${step.order}. ${oneLine(step.title, 120)} (${step.status})` : null;
 }
 
@@ -165,7 +168,8 @@ export const PANE_HOLDS_LEGEND = "\"refused now (code)\" on a pane's line is wha
 
 export function renderNousWorldSections(world: NousWorld): PromptPart[] {
   const roomName = new Map(world.rooms.map(({ room }) => [room.id, room.name]));
-  const paneName = new Map(world.rooms.flatMap(({ sample }) => (sample?.data ?? []).map((pane) => [pane.id, paneLabel(pane)] as const)));
+  const paneName = new Map([...world.rooms.flatMap(({ sample }) => sample?.data ?? []), ...(world.engineerTabs ?? [])].map((pane) => [pane.id, paneLabel(pane)] as const));
+  const engineerTabs = renderEngineerTabs(world.engineerTabs ?? [], world.plans, world.paneReport);
   // Queue 1008 (9/11: stale room names read from plans): a pane open in a room is named in that room, not the one its record kept.
   const paneRoom = new Map(world.rooms.flatMap(({ room, sample }) => (sample?.data ?? []).filter((pane) => !pane.isClosed).map((pane) => [pane.id, room.id] as const)));
   const where = (kept: string | null, paneId: string | null, roomId = (paneId && paneRoom.get(paneId)) || kept) =>
@@ -186,7 +190,7 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
       + ` · May send to third parties ${state(Boolean(world.allowances.send))} (an EXTERNAL send with refs.sendKind goes out at once when you ask, as long as its refs.files are unchanged)`
       + ` · May delete what Nous created ${state(Boolean(world.allowances.deleteOwn))} (a DESTRUCTIVE space_ask_operator deleting only Agent Files you added yourself runs at once, a copy kept; so does a pane prompt removing test VMs/CTs or snapshots an agent recorded creating, named in refs.testDeletes)`
       + ` · May publish after a green lab proof ${state(Boolean(world.allowances.publish))} (a RELEASE_APPROVE runs at once when the captain recorded a green lab proof for exactly that candidate)`
-      + ` · May run guarded host restarts ${state(Boolean(world.allowances.restartHosts))} (a RELEASE PANE_TEXT asking the guarded Browser Host or pane host restart runs at once, or by itself the minute the queues are idle, no browser is held and, for the pane host, no CLI pane is in a turn; no card)`
+      + ` · May run guarded host restarts ${state(Boolean(world.allowances.restartHosts))} (a RELEASE PANE_TEXT whose text holds the exact command "space-admin-action.mjs server-ops restart browser-host", or pane-hosts, one of the two, runs at once, or by itself the minute the queues are idle, no browser is held and, for the pane host, no CLI pane is in a turn; no card)`
       + ` · May clean regenerable system files ${state(Boolean(world.allowances.cleanSystem))} (a DESTRUCTIVE pane prompt freeing disk runs at once when refs.cleanup names only /tmp/space-*, /tmp/tmp.* paths, "docker image prune" or "docker builder prune", each written in the text, and the text deletes nothing else).`);
   }
   if (world.scoreLevers) { section("Score levers now", null); sections.push(world.scoreLevers); }
@@ -203,12 +207,12 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
     ...world.rooms.flatMap((entry) => [
       `### ${entry.room.name}${entry.room.kind === "AGENT_PROOF" ? " (an agent's test room: leave it alone unless the operator asks)" : ""}${entry.room.copilotsOnly ? " (copilots only)" : ""}${roomFill(entry)}`,
       ...paneLines(entry, world)
-    ]));
+    ]), ...(engineerTabs ? [engineerTabs] : []));
   // Nous Lanes 5.1 (lanes-light.ts): who does what without the reports, for Nous's background turns while the Pane Steward keeps the panes.
   section(PANES_SHORT, null, "space_world {\"section\": \"Rooms and panes\"}");
   // Operator 17/12: "## Rooms and panes" with who does what never leaves; this is its one-line-a-pane form.
   sections.push("## Rooms and panes", WHO_DOES_WHAT, ...holdsLegend, "The Pane Steward keeps the panes: one line each here; space_world {\"section\": \"Rooms and panes\"} reads their reports.",
-    ...world.rooms.flatMap((entry) => [`### ${entry.room.name}${entry.room.kind === "AGENT_PROOF" ? " (an agent's test room: leave it alone unless the operator asks)" : ""}${entry.room.copilotsOnly ? " (copilots only)" : ""}`, ...shortPaneLines(entry, world)]));
+    ...world.rooms.flatMap((entry) => [`### ${entry.room.name}${entry.room.kind === "AGENT_PROOF" ? " (an agent's test room: leave it alone unless the operator asks)" : ""}${entry.room.copilotsOnly ? " (copilots only)" : ""}`, ...shortPaneLines(entry, world)]), ...(engineerTabs ? [engineerTabs] : []));
   if (world.panesNotChecked) { section("Panes not checked", 5); sections.push(world.panesNotChecked); }
 
   // Engineer project bK8s_7x0U6uS (6/12): the action-critical lists are never relevance-trimmed (a turn with no matching line left them out
@@ -245,7 +249,7 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
     const gone = " · pane gone: Space opens a new CLI pane when the task runs (no rebind needed)";
     if (!task.schedule) return "";
     if (!task.paneId) return task.paneTitle ? gone : "";
-    if (!task.roomId) return "";
+    if (!task.roomId || world.engineerTabs?.some((tab) => tab.id === task.paneId)) return "";
     if (!roomPanes.has(task.roomId)) return " · ROOM ARCHIVED OR GONE: it cannot run there; rebind it (space_task_update bind to an open pane)";
     const panes = roomPanes.get(task.roomId);
     const pane = panes?.find((entry) => entry.id === task.paneId);

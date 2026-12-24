@@ -10,6 +10,8 @@ import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/
 import { getApiConfig } from "../src/config.js";
 import { createGoogleConnector, messageText } from "../src/dot-connectors.js";
 import { ensureJobApplyLabels, exclusiveJobLabels, fileGmailThreads, gmailErrorMessage, jobLabelIdsOf, unlabelGmailMessages } from "../src/job-apply/gmail-organize.js";
+import { InMemoryJobApplyRepository } from "../src/job-apply/memory-repository.js";
+import { createJobApplyService } from "../src/job-apply/service.js";
 import { APPLICATION_MAIL_KINDS, applicationMailCategory, classifyApplicationMail, digestQuery, isApplicationMail, isJobDigest, triageQueries } from "../src/job-apply/mail-triage.js";
 import type { JobApplyGoogleAccess } from "../src/job-apply/service.js";
 import type { TextClassify, TextRead } from "../src/text-classifier.js";
@@ -35,7 +37,7 @@ const FIXTURE_KINDS: Record<string, MailKind> = {
   "Interview with Acme": "ACTION_NEEDED", "Ledgora Frontend Challenge completed": "TEST_DONE", "Ledgora invited you to take Ledgora Frontend Challenge Assessment on CodeSignal": "ACTION_NEEDED",
   "Security code for your application to Acme": "SECURITY_CODE", "Thank you for applying to Acme": "RECEIPT", "Thanks for applying to Acme": "RECEIPT", "Your application to Acme": "REJECTION",
   "Your interview": "ACTION_NEEDED", "Realm Lab AI interview": "ACTION_NEEDED", "Cortex Lab AI interview": "ACTION_NEEDED", "New job: Python Infrastructure Engineer - LLM Training & Agent Tooling [AS-L]": "JOB_ALERT", "New job: Backend Coding Task and Verifier Specialist": "JOB_ALERT",
-  "Ledgera is hiring in Gen AI": "JOB_ALERT", "Job alerts - Jakarta": "JOB_ALERT"
+  "Ledgera is hiring in Gen AI": "JOB_ALERT", "Job alerts - Jakarta": "JOB_ALERT", "Welcome to Acme": "OFFER"
 };
 // The generated backlog's "Thank you for applying to CompanyN" are receipts too.
 const fixtureKind = (subject: string): MailKind => FIXTURE_KINDS[subject] ?? (subject.startsWith("Thank you for applying to Company") ? "RECEIPT" : "OTHER");
@@ -248,6 +250,8 @@ describe("mail triage rules", () => {
     expect(applicationMailCategory(done, "TEST_DONE", now)).toBe("CONFIRMATION");
     expect(applicationMailCategory(done, "RECEIPT", now)).toBe("CONFIRMATION");
     expect(applicationMailCategory(done, "OTHER", now)).toBe("ACTION_NEEDED");
+    // An offer takes no label whoever sent it (operator 27/10: Action needed holds tests and interviews only).
+    expect(applicationMailCategory(done, "OFFER", now)).toBe("NONE");
   });
 
   it("gives a List-Unsubscribe mail that reads like a job alert no label; the header alone changes nothing", async () => {
@@ -557,7 +561,7 @@ describe("job copilot mail triage", () => {
       await task("t-open", "OPEN");
       const booked = await task("t-booked", "OPEN");
       const service = appointmentsFor(store)!;
-      const filled = { format: "PHONE", timing: "FIXED", location: "+30 210 000 0000", notes: ["WHAT IT IS: an interview.", "HOW TO JOIN: the phone, no sign-in.", "WHY IT MATTERS: the next step.",
+      const filled = { format: "PHONE", timing: "FIXED", location: "+30 210 000 0000", notes: ["WHAT IT IS: an interview.", "HOW TO JOIN: the phone.", "ACCOUNT: no sign-in.", "WHY IT MATTERS: the next step.",
         "WHAT YOU NEED: the CV.", "SOURCE: the mail thread."].join("\n") } as const;
       await service.add(owner, { title: "Gamma interview", startsAt: new Date(Date.now() + 86_400_000).toISOString(), kind: "INTERVIEW", sourceRef: booked.id, ...filled });
       await service.add(owner, { title: "Delta interview", startsAt: new Date(Date.now() - 86_400_000).toISOString(), kind: "INTERVIEW", sourceRef: "gmail:me@gmail.com:t-done", ...filled });
@@ -586,7 +590,7 @@ describe("job copilot mail triage", () => {
       expect((await app.inject({ method: "PUT", url: "/api/job-apply/google", headers, payload: { email: "me@gmail.com" } })).statusCode).toBe(200);
       await appointmentsFor(store)!.add(owner, { title: "ScaleWiser interview", startsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), kind: "INTERVIEW",
         sourceRef: "gmail:me@gmail.com:t-scalewiser", format: "LIVE_HUMAN_VIDEO", timing: "FIXED", location: "https://meet.example/scalewiser", notes: ["WHAT IT IS: an interview.",
-          "HOW TO JOIN: the link, no sign-in.", "WHY IT MATTERS: the next step.", "WHAT YOU NEED: the CV.", "SOURCE: the mail thread."].join("\n") });
+          "HOW TO JOIN: the link.", "ACCOUNT: no sign-in.", "WHY IT MATTERS: the next step.", "WHAT YOU NEED: the CV.", "SOURCE: the mail thread."].join("\n") });
       const announced = async () => JSON.stringify((await app.inject({ method: "GET", url: "/api/job-apply/events?limit=50", headers })).json()).split("Action needed: Confirmed: ScaleWiser").length - 1;
       expect((await app.inject({ method: "POST", url: "/api/cli/job-apply/mail/triage", headers: agent, payload: {} })).json()).toMatchObject({ actionNeeded: 1 });
       expect(gmail.state.get("m-scalewiser")!.labelIds).toEqual(["INBOX", gmail.labels.find((entry) => entry.name === "Interview")!.id]);
@@ -663,6 +667,24 @@ describe("job copilot mail triage", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("records a job offer once, across restarts too, and leaves it in the inbox with no label, task or needs-you", async () => {
+    const gmail = fakeGmail([{ id: "m-offer", from: "Acme Talent <talent@acme.com>", subject: "Welcome to Acme", minutesAgo: 30, plain: "We are pleased to offer you the role. The contract is attached." }]);
+    const capabilities: ConnectorCapability[] = ["MAIL_READ", "MAIL_ORGANIZE"];
+    const google = { googleConfigured: true, googleAccounts: async () => [{ email: "me@gmail.com", capabilities }], googleCapabilities: async () => capabilities, googleAccessToken: async () => "gmail-token" };
+    const repository = new InMemoryJobApplyRepository(), store = new InMemorySpaceStore(), owner = "user:operator";
+    // A new service on the same records is what a restart leaves.
+    const pass = () => createJobApplyService({ repository, store, crypto: {}, artifactRoot: "/nonexistent", jobApplyRoot: "/nonexistent", mailboxes: {}, google: () => google,
+      gmailFetch: gmail.fetchImpl, classify: fixtureClassify } as never).triageMail(owner);
+    await repository.upsertProfile(owner, { googleEmail: "me@gmail.com" });
+    await repository.createApplication({ ownerUserId: owner, paneId: null, company: "Acme", role: "Engineer", ats: "other", url: "https://acme.com/jobs/1", status: "SUBMITTED", notes: null } as never);
+    expect(await pass()).toMatchObject({ scanned: 1, actionNeeded: 0, other: 1 });
+    expect(await pass()).toMatchObject({ scanned: 1, other: 1 });
+    expect(gmail.state.get("m-offer")!.labelIds).toEqual(["INBOX"]);
+    expect((await store.listTaskItems(owner, { page: 1, pageSize: 25 })).items).toEqual([]);
+    expect(await repository.listEvents(owner, { types: ["MAIL"] })).toMatchObject([{ message: "Job offer from Acme Talent: Welcome to Acme",
+      payload: { category: "OFFER", messageId: "m-offer", from: "Acme Talent <talent@acme.com>" } }]);
   });
 
   it("clears a backlog of receipts from companies' own domains in one pass and leaves mail that is not about a job", async () => {
@@ -768,7 +790,8 @@ describe("job copilot mail triage", () => {
         "Rejection email from Acme Recruiting: Your application to Acme"
       ]);
       expect(mail.find((event) => event.message.startsWith("Rejection"))!.applicationId).toBe(application.id);
-      expect(mail.find((event) => event.message.startsWith("Action needed: Interview"))!.payload).toMatchObject({ category: "ACTION_NEEDED", from: "no-reply@ashbyhq.com", messageId: "m-interview" });
+      expect(mail.find((event) => event.message.startsWith("Action needed: Interview"))!.payload).toMatchObject({ category: "ACTION_NEEDED", from: "no-reply@ashbyhq.com", sender: "Acme", messageId: "m-interview" });
+      expect(mail.find((event) => event.message.startsWith("Rejection"))!.payload).toMatchObject({ category: "REJECTION", from: expect.stringContaining("@"), sender: "Acme Recruiting" });
       // One reminder task per test or interview thread, none for the mail no rule placed; the completed test's task is done.
       expect(await tasks()).toEqual(["DONE Test: Ledgora invited you to take Ledgora Frontend Challenge Assessment on CodeSignal, deadline not stated", "OPEN Interview: Interview with Acme, deadline not stated"]);
       // No mail body is stored in an event.

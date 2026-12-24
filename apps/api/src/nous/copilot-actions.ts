@@ -37,7 +37,7 @@ export function copilotActionProblem(action: NousDecisionAction): string | null 
   if (action.type !== "COPILOT") return null;
   const allowed = COPILOT_ACTION_DECISIONS[`${action.copilot}:${action.item}`];
   if (!allowed) return `An approved decision cannot decide a ${action.copilot.toLowerCase()} copilot's ${action.item.toLowerCase()}: the items it decides are `
-    + `${Object.keys(COPILOT_ACTION_DECISIONS).join(", ")}. Ask without an action, or answer the copilot yourself.`;
+    + `${Object.keys(COPILOT_ACTION_DECISIONS).join(", ")}. Ask with options instead of an action, or answer the copilot yourself.`;
   return allowed.includes(action.decision) ? null
     : `"${action.decision}" is not a decision a ${action.copilot.toLowerCase()} copilot's ${action.item.toLowerCase()} takes: use ${allowed.join(", ")}.`;
 }

@@ -4,6 +4,7 @@ import type { Pane } from "@space/contracts";
 import { deliverHeldPane } from "../src/nous/unavailable-send-target.js";
 import { createHeldDispatch, type NousLoadLevel } from "../src/nous/held-dispatch.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { OWN_SAVE_NOTE } from "../src/nous/work-own-save.js";
 
 const ctx = { owner: "user:operator", turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" };
 const andy = { id: "pane:andy0001", roomId: "room:dino0001", paneName: "Andy", title: "Andy", mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false } as unknown as Pane;
@@ -46,7 +47,7 @@ describe("when \"calm\" in Nous's tools", () => {
     expect(await f.dispatch.summary(ctx.owner)).toContain("Dino/Andy 1");
     f.state.level = "CALM";
     await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Andy"], text: "Run step 4.", when: "calm" }, ctx);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001"], text: "Run step 4.", when: "after_turn" }, expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001"], text: `Run step 4.${OWN_SAVE_NOTE}`, when: "after_turn" }, expect.anything());
   });
 
   it("sends urgent work at once and still keeps critical text for the operator", async () => {

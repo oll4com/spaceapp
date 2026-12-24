@@ -29,7 +29,6 @@ import {
 } from "./live-stats.js";
 import { defaultLiveTimeZone, describeLiveTools, liveActionNeedsConfirmation, liveForbiddenResourceOperations } from "./live-bootstrap.js";
 import { isSilentWatch } from "./live-watch-notices.js";
-import { liveMissionBootstrap, runLiveMissionAction } from "./live-missions.js";
 import { CLEAN_WORKTREE_PROMPT, nativeCliCommand, PROMOTE_PROMPT } from "../osk-keyboard/cli-shortcuts.js";
 import { createLiveToolReplay } from "./live-tool-replay.js";
 import { rememberLivePaneGroup, resolveLivePaneTargets, livePromptPaneReceipts, type InspectedPane, type LiveToolArgs } from "./live-pane-targets.js";
@@ -1671,13 +1670,16 @@ const CASCADE_CLOSE_REASONS: Record<string, string> = {
   murf_429: "Murf AI is busy or rate limited. Try again shortly.",
   assemblyai_401: "AssemblyAI rejected the API key.",
   assemblyai_1008: "AssemblyAI is at its session limit. Try again in a minute.",
+  deepgram_401: "Deepgram rejected the API key.",
+  deepgram_402: "Deepgram has no credits left.",
+  deepgram_429: "Deepgram is busy or rate limited. Try again shortly.",
   cartesia_401: "Cartesia rejected the API key.",
   cartesia_402: "Cartesia has no credits left on this key.",
   cartesia_429: "Cartesia is busy or rate limited. Try again shortly."
 };
 
 /**
- * Fish Audio (S3 Pro) and the startup voice grants (LiveKit Inference, Cartesia, Murf AI, AssemblyAI): the provider hears
+ * Fish Audio (S3 Pro) and the startup voice grants (LiveKit Inference, Cartesia, Murf AI, AssemblyAI, Deepgram): the provider hears
  * the operator and decides when a turn ends, Space's voice delegate answers or picks a Live tool, and the provider's voice
  * speaks the answer. Space's bridge (`/api/voice/ws-proxy`) holds the keys.
  */
@@ -3660,27 +3662,6 @@ export const SPACE_DEBUG_TOOL = {
   }
 };
 
-export const SPACE_PLAN_MISSION_TOOL = {
-  type: "function",
-  name: "space_plan_mission",
-  description: "Start an explicitly requested durable multi-step mission, or inspect/pause/resume/cancel the current room mission. Server receipts, not assistant text, determine completion. No skip or client-side completion.",
-  parameters: {
-    type: "object",
-    properties: {
-      action: {
-        type: "string",
-        enum: ["start", "pause", "resume", "cancel", "status"],
-        description: "Use start only for an explicit multi-step goal; status reads the server's current evidence."
-      },
-      goal: {
-        type: "string",
-        description: "Full user-authorized objective and constraints, required for start (maximum 4000 characters)."
-      }
-    },
-    required: ["action"]
-  }
-};
-
 export const SPACE_SET_PANE_MODEL_TOOL = {
   type: "function",
   name: "space_set_pane_model",
@@ -3982,8 +3963,6 @@ export async function buildLiveSessionContext(
   const userName =
     options.personalMemories?.find((m) => m.key.toLowerCase() === "username")?.value || "";
 
-  const missionContext = options.enableMcpTools !== false && options.roomId && options.roomId !== "global"
-    ? liveMissionBootstrap(options.roomId) : Promise.resolve("");
   let modelPolicyInstruction = "";
   try {
     const policy = await Promise.race([
@@ -4132,7 +4111,7 @@ export async function buildLiveSessionContext(
 
   const combinedPrompt = [spaceControlInstruction, currentActivityInstruction, agentsDashboardInstruction, promptDispatchInstruction, dotsInstruction, readConversationAndPanesInstruction, truthfulnessInstruction, languageInstruction, layoutInstruction, cliControlInstruction,
     timeInstruction, memoryInstruction, searchInstruction, personalMemoryInstruction, modelPolicyInstruction,
-    conversationHistoryInstruction, await missionContext, options.prompt?.trim()].filter(Boolean).join("\n\n");
+    conversationHistoryInstruction, options.prompt?.trim()].filter(Boolean).join("\n\n");
 
   const tools: Array<Record<string, unknown>> = [
     SAVE_PERSONAL_MEMORY_TOOL,
@@ -4177,8 +4156,7 @@ export async function buildLiveSessionContext(
       SPACE_RUN_CLI_SHORTCUT_TOOL,
       SPACE_TEST_MCP_TOOLS_TOOL,
       SPACE_LIST_MCP_TOOLS_TOOL,
-      SPACE_DESCRIBE_PANE_TYPES_TOOL,
-      SPACE_PLAN_MISSION_TOOL
+      SPACE_DESCRIBE_PANE_TYPES_TOOL
     );
   }
 
@@ -6625,17 +6603,12 @@ async function runLiveFunction(
               failed = true;
               outputText = `Failed to call space_debug: ${(err as Error).message || String(err)}`;
             }
-          } else if (name === "space_plan_mission" || name === "space_synthesize_verdict") {
-            outputText = JSON.stringify(await runLiveMissionAction({
-              roomId, action: name === "space_synthesize_verdict" ? "status" : parsedArgs.action,
-              goal: parsedArgs.goal, mode: parsedArgs.mode, callId: context.callId, provider
-            }));
           }
 
           callbacks.onTranscriptUpdate?.({
             id: toolMsgId,
             role: "system",
-            text: name === "space_plan_mission" || name === "space_synthesize_verdict" ? "Mission state received from server" : `Space Control MCP ${name} completed`,
+            text: `Space Control MCP ${name} completed`,
             timestamp: new Date().toLocaleTimeString(),
             toolCall: {
               name,

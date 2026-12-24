@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createAuditEventInputSchema } from "@space/contracts";
 
 // EXT-G-2: host mode never deletes or renames over credential and config directories (real paths, symlinks resolved).
 describe("files host mode credential guard", () => {
@@ -12,7 +13,7 @@ describe("files host mode credential guard", () => {
   let home: string;
   let varDir: string;
   let app: FastifyInstance;
-  const audits: Array<{ action: string; targetId?: string | null }> = [];
+  const audits: Array<{ action: string; targetId?: string | null; metadata?: Record<string, unknown> }> = [];
 
   beforeAll(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), "space-files-guard-"));
@@ -33,7 +34,7 @@ describe("files host mode credential guard", () => {
     registerFilesRoutes(app, {
       store: {
         upsertUser: async (user) => user as never,
-        recordAuditEvent: async (event) => { audits.push(event as never); return event as never; }
+        recordAuditEvent: async (event) => { createAuditEventInputSchema.shape.targetId.parse(event.targetId); audits.push(event as never); return event as never; }
       }
     });
     await app.ready();
@@ -48,11 +49,11 @@ describe("files host mode credential guard", () => {
     app.inject({ method: "PUT", url: "/api/files/write", payload: { path: target, content, mode: "admin" } });
   const create = (target: string, type: "file" | "directory" = "file") =>
     app.inject({ method: "POST", url: "/api/files/create", payload: { path: target, type, mode: "admin" } });
-  const upload = (targetDir: string) => app.inject({
+  const upload = (targetDir: string, name = "up.txt") => app.inject({
     method: "POST", url: "/api/files/upload", headers: { "content-type": "multipart/form-data; boundary=b" },
     payload: `--b\r\nContent-Disposition: form-data; name="mode"\r\n\r\nadmin\r\n`
       + `--b\r\nContent-Disposition: form-data; name="targetDir"\r\n\r\n${targetDir}\r\n`
-      + `--b\r\nContent-Disposition: form-data; name="file"; filename="up.txt"\r\nContent-Type: text/plain\r\n\r\nuploaded\r\n--b--\r\n`
+      + `--b\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: text/plain\r\n\r\nuploaded\r\n--b--\r\n`
   });
   const chmodTo = (target: string, octalPermissions: string) =>
     app.inject({ method: "POST", url: "/api/files/chmod", payload: { path: target, octalPermissions, mode: "admin" } });
@@ -163,6 +164,20 @@ describe("files host mode credential guard", () => {
     expect(await readFile(outside, "utf8")).toBe("keep");
     expect(existsSync(victim)).toBe(true);
     expect(existsSync(cliRoot)).toBe(true);
+  });
+
+  it("audits changes and refusals on paths longer than an audit targetId, whole in the metadata", async () => {
+    const dir = path.join(root, "workspace", "d".repeat(180));
+    await mkdir(dir);
+    const [a, b, outside] = [path.join(dir, "a.txt"), path.join(dir, "b.txt"), path.join(home, "o".repeat(180))];
+    audits.length = 0;
+    expect((await upload(dir, "a.txt")).statusCode).toBe(200);
+    expect((await move(a, b)).statusCode).toBe(200);
+    expect((await remove(b)).statusCode).toBe(200);
+    expect((await remove(outside)).statusCode).toBe(403);
+    expect(audits.map(({ action, metadata }) => [action, metadata?.target])).toEqual([
+      ["files.upload", expect.stringContaining(dir)], ["files.rename", `${a} -> ${b}`], ["files.delete", b], ["files.delete.refused", outside]
+    ]);
   });
 
   it("changes permissions only inside the roots, following a final symlink, and audits a refusal", async () => {

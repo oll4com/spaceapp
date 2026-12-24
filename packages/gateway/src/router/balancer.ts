@@ -499,16 +499,14 @@ export const FILL_FIRST_WEEKLY_CAP_PERCENT = 95;
 export const FILL_FIRST_DEFAULT_RESERVE_PERCENT = 20;
 export const FILL_FIRST_RESERVE_SHARED_PERCENT = 100 - FILL_FIRST_DEFAULT_RESERVE_PERCENT;
 
-/** Under this much of the week left the operator uses the reset credit (operator 22/12). */
-export const WEEK_CREDIT_DRAIN_LEFT_PERCENT = 5;
 /**
- * Operator 22/12 (engproj:KDslUZ5uQsOo): the account holds a full week reset credit and 5% or more of its week, so optional work spends
- * that week first and the operator can use the credit. Not while its 5-hour window is at the switch point, nor when its week's use is unknown.
+ * Operator 22/12 (engproj:KDslUZ5uQsOo): the account holds a full week reset credit and has week left, so optional work spends
+ * that week first, to its end (operator 23/12), and the operator can use the credit. Not while its 5-hour window is at the switch point, nor when its week's use is unknown.
  */
 export function drainsWeekCredit(state: AccountState, current: number): boolean {
   if (!state.weekResetCredits || state.secondaryUsedPercent === null || state.secondaryUsedPercent === undefined) return false;
   const fiveHour = state.primaryResetAt && state.primaryResetAt <= current ? 0 : state.usedPercent ?? 0;
-  return 100 - state.secondaryUsedPercent >= WEEK_CREDIT_DRAIN_LEFT_PERCENT && fiveHour < FILL_FIRST_FIVE_HOUR_CAP_PERCENT;
+  return state.secondaryUsedPercent < 100 && fiveHour < FILL_FIRST_FIVE_HOUR_CAP_PERCENT;
 }
 
 /** A week that resets within a day: with room left it serves first (the weekly-pace `losing` order), as it would lose that room. */

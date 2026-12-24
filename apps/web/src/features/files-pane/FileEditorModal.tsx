@@ -114,7 +114,7 @@ export function FileEditorModal({ filePath, mode, onClose, onSaved }: FileEditor
 
   const lines = content.split("\n");
   const lineCount = lines.length;
-  const fileName = filePath.split("/").pop() || "";
+  const fileName = filePath.split(filePath.startsWith("/") ? "/" : /[\\/]/).pop() || "";
 
   return (
     <div className="fm-modal-backdrop" onClick={onClose}>

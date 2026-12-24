@@ -5,17 +5,32 @@ import type { NousRepository } from "@space/db";
 import type { NotificationService } from "../notifications/service.js";
 import { TICKET_IN_WORDS } from "./followups.js";
 import { allNotifications, titleWords } from "./pane-notices.js";
-import { firstClaim, LAB_TEST_RULE, phoneTestWaitClaim, waitsOnOperatorClaim } from "./pane-watch.js";
+import { LAB_TEST_RULE, phoneTestWaitClaim, waitsOnOperatorClaim } from "./pane-watch.js";
+import type { TextRead } from "../text-classifier.js";
 import type { NousTurnItem } from "./turn-items.js";
 import { emitMakeEvent } from "../make-webhooks.js";
 import { compareSemver } from "../app-version.js";
 import { byShortId } from "./short-id.js";
+import { sameQuestions, type OpenQuestion } from "./open-questions.js";
 import { type RequestStatus, type RequestStatusCode, type RequestTransition, requestStatusOf, withRequestStatus } from "./request-status.js";
 import { CLOSED_QUIETLY } from "../space-lines.js";
 
 /** Internal provenance and delivery receipts survive conversation clearing, notification pruning and API restarts. */
 export const REQUEST_DONE_NOTE_PREFIX = "request-done:";
+// format: url (also an artifact id or an image's file path)
+const LOOK = /^(?:https?:\/\/\S+|artifact:[\w-]{6,}|\S+\.(?:png|jpe?g|webp))$/i;
+/** What kind of work a Done is, each with the proof that kind needs: Space asks for it by this field, never by the words of the request (Φ6 (40)). */
+const doneProofSchema = z.array(z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("SCREEN").describe("Work the operator sees: a page, a view, a site or an app screen"),
+    look: z.string().trim().regex(LOOK).describe("The real page you looked at this turn: the space_look or page URL, or the screenshot's artifact:… or image path") }),
+  z.object({ kind: z.literal("BOX_ROUTES").describe("A Nous Cloud, box or app feature that needs server routes"),
+    image: z.string().trim().regex(/^[\w.-]*\d[\w.-]*$/).describe("The live box image that carries them: its fast.N bundle or sandbox.version (space_ops_nous_cloud rollout.line); stable or the emulator is not their box") }),
+  z.object({ kind: z.literal("APP_RELEASE").describe("A feature shipped in an app version (APK, iOS) that you did not see on its screen"),
+    commit: z.string().trim().regex(/^[0-9a-f]{7,40}$/i).describe("The feature's commit the released tag contains (git tag --contains); a version, tag or APK hash proves only a release") }),
+  z.object({ kind: z.literal("OTHER").describe("None of these kinds") })
+])).min(1).optional().describe("Required on stable or dev: every kind of work in it, each with its proof");
 export const requestDoneArgsSchema = requestDonePayloadSchema.omit({ planId: true }).extend({
+  proof: doneProofSchema,
   plan: z.string().max(160).regex(/^clipboard:[A-Za-z0-9_-]+$/).optional(),
   id: z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9:_-]+$/).optional().describe("Without a plan: the id of the operator message it answers (the [nous_msg:…] before it in \"Operator messages to answer\"). Keep it on retries in later turns; separate requests get separate ids.")
 });
@@ -133,59 +148,39 @@ const clipWords = (text: string, max: number) => text.length > max ? `${text.sli
 export const CLOSE_EVIDENCE_MIN = 20;
 /**
  * Operator rule 31/10 (STRICT) and ~8 of the 59 corrections 11-14/11 (bulk DROPPED, "already done" unchecked): a done close names something
- * checkable: a merge-queue ticket, a Space id (artifact:, nous_msg:, pane:, clipboard:, notification:...), a commit or message hash, a URL, route or path, or a screenshot.
+ * checkable: a merge-queue ticket, a Space id (artifact:, nous_msg:, pane:, clipboard:, notification:...), a commit or message hash, a URL, route or path, or an image file.
  */
 export function checkableEvidence(text: string): boolean {
-  return /\bq-\d{8}-\d{6}-[0-9a-f]{4}\b|https?:\/\/\S+|(?:^|\s)\/[A-Za-z][\w/.?=&%-]+|\b[a-z][a-z_]{1,24}:[A-Za-z0-9][A-Za-z0-9_-]{5,}|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b|\.(png|jpe?g|webp)\b|\bscreenshot/i.test(text);
+  // format: id-prefix (also a ticket id, URL, route or file path, git hash and image file)
+  return /\bq-\d{8}-\d{6}-[0-9a-f]{4}\b|https?:\/\/\S+|(?:^|\s)\/[A-Za-z][\w/.?=&%-]+|\b[a-z][a-z_]{1,24}:[A-Za-z0-9][A-Za-z0-9_-]{5,}|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b|\.(png|jpe?g|webp)\b/i.test(text);
 }
-export const CHECKABLE_HINT = "Name what you checked so anyone can check it again: the ticket (q-…) live on stable, the artifact or message id, the commit, the URL or route, or the screenshot, and what it showed.";
-/** Daily Nous errors 14/11 (nous_msg:53161b99, a product page recorded Done before the operator saw it fixed): UI work is done when its page is seen. */
-const UI_WORK = /\b(?:pages?|views?|screens?|site|website|landing|layout|ui)\b|σελίδ|ιστοσελίδ|ιστότοπ/iu;
-const UI_PROOF = /screen ?shot|space_look|space_authenticated_ui_proof|\.(?:png|jpe?g|webp)\b|στιγμιότυπ/iu;
-export const uiProofMissing = (work: string, proof: string): boolean => UI_WORK.test(work) && !UI_PROOF.test(proof);
-export const UI_PROOF_HINT = "The request is UI work (a page, a view, a site): verified names the screenshot or space_look of the real page you took this turn "
-  + "and what it showed (e.g. \"space_look https://…: the product page shows …\"). Take one now: space_look the browser pane that did the work, or the screenshot it took (artifactId), "
-  + "with show true when the operator asked to see it; space_look {url} opens a public page without a pane where this instance has Chrome. Then record it.";
+export const CHECKABLE_HINT = "Name what you checked so anyone can check it again: the ticket (q-…) live on stable, the artifact or message id, the commit, the URL or route, or the screenshot's file or artifact id, and what it showed.";
+/**
+ * Three Dones the operator found not done: a product page never looked at (14/11 nous_msg:53161b99), routes their box image did not carry (30/11),
+ * and an APK release without its feature (7/12 nous_msg:04acac63).
+ */
+export const PROOF_HINT = "proof names every kind of work in this request: SCREEN with look (the page you took this turn with space_look, or the screenshot of the browser pane that did the work: its artifactId), "
+  + "BOX_ROUTES with image, APP_RELEASE with commit, else OTHER.";
 /** Slice 35 (×19 REFUSED in 7 days, e.g. "AWS sign-in shows a white page" closed as no longer needed): a request no page work finished is not Done; its close needs no screenshot. */
 export const uiDropHint = (messageId?: string) => "No page was fixed or built (it is no longer wanted, or it ended another way)? Then it is not Done: "
   + `space_open_requests {close: [{messageId: "${messageId ?? "nous_msg:…"}", outcome: "DROPPED", note: "why it is no longer wanted"}]} closes it with no screenshot.`;
 
 // Operator 26/11 (nous_msg:3055345176be403e8e2b169f): notification:91b298a0 reached Done at 05:39 UTC while its draft held "[CONFIRM month/year]" and
 // its summary said «Μένει να συμπληρώσεις … και να τη στείλεις από το Upwork»; the operator found it only by chance. Unfinished work is a Needs you, never Done.
-// Bare TODO/TBD/XXX only in capitals: "todo" is a Spanish word in a client's mail.
-// Daily Nous errors 30/11 (after 14:25Z: character save and photo edit failed on the operator's box, "proven" on stable and the emulator): a Nous Cloud,
-// box or APK feature that needs server routes is live for the operator only once the box image they run carries those routes.
-const BOX_WORK = /\bnous cloud\b|\bbox(?:es)?\b|\bapk\b/iu;
-const SERVER_WORK = /\broutes?\b|\bendpoints?\b|\bapi\b|\/api\/|\bserver\b|\bbackend\b|διακομιστ|σερβερ/iu;
-const BOX_PROOF = /rollout\.line|sandbox[ .]?version|\bbox(?:es)?(?:'s)? (?:image|version|bundle)\b|\bfast\.\d+\b/iu;
-export const boxImageProofMissing = (work: string, proof: string): boolean => BOX_WORK.test(work) && SERVER_WORK.test(work) && !BOX_PROOF.test(proof);
-// Operator 7/12 (nous_msg:04acac63): nous_msg:2a248577 reached Done on "v0.6.11 tag on 0672754, APK sha 8c8fbbc5": a release, not the feature seen in it.
-const APP_RELEASE_WORK = /\bapk\b|\bnous[- ]?app\b|\bNOUS_(?:ANDROID|IOS)\b|\bandroid\b|\bios app\b/iu;
-const RELEASE_PROOF = /\bv?\d+\.\d+\.\d+\b|\bapk\b|\btag\b/iu;
-const FEATURE_PROOF = /\b(?:contains|carries|includes)\s+(?:commit\s+)?[0-9a-f]{7,40}\b|--contains|is-ancestor|screen ?shot|space_look|\.(?:png|jpe?g|webp)\b|στιγμιότυπ/iu;
-export const releaseOnlyProof = (work: string, proof: string): boolean => APP_RELEASE_WORK.test(work) && RELEASE_PROOF.test(proof) && !FEATURE_PROOF.test(proof);
-export const RELEASE_PROOF_HINT = "Not recorded in Done: a version, tag or APK hash proves a release, not that the feature is in it. Name the feature's commit the tag contains "
-  + "(\"v0.6.11 contains cfe006a\", git tag --contains / merge-base --is-ancestor) or a screenshot of the feature in the installed app, then record it.";
-export const BOX_IMAGE_HINT = "Not recorded in Done: a Nous Cloud, box or APK feature that needs server routes works for the operator only once their box image carries "
-  + "those routes; stable or the emulator is not their box. Read space_ops_nous_cloud (rollout.line: the target and the boxes on it, or the box's sandbox.version), "
-  + "check the image there includes the commit or ticket with the routes, and name that in verified (rollout.line, sandbox.version or the fast.N bundle).";
-const PLACEHOLDER = /\[(?:confirm|todo|tbd|fill|placeholder|xxx|συμπληρωσε|επιβεβαιωσε)(?!\p{L})[^\]\n]*\]/iu;
-const PLACEHOLDER_WORD = /(?<![\p{L}\d_])(?:TODO|TBD|XXX+)(?![\p{L}\d_])/u;
-// A summary may name a placeholder it filled or removed («Το κενό [CONFIRM] το συμπλήρωσα»); a draft file's placeholder is always unfilled.
-const PLACEHOLDER_HANDLED = /filled|replaced|removed|resolved|fixed|cleared|(?<!\p{L})(?:no|none|without|δεν|χωρις|κανενα|καμια)(?!\p{L})|συμπληρω(?:σα|θηκ|μεν)|αντικατ|αφαιρ|διορθ/iu;
-// The step left to the operator: «μένει/πρέπει να (το) στείλεις», "left for you to", "you still need to send" (negated ones are dropped by firstClaim).
-const LEFT_TO_OPERATOR = /(?<!\p{L})(?:μενει|μενουν|πρεπει|χρειαζεται) να (?:(?:τη|την|το|τα|τις|τους|τον) )?\p{L}{2,}(?:εις|ετε)(?!\p{L})|\b(?:left|remains?) (?:for|to) (?:you|the operator)\b|\byou (?:still )?(?:need|have) to (?:send|fill|confirm|submit|post|add|complete)\b|\b(?:send|submit|post) it yourself\b|\bfor you to (?:send|fill|confirm|submit|post|complete)\b/gu;
+const UNFINISHED_QUESTION = "The text is a note that a request is done: what was done and what was verified, in English or Greek. Is something of the request still unfinished? Answer with the one sentence, word for word, "
+  + "that names a placeholder nobody filled ([CONFIRM month/year], [name], TODO, TBD) or a step of this request the reader must still do before it is complete (\"send it yourself from the site\", «μένει να το στείλεις»); null when there is none. "
+  + "Only these two count. Not unfinished: a placeholder that was filled or removed, a step that another person, an agent, a schedule or a separate task will do, waiting for a third party's reply, an optional suggestion, "
+  + "how to use what was made, a question that was only answered, a value hidden on purpose (<number>, ***).";
+const PLACEHOLDER_QUESTION = "The text is a file: a draft about to be sent, or a document. Answer with the first line, word for word, that holds a placeholder nobody filled ([CONFIRM month/year], [client name], TODO, TBD); null when there is none. "
+  + "Not one: a link or footnote in brackets, a checkbox, a template's merge field ({{first_name}}), code, a word like \"todo\" in Spanish, a list of future work.";
 /** Files a Done names: Agent Files, Mail reviews and absolute or ~/agent-workspace text paths (files.ts decisionFiles reads them inside its allowed roots only). */
 // format: file-path
 export const LINKED_FILE = /\b(?:artifact|mailrev):[A-Za-z0-9_-]{6,}|(?<![\w/.-])(?:\/(?:home|srv)\/|~\/agent-workspace\/)[\w./-]+\.(?:md|txt|html?|eml)\b/g;
-/** The first sentence of `text` with an unfilled placeholder or, outside a file, a step left to the operator; null when it has none. */
-export function unfinishedLine(text: string, file = false): string | null {
-  const plain = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "");
-  const placeholder = text.split(/(?<=[.!?;…])\s+|\n+/).map((sentence) => sentence.trim()).find((sentence) => {
-    const bare = plain(sentence);
-    return (PLACEHOLDER.test(bare) || PLACEHOLDER_WORD.test(bare)) && (file || !PLACEHOLDER_HANDLED.test(bare));
-  });
-  return placeholder ?? (file ? null : firstClaim(text, LEFT_TO_OPERATOR));
+/** The sentence of `text` with an unfilled placeholder or, outside a file, a step left to the operator; null when it has none, undefined when the model did not read it. */
+export async function unfinishedLine(read: TextRead | undefined, text: string, file = false): Promise<string | null | undefined> {
+  const answer = await read?.({ name: "unfinished_line", question: file ? PLACEHOLDER_QUESTION : UNFINISHED_QUESTION, text, parse: z.object({ line: z.string().nullable() }),
+    schema: { type: "object", additionalProperties: false, required: ["line"], properties: { line: { type: ["string", "null"] } } } }).catch(() => null);
+  return answer ? answer.line?.trim() || null : undefined;
 }
 
 /**
@@ -225,7 +220,7 @@ export const savedAnswerOnly = (requests: ReadonlyArray<{ summary: string; answe
 // Each note parsed once per text (CPU report 12/11: a Requests derive parsed every open-request note six times, ~60 ms a call). Callers get
 // shallow copies, so a nested value (tickets) is shared with the cache and must not be changed in place.
 const parsedRequests = new Map<string, { text: string; entry: NousOpenRequest | null }>();
-function requestsOf(notes: Array<{ key: string; text: string }>, closed: boolean): NousOpenRequest[] {
+function requestsOf(notes: Array<{ key: string; text: string }>, closed: boolean | "REOPENED"): NousOpenRequest[] {
   return notes.flatMap((note) => {
     if (!note.key.startsWith(OPEN_REQUEST_PREFIX)) return [];
     let parsed = parsedRequests.get(note.key);
@@ -237,7 +232,7 @@ function requestsOf(notes: Array<{ key: string; text: string }>, closed: boolean
     }
     const entry = parsed.entry;
     const status = entry ? requestStatusOf(entry) : null;
-    return entry && (closed ? status === "CLOSED" || status === "DONE" : status === "OPEN") ? [{ ...entry, key: note.key }] : [];
+    return entry && (closed === "REOPENED" ? status === closed : closed ? status === "CLOSED" || status === "DONE" : status === "OPEN") ? [{ ...entry, key: note.key }] : [];
   });
 }
 export const openRequestsOf = (notes: Array<{ key: string; text: string }>) => requestsOf(notes, false);
@@ -301,10 +296,14 @@ export function createNousRequestDone(deps: {
   notes: Pick<NousRepository, "listNotes" | "setNote" | "listTurnFacts" | "listAnswerLinks" | "getNote" | "getMessage">;
   notifications: Pick<NotificationService, "list" | "raise"> & Partial<Pick<NotificationService, "setStatus">>;
   plan(owner: string, id: string): Promise<ClipboardItem | null>;
+  /** Reads whether a Done's note, or a file it names, is unfinished. */
+  read?: TextRead | undefined;
   /** The text of files a Done names (artifact:, mailrev:, paths; files.ts decisionFiles), null for an unreadable or binary one. */
   fileTexts?(owner: string, refs: string[]): Promise<Array<string | null>>;
   /** One Needs you question with no plan (a Nous decision: an open one with the same title is that one); its id. */
   askOperator?(owner: string, ask: { title: string; body: string; recommendation: string; refs: { files?: string[]; notificationId?: string } }): Promise<string>;
+  /** Every question that waits for the operator now (open-questions.ts). */
+  openQuestions?(owner: string): Promise<OpenQuestion[]>;
   /** A plan whose Done was refused because it waits on the operator: open, under 100 %, waitsOn OPERATOR, so its Needs you item rises (plan-needs-you.ts). */
   holdForOperator?(owner: string, plan: ClipboardItem, what: string): Promise<void>;
   notice(owner: string, key: string, line: string, onDone?: () => Promise<void>, options?: { onDiscard?: () => Promise<void>; items?: NousTurnItem[] }): Promise<void>;
@@ -521,20 +520,33 @@ export function createNousRequestDone(deps: {
     return named && entry.messageIds.includes(named) ? detach(entry, named, at) : { part: null, rest: entry };
   }
 
+  const openPlan = async (owner: string, id: string | undefined): Promise<ClipboardItem | null> => {
+    const plan = id ? await deps.plan(owner, id).catch(() => null) : null;
+    return plan && plan.progressPercentage < 100 && plan.executionStatus !== "COMPLETED" ? plan : null;
+  };
+  const namedBy = (args: Args, origin?: string) => (args.id ?? origin)?.replace(/-\d+$/, "");
+  /** Whether a Done ENDS an open request, only SHARES its ticket with it, or is not about it. */
+  function doneReach(entry: NousOpenRequest, args: Args, origin?: string): "ENDS" | "SHARES" | null {
+    const text = `${args.request} ${args.summary}`, named = namedBy(args, origin), ids = requestMessageIds(entry);
+    const own = { summary: args.summary, ...(args.id ? { id: args.id } : {}), ...(args.plan ? { plan: args.plan } : {}) };
+    if (!sameRequest(entry, { ...own, ...(args.tickets ? { tickets: args.tickets } : {}) }, text)) return null;
+    return (args.id || args.plan) && ids.length && !(named && ids.includes(named)) && !sameRequest(entry, own, text) ? "SHARES" : "ENDS";
+  }
+
   /**
    * A Done record closes the open requests it matches: id, plan, a shared ticket, or 60 % of the open request's words in its request and summary.
    * 23/12 (nous_msg:e5dcac0f, lost 13 days): a ticket carries several requests, so a Done naming its id or plan never closes another message's by ticket alone.
    * Returns a line naming the other messages of merged requests: those that stay open, and those a completed plan closed too.
    */
   async function closeOpen(owner: string, args: Args, origin?: string): Promise<string> {
-    const text = `${args.request} ${args.summary}`;
     const left: string[] = [], ended: string[] = [];
-    const named = (args.id ?? origin)?.replace(/-\d+$/, "");
-    const own = { summary: args.summary, ...(args.id ? { id: args.id } : {}), ...(args.plan ? { plan: args.plan } : {}) };
+    const named = namedBy(args, origin);
     for (const entry of openRequestsOf(await deps.notes.listNotes(owner))) {
-      if (sameRequest(entry, { ...own, ...(args.tickets ? { tickets: args.tickets } : {}) }, text)) {
+      const reach = doneReach(entry, args, origin);
+      if (reach) {
         const ids = requestMessageIds(entry);
-        if ((args.id || args.plan) && ids.length && !(named && ids.includes(named)) && !sameRequest(entry, own, text)) { left.push(...ids); continue; }
+        // State lines repeat ("Step sent to Mira/Cody"), so alike words never end another message's request on an open plan.
+        if (reach === "SHARES" || (ids.length && !(named && ids.includes(named)) && await openPlan(owner, entry.plan))) { left.push(...ids); continue; }
         const { part, rest } = await settle(owner, entry, named, args.plan, new Date(now()).toISOString());
         if (part) await close(owner, part, "recorded in Done", "RECORDED_IN_DONE");
         if (rest) left.push(...requestMessageIds(rest));
@@ -550,14 +562,13 @@ export function createNousRequestDone(deps: {
   async function unfinishedOf(owner: string, texts: Array<string | undefined>): Promise<{ line: string; files: string[] } | null> {
     const text = texts.filter(Boolean).join("\n");
     const files = [...new Set(text.match(LINKED_FILE) ?? [])];
-    const own = unfinishedLine(text);
+    // An unread note is recorded: a Done can be reopened.
+    const own = await unfinishedLine(deps.read, text);
     if (own) return { line: own, files };
-    const read = files.length && deps.fileTexts ? await deps.fileTexts(owner, files).catch(() => []) : [];
-    for (const [index, body] of read.entries()) {
-      const line = body ? unfinishedLine(body, true) : null;
-      if (line) return { line: `${files[index]}: ${line}`, files };
-    }
-    return null;
+    const bodies = files.length && deps.fileTexts ? await deps.fileTexts(owner, files).catch(() => []) : [];
+    const lines = await Promise.all(bodies.map((body) => body ? unfinishedLine(deps.read, body, true) : null));
+    const index = lines.findIndex(Boolean);
+    return index < 0 ? null : { line: `${files[index]}: ${lines[index]}`, files };
   }
   /** A refused Done's ONE Needs you item when it has no plan: a decision whose title is the request, so a retry finds the open one. */
   const askInstead = (owner: string, request: string, summary: string, what: string, files: string[], notificationId?: string) => deps.askOperator?.(owner, {
@@ -568,14 +579,22 @@ export function createNousRequestDone(deps: {
     refs: { ...(files.length ? { files: files.slice(0, 10) } : {}), ...(notificationId ? { notificationId } : {}) }
   }).catch(() => undefined);
 
+  /** Operator 23/12 (004a5f08 rose beside f3f58c86, 14944066 beside its own card): the open decision or Needs you card a refused Done, or the message it answers, names by id, else one that asks the same. */
+  async function openAskOf(owner: string, args: Args, what: string, origin?: string): Promise<string | undefined> {
+    const messageId = namedBy(args, origin);
+    const message = messageId ? await deps.notes.getMessage(owner, messageId).catch(() => null) : null;
+    const text = [args.request, args.summary, args.verified, message?.content].join("\n");
+    const open = await deps.openQuestions?.(owner).catch(() => []) ?? [];
+    // Nous also writes an id by its first 8 characters, without the prefix ("2afae7c6").
+    const named = open.find(({ id }) => text.includes(id.slice(id.indexOf(":") + 1).slice(0, 8)));
+    if (named || !deps.read) return named?.id;
+    return (await sameQuestions(deps.read, { title: args.request, text: `Still missing: ${what}\nDone so far: ${args.summary}` }, open))?.[0]?.id;
+  }
+
   /** space_request_done's record, unlocked: callers hold the owner's lock. */
   async function writeDone(owner: string, args: Args, origin?: string): Promise<{ ok: boolean; display: string; result: string; refused?: boolean; held?: boolean }> {
     const identity = args.plan ?? args.id ?? origin;
     if (!identity) return { ok: false, display: "The request needs an identity", result: "Give the original request id for a request without a plan." };
-    if (args.where !== "no code" && boxImageProofMissing(`${args.request} ${args.summary}`, args.verified ?? ""))
-      return { ok: false, refused: true, held: true, display: "Done needs the box image", result: BOX_IMAGE_HINT };
-    if (args.where !== "no code" && releaseOnlyProof(`${args.request} ${args.summary}`, args.verified ?? ""))
-      return { ok: false, refused: true, held: true, display: "Done needs the feature in the build", result: RELEASE_PROOF_HINT };
     const labTest = phoneTestWaitClaim([args.request, args.summary, args.verified].filter(Boolean).join("\n"));
     if (labTest) return { ok: false, refused: true, held: true, display: "Not Done: its test has not run",
       result: `Not recorded in Done: "${clipWords(labTest, 160)}". ${LAB_TEST_RULE} Record Done once it passed.` };
@@ -586,12 +605,12 @@ export function createNousRequestDone(deps: {
     if (claim || held?.waitsOn?.kind === "OPERATOR" || unfinished) {
       const what = held?.waitsOn?.kind === "OPERATOR" ? held.waitsOn.what : claim ?? unfinished!.line;
       if (held) await deps.holdForOperator?.(owner, held, what);
-      const asked = held ? undefined : await askInstead(owner, args.request, args.summary, what, unfinished?.files ?? []);
+      const asked = held ? undefined : await openAskOf(owner, args, what, origin) ?? await askInstead(owner, args.request, args.summary, what, unfinished?.files ?? []);
       return { ok: false, refused: true, held: true, display: unfinished ? "Not finished: not Done" : "Waits on the operator: not Done",
         result: `Not recorded in Done: ${unfinished ? "it is not finished" : "it leaves decisions or answers to the operator"} ("${clipWords(what, 160)}"). `
           + (held ? `${held.id} stays open under 100 % waiting on the operator. Ask them now with space_notify_operator with plan ${held.id} (a question, its options `
               + `and your recommendation; Approve / Reject for a yes/no); record Done once they have answered and the work is finished.`
-            : asked ? `Space asked the operator once in Needs you (${asked}): do not ask again; finish the work after their answer, then record Done.`
+            : asked ? `It waits for the operator in Needs you (${asked}): do not ask that again (only another question is its own space_ask_operator); finish the work after their answer, then record Done.`
             : "Ask them with space_notify_operator (with the plan if there is one); record Done once they have answered and the work is finished.") };
     }
     const notes = await deps.notes.listNotes(owner);
@@ -604,6 +623,15 @@ export function createNousRequestDone(deps: {
         result: `Not recorded in Done: ${entry.requestId ?? entry.messageId ?? "this request"} waits on ${entry.release}, and the operator has not written from it yet. ${RELEASE_NEXT} `
           + `Keep it PENDING with its release (space_nous_outcome release); Space tells you once the operator writes from ${entry.release}.` };
     }
+    // Operator 23/12 (nous_msg:cdd308c5 read Done at 68 % by its step 2's ticket): a step's Done never ends a request whose plan is open; closing that one message (closeMany) does.
+    if (!origin?.startsWith(OPEN_REQUEST_PREFIX)) for (const entry of openRequestsOf(notes)) {
+      const open = entry.messageId && doneReach(entry, args, origin) === "ENDS" ? await openPlan(owner, entry.plan) : null;
+      if (!open || !(await settle(owner, entry, namedBy(args, origin), args.plan, new Date(now()).toISOString())).part) continue;
+      return { ok: false, refused: true, held: true, display: "Not Done: its plan is still open",
+        result: `Not recorded in Done: ${requestMessageIds(entry).join(", ")} is on ${open.id}, open at ${open.progressPercentage}%, and the operator wrote «${clipWords(await words(owner, entry), 300)}». `
+          + "A finished step goes to the plan (space_plan_update), and Done comes when the plan ends. If those words are all done though the plan goes on, close that message alone by its messageId "
+          + "(space_open_requests close, SELF or HELPER, with where and verified). If this Done is for another message, close that one the same way." };
+    }
     const key = receiptKey(identity);
     const saved = notes.find((note) => note.key === key)?.text;
     if (saved) return { ok: true, display: "This request is already in Done", result: `Already recorded: ${saved}. The operator was not alerted again.` };
@@ -615,6 +643,7 @@ export function createNousRequestDone(deps: {
     const existing = (await deps.notifications.list(owner, { status: "ALL", source: "NOUS", kind: "REQUEST_DONE", dedupeKey, limit: 1 })).filter(current)[0];
     const { plan, ...rest } = args;
     delete rest.id;
+    delete rest.proof;
     // 30/10: three turns recorded one Needs-you fix at 16:17, 16:27:16 and 16:27:32 UTC. A record of the last 24 h with the same
     // plan, a shared ticket or a summary sharing 60 % of its words is the same request: it is already in Done.
     if (!existing) {
@@ -675,8 +704,12 @@ export function createNousRequestDone(deps: {
       await save(owner, { ...part, reopenedAt: at, reopenNote: reason }, "REOPENED_BY_NOUS");
     }
     await deps.notes.setNote(owner, receiptKey(messageId), null);
+    // 23/12: six reopened requests lost their open plan here, so a step's Done closed them again within 40 minutes.
+    let plan: ClipboardItem | null = null;
+    const past = [...closes, ...requestsOf(notes, "REOPENED").filter((entry) => requestMessageIds(entry).includes(messageId))];
+    for (const entry of past.sort((a, b) => (b.closedAt ?? "").localeCompare(a.closedAt ?? ""))) if ((plan = await openPlan(owner, entry.plan))) break;
     await save(owner, { key: `${OPEN_REQUEST_PREFIX}${createHash("sha256").update(`${messageId}|reopen|${at}`).digest("hex").slice(0, 24)}`, messageId,
-      summary: summary ? clipWords(summary, 300) : reason, turnId: "space_open_requests:reopen", openedAt: at, reportedAt: at, reopens: true }, "REOPENED_BY_NOUS");
+      summary: summary ? clipWords(summary, 300) : reason, turnId: "space_open_requests:reopen", openedAt: at, reportedAt: at, reopens: true, ...(plan ? { plan: plan.id } : {}) }, "REOPENED_BY_NOUS");
     return { ok: true, line: `${messageId}: reopened (${closes.length} close${closes.length === 1 ? "" : "s"} kept as reopened); it reads In progress until it is really done` };
   }
 
@@ -784,8 +817,8 @@ export function createNousRequestDone(deps: {
           }
           // Operator 23/12 (nous_msg:129d9673 and 5 more dropped as "not a request" on Nous's own summary): work on an open plan ends only by another message of theirs.
           if (item.outcome === "DROPPED") {
-            const plans = await Promise.all(targets.map((entry) => entry.messageId && entry.plan ? deps.plan(owner, entry.plan).catch(() => null) : null));
-            const at = plans.findIndex((plan) => plan && plan.progressPercentage < 100 && plan.executionStatus !== "COMPLETED");
+            const plans = await Promise.all(targets.map((entry) => entry.messageId ? openPlan(owner, entry.plan) : null));
+            const at = plans.findIndex(Boolean);
             const byId = at >= 0 && item.byMessageId ? await fullId(owner, item.byMessageId) : null;
             const by = byId && !requestMessageIds(targets[at]!).includes(byId) ? await deps.notes.getMessage(owner, byId) : null;
             if (at >= 0 && by?.kind !== "OPERATOR") {
@@ -822,8 +855,10 @@ export function createNousRequestDone(deps: {
             closed += 1;
             if (!item.done) continue;
             const id = entry.requestId ?? entry.messageId ?? undefined;
+            // On an open plan the Done is this message's alone: named by the plan, it closed every other message of that plan too.
+            const going = id ? await openPlan(owner, entry.plan) : null;
             const result = await writeDone(owner, { request: clipWords(entry.summary, 300), summary: clipWords(item.note, 600), where: item.where!, ...(item.verified ? { verified: item.verified } : {}),
-              ...(entry.plan ? { plan: entry.plan } : id ? { id } : {}), ...(entry.tickets?.length ? { tickets: entry.tickets } : {}) }, entry.key);
+              ...(entry.plan && (!going || going.waitsOn?.kind === "OPERATOR") ? { plan: entry.plan } : id ? { id } : {}), ...(entry.tickets?.length ? { tickets: entry.tickets } : {}) }, entry.key);
             if (result.ok) {
               done += 1;
               await save(owner, { ...entry, closedReason: clipWords(reason, 300) }, "RECORDED_IN_DONE");

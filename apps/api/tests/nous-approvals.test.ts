@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { NousDecision } from "@space/contracts";
+import { kindRead } from "./support/text-read-fake.js";
 import { approvalStates, copilotSettlement, titleSendDate, type ApprovalStores } from "../src/nous/approvals.js";
 
 // Goal 84ba917a: «Approved but not done» from the rows that already exist.
@@ -109,11 +110,13 @@ describe("audit 6/11 rule 4: a booking", () => {
     const booking = (id: string, recipients: string[]) => decision(id, { answeredAt: "2026-11-03T11:34:50.666Z",
       refs: { mailThread: { account: "space_mailbox_1@gmail.com", threadId: "1a1a11f961c9e544" }, sendKind: "interview-booking", recipients } as never });
     const { settled } = await approvalStates("user:o", [booking("nous_decision:0f222670", ["pat.recruiter@sonk.example"]), booking("nous_decision:acme", ["recruiter@acme.io"])],
-      Date.parse("2026-11-01T00:00:00.000Z"), stores);
+      Date.parse("2026-11-01T00:00:00.000Z"), stores, "UTC", async ({ kinds, text }) => ({ kind: text.startsWith("Invitation") ? kinds[0]! : kinds[1]!, confidence: 0.95 }));
     expect(settled).toEqual({ "nous_decision:0f222670": { state: "DONE",
       proof: "space_mailbox_1@gmail.com message 1a1a133553bfbc1d: Invitation from an unknown sender: Interview with Sonk | Pat Recruiter" } });
+    // An unread subject confirms nothing.
+    expect((await approvalStates("user:o", [booking("nous_decision:0f222670", ["pat.recruiter@sonk.example"])], Date.parse("2026-11-01T00:00:00.000Z"), stores)).settled).toEqual({});
     // A mail from the recipient that confirms nothing leaves the booking to the send checks.
-    expect(threadSend).toHaveBeenCalledTimes(1);
+    expect(threadSend).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -173,12 +176,12 @@ describe("Nous 6/11 (nous_msg:d1325a00): a scheduled send is not owed before its
       decision("nous_decision:a7a0a672", { ...asked, title: "Pilot παρτίδα 4: προγραμματισμός 20 mails για Δευτ. 9/11 και Τρ. 10/11" }),
       decision("nous_decision:8fe06919", { ...asked, title: "example.invalid: mail για τις παρτίδες στοκ σε 239 εταιρείες από 12/11, αφού το διαβάσεις;" }),
       decision("nous_decision:english", { ...asked, title: "Send the follow-up on Monday 10/11/2026" }),
-      // A date before the approval, a date with no word that schedules it and «24/7» date nothing.
+      // A date before the approval, one the model reads as no send date and «24/7» date nothing.
       decision("nous_decision:past", { ...asked, title: "Reply to the mail from 2/11" }),
       decision("nous_decision:bare", { ...asked, title: "Vibe Art 8 (5/12 16:13 UTC)" }),
       decision("nous_decision:always", { ...asked, title: "Offer for 24/7 support" }),
       decision("nous_decision:campaign", { ...asked, refs: {}, title: "Stock lots campaign", body: "Approve mcamp:YDCUL_837XYf (starts 12/11 09:00 Athens)." })
-    ], Date.parse("2026-11-01T00:00:00.000Z"), stores);
+    ], Date.parse("2026-11-01T00:00:00.000Z"), stores, "UTC", kindRead("SENDS_THEN", "Pilot", "example.invalid: mail", "Send the follow-up"));
     expect(scheduled).toEqual({ "nous_decision:a7a0a672": "2026-11-09T00:00:00.000Z", "nous_decision:8fe06919": "2026-11-12T00:00:00.000Z",
       "nous_decision:english": "2026-11-10T00:00:00.000Z" });
     expect(settled).toEqual({ "nous_decision:campaign": { state: "DONE", proof: "mcamp:YDCUL_837XYf" } });
@@ -186,13 +189,16 @@ describe("Nous 6/11 (nous_msg:d1325a00): a scheduled send is not owed before its
 });
 
 describe("14/11 (nous_decision:c218d9d9): a send time after the title's date", () => {
-  it("is the send's moment, in UTC when marked and the operator's zone otherwise, never 00:00Z of that day", () => {
-    const approved = "2026-11-14T00:00:30.000Z";
-    expect(titleSendDate("Αποστολή του IONOS follow-up από your spaceapp.dev mailbox μέσω SMTP2GO στις 14/11 07:44Z", approved)).toBe("2026-11-14T07:44:00.000Z");
-    expect(titleSendDate("Send the follow-up on 15/11 at 09:30 UTC", approved)).toBe("2026-11-15T09:30:00.000Z");
-    expect(titleSendDate("Send the follow-up on 14/11 09:00", approved, "Asia$1Jakarta")).toBe("2026-11-14T02:00:00.000Z");
+  it("is the send's moment, in UTC when marked and the operator's zone otherwise, never 00:00Z of that day", async () => {
+    const approved = "2026-11-14T00:00:30.000Z", sends = kindRead("SENDS_THEN", "");
+    expect(await titleSendDate("Αποστολή του IONOS follow-up από your spaceapp.dev mailbox μέσω SMTP2GO στις 14/11 07:44Z", approved, "UTC", sends)).toBe("2026-11-14T07:44:00.000Z");
+    expect(await titleSendDate("Send the follow-up on 15/11 at 09:30 UTC", approved, "Asia$1Jakarta", sends)).toBe("2026-11-15T09:30:00.000Z");
+    expect(await titleSendDate("Send the follow-up on 14/11 09:00", approved, "Asia$1Jakarta", sends)).toBe("2026-11-14T02:00:00.000Z");
     // A time already past at the approval schedules nothing; a date alone still means that day.
-    expect(titleSendDate("Send it on 13/11 23:00Z", approved)).toBeNull();
-    expect(titleSendDate("Send it on 16/11", approved)).toBe("2026-11-16T00:00:00.000Z");
+    expect(await titleSendDate("Send it on 13/11 23:00Z", approved, "UTC", sends)).toBeNull();
+    expect(await titleSendDate("Send it on 16/11", approved, "UTC", sends)).toBe("2026-11-16T00:00:00.000Z");
+    // The first date it goes out on, past one the model reads otherwise; unread, the title dates nothing.
+    expect(await titleSendDate("After the call of 15/11 send it on 16/11", approved, "UTC", kindRead("SENDS_THEN", "Date: 16/11"))).toBe("2026-11-16T00:00:00.000Z");
+    expect(await titleSendDate("Send it on 16/11", approved)).toBeNull();
   });
 });

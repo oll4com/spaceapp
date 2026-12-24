@@ -26,7 +26,7 @@ import {
   importManagedBrowserBookmarks, listManagedBrowserBookmarks, parseChromeBookmarksImport
 } from "./browser-bookmarks.js";
 import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.js";
-import { assertBrowserHostPressKey, assertSafeBrowserTargetUrl, browserSessionRestoreUrls } from "./browser-sessions.js";
+import { assertBrowserHostPressKey, assertSafeBrowserTargetUrl, BrowserRequestGuard, browserSessionRestoreUrls } from "./browser-sessions.js";
 import { executeBrowserSelectAction } from "./browser-select-action.js";
 import { assertBrowserRouteAvailable, type BrowserRouteAvailability } from "./browser-route-availability.js";
 import { revealBrowserNeed } from "./browser-reveal.js";
@@ -599,7 +599,8 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
     if (!session) {
       throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     }
-    return session;
+    // `?frame=0`: pollers that only read the state; the frame is up to 1 MB (lag report 24/12).
+    return (request.query as { frame?: unknown }).frame === "0" ? { ...session, frame: null } : session;
   });
   app.get("/api/panes/:id/browser/handoff", defaultRouteRateLimitOptions, async (request) => {
     const params = parseQuery(idParamSchema, request.params);
@@ -998,11 +999,12 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
 
       const safeBookmarks: BrowserBookmarkImportCandidate[] = [];
       let skippedCount = parsedImport.skippedCount;
+      const guard = new BrowserRequestGuard([config.browserEvidenceTargetOrigin, config.harnessOrigin]); // one for the file: it looks each host up once
       for (const candidate of parsedImport.bookmarks) {
         try {
           safeBookmarks.push({
             title: candidate.title,
-            url: await assertSafeBrowserTargetUrl(candidate.url, config)
+            url: await guard.assertAllowed(candidate.url)
           });
         } catch {
           skippedCount += 1;

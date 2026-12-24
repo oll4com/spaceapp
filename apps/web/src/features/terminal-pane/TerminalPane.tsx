@@ -13,7 +13,7 @@ import {
 } from "./terminal-control-recovery.js";
 import { formatPlanAttachment } from "./plan-attachment.js";
 import { loadCliPhotoHistory, type TerminalUploadPreview } from "./cli-photo-history.js";
-import { claudeFooterCountsBackgroundWork, cliBuildModeState, cycleCliToPlanMode, returnCliToBuildMode } from "../../cli-adapters/cli-build-mode.js";
+import { cliBuildModeState, cycleCliToPlanMode, returnCliToBuildMode } from "../../cli-adapters/cli-build-mode.js";
 import { claudeBackgroundAgentRunning } from "../../cli-adapters/claude-agent-panel.js";
 import {
   CLAUDE_CLI_RUNTIME_ID, CLIPBOARD_FAILURE_OUTPUT_PATTERN, VIDEO_FILE_EXTENSION_PATTERN, claudePermissionMode, cliChangedBeforeShortcut,
@@ -99,6 +99,7 @@ import {
   isNonMutatingTerminalProtocolResponse,
   type TerminalInputSegment
 } from "./terminal-input-tokenizer.js";
+import { CliLoginAlert } from "./CliLoginAlert.js";
 import { createOsc52ClipboardScanner } from "./terminal-osc52-clipboard.js";
 import {
   createTerminalOutputCoordinator,
@@ -112,7 +113,7 @@ import {
   shouldParkHiddenWarmSocket,
   shouldRefreshModelSettingsFromOutput
 } from "./hidden-warm-socket.js";
-import { DEMO_LOCAL_REPLY, getSpaceRuntime, getSpaceRuntimeKind, terminalGateway, type PlatformGateway } from "../../runtime/SpaceRuntime.js";
+import { DEMO_LOCAL_REPLY, getSpaceRuntime, getSpaceRuntimeKind, pinDialog, terminalGateway, type PlatformGateway } from "../../runtime/SpaceRuntime.js";
 import { DEFAULT_CLI_IMAGE_PREVIEW_LIMIT, normalizeCliImagePreviewLimit } from "../../cli-upload-settings.js";
 import { isCliRuntimeTerminalLaunchable } from "../../cli-runtime-presentation.js";
 import { recordLifecycleDebugEvent } from "../../lifecycle-debug.js";
@@ -408,9 +409,7 @@ const WAKE_REVISIT_RECHECK_MS = 60_000;
 // within 3 s, so one click never stops agents, and a double click must not confirm it either.
 const CLAUDE_STOP_BACKGROUND_AGENTS_SEQUENCE = "\u0018\u000b";
 const BACKGROUND_AGENT_STOP_CONFIRM_GAP_MS = 500;
-// Ctrl+X Ctrl+K leaves shells running; Down then Enter opens Claude's own shell view, where x stops one.
-const CLAUDE_SHOW_BACKGROUND_SHELLS_SEQUENCE = "\u001b[B\r";
-const BACKGROUND_WORK_LABELS = { agents: "Stop background agents (click twice)", shells: "Show background shells" };
+const BACKGROUND_AGENT_STOP_LABEL = "Stop background agents (click twice)";
 const CLIPBOARD_FAILURE_REPORT_WINDOW_MS = 20_000;
 const CLIPBOARD_FAILURE_SUPPRESS_AFTER_UPLOAD_MS = 10_000;
 const CLIPBOARD_STALL_TIMEOUT_MS = 3_500;
@@ -885,14 +884,12 @@ export function createTerminalReconnectCoordinator() {
       const flight = Promise.race([
         request(),
         new Promise<never>((_, reject) => {
-          flightTimeout = setTimeout(() => {
-            reject(
-              new SpaceApiError("Terminal session request flight timed out", {
-                code: "REQUEST_TIMEOUT",
-                status: 0
-              })
-            );
-          }, 10_000);
+          const arm = () => { flightTimeout = setTimeout(expire, 10_000); };
+          // Typing the protection PIN is not a hung request: timing out would start again and ask a second time.
+          const expire = () => pinDialog.open ? void pinDialog.open.then(arm, arm) : reject(
+            new SpaceApiError("Terminal session request flight timed out", { code: "REQUEST_TIMEOUT", status: 0 })
+          );
+          arm();
         })
       ]).finally(() => {
         if (flightTimeout !== null) clearTimeout(flightTimeout);
@@ -2002,10 +1999,10 @@ export const TerminalPane = memo(function TerminalPane({
   const [fallbackRunActive, setFallbackRunActive] = useState(false);
   const fallbackRunIdleTimerRef = useRef<number | null>(null);
   const [terminalScreenRunning, setTerminalScreenRunning] = useState(false);
-  // Claude Code keeps working in background agents and shells after its main turn ends and its prompt takes
-  // new input. The pane is working, but there is no turn to interrupt and the composer stays usable.
-  const [backgroundWork, setBackgroundWork] = useState<keyof typeof BACKGROUND_WORK_LABELS | null>(null);
-  const backgroundWorkIdleTimerRef = useRef<number | null>(null);
+  // Claude Code keeps working in background agents after its main turn ends and its prompt takes new input: the pane
+  // is working, with no turn to interrupt. A background shell alone is not work, it mostly waits (operator 24/12).
+  const [backgroundAgentsRunning, setBackgroundAgentsRunning] = useState(false);
+  const backgroundAgentsIdleTimerRef = useRef<number | null>(null);
   const [terminalScreenWorkingMs, setTerminalScreenWorkingMs] = useState<number | null>(null);
   const [terminalPlanMode, setTerminalPlanMode] = useState<TerminalActionAvailability["planMode"]>(null);
   const [promptSeenSessionId, setPromptSeenSessionId] = useState<string | null>(null);
@@ -2019,7 +2016,7 @@ export const TerminalPane = memo(function TerminalPane({
   useEffect(() => () => {
     if (terminalScreenActiveTimerRef.current !== null) window.clearTimeout(terminalScreenActiveTimerRef.current);
     if (stopCooldownTimerRef.current !== null) window.clearTimeout(stopCooldownTimerRef.current);
-    if (backgroundWorkIdleTimerRef.current !== null) window.clearTimeout(backgroundWorkIdleTimerRef.current);
+    if (backgroundAgentsIdleTimerRef.current !== null) window.clearTimeout(backgroundAgentsIdleTimerRef.current);
   }, []);
   const terminalScreenRunningRef = useRef(false);
   terminalScreenRunningRef.current = terminalScreenRunning;
@@ -2030,17 +2027,15 @@ export const TerminalPane = memo(function TerminalPane({
     const screenText = terminalCurrentScreenText(terminal);
     const runtimeId = sessionResponseRef.current?.session.runtimeId ?? null;
     const isRunning = isTerminalScreenRunningText(screenText, runtimeId);
-    const runningWork = runtimeId !== CLAUDE_CLI_RUNTIME_ID ? null
-      : claudeBackgroundAgentRunning(terminal) ? "agents" : claudeFooterCountsBackgroundWork(screenText) ? "shells" : null;
-    if (runningWork) {
-      if (backgroundWorkIdleTimerRef.current !== null) window.clearTimeout(backgroundWorkIdleTimerRef.current);
-      backgroundWorkIdleTimerRef.current = null;
-      setBackgroundWork(runningWork);
-    } else if (backgroundWorkIdleTimerRef.current === null) {
+    if (runtimeId === CLAUDE_CLI_RUNTIME_ID && claudeBackgroundAgentRunning(terminal)) {
+      if (backgroundAgentsIdleTimerRef.current !== null) window.clearTimeout(backgroundAgentsIdleTimerRef.current);
+      backgroundAgentsIdleTimerRef.current = null;
+      setBackgroundAgentsRunning(true);
+    } else if (backgroundAgentsIdleTimerRef.current === null) {
       // A resize (maximize) redraw scans half-drawn frames; Stop turns into Send only after the idle screen holds.
-      backgroundWorkIdleTimerRef.current = window.setTimeout(() => {
-        backgroundWorkIdleTimerRef.current = null;
-        setBackgroundWork(null);
+      backgroundAgentsIdleTimerRef.current = window.setTimeout(() => {
+        backgroundAgentsIdleTimerRef.current = null;
+        setBackgroundAgentsRunning(false);
       }, CLI_FALLBACK_RUN_CONFIRM_MS);
     }
     const screenWorkingMs = extractTerminalScreenWorkingTimeMs(screenText, runtimeId);
@@ -2420,7 +2415,7 @@ export const TerminalPane = memo(function TerminalPane({
       sessionResponse.websocket
   );
   const isTurnRunning = Boolean(activeCliTurn || modelSettings?.isTurnActive || fallbackRunActive || terminalScreenRunning);
-  const isPaneWorking = isTurnRunning || backgroundWork !== null;
+  const isPaneWorking = isTurnRunning || backgroundAgentsRunning;
 
   useEffect(() => {
     onWorkingStateChange?.({
@@ -2439,9 +2434,9 @@ export const TerminalPane = memo(function TerminalPane({
       ? "ready"
       : "idle";
   const canSendTurn = turnControlState === "ready";
-  // With an empty prompt the button stops Claude's background agents or shows its shells; a typed prompt keeps Send.
-  const controlledBackgroundWork = turnControlState === "idle" ? backgroundWork : null;
-  const showsTurnStop = isTurnRunning || controlledBackgroundWork !== null;
+  // With an empty prompt the button stops Claude's background agents; a typed prompt keeps Send.
+  const stopsBackgroundAgents = backgroundAgentsRunning && turnControlState === "idle";
+  const showsTurnStop = isTurnRunning || stopsBackgroundAgents;
   // After Stop the button would turn into Send under the pointer; hold it briefly so a double
   // click neither submits the draft nor sends a second interrupt (Ctrl+C twice exits some CLIs).
   const [turnStopPending, setTurnStopPending] = useState(false);
@@ -7444,11 +7439,7 @@ export const TerminalPane = memo(function TerminalPane({
       startStopCooldown();
       return;
     }
-    if (controlledBackgroundWork === "shells") {
-      sendTerminalInput(CLAUDE_SHOW_BACKGROUND_SHELLS_SEQUENCE, "floating show background shells", "visible", true, { trackDraft: false });
-      return;
-    }
-    if (controlledBackgroundWork === "agents") {
+    if (stopsBackgroundAgents) {
       const now = Date.now();
       if (now - lastBackgroundAgentStopAtRef.current < BACKGROUND_AGENT_STOP_CONFIRM_GAP_MS) return;
       if (sendTerminalInput(CLAUDE_STOP_BACKGROUND_AGENTS_SEQUENCE, "floating stop background agents", "visible", true, { trackDraft: false })) {
@@ -8836,9 +8827,8 @@ export const TerminalPane = memo(function TerminalPane({
         </div>
       ) : null}
       {selectedRuntime && !isCliRuntimeTerminalLaunchable(selectedRuntime) ? (
-        <div className="terminal-alert" role="status">
-          {selectedRuntime.statusReason}
-        </div>
+        <CliLoginAlert pane={pane} runtime={selectedRuntime} onSession={restoreActiveSession} onError={setError}
+          canLogIn={!observerOnly && !loading && (!sessionResponse?.session.isActive || terminalStatus === "closed")} />
       ) : null}
       {showClipboardDebugPanel && clipboardDebug ? (
         <div className={["terminal-alert", clipboardDebug.severity === "bad" ? "bad" : "", clipboardDebug.severity === "good" ? "good" : ""].filter(Boolean).join(" ")} role={clipboardDebug.severity === "bad" ? "alert" : "status"}>
@@ -9303,13 +9293,13 @@ export const TerminalPane = memo(function TerminalPane({
                 </ModelCatalogDisclosure>
               ) : null}
               {/* With the local draft open its own send sits beside the draft; this one stays only to Stop or send typed terminal text. */}
-              {isFloatingTurnControlSession && voiceInput.settings.terminalTurnControl && (!localComposerOpen || turnControlState !== "idle" || controlledBackgroundWork || turnControlStopping) ? (
+              {isFloatingTurnControlSession && voiceInput.settings.terminalTurnControl && (!localComposerOpen || turnControlState !== "idle" || stopsBackgroundAgents || turnControlStopping) ? (
                 <button
                   type="button"
                   className="terminal-turn-control"
                   data-state={turnControlStopping ? "stopping" : showsTurnStop ? "running" : turnControlState}
-                  aria-label={turnControlStopping ? "Stopping…" : isTurnRunning ? floatingTurnControlStopLabel(sessionResponse?.session.runtimeId ?? null) : controlledBackgroundWork ? BACKGROUND_WORK_LABELS[controlledBackgroundWork] : "Send prompt"}
-                  title={turnControlStopping ? "Stopping…" : isTurnRunning ? floatingTurnControlStopLabel(sessionResponse?.session.runtimeId ?? null) : controlledBackgroundWork ? BACKGROUND_WORK_LABELS[controlledBackgroundWork] : "Send prompt"}
+                  aria-label={turnControlStopping ? "Stopping…" : isTurnRunning ? floatingTurnControlStopLabel(sessionResponse?.session.runtimeId ?? null) : stopsBackgroundAgents ? BACKGROUND_AGENT_STOP_LABEL : "Send prompt"}
+                  title={turnControlStopping ? "Stopping…" : isTurnRunning ? floatingTurnControlStopLabel(sessionResponse?.session.runtimeId ?? null) : stopsBackgroundAgents ? BACKGROUND_AGENT_STOP_LABEL : "Send prompt"}
                   disabled={turnControlStopping || (showsTurnStop ? terminalStatus !== "attached" : !canSendTurn)}
                   onClick={handleTurnControlClick}
                 >

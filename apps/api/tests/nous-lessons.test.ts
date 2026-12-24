@@ -3,6 +3,7 @@ import { NOUS_MESSAGE_MAX_CHARS } from "@space/contracts";
 import { InMemoryNousRepository, type NousNote } from "@space/db";
 import { createNousAppParityWatch } from "../src/nous/app-parity.js";
 import { renderNousWorld } from "../src/nous/digest.js";
+import { kindRead } from "./support/text-read-fake.js";
 import { createNousLessons, keywordLessons, renderLessons } from "../src/nous/lessons.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
 import { claimsDone } from "../src/nous/turn-claims.js";
@@ -410,9 +411,9 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
 
   it("adds a lesson of a known cause to that lesson as an incident, keeps a distinct one apart, and merges a group", async () => {
     const repository = await seeded([{ key: "lessons-1030-vault-unlock", text: "Never make his list depend on a Vault unlock." }]);
-    const lessons = createNousLessons({ notes: (who) => repository.listNotes(who), embed: fakeEmbed, setNote: (who, key, text) => repository.setNote(who, key, text) });
+    const lessons = createNousLessons({ classify: kindRead("CLAIM"), notes: (who) => repository.listNotes(who), embed: fakeEmbed, setNote: (who, key, text) => repository.setNote(who, key, text) });
     await lessons.sync(owner);
-    const tools = createNousTools({ lessons, setNote: (who, key, text) => repository.setNote(who, key, text) } as unknown as NousToolDeps);
+    const tools = createNousTools({ lessons, classify: kindRead("CLAIM"), setNote: (who, key, text) => repository.setNote(who, key, text) } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "turn:lessons02", callId: "call:2", traceId: "trace:2", turn: { reason: "OPERATOR", operatorMessage: null } } as never;
     const merged = await tools.execute("space_note", { key: "lessons-1031-vault-again", text: "31/10 10:03: the pendings list asked for a Vault unlock again." }, ctx); // a note name, not a credential; gitleaks:allow
     expect(merged).toMatchObject({ ok: true, display: "Added the lesson to lessons-1030-vault-unlock (same cause)" });
@@ -456,7 +457,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const choice = "Operator message nous_msg:source0001: Keep my choice.";
     for (const [into, from] of [["lessons-choice", "lessons-incident"], ["lessons-incident", "lessons-choice"]]) {
       const repository = await seeded([{ key: "lessons-choice", text: choice }, { key: "lessons-incident", text: "A factual incident." }]);
-      const lessons = createNousLessons({ notes: (who) => repository.listNotes(who), setNote: (who, key, text) => repository.setNote(who, key, text) });
+      const lessons = createNousLessons({ classify: kindRead("CLAIM"), notes: (who) => repository.listNotes(who), setNote: (who, key, text) => repository.setNote(who, key, text) });
       expect((await lessons.merge(owner, into!, [from!])).text).toMatch(/^Merged lessons-incident into lessons-choice/);
       const notes = (await repository.listNotes(owner)).filter((note) => ["lessons-choice", "lessons-incident"].includes(note.key));
       expect(notes.map((note) => note.key)).toEqual(["lessons-choice"]);
@@ -464,7 +465,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     }
     const repository = await seeded([{ key: "lessons-choice", text: choice }, { key: "lessons-other", text: "Operator message nous_msg:source0002: Keep this too." }]);
     const before = await repository.listNotes(owner);
-    const lessons = createNousLessons({ notes: (who) => repository.listNotes(who), setNote: (who, key, text) => repository.setNote(who, key, text) });
+    const lessons = createNousLessons({ classify: kindRead("CLAIM"), notes: (who) => repository.listNotes(who), setNote: (who, key, text) => repository.setNote(who, key, text) });
     expect(await lessons.merge(owner, "lessons-choice", ["lessons-other"])).toMatchObject({ merged: false, refused: true, text: expect.stringContaining("Nothing merged: operator instructions") });
     // Plan ro5ukMcJnIk4 step 2: through space_lessons the protected-note gate is a refusal, not a tool failure.
     const tools = createNousTools({ lessons, setNote: (who, key, text) => repository.setNote(who, key, text) } as unknown as NousToolDeps);
@@ -481,7 +482,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const ctx = { owner, turnId: "turn:done01", callId: "call:3", traceId: "trace:3", turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:x", content: "", person: true } } } as never;
     const done = { request: "Διόρθωσε τα In progress", summary: "Τα In progress έπεσαν στα 11.", where: "stable" };
     expect(await tools.execute("space_request_done", done, ctx)).toMatchObject({ ok: false, refused: true, display: "Done needs what you checked" });
-    expect(await tools.execute("space_request_done", { ...done, verified: "GET /api/nous/requests?status=IN_PROGRESS on stable: counts.IN_PROGRESS 11" }, ctx)).toMatchObject({ ok: true });
+    expect(await tools.execute("space_request_done", { ...done, proof: [{ kind: "OTHER" }], verified: "GET /api/nous/requests?status=IN_PROGRESS on stable: counts.IN_PROGRESS 11" }, ctx)).toMatchObject({ ok: true });
     expect(await tools.execute("space_request_done", { ...done, where: "no code" }, ctx)).toMatchObject({ ok: true });
   });
 });

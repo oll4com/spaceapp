@@ -6,6 +6,8 @@ import {
   databaseExecuteSqlRequestSchema
 } from "@space/contracts";
 import { databasesService } from "./databases-service.js";
+import { SqlWriteError } from "./types.js";
+import { GitControlError } from "../source-control/errors.js";
 
 function getRequestMode(request: FastifyRequest): "user" | "admin" {
   const query = request.query as Record<string, unknown>;
@@ -13,7 +15,7 @@ function getRequestMode(request: FastifyRequest): "user" | "admin" {
   return (query?.mode === "admin" || headers?.["x-space-mode"] === "admin") ? "admin" : "user";
 }
 
-export function registerDatabasesRoutes(app: FastifyInstance, options: { projectsRoot: string }) {
+export function registerDatabasesRoutes(app: FastifyInstance, options: { projectsRoot: string; requirePin(request: FastifyRequest, action: string): Promise<void> }) {
   databasesService.projectsRoot = options.projectsRoot;
   // 1. List connections
   app.get("/api/databases/connections", async (request: FastifyRequest, reply: FastifyReply) => {
@@ -290,15 +292,24 @@ export function registerDatabasesRoutes(app: FastifyInstance, options: { project
       const body = databaseExecuteSqlRequestSchema.parse(request.body);
       const mode = getRequestMode(request);
       const adapter = await databasesService.getAdapter(body.connectionId, request.user, mode);
-      const result = await adapter.executeSql({
+      const run = (readOnly: boolean) => adapter.executeSql({
         sql: body.sql,
         database: body.database,
         schema: body.schema,
         limit: body.limit,
-        sessionId: body.sessionId
+        sessionId: body.sessionId,
+        readOnly
+      });
+      // The database decides whether the SQL writes: it is tried read-only first, and only a refused one needs the PIN.
+      const result = await run(true).catch(async (error) => {
+        if (!(error instanceof SqlWriteError)) throw error;
+        await options.requirePin(request, "database.sql-write");
+        return run(false);
       });
       return reply.send({ ok: true, ...result });
     } catch (err) {
+      // The protection PIN's answers go out as they are, so the browser asks for the PIN.
+      if (err instanceof GitControlError) throw err;
       const message = err instanceof Error ? err.message : String(err);
       return reply.status(400).send({ ok: false, error: message });
     }

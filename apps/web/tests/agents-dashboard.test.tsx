@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { paneSchema, roomSchema, type Pane } from "@space/contracts";
 import { AgentsDashboard, isRedundantPreview, readStoredRoomFilter } from "../src/features/agents-dashboard/AgentsDashboard.js";
+import { forgetRoomAgents } from "../src/features/agents-dashboard/room-agents.js";
 import { compareAgentEntries, dashboardElapsed, dashboardStatus, isDashboardAgent, dashboardProject, getAgentsIndicatorBorder, markAgentsSeen, resolveAgentStatus } from "../src/features/agents-dashboard/dashboard-model.js";
 
 const { panes } = vi.hoisted(() => ({ panes: vi.fn() }));
@@ -12,6 +13,7 @@ function pane(id: string, patch: Partial<Pane> = {}): Pane {
   return paneSchema.parse({ id: `pane:test-${id.replaceAll(" ", "-")}`, roomId: room.id, title: id, mode: "TERMINAL", status: "IDLE", providerId: null, modelId: null, terminalRuntimeId: "cli:codex", cwd: "/work/space", order: 0, columnSpan: 1, isMaximized: false, isMinimized: false, isClosed: false, split: { parentId: null, direction: null, size: null }, createdAt: at, updatedAt: at, ...patch });
 }
 beforeEach(() => {
+  forgetRoomAgents();
   try { window.localStorage?.clear(); } catch {}
   panes.mockReset();
   HTMLDialogElement.prototype.show = function () { this.open = true; };

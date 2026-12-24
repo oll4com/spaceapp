@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { SystemHealthSeries } from "@space/contracts";
+import { formatAppDate, formatAppTime, formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { formatHealthValue } from "./health-model.js";
 
 export function HealthChart({
@@ -14,6 +16,8 @@ export function HealthChart({
   rangeSeconds?: number;
   endAt?: string;
 }) {
+  // Where the pointer is on the plot, 0 to 1.
+  const [pointer, setPointer] = useState<number | null>(null);
   const entries = series.filter((s) => s.points.length);
   if (!entries.length)
     return (
@@ -29,6 +33,11 @@ export function HealthChart({
         ...entries.flatMap((s) => s.points.map((p) => Date.parse(p.at))),
       );
   const start = end - rangeSeconds * 1000;
+  const pointed = pointer === null ? null : entries[0]!.points.reduce((near, point) => {
+    const distance = (candidate: typeof point) => Math.abs(Date.parse(candidate.at) - start - pointer * rangeSeconds * 1000);
+    return distance(point) < distance(near) ? point : near;
+  });
+  const edgeTime = (time: number) => rangeSeconds >= 86400 ? formatAppDate(time) : formatAppTime(time, { hour: "2-digit", minute: "2-digit" });
   const max = percent
     ? 100
     : Math.max(1, ...entries.flatMap((s) => s.points.map((p) => p.max)));
@@ -43,13 +52,18 @@ export function HealthChart({
       {!compact && (
         <div className="health-chart-axis">
           <span>{formatHealthValue(max, entries[0]!.unit)}</span>
-          <span>0</span>
+          {pointed && <strong>{formatHealthValue(pointed.avg, entries[0]!.unit)} · {rangeSeconds >= 86400 ? formatUserTime(pointed.at, { withDate: true }) : formatAppTime(pointed.at)}</strong>}
         </div>
       )}
       <svg
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="none"
         role="img"
+        onPointerMove={compact ? undefined : (event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          setPointer((event.clientX - box.left) / box.width);
+        }}
+        onPointerLeave={compact ? undefined : () => setPointer(null)}
         aria-label={entries.map((s) => s.label).join(" and ")}
       >
         {!compact && (
@@ -67,6 +81,9 @@ export function HealthChart({
               />
             ))}
           </g>
+        )}
+        {!compact && pointed && (
+          <line className="health-chart-pointer" x1={((Date.parse(pointed.at) - start) / (rangeSeconds * 1000)) * width} x2={((Date.parse(pointed.at) - start) / (rangeSeconds * 1000)) * width} y1={0} y2={height} />
         )}
         {entries.map((s, index) => {
           const points = s.points.filter(
@@ -130,22 +147,8 @@ export function HealthChart({
       </svg>
       {!compact && (
         <div className="health-chart-times">
-          <span>
-            {rangeSeconds >= 86400
-              ? new Date(start).toLocaleDateString()
-              : new Date(start).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-          </span>
-          <span>
-            {rangeSeconds >= 86400
-              ? new Date(end).toLocaleDateString()
-              : new Date(end).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-          </span>
+          <span>{edgeTime(start)}</span>
+          <span>{edgeTime(end)}</span>
         </div>
       )}
       {!compact && (

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import { siteSigninKeySchema, siteSigninRecordSchema, updateUserSettingsInputSchema, type SiteSignin, type UpdateUserSettingsInput, type UserSettings } from "@space/contracts";
 import type { InstanceLinkRecord, InstanceLinkRepository, SiteSigninsRepository } from "@space/db";
-import { appendCanonicalMemoryBlocks, canonicalMemoryBlocks, MONTHLY_MEMORY_FILE_PATTERN, SPACE_MEMORY_DIRECTORY, spaceMemoryMonthlyPath } from "@space/runtime";
+import { appendCanonicalMemoryBlocks, canonicalMemoryBlocks, MONTHLY_MEMORY_FILE_PATTERN, readMemoryFile, SPACE_MEMORY_DIRECTORY, spaceMemoryMonthlyPath } from "@space/runtime";
 import { sendApiError } from "../http-errors.js";
 import type { InstanceLinkReply } from "./client.js";
 
@@ -117,7 +117,7 @@ export function registerLinkSettingsSync(app: FastifyInstance, options: {
 }) {
   const directory = options.memoryDirectory ?? SPACE_MEMORY_DIRECTORY;
   const months = async () => [...new Set((await readdir(directory).catch(() => [])).flatMap((name) => MONTHLY_MEMORY_FILE_PATTERN.exec(name)?.[1] ?? []))].sort();
-  const read = async (month: string) => canonicalMemoryBlocks(await readFile(spaceMemoryMonthlyPath(month, directory), "utf8").catch(() => ""));
+  const read = async (month: string) => canonicalMemoryBlocks(await readMemoryFile(spaceMemoryMonthlyPath(month, directory)).catch(() => ""));
 
   // B's side. Only a link this SpaceApp's person granted "Settings and memory", and only in the sync format this SpaceApp speaks.
   const linked = (request: FastifyRequest, reply: FastifyReply) => {

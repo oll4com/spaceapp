@@ -1,5 +1,6 @@
 import { MFA_ASK } from "./predictions.js";
 import { labTestHold } from "./pane-watch.js";
+import { armedTrigger } from "./task-waits.js";
 import type { NousToolContext } from "./tool-deps.js";
 import { GmailMailboxError } from "../job-apply/gmail-mailbox.js";
 import { SpaceNotFoundError } from "@space/runtime";
@@ -10,7 +11,7 @@ import { siteSigninDomain, publicSiteHost, type PlanWaitsOn } from "@space/contr
 import type { SiteSigninsRepository } from "@space/db";
 import { type InstanceLinkView, type LinkParity } from "../instance-link/routes.js";
 import type { LinkSyncCategory } from "../instance-link/settings-sync.js";
-import { NEEDS_YOU_ASKS, NEEDS_YOU_GO_NOW, NEEDS_YOU_HANDS_EXTRAS, needsOperatorHandsText, type NeedsYouAsks, type NeedsYouEvidence, type OperatorHands } from "@space/contracts";
+import { NEEDS_YOU_ASKS, NEEDS_YOU_GO_NOW, NEEDS_YOU_HANDS_EXTRAS, needsOperatorHandsText, type NeedsYouAsks, type NeedsYouEvidence } from "@space/contracts";
 import { z } from "zod";
 import { resolveControlSettingsAction } from "../space-control-settings.js";
 import {
@@ -95,15 +96,15 @@ export const NOUS_MEMORY_PAGE = 25;
 /** A pane whose task runs this soon (or is overdue) stays open: closing it would only reopen it (operator order 2026-10-24: task panes close too). */
 export const TASK_SOON_MS = 60 * 60_000;
 /** Operator 4/12 (Alex/Dana, Eva/Jack, Bruno/Max held for days, never told): a one-off that ran over TASK_SOON_MS ago and is not marked done, which Standing orders names to Nous. */
-export const ranOneOff = (paneId: string, tasks: readonly TaskItem[], at: number): TaskItem | null => tasks.find((task) => task.paneId === paneId && task.status === "OPEN"
+export const ranOneOff = (paneId: string, tasks: readonly TaskItem[], at: number): TaskItem | null => tasks.find((task) => task.paneId === paneId && task.status === "OPEN" && !armedTrigger(task)
   && Boolean(task.schedule?.lastRunAt) && !task.schedule?.nextRunAt && at - Date.parse(task.schedule!.lastRunAt!) >= TASK_SOON_MS) ?? null;
-/** A task holds its pane when RUNNING, scheduled and due within TASK_SOON_MS or overdue, or a one-off that ran and is not DONE; one reading for close tools and Standing orders (plan clipboard:CTVaL1V3kAFM). */
+/** A task holds its pane when RUNNING, scheduled and due within TASK_SOON_MS or overdue, or a one-off that ran and is not DONE (a trigger task waits again after its run); one reading for close tools and Standing orders (plan clipboard:CTVaL1V3kAFM). */
 export function taskHoldsPane(task: TaskItem, at: number): boolean {
   if (task.status === "DONE" || task.status === "ARCHIVED") return false;
   if (task.status === "RUNNING") return true;
   if (!task.schedule) return false;
   if (Date.parse(task.schedule.nextRunAt ?? "") - at < TASK_SOON_MS) return true;
-  return Boolean(task.schedule.lastRunAt && !task.schedule.nextRunAt);
+  return Boolean(task.schedule.lastRunAt && !task.schedule.nextRunAt) && !armedTrigger(task);
 }
 /** Operator 15/12 (C; Nik closed 15 times in 7 days): a recurring task's pane is kept open, not saved, closed and reopened, while it runs again within this. */
 export const RECURRING_KEEP_MS = 6 * 60 * 60_000;
@@ -123,7 +124,7 @@ export const datedNotes = (notes: Array<{ updatedAt: string }>) => notes.some((n
 export { eachPaneModel } from "./set-pane-model-panes.js";
 
 import { literalArgs } from "./literal-args.js";
-import { declaredHands, HANDS_LABEL, SECURITY_HANDS } from "./operator-hands.js";
+import { declaredHands, declaresNoHands, HANDS_LABEL, SECURITY_HANDS } from "./operator-hands.js";
 type ZodIssue = z.ZodError["issues"][number];
 /** A union's refusal lists the issues of the branch nearest the input (fewest issues, the last on a tie), each with its full path, so the next call is right (R17-4). */
 export function nearestIssues(issues: readonly ZodIssue[], path: PropertyKey[] = []): Array<{ path: string; message: string; unknownKeys?: string[] }> {
@@ -358,7 +359,7 @@ export const securityAsk = (item: Pick<SpaceNotification, "kind" | "source" | "t
   if (item.kind === "SIGN_IN" || HANDOFF_ASK.test(item.kind)) return "a sign-in";
   if ((item.payload.ask as { code?: unknown } | undefined)?.code) return "a one-time code";
   // Φ1.6: declared hands decide alone. Words stay for cards that declare none (copilots, older cards) or only OPERATOR_ORDER, which names no kind.
-  if (declared.length && !declared.includes("OPERATOR_ORDER")) return null;
+  if (declaresNoHands(item.payload) || (declared.length && !declared.includes("OPERATOR_ORDER"))) return null;
   const text = `${item.title}\n${item.body ?? ""}`;
   if (/\bsign[- ]?in\b|\blog[- ]?in\b|captcha/i.test(text)) return "a sign-in";
   if (codeAsk([text]) || MFA_ASK.test(text)) return "a one-time code";
@@ -732,8 +733,6 @@ export { MFA_ASK };
 export const SUPPORT_ASK = /\b(?:password|reset|locked|access|support|recover(?:y)?)\b|υποστήριξ|υποστηριξ|κωδικ|επαναφορ/i;
 // Handlers answer whole; a long answer is paged in execute (space_tool_result reads on), never cut (operator 31/10 «Βγάλε όλα τα όρια»).
 export const clip = (text: string, max = Infinity) => text.length > max ? `${text.slice(0, max - 20)}\n…(truncated)` : text;
-/** R65: the hands whose answer a memory fact may already hold; what the others do (sign in, a code, pay, a call) no memory does. */
-export const MEMORY_HANDS: ReadonlySet<OperatorHands> = new Set(["PERSONAL_DATA", "OPERATOR_ORDER"]);
 // 3/12 REVIEW (ElevenLabs sent, HeyGen "preview before send"): a draft the operator wants to see first is never turned into a send maySend runs.
 // Also the operator's own words in the dialogue (preview-first.ts): «Να δω το κείμενο πριν σταλεί», «Να δω το εμαιλ πριν φυγει», «να το δω πρώτα».
 export const PREVIEW_ONLY = /\b(?:preview|draft)[- ]only\b|\bpreview\b[^.?!\n]{0,40}\b(?:before|first)\b|\b(?:show|let) me (?:see )?(?:\w+ ){0,3}?(?:first|before)\b|\b(?:do not|don't|never) send\b|\bwithout sending\b|δε[ίι]ξ\p{L}* μου[^.?!\n]{0,30}πρ[ώω]τα|μην (?:το |τα |την |τις )?στε[ίι]λ|πριν (?:να )?(?:το |τα |την )?(?:στε[ίι]λ|σταλ|φ[ύυ]γ)|(?<!\p{L})να (?:το |τα |την |τις )?(?:δω|διαβ[άα]σω)(?!\p{L})[^.?!\n]{0,40}?(?:πρ[ώω]τα|πριν)/iu;
@@ -746,10 +745,6 @@ export const PHONE_VALUE = /(?:phone|mobile|\btel\b|τηλ[εέ]φων\p{L}*|κ�
 // shortcut: hosts are IPs, dotted names and pve/vm/ct ids, add a fleet name the cards write otherwise.
 export const HOST_NAMED = /(?<![\w.-])(?:\d{1,3}(?:\.\d{1,3}){3}|pve(?:-\w+)?|(?:vm|ct)\d+|[a-z][\w-]*(?:\.[a-z][\w-]+)+)(?![\w-])/gi;
 export const ACCESS_WORDS = /\bssh\b|\broot\b|\bsudo\b|\baccess\b|πρόσβασ|προσβασ/i;
-/** R66 (4/11 X @oll4com: σύνδεση while the Vault held an x.com login): an item asking someone to sign in (accents folded; «σύνδεσμος» is a link). */
-export const SIGN_IN_ITEM = /\bsign(?:ing)?[ -]?in\b|\blog(?:ging)?[ -]?in\b|\blogin\b|συνδεσ(?!μ)|συνδεθ|συνδεου|\b(?:enter|type)\s+(?:in\s+)?(?:your\s+|the\s+)?(?:password|credentials)\b/;
-/** An account's name (a login label), not an ask to sign in; case-sensitive on purpose. */
-export const ACCOUNT_LABEL = /(?<!\p{L})(?:[Ll]ogin|LOGIN|[Σσ]ύνδεση)\s*:?\s+(?=\p{Lu}|\d)\S+/gu;
 /** A site's name as cards write it: its host; in a text naming no host, its brand as a whole word, a one- or two-letter brand only in capitals; a named host decides alone (R66). */
 /** Only a host the card names (its link, steps or url: target) is its site, since matching by word hits unrelated words and address fragments. */
 export function namesSite(hosts: readonly string[], site: string): boolean {

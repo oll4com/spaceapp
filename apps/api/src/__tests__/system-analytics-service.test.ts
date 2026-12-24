@@ -304,6 +304,38 @@ describe("SystemAnalyticsService", () => {
     await service.dispose();
   });
 
+  it("answers a long period from its last read and reads it again only when asked for fresh figures", async () => {
+    const repository = new InMemorySystemAnalyticsRepository();
+    const summarize = vi.spyOn(repository, "summarizeModelEvents");
+    let nowMs = Date.parse(sampledAt);
+    const service = new SystemAnalyticsService({
+      ...ownedHistory,
+      repository,
+      store: createStore(fixture()),
+      liveSessions: async () => [],
+      now: () => new Date(nowMs),
+      coreCount: 1,
+      readProcessTable: async () => [],
+      readMeminfo: async () => "MemTotal: 1024 kB\nMemAvailable: 1024 kB\n",
+      readProcStat: async () => "cpu 0 0 0 100 0 0 0 0 0 0\n"
+    });
+    await service.warmUsage();
+    expect(summarize).toHaveBeenCalledTimes(3);
+    nowMs += 3_600_000;
+    // An hour later, every route of the period still answers at once and says when it was read.
+    expect((await service.models("30d", "all", false)).sampledAt).toBe(sampledAt);
+    await service.models("30d", "gateway", false);
+    expect(summarize).toHaveBeenCalledTimes(3);
+    const [fresh] = await Promise.all([service.models("30d"), service.models("30d", "direct")]);
+    expect(fresh.sampledAt).toBe(new Date(nowMs).toISOString());
+    expect(summarize).toHaveBeenCalledTimes(4);
+    // Short periods are always read live.
+    await service.models("10m", "all", false);
+    await service.models("10m", "all", false);
+    expect(summarize).toHaveBeenCalledTimes(6);
+    await service.dispose();
+  });
+
   it("shows a running host session even while its database row is temporarily unavailable", async () => {
     const input = fixture();
     const store = {

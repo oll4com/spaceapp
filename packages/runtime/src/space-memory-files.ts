@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { SPACE_DOCS_ROOT } from "@space/contracts";
 
@@ -21,6 +22,10 @@ export const MEMORY_CORE_FILE_PATTERN = /^(?:space|gemini)\.md$/;
 /** Core and domain reference files that recall searches beside the monthly files. */
 // format: file-path
 export const MEMORY_REFERENCE_FILE_PATTERN = /^(?:space|gemini|(?:space|gemini)_core(?:_[a-z_]+)?|agent_task_policies)\.md$/;
+
+/** The CLI agents can write this folder on a Docker install: a link they plant there must not make the API read its own secrets (review 2026-12-24). */
+export const readMemoryFile = (path: string): Promise<string> =>
+  readFile(path, { encoding: "utf8", flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) });
 
 export const isMonthlyMemoryFile = (name: string) => MONTHLY_MEMORY_FILE_PATTERN.test(name);
 export const isMemoryIndexFile = (name: string) => MEMORY_INDEX_FILE_PATTERN.test(name);

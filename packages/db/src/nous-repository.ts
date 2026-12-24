@@ -54,8 +54,8 @@ export interface NousRepository {
   listAnswerLinks(owner: string, since: string): Promise<NousAnswerLink[]>;
   /** The turns that ended at or after `since` and reported outcomes (space_nous_outcome), oldest first. */
   listTurnOutcomes(owner: string, since: string): Promise<NousTurnOutcomes[]>;
-  /** A goal's work history (plan clipboard:jNDx8l-vMEl9): the DONE tool rows of those turns whose tool is one of `names`, written at or after `since`, oldest first. */
-  listTurnTools(owner: string, turnIds: string[], names: string[], since: string): Promise<NousMessage[]>;
+  /** A goal's work history (plan clipboard:jNDx8l-vMEl9): the tool rows (DONE unless `status` says else) of those turns (null: every turn) whose tool is one of `names`, written at or after `since`, oldest first. */
+  listTurnTools(owner: string, turnIds: string[] | null, names: string[], since: string, status?: NousMessage["status"]): Promise<NousMessage[]>;
   /**
    * Clear conversation moves the owner's mark (migration 0270) and touches no row: operator 31/10 «clear the window, never the database».
    * Answers how many rows the dock's latest page now leaves out.
@@ -220,9 +220,11 @@ export class InMemoryNousRepository implements NousRepository {
       ...(typeof (meta.superior as { device?: unknown } | undefined)?.device === "string" ? { superior: (meta.superior as { device: string }).device } : {}) }));
   }
   async listOperatorMessages(owner: string, options: { before?: string; since?: string; limit: number }) {
-    const mine = this.messages.filter((message) => message.ownerUserId === owner && message.kind === "OPERATOR" && (options.since === undefined || message.createdAt >= options.since));
-    const cut = options.before === undefined ? mine.length : mine.findIndex((message) => message.id === options.before);
-    return structuredClone(mine.slice(0, Math.max(cut, 0)).reverse().slice(0, options.limit));
+    // The cursor may be a message of any kind, as in Postgres.
+    const all = this.messages.filter((message) => message.ownerUserId === owner);
+    const cut = options.before === undefined ? all.length : all.findIndex((message) => message.id === options.before);
+    return structuredClone(all.slice(0, Math.max(cut, 0)).filter((message) => message.kind === "OPERATOR" && (options.since === undefined || message.createdAt >= options.since))
+      .reverse().slice(0, options.limit));
   }
   async listReplies(owner: string, ids: readonly string[], since: string) {
     return structuredClone(this.messages.filter((message) => message.ownerUserId === owner && message.kind === "ANSWER" && message.createdAt >= since
@@ -237,9 +239,9 @@ export class InMemoryNousRepository implements NousRepository {
     return structuredClone(this.turns.filter((turn) => turn.ownerUserId === owner && turn.endedAt >= since && turn.outcomes.length)
       .sort((left, right) => left.endedAt.localeCompare(right.endedAt)).map(({ turnId, endedAt, outcomes }) => ({ turnId, endedAt, outcomes })));
   }
-  async listTurnTools(owner: string, turnIds: string[], names: string[], since: string) {
-    return structuredClone(this.messages.filter((message) => message.ownerUserId === owner && message.kind === "TOOL" && message.status === "DONE" && message.createdAt >= since
-      && message.turnId !== null && turnIds.includes(message.turnId) && names.includes(String(message.meta.name))));
+  async listTurnTools(owner: string, turnIds: string[] | null, names: string[], since: string, status: NousMessage["status"] = "DONE") {
+    return structuredClone(this.messages.filter((message) => message.ownerUserId === owner && message.kind === "TOOL" && message.status === status && message.createdAt >= since
+      && (turnIds === null || (message.turnId !== null && turnIds.includes(message.turnId))) && names.includes(String(message.meta.name))));
   }
   async clearMessages(owner: string) {
     this.cleared.set(owner, this.messages.length);
@@ -596,11 +598,11 @@ export class PostgresNousRepository implements NousRepository {
       FROM nous_turn_facts WHERE owner_user_id = $1 AND ended_at >= $2 AND outcomes <> '[]'::jsonb ORDER BY ended_at, turn_id`, [owner, since]);
     return result.rows.map((row) => ({ turnId: row.turnId, endedAt: iso(row.endedAt), outcomes: outcomesOf(row.outcomes) }));
   }
-  async listTurnTools(owner: string, turnIds: string[], names: string[], since: string) {
-    if (!turnIds.length || !names.length) return [];
+  async listTurnTools(owner: string, turnIds: string[] | null, names: string[], since: string, status: NousMessage["status"] = "DONE") {
+    if (turnIds?.length === 0 || !names.length) return [];
     // created_at first: nous_messages has no turn index, the owner's (owner_user_id, created_at) one narrows it to the goal's lifetime.
     const result = await this.pool.query<MessageRow>(`SELECT ${messageColumns} FROM nous_messages WHERE owner_user_id = $1 AND created_at >= $4 AND kind = 'TOOL'
-      AND status = 'DONE' AND turn_id = ANY($2::text[]) AND meta->>'name' = ANY($3::text[]) ORDER BY created_at, id`, [owner, turnIds, names, since]);
+      AND status = $5 AND ($2::text[] IS NULL OR turn_id = ANY($2::text[])) AND meta->>'name' = ANY($3::text[]) ORDER BY created_at, id`, [owner, turnIds, names, since, status]);
     return result.rows.map(messageOf);
   }
   async clearMessages(owner: string) {

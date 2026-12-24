@@ -55,7 +55,7 @@ export type AntigravityModelGroup = string;
 export function antigravityGroupLabel(id: string, displayName?: string | null): string {
   if (id === "gemini") return "Gemini";
   if (id === "claude") return "Claude · GPT";
-  return displayName?.replace(/\s+models?$/i, "").trim() || id;
+  return displayName?.trim() || id;
 }
 
 // The quota groups Google reports for the accounts, in its order: a group no account reports any more is not offered.
@@ -784,8 +784,7 @@ export function cliAccountPlan(runtimeId: CliAccountMenuRuntimeId, profileId: st
   if (runtimeId === "cli:gemini") {
     const account = quota?.agy?.data.find((candidate) => candidate.id === profileId)
       ?? quota?.agy?.outOfRotation?.find((candidate) => candidate.id === profileId);
-    const tier = account?.tier?.trim();
-    return tier ? tier.replace(/^Google\s+/i, "") : null;
+    return account?.tier?.trim() || null;
   }
   if (balance?.runtimeId !== runtimeId) return null;
   return balance.profiles.find((candidate) => candidate.profileId === profileId)?.usage.plan?.trim() || null;

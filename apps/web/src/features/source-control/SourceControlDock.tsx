@@ -27,7 +27,8 @@ import {
 } from "../dock-kit/DockKit.js";
 import "./source-control.css";
 import { SourceControlDiffModal, type DiffReviewNote } from "./SourceControlDiffModal.js";
-import { draftCommitMessage, draftPullRequest, pullRequestDraftUrl } from "./pull-request-link.js";
+import { PullRequestPanel, failingChecksPrompt } from "./PullRequestPanel.js";
+import { createsPullRequests, draftCommitMessage, draftPullRequest, pullRequestDraftUrl } from "./pull-request-link.js";
 import { writeClipboardText } from "../clipboard-dock/clipboard-events.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { publicInstall } from "../pane-visibility/server-modules.js";
@@ -52,7 +53,7 @@ interface Props {
   /** Adds panes to the open room, whose project is where a new pane's worktree is cut (ADMIN/OPERATOR). */
   startIssuePane?: (input: CreateRoomPanesRequest) => Promise<unknown>;
 }
-const baseName = (path: string) => path.split("/").filter(Boolean).pop() || path;
+const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 const tabVisible = () => document.visibilityState !== "hidden";
 const REMOTE_FETCH_INTERVAL_MS = 30_000;
 const REFRESHED_NOTICE = "Repository and remote status refreshed.";
@@ -190,6 +191,16 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
     try { setPrDraft(draftPullRequest(snapshot.branch, (await client.pullRequestCommits(binding.id)).commits)); }
     catch (error) { setError((error as Error).message); }
   };
+  const [prCreating, setPrCreating] = useState(false);
+  const createPr = async () => {
+    if (!binding || !snapshot?.branch || !prDraft) return;
+    setPrCreating(true);
+    try {
+      const created = (await client.createPullRequest(binding.id, { branch: snapshot.branch, title: prDraft.title, body: prDraft.body })).pullRequest;
+      setPullRequest(created); setPrDraft(null); setNotice(`Created pull request #${created.number}.`);
+    } catch (error) { setPrDraft(draft => draft && { ...draft, status: (error as Error).message }); }
+    finally { setPrCreating(false); }
+  };
   const draftCommit = async () => {
     if (!snapshot?.staged.length || (message.trim() && !await confirm({ title: "Replace commit message?", message: "The drafted message replaces what you typed.", confirmLabel: "Replace" }))) return;
     editMessage(draftCommitMessage(snapshot.staged));
@@ -231,6 +242,19 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
       error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Issues could not load."); });
     return () => controller.abort();
   }, [client, issuesOpen, issuesBinding]);
+  // Open pull requests of the same repository, read while their fold is open; one opens in a dialog to review and merge.
+  const [pullsOpen, setPullsOpen] = useState(false);
+  const [pulls, setPulls] = useState<RepositoryIssue[] | null>(null);
+  const [openPull, setOpenPull] = useState<number | null>(null);
+  useEffect(() => { setOpenPull(null); }, [issuesBinding]);
+  useEffect(() => {
+    setPulls(null);
+    if (!pullsOpen || !issuesBinding) return;
+    const controller = new AbortController();
+    client.pullRequests(issuesBinding, controller.signal).then(result => { if (!controller.signal.aborted) setPulls(result.pullRequests); },
+      error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Pull requests could not load."); });
+    return () => controller.abort();
+  }, [client, pullsOpen, issuesBinding]);
   // The new pane uses a CLI already open in this room (never a root shell), one entry per CLI.
   const issueRuntimes = useMemo(() => [...new Map((notePanes ?? []).filter(p => !p.isClosed && p.mode === "TERMINAL" && !!p.terminalRuntimeId && p.terminalRuntimeId !== "cli:root")
     .map(p => [p.terminalRuntimeId!, p.title] as const)).entries()], [notePanes]);
@@ -834,6 +858,7 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
               : <span title={snapshot.initialized ? "No branch is checked out (detached HEAD). Commits made here belong to no branch." : undefined}>{snapshot.initialized ? "Detached (no branch)" : "No repository"}</span>}
             {pullRequest ? <a className={`source-control-pr-link source-control-pr-state is-${pullRequest.checks?.failed ? "failing" : pullRequest.state}`}
               href={pullRequest.checks?.failedUrl ?? pullRequest.url} target="_blank" rel="noopener noreferrer" title={pullRequest.title}>{pullRequestLabel(pullRequest)}</a> : null}
+            {pullRequest && issuesBinding ? <button type="button" className="source-control-pr-link" onClick={() => setOpenPull(pullRequest.number)}>Review</button> : null}
             {pullRequestUrl && pullRequest?.state !== "open" ? <a className="source-control-pr-link" href={pullRequestUrl} target="_blank" rel="noopener noreferrer"
               title={`Open a pull request from ${snapshot.branch} into ${remoteRepository?.defaultBranch} on ${providerName}; you review and submit it there`}>Open pull request</a> : null}
             {pullRequestUrl && pullRequest?.state !== "open" ? <button type="button" className="source-control-pr-link" onClick={() => void openPrDraft()}
@@ -889,6 +914,36 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
                 </div>
               ) : null}
             </div>
+          ) : null}
+
+          {snapshot.initialized && issuesBinding ? (
+            <section className={`source-control-worktrees${pullsOpen ? " is-open" : ""}`} aria-label="Pull requests">
+              <button type="button" className="source-control-section-toggle" aria-expanded={pullsOpen} onClick={() => setPullsOpen(open => !open)}>
+                <ChevronRight className="source-control-section-chevron" size={14} aria-hidden="true" />
+                <span className="source-control-section-title">Pull requests</span>
+                {pulls ? <span className="source-control-count">{pulls.length}</span> : null}
+                <span className="source-control-section-hint" aria-hidden="true">{pullsOpen ? "Hide" : "Show"}</span>
+              </button>
+              {pullsOpen ? (
+                <div className="source-control-worktree-panel">
+                  {!pulls ? <DockState kind="loading" title="Loading pull requests…" /> : (
+                    <div className="source-control-worktree-list">
+                      {pulls.map(pull => (
+                        <div key={pull.number} className="source-control-worktree-item">
+                          <div className="source-control-worktree-info">
+                            <a href={pull.url} target="_blank" rel="noopener noreferrer" title={pull.title}>#{pull.number} {pull.title}</a>
+                          </div>
+                          <div className="source-control-worktree-actions">
+                            <DockButton tone="ghost" onClick={() => setOpenPull(pull.number)}>Review</DockButton>
+                          </div>
+                        </div>
+                      ))}
+                      {remoteRepository ? <a className="source-control-pr-link" href={`${remoteRepository.webUrl}/pulls`} target="_blank" rel="noopener noreferrer">All pull requests on GitHub, forks included</a> : null}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </section>
           ) : null}
 
           {snapshot.initialized && issuesBinding ? (
@@ -1192,12 +1247,18 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
           <label>Title<input className="dock-kit-field" aria-label="Pull request title" value={prDraft.title} onChange={e => setPrDraft({ ...prDraft, title: e.target.value })} /></label>
           <label>Description<textarea className="dock-kit-field" aria-label="Pull request description" rows={8} value={prDraft.body} onChange={e => setPrDraft({ ...prDraft, body: e.target.value })} /></label>
         </div>
+        {snapshot.ahead ? <p className="source-control-muted">Commits not pushed yet: {snapshot.ahead}. The pull request leaves them out until you push.</p> : null}
         {prDraft.status ? <p className="source-control-muted" role="status">{prDraft.status}</p> : null}
         <div className="source-control-dialog-actions">
           <DockButton tone="ghost" onClick={() => void writeClipboardText(`${prDraft.title}\n\n${prDraft.body}`).then(() => setPrDraft({ ...prDraft, status: "Copied." }), (error: Error) => setPrDraft({ ...prDraft, status: error.message }))}>Copy</DockButton>
           <a className="source-control-pr-link" href={pullRequestDraftUrl(binding.provider, remoteRepository, snapshot.branch, prDraft.title, prDraft.body) ?? undefined} target="_blank" rel="noopener noreferrer"
             title={`${providerName} opens its new pull request page; you review and submit it there`}>Open pull request</a>
+          {createsPullRequests(binding.provider) ? <DockButton tone="primary" disabled={prCreating || !prDraft.title.trim()} onClick={() => void createPr()}>{prCreating ? "Creating…" : "Create pull request"}</DockButton> : null}
         </div>
+      </Dialog> : null}
+      {openPull !== null && issuesBinding ? <Dialog title={`Pull request #${openPull}`} onClose={() => setOpenPull(null)}>
+        <PullRequestPanel bindingId={issuesBinding} number={openPull} client={client} sendTargets={noteTargets} onSend={isAdmin ? sendToPane : undefined}
+          onChanged={changed => { setPullRequest(current => current?.number === changed.number ? changed : current); setPulls(list => list && list.filter(pull => pull.number !== changed.number)); }} />
       </Dialog> : null}
       {isSettingsOpen ? (
         <Dialog title="Repository defaults" onClose={() => setIsSettingsOpen(false)}>
@@ -1239,13 +1300,6 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
       {confirmDialog}
     </section>
   </div>;
-}
-
-/** The agent's brief for a pull request whose CI fails; it reads the logs itself through the link or gh. */
-export function failingChecksPrompt(pr: PullRequestStatus, branch: string): string {
-  const failed = pr.checks?.failed ?? 0;
-  return `CI is failing on pull request #${pr.number} "${pr.title}" (branch ${branch}): ${failed} check${failed === 1 ? "" : "s"} failed`
-    + `${pr.checks?.failedUrl ? `, failing run ${pr.checks.failedUrl}` : `, ${pr.url}`}. Read the failing logs (for example gh pr checks ${pr.number} and gh run view --log-failed), fix the cause on ${branch}, and tell me what you changed.`;
 }
 
 /** The agent's brief for an issue; the agent reads the issue itself, so its text stays data, never part of this instruction. */

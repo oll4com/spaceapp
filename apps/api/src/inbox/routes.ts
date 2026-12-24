@@ -27,7 +27,7 @@ export interface InboxRoutesDeps {
     setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>, reason?: string): Promise<SpaceNotification | null>;
   };
   answerNeedsYou(request: FastifyRequest, id: string, input: { option?: string; optionId?: NeedsYouOptionId; text?: string; always?: boolean; back?: "UNCLEAR" | "PROBLEM" }): Promise<NotificationAnswerResult>;
-  answerDecision(owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
+  answerDecision(request: FastifyRequest, owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
   dismissDecision(owner: string, id: string): Promise<NousDecision | null>;
   /** ask-live.ts: the live state of the open hands cards among these notification ids. */
   askLive?(owner: string, refs: string[]): Promise<Map<string, InboxAskLive>>;
@@ -181,7 +181,7 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
           if (input.verb === "ANSWER" && input.option && !picked) throw new SpaceConflictError("That is not one of this question's answers.");
           const answer: NousDecisionAnswerInput = input.verb === "ANSWER" ? { answer: "ANSWER", ...(picked ? { optionId: picked } : {}), ...(input.text ? { text: input.text } : {}) }
             : { answer: input.verb, ...(input.text ? { text: input.text } : {}), ...(input.always && input.verb === "APPROVE" ? { always: true } : {}) };
-          await deps.answerDecision(owner, ask.ref, answer);
+          await deps.answerDecision(request, owner, ask.ref, answer);
           return { refs: [ask.ref], display: null, close: false };
         }
         // A card's answers are its own options, by id; Approve and Decline pick the option of exactly that name (Space's own labels), never a word match.

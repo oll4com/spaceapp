@@ -21,8 +21,8 @@ export const toolRoutingOverrideSchema = z.object({
 export const toolRoutingStateSchema = z.object({
   version: z.literal(1), revision: z.number().int().nonnegative(),
   enabledRuntimeIds: z.array(identifier).max(30),
-  overrides: z.array(toolRoutingOverrideSchema).max(500),
-  profiles: z.array(modelCapabilityProfileSchema).max(500),
+  overrides: z.array(toolRoutingOverrideSchema),
+  profiles: z.array(modelCapabilityProfileSchema),
   visionExceptions: z.array(z.object({
     runtimeId: identifier, modelId: identifier, sessionId: identifier, turnId: identifier,
     actorId: z.string().min(1).max(160), expiresAt: z.string().datetime()
@@ -34,7 +34,7 @@ export const updateToolRoutingSchema = z.object({
   expectedRevision: z.number().int().nonnegative(),
   enabledRuntimeIds: z.array(z.enum(nativeToolRoutingRuntimeIds)).max(nativeToolRoutingRuntimeIds.length)
     .refine(...noRepeatedValues("Duplicate routing runtime.")),
-  overrides: z.array(toolRoutingOverrideSchema).max(500)
+  overrides: z.array(toolRoutingOverrideSchema)
 }).strict().superRefine((input, ctx) => {
   const keys = input.overrides.map((entry) => `${entry.toolId}\0${entry.runtimeId}\0${entry.modelId}`);
   if (new Set(keys).size !== keys.length) ctx.addIssue({ code: "custom", message: "Duplicate routing override." });
@@ -58,6 +58,7 @@ export const spaceToolPolicies: readonly ToolRoutingPolicyV1[] = [
   { toolId: "mcp:space_capturelab", category: "NATIVE_PREFERRED", capability: "capture" },
   { toolId: "mcp:context7", category: "EXTERNAL_SERVICE" },
   { toolId: "mcp:make", category: "EXTERNAL_SERVICE" },
+  { toolId: "mcp:space_user_mcp", category: "EXTERNAL_SERVICE" },
   ...["space-control", "space_ops", "space_browser", "space_progress", "space_playwright_pane", "space_jobapply", "space_mailcopilot", "space_marketingcopilot", "space_freelancecopilot", "space_design", "space_appstudio", "space_video", "space_securitycopilot", "space_monitoringcopilot", "space_engineercopilot", "space_mailcampaigns", "space_vault", "space_services", "lumora", "mission_control"].map((id) => ({
     toolId: `mcp:${id}`, category: "SPACE_EXCLUSIVE" as const
   }))

@@ -35,7 +35,7 @@ async function openServiceReadiness() {
   const resources = await screen.findByRole("dialog", { name: "Resources" });
   fireEvent.click(within(resources).getByRole("button", { name: /^System/ }));
   fireEvent.change(within(resources).getByRole("combobox", { name: "Resource view" }), { target: { value: "services" } });
-  expect(await within(resources).findByRole("heading", { name: "Services & infrastructure" })).toBeTruthy();
+  expect(await within(resources).findByRole("heading", { name: "Services" })).toBeTruthy();
   return resources;
 }
 
@@ -3149,12 +3149,11 @@ describe("Space web shell", () => {
     const resources = await screen.findByRole("dialog", { name: "Resources" });
     const summaryRow = (name: RegExp) => within(resources).getByRole("button", { name });
     await waitFor(() => expect(summaryRow(/^System/).querySelector(".resources-summary-value")?.textContent).toBe("CPU 17% · RAM 80%"));
-    await waitFor(() => expect(summaryRow(/^CLI sessions/).querySelector(".resources-summary-value")?.textContent).toBe("3"));
     // No account list in this fixture: no Accounts & quotas row (plan clipboard:sJpyQIBFGszW).
     expect(within(resources).queryByRole("button", { name: /^Accounts & quotas/ })).toBeNull();
     fireEvent.click(summaryRow(/^System/));
-    expect(await within(resources).findByText("Swap")).toBeTruthy();
-    expect((within(resources).getByText("Swap").parentElement as HTMLElement).textContent).toContain("10%");
+    const performance = await within(resources).findByRole("navigation", { name: "Performance metrics" });
+    expect(within(performance).getByText("Swap").parentElement?.textContent).toContain("10%");
     fireEvent.click(within(resources).getByRole("button", { name: "Close Resources" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Resources" })).toBeNull());
 

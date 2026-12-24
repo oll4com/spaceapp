@@ -1,10 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ComponentProps } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CopilotRail } from "../src/features/copilot-kit/CopilotRail.js";
 import { Activity } from "../src/features/ui-theme/app-icons.js";
-import { CopilotCommandBar, CopilotRunControls, type CopilotRunState } from "../src/features/copilot-kit/CopilotCommandBar.js";
+import { CopilotCommandBar, CopilotRunControls, CopilotStarters, OWN_STARTERS, type CopilotRunState } from "../src/features/copilot-kit/CopilotCommandBar.js";
 
 afterEach(cleanup);
 
@@ -52,6 +53,40 @@ describe("CopilotRunControls (operator 19/12: one Start or Stop in every copilot
     expect(screen.getByRole("status").textContent).toContain("by Space Control");
     view.rerender(bar(true));
     expect(screen.getByRole("status").textContent).not.toContain("by Space Control");
+  });
+
+  it("the pill says when an idle copilot starts next, never while it runs, is Stopped or the time has passed", () => {
+    const bar = (state: CopilotRunState, checked: boolean, at: number) => <CopilotCommandBar ariaLabel="bar" layout="split" agent={null} rail={{ open: false, collapseLabel: "c", expandLabel: "e", onToggle: vi.fn() }}
+      status={{ tone: "idle", label: "Idle", next: { reason: "FOLLOW_UP", at: new Date(at).toISOString() } }} run={{ state, onRun: vi.fn() }} paused={{ checked, onChange: vi.fn() }} />;
+    const later = Date.now() + 3_600_000;
+    const view = render(bar("IDLE", false, later));
+    expect(screen.getByRole("status").textContent).toContain("next: follow-ups");
+    for (const other of [bar("RUNNING", false, later), bar("IDLE", true, later), bar("IDLE", false, Date.now() - 1000)]) {
+      view.rerender(other);
+      expect(screen.getByRole("status").textContent).not.toContain("next:");
+    }
+  });
+
+  it("Setup names who can start each copilot with the pill's labels", () => {
+    const always = "It can be started: by you · by Space Control · by an agent · ";
+    const own: Record<ComponentProps<typeof CopilotStarters>["copilot"], string> = { FREELANCE: "by the schedule", JOB: "by the schedule", MARKETING: "by the schedule",
+      MAIL: "by new mail · by the schedule", MONITORING: "by a brief", SECURITY: "by a brief · by the schedule" };
+    for (const [copilot, starters] of Object.entries(own)) {
+      expect(render(<CopilotStarters copilot={copilot as keyof typeof own} />).container.textContent).toBe(always + starters);
+    }
+  });
+
+  it("Setup's starters are the ones each copilot's API code starts runs with", () => {
+    const folders: Record<keyof typeof OWN_STARTERS, string> = { FREELANCE: "freelance-copilot", JOB: "job-apply", MARKETING: "marketing-copilot", MAIL: "mail-copilot", MONITORING: "monitoring-copilot", SECURITY: "security-copilot" };
+    for (const [copilot, folder] of Object.entries(folders)) {
+      const root = join(__dirname, "../../api/src", folder);
+      const code = readdirSync(root).filter((file) => file.endsWith(".ts")).map((file) => readFileSync(join(root, file), "utf8")).join("\n");
+      const found = new Set([...code.matchAll(/(?:\b(?:startRun|autostart)\([^\n]*, |startedBy: (?:CopilotRunStarter = )?)"([A-Z_]+)"/g)].map((match) => match[1]!));
+      // Every copilot's run route takes an agent; Security's watch pass starts its agent with no run event to read here.
+      found.delete("AGENT");
+      if (copilot === "SECURITY") found.add("SCHEDULE");
+      expect([...found].sort(), copilot).toEqual([...OWN_STARTERS[copilot as keyof typeof OWN_STARTERS]].sort());
+    }
   });
 
   it("shows the newest activity under the bar", () => {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   inspectPlaybackTargets,
   registerRoomPlaybackTarget,
-  runRoomPlaybackCommand
+  runExtendedPlaybackCommand
 } from "../src/features/room-agent/room-playback-control.js";
 import {
   VIBE_MUSIC_PLAYBACK_STORAGE_KEY,
@@ -53,10 +53,10 @@ describe("useVibeMusicMount", () => {
     const view = render(<Harness roomId="room:agent" requested={false} />);
     expect(inspectPlaybackTargets("room:agent")).toEqual([{ id: VIBE_MUSIC_PLAYBACK_TARGET_ID, kind: "MUSIC", playing: false }]);
 
-    const result = runRoomPlaybackCommand("room:agent", "request:play", { type: "MUSIC", action: "PLAY", target: "AUTO" });
+    const result = runExtendedPlaybackCommand("room:agent", { kind: "playback", operation: "play", target: "AUTO" } as Parameters<typeof runExtendedPlaybackCommand>[1]);
     expect(await view.findByText("player mounted")).toBeTruthy();
 
-    expect(await result).toBe(true);
+    expect(await result).toMatchObject({ ok: true });
     expect(run).toHaveBeenCalledWith({ type: "MUSIC", action: "PLAY", target: "AUTO" });
     expect(inspectPlaybackTargets("room:agent")).toHaveLength(1);
   });

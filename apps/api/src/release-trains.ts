@@ -51,7 +51,7 @@ export const releaseTrainInputSchema = z.object({
   version: version.optional(),
   commit: sha.optional(),
   sourceSha: sha.optional().describe("The commit the release candidate is built from (op candidate)."),
-  note: z.string().trim().max(300).optional(),
+  note: z.string().trim().optional(),
   lab: releaseLabProofSchema.optional().describe("op lab: the captain's lab proof for the candidate named by sourceSha.")
 }).strict();
 export type ReleaseTrainInput = z.infer<typeof releaseTrainInputSchema>;

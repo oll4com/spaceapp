@@ -161,7 +161,7 @@ export async function main(argv, env = process.env) {
     const localAt = options.at && !options.tz && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/.test(String(options.at).trim());
     const schedule = parseSchedule(options, localAt ? (await call(env, "?page=1&pageSize=1")).timeZone : undefined);
     const task = await call(env, "", { method: "POST", body: JSON.stringify({ title: options.title, objective: options.prompt, ...(schedule ? { schedule } : {}), ...planOf(options), ...(options.another ? { another: true } : {}) }) });
-    return `Added ${line(task)}`;
+    return `Added ${line(task)}${task.runsElsewhere ? `\n${task.runsElsewhere}` : ""}`;
   }
   if (command === "edit") {
     const [id, ...more] = rest;
@@ -197,7 +197,7 @@ export async function main(argv, env = process.env) {
     // mailToken: the check's own read-only mail token (task-mail-read-token.ts), never this pane's bridge token.
     writeTrigger(dir, { taskId: id, title: task.title, command: options.check.trim(), everyMinutes, url: `${base}${path}`, token,
       ...(mailToken ? { mailToken, mailEndpoint: `${base}/api/cli/mail-copilot` } : {}), previousSchedule: previous });
-    return `${id} now runs only when its check finds a new reason; the check runs every ${everyMinutes} min (timer: space-task-triggers.timer).\nSee it: node ${new URL("./space-task-triggers.mjs", import.meta.url).pathname} list`;
+    return `${id} now runs only when its check finds a new reason; the check runs every ${everyMinutes} min (timer: space-task-triggers.timer).\nNothing left to do until then? Report space-progress waiting "<what you wait for>" --next ${id} (the id alone): this pane then closes and the task reopens it.\nSee it: node ${new URL("./space-task-triggers.mjs", import.meta.url).pathname} list`;
   }
   if (command === "untrigger") {
     const [id] = rest;

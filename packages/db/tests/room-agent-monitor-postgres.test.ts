@@ -97,7 +97,20 @@ it.skipIf(postgresUnavailable)("keeps the room monitor switch, pane activity and
     const open = await repository.addEvent({ roomId: "mon:room2", paneId: null, paneName: "Eve", kind: "WAITING", severity: "ATTENTION", title: "Eve is waiting", detail: null, permissionPrompt: true });
     const done = await repository.addEvent({ roomId: "mon:room2", paneId: null, paneName: "Eve", kind: "STUCK", severity: "ATTENTION", title: "Eve is stuck", detail: null });
     await repository.updateEvent(done.eventId, { status: "HANDLED", decision: "Nous answered.", outcome: "NOUS" });
+    // A "finished" card is acknowledged with its pane's earlier ones, or with every pane's.
+    const bob = [1, 2].map(() => ({ roomId: "mon:room1", paneId: null, paneName: "Bob", kind: "FINISHED" as const, severity: "INFO" as const, title: "Bob finished", detail: null }));
+    const first = await repository.addEvent(bob[0]!), dana = await repository.addEvent({ ...bob[0]!, paneName: "Dana" }), last = await repository.addEvent(bob[1]!);
+    await repository.ackFinished(last, false);
+    const statuses = async () => (await Promise.all([first, dana, last].map(event => repository.getEvent(event.eventId)))).map(event => event?.status);
+    expect(await statuses()).toEqual(["ACKED", "OPEN", "ACKED"]);
+    await repository.ackFinished(last, true);
+    expect(await statuses()).toEqual(["ACKED", "ACKED", "ACKED"]);
+    await pool.query("DELETE FROM room_agent_events WHERE room_id = 'mon:room1'");
+    const asked = await repository.addEvent({ roomId: "mon:room2", paneId: null, paneName: "Eve", kind: "ERROR", severity: "ATTENTION", title: "Eve stopped", detail: null });
+    await repository.updateEvent(asked.eventId, { status: "ESCALATED", decision: "Needs you.", outcome: "ESCALATED" });
     await pool.query("DELETE FROM rooms WHERE id = 'mon:room2'");
+    expect(await repository.getEvent(asked.eventId)).toMatchObject({ status: "RESOLVED", decision: "Needs you.", outcome: "ESCALATED" });
+    await pool.query("DELETE FROM room_agent_events WHERE event_id = $1", [asked.eventId]);
     const kept = await repository.listOwnerEvents("mon:owner", since);
     expect(kept.map(event => [event.eventId, event.status, event.decision, event.outcome, event.permissionPrompt])).toEqual([
       [done.eventId, "HANDLED", "Nous answered.", "NOUS", false], [open.eventId, "RESOLVED", "The room was deleted.", "ROOM_DELETED", true]]);

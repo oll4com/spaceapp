@@ -1,4 +1,5 @@
 import { wireExampleStore } from "./examplestore-wiring.js";
+import { conversationReader } from "./conversation-read.js";
 import { jsonFileStore } from "./json-file-store.js";
 import { sentryReleaseLines, sentryReleasesDeployedSince, sentryToken } from "../sentry-api.js"; import { assertTaskPlan, openPlanOfTask } from "../task-plan-link.js";
 import { managedBox } from "../app-version.js";
@@ -30,13 +31,12 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { sendBytes } from "../artifact-read-routes.js";
 import { browserIdleMinutes, withHoldCode, panesTowardCap, eventSchema, inboxThreadState, type InboxEvent, reasoningEffortSchema, notificationIdSchema, listMemoryQuerySchema, COPILOT_QUESTION_SOURCES, NOUS_FIRST_SOURCES, mergeNousSettings, copilotQuestionItemId, heldForNous, heldUnderAllowance, isCopilotQuestion, isNousApproval, isNousFirstCard, needsYou, waitsOnOperator, nousDecisionRunsWhen, nousProvider, nousModelMatchesProvider, nousSettingsWithProvider, nousSettingsSchema, ownerWorkingTimeZone, ownerChosenTimeZone, withNousPublicDefaults, NOUS_SPACE_ROUTES, type Artifact, type AuditEvent, type AuthUser, type ClipboardItem, type ManagedPlanExecution, type NousGlobalHold, type NousDecision, type NousOverview, type NousSettings, historySince, planIsParked, nousTestTargetSchema, agentLanguageOf, agentWritingLanguageOf, chosenAgentLanguageOf, type GatewayAccount, type DeployQueueTicket, type FreelanceEgressRoute, type NousTurnReason, type Pane, type TokenUsagePeriod, type RoomAgentEvent, type SpaceNotification, type NeedsYouApprovalRate, NOUS_LEARNED_APPROVE_PERCENT, type NotificationRaiseInput, appointmentHoursRule, ownerAppointmentHours, type Room } from "@space/contracts";
-import type { NousNote, RailAnswerBy } from "@space/db";
-import { InMemoryNousGoalsRepository, PostgresNousGoalsRepository, InMemoryNousProgramsRepository, PostgresNousProgramsRepository, InMemoryNousPaneSummariesRepository, PostgresNousPaneSummariesRepository, InMemoryNousAwayRepository, InMemoryPaneReportsRepository, PostgresNousAwayRepository, PostgresPaneReportsRepository, InMemoryNousFollowupsRepository, InMemoryNousPaneChecksRepository, InMemoryNousPaneWatchRepository, PostgresNousPaneWatchRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousRepository, PostgresNousFollowupsRepository, PostgresNousPaneChecksRepository, PostgresNousPaneCloseoutsRepository, PostgresNousPlanMarksRepository, PostgresNousRepository, PostgresSpaceStore, InMemoryNousChangesRepository, PostgresNousChangesRepository, InMemoryNousEvalCasesRepository, PostgresNousEvalCasesRepository, InMemoryNousLessonStatsRepository, PostgresNousLessonStatsRepository, type PaneReport, InMemoryNousSharedMemoryRepository, PostgresNousSharedMemoryRepository, InMemoryInboxRepository, PostgresInboxRepository } from "@space/db";
+import { InMemoryNousGoalsRepository, PostgresNousGoalsRepository, InMemoryNousProgramsRepository, PostgresNousProgramsRepository, InMemoryNousPaneSummariesRepository, PostgresNousPaneSummariesRepository, InMemoryNousAwayRepository, InMemoryPaneReportsRepository, PostgresNousAwayRepository, PostgresPaneReportsRepository, InMemoryNousFollowupsRepository, InMemoryNousPaneChecksRepository, InMemoryNousPaneWatchRepository, PostgresNousPaneWatchRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousRepository, PostgresNousFollowupsRepository, PostgresNousPaneChecksRepository, PostgresNousPaneCloseoutsRepository, PostgresNousPlanMarksRepository, PostgresNousRepository, PostgresSpaceStore, InMemoryNousChangesRepository, PostgresNousChangesRepository, InMemoryNousEvalCasesRepository, PostgresNousEvalCasesRepository, InMemoryNousLessonStatsRepository, PostgresNousLessonStatsRepository, type NousNote, type PaneReport, type RailAnswerBy, InMemoryNousSharedMemoryRepository, PostgresNousSharedMemoryRepository, InMemoryInboxRepository, PostgresInboxRepository } from "@space/db";
 import { createNousFollowups, isWaiting, readTicket, ticketMergedOnMain } from "./followups.js";
-import { localDayHour, operatorAsksByDay, type NousDeferral } from "./daily-review.js";
+import { localDayHour, NOUS_REVIEW_WINDOW_MS, operatorAsksByDay, type NousDeferral } from "./daily-review.js";
 import { createNousGoals, goalScorePoints } from "./goals.js";
 import { createGoalHistory } from "./goal-history.js"; import { laneModel, NOUS_LANE_IDS, operatorPaneNames } from "./lanes.js"; import { PANES_SHORT } from "./lanes-light.js";
-import { allNotifications, baseRateRecommendation, cardMemoryEntries, createNousPaneNotices, principleAgainst, principlePick, reportAnswerTool, reportNoticeKey } from "./pane-notices.js";
+import { allNotifications, baseRateRecommendation, cardMemoryEntries, createNousPaneNotices, reportAnswerTool, reportNoticeKey } from "./pane-notices.js";
 import { closePlanWaitOnAnswer, createPlanNeedsYou, operatorWait, planOpen, titleOf as planTitleOf, unblockPlanWait } from "./plan-needs-you.js";
 import { briefSources, copilotPaneKept, copilotPanesWithWork, copilotRunWorks } from "./copilot-queue.js";
 import { COPILOT_SOURCE_OF, heldCardLine, heldQuestionItem, heldQuestionRecall, sweepCopilotQuestions } from "./copilot-questions.js"; import { copilotWindowed, createCopilotWindows } from "./copilot-window.js";
@@ -51,7 +51,8 @@ import { hiddenRoomPlans, nousPlanActivity, renderNousPlanActivity } from "./sta
 import { buildPlanMap, createPlanHoldsMonitor, HARD_HOLDS, planMapParts, renderClosedWithWork, renderParkedPlans, renderPlanMap, planHoldText, stalledHold, type PlanMap } from "./plan-map.js";
 import { createParkedPlans, parkedSince, waitEndsItself } from "./parked-plans.js";
 import { publishNousEvent } from "./stream-events.js";
-import { createStandingOrders, createSweepGit, panePendingWorktreePaths, panePendingWorktrees, type CleanSweepMark, type CloseoutBrowser, type NousStandingOrders } from "./standing-orders.js"; import { copilotRoundFileStore } from "./copilot-round.js";
+import { createSweepGit } from "./sweep-git.js";
+import { createStandingOrders, panePendingWorktreePaths, panePendingWorktrees, type CleanSweepMark, type CloseoutBrowser, type NousStandingOrders } from "./standing-orders.js"; import { copilotRoundFileStore } from "./copilot-round.js";
 import { vaultFencedTargets } from "../vault/fence-hooks.js";
 import { createCanonicalSpaceMemoryBridge, makeSpaceId, SpaceNotFoundError, type SpaceEventBus } from "@space/runtime";
 import { cookieName, verifySession } from "../auth.js";
@@ -63,6 +64,7 @@ import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
 import { createWorkerCliMoveRunner } from "../chess/chess-cli.js";
 import { registerNousMcpRoute } from "./mcp.js";
 import { nextPlanStep, paneLabel, renderNousWorldSections } from "./digest.js";
+import { openEngineerTabs } from "./engineer-tabs.js";
 import { placementLine } from "./pane-placement.js";
 import { promptSection, retrievedSectionChars, type PromptPart } from "./retrieval.js";
 import { createRequestWaitAlerts, operatorWaitOf, operatorWaitsFrom, promptsComing, queuedTexts, renderRequestsWaiting, waitingRequestsOf, type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "./requests-waiting.js";
@@ -80,12 +82,13 @@ import { mirrorLedger, syncRailLedger } from "./rail-ledger.js";
 import { onModelUnavailable } from "../model-unavailable.js";
 import { createMcpStaleWatch, mcpServersChangedAt, type McpStalePane } from "./mcp-stale.js";
 import { createNousLessons, within } from "./lessons.js"; import { recallMemories } from "./memory-recall.js";
-import { createMemoryEmbeddings } from "../memory-embedding-smoke.js";
-import type { SpaceApiConfig } from "../config.js";
+import { createRoomAgentNous, type RoomAgentNous } from "../room-agent-nous.js";
+export { nousLessonEmbedder } from "../memory-embedding-smoke.js";
 import { createNousAppParityWatch } from "./app-parity.js";
 import { createNousResetCredits } from "./reset-credits.js";
 import { briefsWaitingText, createCopilotBriefWatch } from "../copilot-brief-watch.js";
 import { isCliPane } from "../pane-guards.js";
+import { isCopilotPaneMode } from "../room-pane-commands.js";
 import { registerNousRoutes } from "./routes.js";
 import { createStepTranslations } from "./step-translations.js";
 import { createCardTranslator } from "../notifications/translate.js";
@@ -93,7 +96,7 @@ import { registerNousAttachments, type NousAttachments } from "./attachment-rout
 import { noteOperatorActive, ownerClockLine, ownerQuietNow, ownerTimeHeader, setOperatorActivityReader } from "../owner-clock.js";
 import { operatorLanguageRule } from "../agent-bootstrap.js";
 import { createNousPaneWatch, paneCheckedText, paneRoundLine, paneWatchEntries, paneVerdictHint, paneWatchOverview, renderPanesNotChecked } from "./pane-watch.js";
-import { createPaneChangeLog } from "./pane-change-log.js"; import { PANE_WATCH_REVIEW_ACTIONS, paneTimeline, paneTimelineLines, paneWatchChanges, paneWatchReviewLines, parkedByNous, parkedPastDate, parkedPastDateLine, taskMakers } from "./pane-timeline.js";
+import { createPaneChangeLog } from "./pane-change-log.js"; import { PANE_WATCH_REVIEW_ACTIONS, paneTimeline, paneTimelineLines, paneWatchChanges, paneWatchReviewLines, parkedByNous, parkedPastDate, lateTriggers, parkedPastDateLine, parkedUnfinished, taskMakers } from "./pane-timeline.js";
 import { nousScorecard, NOUS_SCORECARD_WINDOW_DAYS } from "./progress.js";
 import { createPaneLastAnswer, createPaneSaves, createPaneSaveTurn } from "./last-answer.js";
 import { alwaysApproveCounts, createNousService, type NousService } from "./service.js"; import { wireMemoryReview } from "./memory-review.js"; import type { NousSelectedModel } from "./model-choice.js";
@@ -111,7 +114,7 @@ import { cachedTokenUsage, registerTokenUsageRoute, tokenUsageBreakdown, tokenUs
 import { createNousScore, nousScoreErrors, goalProgressDays, nousScoreLine, NOUS_SCORE_RESET_NOTE, NOUS_SCORE_RULES, NOUS_SCORE_PERIOD_DAYS, parseScoreReset, registerNousScoreRoutes, scoreUtilization } from "./score.js";
 import { scoreRequests } from "./score-requests.js";
 import { approvalStates } from "./approvals.js";
-import { handsKind, heldNeedsHands, createNousTools, nousToolDefinitions, queuedPromptsReader, type BrowserTabsRow } from "./tools.js";
+import { handsKind, heldNeedsHands, createNousTools, lazyNousToolDefinitions, queuedPromptsReader, type BrowserTabsRow } from "./tools.js";
 import { createNousFiles, NOUS_FILES_ROOT, NOUS_OWN_LINK, reviewDraftFile } from "./files.js";
 import { createFileMentions, type FileMentions } from "./file-mentions.js";
 import { namedRefChecks } from "./card-claims.js";
@@ -128,6 +131,8 @@ import { createNousWeb, readThroughSharpSearch } from "./web.js";
 import { createNousGit, git as nousGitRead } from "./git.js";
 import { createNousDb, NOUS_DB_READER, nousDbArgsSchema, nousDbPool } from "./db.js";
 import { vaultBrokerReport } from "../vault/broker-report.js";
+import { pinnedAnswer, type OperatorPress } from "./irreversible-yes.js";
+import { rootPaneOf } from "../root-session.js";
 import { persistAgentFile } from "../cli-agent-files.js";
 import { localArtifactFilePath } from "../artifact-storage.js";
 import { isPromotion, readDeployQueue } from "../deploy-queue.js";
@@ -179,24 +184,18 @@ const SETTINGS_CACHE_MS = 15_000;
 /** An operator turn waits at most this long for a room's panes, then shows the room as unread, so one stuck room read never holds the first answer. */
 const NOUS_OPERATOR_ACTIVITY_WAIT_MS = 10_000;
 /** R65: a lesson about asking the operator what Space already held. */
-const NOUS_ASK_LAST_LESSON = /predict-from-known|prerequisite|could have (?:found|decided|known)|ask[- ]last|ee5a573e|already (?:held|had|knew|answered)|before (?:you )?ask|θα μπορούσες να το βρεις|ρωτ[άα]ς πριν/i;
 /** Standing orders (standing-orders.ts): the first tick soon after the API starts, then every minute (each owner on its own interval). */
 const STANDING_FIRST_TICK_MS = 2 * 60_000;
 
-/** Space Memory's own embeddings (bge-m3 through Space Gateway) for Nous's lessons, when the instance has them configured. */
-export const nousLessonEmbedder = (config: SpaceApiConfig) => config.memoryEmbeddingProvider && config.memoryEmbeddingModel && config.memoryEmbeddingKeyFile
-  ? (texts: string[], purpose: "document" | "query") => createMemoryEmbeddings(config, texts, { taskType: purpose === "query" ? "RETRIEVAL_QUERY" : "RETRIEVAL_DOCUMENT" })
-  : undefined;
-
 export interface NousWiring {
-  service: NousService; /** The owner's notes (mail-triggers.ts reads the mail rules). */ notes(owner: string): Promise<NousNote[]>;
+  service: NousService; /** The Room Agent on Nous's models. */ roomAgent: RoomAgentNous; /** The owner's notes (mail-triggers.ts reads the mail rules). */ notes(owner: string): Promise<NousNote[]>;
   /** Nous's tools for an administrator's Dot (dot-tools.ts). */ listTools(): Promise<import("./tool-definitions.js").NousToolDefinition[]>; executeTool: ReturnType<typeof createNousTools>["execute"];
   /** Workspace files named in Space's texts, filed in Agent Files (nous_msg:8e7e6c25). */
   fileMentions: FileMentions; /** The program registry: Mail Copilot sends from the address each program was applied with. */ programs: { list(owner: string): Promise<import("@space/contracts").NousProgram[]> };
   providerRecovered(owner: string, room: Room, delivery: string, pool: string): Promise<void>;
   active(owner: string): Promise<boolean>;
   /** Ask Last step 7: new copilot questions wait for Nous (its switch, Nous on, its model working). */
-  holdsCopilotQuestions(owner: string): Promise<boolean>;
+  holdsCopilotQuestions(owner: string): Promise<boolean>; /** Whether a card asks for a code that dies within minutes, or Nous holds nothing now: it shows at once. */ expiringCode(card: { ownerUserId: string; title: string; body: string | null }): Promise<boolean>;
   /** Nous on (autonomous here) and "May send to third parties" on: copilot reviews and Mail campaigns are Nous's, never the operator's. */
   coversApproval(owner: string): Promise<boolean>;
   /** A room monitor event (every kind, every room); a new FINISHED or WAITING event also stores the pane's report (every instance). */
@@ -207,8 +206,6 @@ export interface NousWiring {
   autoAnswer(record: SpaceNotification): Promise<SpaceNotification | null>; /** Operator 14/12: a review card kind's acceptance rate, or null. */ approvalRate(card: Pick<SpaceNotification, "ownerUserId" | "source" | "kind" | "title" | "body" | "payload">): Promise<NeedsYouApprovalRate | null>;
   /** R16-9: a needs-you card's recommended option from the operator's base rate of its kind (30 days of the ledger). */
   recommend(card: { ownerUserId: string; source: string; kind: string; options: string[] }): Promise<{ option: string; answers: number } | null>;
-  /** 23/11 REVIEW: another producer's card pick against the operator's principle rule gets the option that follows it (`principlePick`), or null. */
-  principlePick(card: { recommended: string; context: string; options: string[] }): Promise<{ option: string; rule: { id: string; title: string } } | null>;
   /** Each CLI pane's progress reports (plan clipboard:ot6-jLKOWDNC). */
   paneReports: PaneReports;
   /** Space Gateway's pace cap does not hold this pane now: an open operator request names it, or Nous's pace cap emergency covers it. */
@@ -273,8 +270,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const { store } = options;
   const mutes = createNousMutes();
   const databaseUrl = store instanceof PostgresSpaceStore && options.config.databaseUrl ? options.config.databaseUrl : null;
-  const sharedRepository = databaseUrl ? PostgresNousSharedMemoryRepository.fromConnectionString(databaseUrl) : new InMemoryNousSharedMemoryRepository();
-  const sharedMemory = createSharedMemory({ repository: sharedRepository, multiUser: options.config.multiUserEnabled === true,
+  const sharedRepository = databaseUrl ? PostgresNousSharedMemoryRepository.fromConnectionString(databaseUrl) : new InMemoryNousSharedMemoryRepository(), reads = nousReads(options.config);
+  const sharedMemory = createSharedMemory({ repository: sharedRepository, multiUser: options.config.multiUserEnabled === true, read: reads.read,
     notice: (owner, key, text, done, discarded) => late.service!.notice(owner, key, text, done, { onDiscard: discarded }) });
   const repository = options.repository ?? (databaseUrl ? PostgresNousRepository.fromConnectionString(databaseUrl) : new InMemoryNousRepository());
   logDecisions(repository); closePlanWaitOnAnswer(repository, store, options.notifications);
@@ -330,7 +327,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     .find((report) => report.source === "AGENT" && !["TURN_END", "TODO", "HEARTBEAT"].includes(report.status)) ?? null;
   const codePageOpen = createCodePageOpen({ store, ...(options.browserAgents ? { agents: options.browserAgents } : {}) });
   const paneActivity = async (pane: Pane) => (await options.readActivity(pane.roomId)).details[pane.id];
-  const paneReports = createPaneReports({ repository: paneReportsRepository, store, paneActivity, lastAnswer: async (pane) => lastAnswer ? lastAnswer(pane) : null,
+  const paneReports = createPaneReports({ classify: reads.kept, repository: paneReportsRepository, store, paneActivity, lastAnswer: async (pane) => lastAnswer ? lastAnswer(pane) : null,
     screen: async (pane) => (await options.inspectPane(pane)).text ?? null, log: { warn: (details, message) => app.log.warn(details, message) },
     notifications: pageNotifications, signinCard, pageLive: codePageOpen,
     planDone: async (owner, planId) => { const plan = await store.getClipboardItem(owner, planId); return Boolean(plan && !planOpen(plan)); },
@@ -349,8 +346,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       // A pane that finished comes to Nous at once (standing orders run within a minute).
       if (report.status === "DONE" || report.status === "FAILED" || report.status === "TURN_END") late.standing?.soon(owner);
       if (report.source === "AGENT") void reportNotice(owner, report).catch((error) => app.log.warn({ err: error }, "Nous could not take a pane report."));
-      // Operator 21/11 18:05 BKK: a copilot's "relaunch Chrome" ask is done at once, not left as a needs-decision (browser-unresponsive.ts).
-      if (options.paneBrowserAccounts) void relaunchOnReport({ store, relaunch: reportRelaunch }, report).catch((error) => app.log.warn({ err: error }, "A reported Chrome relaunch failed."));
+      // Operator 21/11 18:05 BKK: a stuck copilot's hung Chrome is relaunched at once, not left as a needs-decision (browser-unresponsive.ts).
+      if (options.paneBrowserAccounts && options.browser) void relaunchOnReport({ store, browser: options.browser, relaunch: reportRelaunch }, report).catch((error) => app.log.warn({ err: error }, "A reported Chrome relaunch failed."));
       // Plan clipboard:JD8EbQgQdRls §3: a report on a request's plan is a progress line on that request's Thread (the Inbox's Updates and Requests tabs).
       if (report.planId) void Promise.resolve(store.getPane(report.paneId)).then((pane) => inbox.progress(owner, report, paneLabel(pane))).catch((error) => app.log.warn({ err: error }, "A pane report did not reach its request's thread."));
       publishBoard(report.roomId, report.paneId);
@@ -463,6 +460,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   };
   const backend = nousTurnBackend({ ...options, log: (details, message) => app.log.warn(details, message) });
   const runner = options.runner ?? turnRunner(options, backend, pickModel, async (owner) => (await settings(owner)).shell, async (owner) => (await settings(owner)).neverRefuse, spaceRouter);
+  const roomAgent = createRoomAgentNous(options.runner ?? turnRunner(options, backend, pickModel, async () => false, undefined, spaceRouter), backend.unavailable);
   // Standing orders (operator orders 2026-10-21): where each finished pane's close-out stands.
   const nousDb = databaseUrl ? createNousDb({ pool: nousDbPool(databaseUrl) }) : null;
   nousDb?.grantReader().catch((error: Error) => console.error(`[nous-db] ${NOUS_DB_READER} grants: ${error.message}`));
@@ -490,7 +488,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     const hidden = new Set((await store.listRooms(owner)).filter((room) => !nousSeesRoom(room)).map((room) => room.id));
     return (await options.monitorEvents!.listOwnerEvents(owner, since)).filter((event) => !hidden.has(event.roomId));
   };
-  // Token usage by process and provider for the dock's Quotas view, Nous's world and space_token_usage (plan clipboard:qH5emwVaV6yO).
+  // Token usage by process and provider for the dock's Token costs view, Nous's world and space_token_usage (plan clipboard:qH5emwVaV6yO).
   const projectUsage = options.config.publicDistribution ? undefined : options.ops?.gatewayAdmin?.projectUsage;
   // The workbench's web (plan clipboard:GZNzxm7FNwjM); a quota refusal waits for the Codex pool's return, and the world names it meanwhile.
   const web = createNousWeb({ search: searchWebThroughGateway, fallbackSearch: searchWebThroughPool, readBlocked: readThroughSharpSearch, self: { selfPort: options.config.port, instance: options.config.instance, publicDistribution: options.config.publicDistribution }, ...(options.ops?.gatewayAdmin
@@ -681,7 +679,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     const closedPlans = unfinished.filter((plan) => plan.isCompleted && plan.progressPercentage < 100);
     const zone = ownerWorkingTimeZone(userSettings);
     const parkedText = renderParkedPlans(parkedItems, zone) ?? "", closedText = renderClosedWithWork(closedPlans);
-    const paneNames = new Map(samples.flatMap(({ sample }) => (sample?.data ?? []).filter((pane) => !pane.isClosed).map((pane) => [pane.id, paneLabel(pane)] as const)));
+    const engineerTabs = await openEngineerTabs(store, rooms), paneNames = new Map([...samples.flatMap(({ sample }) => (sample?.data ?? []).filter((pane) => !pane.isClosed)), ...engineerTabs].map((pane) => [pane.id, paneLabel(pane)] as const));
     const claudePanes = samples.flatMap(({ sample }) => sample?.data ?? []).filter((pane) => !pane.isClosed && pane.terminalRuntimeId === "cli:claude");
     const [mapAndActivity, archived, factsList, cards, accountPairs, waits, holds] = await Promise.all([
       timed("planMap", planMapOf(owner, plans, { executions, server })).then(async (map) => {
@@ -731,7 +729,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     })) : []);
     const notDone = notDonePage?.counts.NOT_DONE ?? 0;
     const requestsWaiting = renderRequestsWaiting(waits.requests, waits, waits.now, notDone);
-    const worldSections = renderNousWorldSections({ rooms: samples, notifications, plans, tasks: [...running, ...open], trains, decisions, query, notes: notes.filter((note) => !archived.has(note.key) && !note.key.startsWith(REQUEST_DONE_NOTE_PREFIX) && !note.key.startsWith(NOUS_TOKEN_NOTE_PREFIX) && note.key !== NOUS_SCORE_RESET_NOTE && note.key !== LEFT_ITEMS_NOTE && note.key !== PROGRAM_DUE_NOTE),
+    const worldSections = renderNousWorldSections({ rooms: samples, engineerTabs, notifications, plans, tasks: [...running, ...open], trains, decisions, query, notes: notes.filter((note) => !archived.has(note.key) && !note.key.startsWith(REQUEST_DONE_NOTE_PREFIX) && !note.key.startsWith(NOUS_TOKEN_NOTE_PREFIX) && note.key !== NOUS_SCORE_RESET_NOTE && note.key !== LEFT_ITEMS_NOTE && note.key !== PROGRAM_DUE_NOTE),
       notesMatchedOnly: reason === "INBOX" || reason === "STANDING" || reason === "DECISION" || reason === "HEARTBEAT", notesByReference: reason === "INBOX", sectionChars: retrievedSectionChars(reason, budget),
       now: new Date().toISOString(), server, utilization: [utilization ? renderNousUtilization(utilization, tokenState ? quotaLimit(nousProviderRooms(tokenState.accounts, tokenState.api ?? null, Date.now()), allowed?.turboMode) : null, ((view) => view && workUnitsWorldLine(view))(workUnits.view(owner))) : null, scoreText(owner), marketing?.line(owner),
         tokenUsageLine].filter(Boolean).join("\n") || null, scoreLevers: score.leversText(owner), held: heldLine, operatorFacts, goals: goalsText, requestsWaiting, placement: placementLine(allowed?.panePlacement, samples.flatMap(({ room, sample }) => sample ? [{ room, open: panesTowardCap(sample.data) }] : [])),
@@ -796,7 +794,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   }
 
   // Read at each call: `held` and `approvedPane` are built further down.
-  const executeAction = (decision: NousDecision, retry?: boolean, railBy?: RailAnswerBy) => executeNousAction({ options, held, approvedPane, ownerPanes }, decision, retry, railBy);
+  const executeAction = (decision: NousDecision, retry?: boolean, railBy?: RailAnswerBy, press?: OperatorPress) => executeNousAction({ options, held, approvedPane, ownerPanes }, decision, retry, railBy, press);
 
   const { spaceMemoryIndexPath: indexPath, spaceMemoryMonthlyPath: monthlyPath, spaceMemoryLockPath: lockPath } = options.config;
   const memory = options.canonicalMemory ?? (indexPath && monthlyPath && lockPath ? createCanonicalSpaceMemoryBridge({ indexPath, monthlyPath, lockPath }) : null);
@@ -850,12 +848,13 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     if (typeof notificationId === "string" && typeof ownerUserId === "string") void inbox.syncNotification(ownerUserId, notificationId).catch((error) => warn(error, "Inbox sync failed."));
   });
   const releaseShipped = createReleaseShipped(repository);
-  const requestDone = createNousRequestDone({ releaseShipped, notes: repository, notifications: options.notifications, requestStatus: (owner, ids) => nousRequests.statuses(owner, ids),
+  const requestDone = createNousRequestDone({ releaseShipped, read: reads.read, notes: repository, notifications: options.notifications, requestStatus: (owner, ids) => nousRequests.statuses(owner, ids),
     superiorCommands: async (owner) => new Set((await repository.listOperatorMessageRefs(owner)).flatMap((ref) => ref.superior ? [ref.id] : [])),
     plan: (owner, id) => Promise.resolve(store.getClipboardItem(owner, id)),
     // Operator 26/11 (nous_msg:3055345176be403e8e2b169f): a Done whose summary or named draft is unfinished asks once in Needs you instead.
     fileTexts: async (owner, refs) => (await files.decisionFiles(owner, refs)).map((file) => file.error || file.binary ? null : file.text),
     askOperator: async (owner, ask) => (await late.service!.ask({ ownerUserId: owner, category: "DIRECTION", options: [], action: null, ...ask }, { once: true })).id,
+    openQuestions: async (owner) => openQuestionsOf(...await Promise.all([repository.listDecisions(owner, { statuses: ["OPEN"] }), allNotifications(options.notifications.list, owner, { status: "NEEDS_YOU" })])),
     // Operator 13/11 14:39 BKK: a refused Done keeps (or reopens) its plan waiting on the operator, and its Needs you item rises now.
     holdForOperator: async (owner, plan, what) => {
       const waitsOn = { kind: "OPERATOR" as const, what, until: null };
@@ -871,7 +870,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     notice: (owner, key, line, onDone, noticeOptions) => late.service!.notice(owner, key, line, onDone, noticeOptions ?? {}), isPromotion: async (id) => { const ticket = await readTicket(id); return Boolean(ticket && isPromotion(ticket)); }, paneTickets: async (owner, paneId, since) => reportedTickets(await paneReports.list(owner, paneId), since), doneProjects: async (owner) => await options.copilots.engineer?.projects(owner, ["DONE"]) ?? [],
     // An open PENDING request comes back when its pane reports done or failed or its ticket is live on stable; `since` is the latest send naming it (else its opening), so a reused pane's unrelated done won't re-nudge it.
     paneFinished: async (owner, paneId, since) => {
-      const report = (await paneReports.list(owner, paneId, 10)).find((entry) => entry.at >= since && (entry.status === "DONE" || entry.status === "FAILED"));
+      const report = (await paneReports.list(owner, paneId)).find((entry) => entry.at >= since && (entry.status === "DONE" || entry.status === "FAILED"));
       return report ? `${paneId} reported ${report.status.toLowerCase()} ${report.at.slice(11, 16)} UTC: ${report.summary}` : null;
     },
     paneLastReport: async (owner, paneId) => { const [report] = await paneReports.list(owner, paneId, 1); return report ? { at: report.at, status: report.status } : null; },
@@ -891,7 +890,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     plans: async (owner) => [...new Map([...await allPages((page) => store.listClipboardItems(owner, { source: "PLAN", includeCompleted: false, page, pageSize: 100 })),
       ...await allPages((page) => store.listClipboardItems(owner, { source: "PLAN", parked: true, page, pageSize: 100 }))].map((plan) => [plan.id, plan])).values()],
     decisions: async (owner) => (await repository.listDecisions(owner, { statuses: ["OPEN"] })).filter((decision) => !nousDecisionRunsWhen(decision)), page: createPageFor({ store, ...(options.browserAgents ? { agents: options.browserAgents } : {}) }) });
-  const paneNotices = createNousPaneNotices({ notifications: nousNotifications, signinCard,
+  const paneNotices = createNousPaneNotices({ notifications: nousNotifications, signinCard, classify: reads.kept,
     codePageOpen,
     paneReportAt: async (owner, paneId) => (await paneReportsRepository.list(owner, paneId, 1))[0]?.at ?? null, paneReportFiles: async (owner, paneId) => askedReportFiles(await paneReportsRepository.list(owner, paneId)), carry: (owner, paneId) => planNeedsYou.carry(owner, paneId), ledger: (owner, since) => repository.listLedger(owner, since),
     planPane: async (owner, planId) => {
@@ -899,7 +898,6 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       const pane = plan?.paneId ? await Promise.resolve(store.getPane(plan.paneId)).catch(() => null) : null;
       return pane && !pane.isClosed ? { roomId: pane.roomId, paneId: pane.id } : null;
     },
-    quiet: async (owner) => (await ownerQuietNow(await store.getUserSettings(owner), owner)).quiet,
     artifactOpens: async (owner, id) => {
       const artifact = await Promise.resolve().then(() => store.getArtifact(id)).catch(() => null);
       return Boolean(artifact && !artifact.deletedAt && artifact.roomId && (await liveRooms(owner)).some((room) => room.id === artifact.roomId));
@@ -1021,7 +1019,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   };
   /** Score's "Approved but not done": copilot items and the mail store, only when the snapshot runs, with no tokens and no Gmail reads (goal 84ba917a). */
   const approvalsOf = async (owner: string, decisions: NousDecision[], since: number) => approvalStates(owner, decisions, since, options.copilots,
-    ownerWorkingTimeZone(await store.getUserSettings(owner)));
+    ownerWorkingTimeZone(await store.getUserSettings(owner)), reads.kept);
   const score = createNousScore({ repository, owners: async () => {
     const [users, rooms] = await Promise.all([store.listUsersWithRoomCounts?.() ?? [], store.listRooms()]);
     return [...new Set([...users.map((user) => user.id), ...rooms.map(ownerOf)])];
@@ -1080,11 +1078,11 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       const firstDay = (values: Array<string | null | undefined>) => values.filter((value): value is string => !!value).sort()[0] ?? null;
       const open = plans.filter((plan) => !plan.isCompleted);
       const [runs, mapAndActivity, goalEvents, goalPlanReports, browserState, marketingReport, copilotKept] = await Promise.all([
-        Promise.all(tasks.map((task) => store.listTaskRuns(owner, { taskId: task.id, limit: 500, since: new Date(since - 86_400_000).toISOString() }))).then((lists) => lists.flatMap((list) => list.runs)),
+        Promise.all(tasks.map((task) => store.listTaskRuns(owner, { taskId: task.id, limit: Number.MAX_SAFE_INTEGER, since: new Date(since - 86_400_000).toISOString() }))).then((lists) => lists.flatMap((list) => list.runs)),
         planMapOf(owner, open, { executions, server }).then(async (map) => ({
           map,
           activity: new Map((await nousPlanActivity({ owner, plans: open, samples, marks: planMarks, reports, stalledHours: allowed?.standingOrders.stalledAfterHours,
-            executions, held: (planId) => stalledHold(map, planId) })).map((item) => [item.planId, item]))
+            elsewhere: await hiddenPlans(owner, reports), executions, held: (planId) => stalledHold(map, planId) })).map((item) => [item.planId, item]))
         })),
         goalsRepository.listEvents(owner, activeGoals.map((goal) => goal.id), Number.MAX_SAFE_INTEGER),
         // shortcut: pane reports are kept 14 days, so a 30-day range counts plan moves of the last 14 only; keep reports longer if that range matters.
@@ -1166,7 +1164,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
           // Every Not done whatever its age, since a stuck one costs more each day, in every range: the Requests tab's whole Not done list (one cached derive), not the 30-day messages read (nous_msg:583c7629).
           (await nousRequests.page(owner, { status: "NOT_DONE", limit: Number.MAX_SAFE_INTEGER })).requests),
         done: done.map((record) => ({ id: record.id, title: record.title, at: record.createdAt })),
-        utilization: scoreUtilization(utilization),
+        utilization: scoreUtilization(utilization, allowed?.enabled !== false),
         lostAtResets: (await readLost(NOUS_SCORE_PERIOD_DAYS["30d"])) ?? [], work: await workUnits.days(owner),
         browsers,
         approvals: await approvalsOf(owner, decisions, since),
@@ -1189,7 +1187,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     } });
   // Nous's lessons as a memory (operator 31/10 16:25 BKK): every lesson recalled by relevance with Space Memory's own embeddings.
   // RSI step 5: every lesson a recall returns is counted (nous_lesson_stats), so the review can name the ones no turn recalls.
-  const lessons = countLessonsShown(createNousLessons({ notes: (owner) => repository.listNotes(owner), setNote: (owner, key, text) => repository.setNote(owner, key, text),
+  const lessons = countLessonsShown(createNousLessons({ classify: reads.kept, notes: (owner) => repository.listNotes(owner), setNote: (owner, key, text) => repository.setNote(owner, key, text),
     ...(options.memoryEmbedding ? { embed: options.memoryEmbedding } : {}), warn: (error, message) => app.log.warn({ err: error }, message) }), (owner, keys) => lessonStatsRepository.shown(owner, keys));
   // Marketing (operator 5/11 10:42 BKK, plan clipboard:netzt-nNvtBL): every post, platform and stats source, read when the page or Nous asks.
   const marketing = options.copilots.marketing ? createNousMarketing({ read: async (owner) => {
@@ -1218,7 +1216,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   };
   const approvedPane = createApprovedPaneDelivery({ store, repository, inspectPane: options.inspectPane, answerCli: options.answerCli, held, executeAction, warn: (err, message) => app.log.warn({ err }, message) });
   const handoverRecords = options.controlRepository ? controlQuotaHandovers(options.controlRepository) : null;
-  const tools = createNousTools({
+  const { kept: classify } = reads, npmCard = (owner: string, train: { product: string; version?: string }) => cardNpmRequest(repository, classify, owner, train); const tools = createNousTools({
     lessons, examplestore,
     ...(marketing ? { marketing } : {}), ...(options.copilots.social ? { social: options.copilots.social } : {}),
     // R53 (goal 7365014c): the operator's saved rules answer a decision before it is asked; R65: and a card's item.
@@ -1294,7 +1292,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         return { paneId: pane.id, label: paneLabel(pane), since: detail.since ?? null, resetsAt: detail.resetsAt ?? null,
           handedOver: handed?.value.status === "HANDED_OVER" && handoverCovers(handed.value, pane.id, detail.since ?? null) }; })); },
     paneDoneSince: async (owner, paneId, since) => (await paneReports.list(owner, paneId, 50)).some((report) => (report.status === "DONE" || report.status === "FAILED") && Date.parse(report.at) > since),
-    paneDoneReport: async (owner, paneId, since) => { const done = (await paneReports.list(owner, paneId, 50)).find((entry) => entry.status === "DONE" && entry.at >= since); return done ? `${paneId} reported done ${done.at.slice(11, 16)} UTC: ${done.summary}` : null; },
+    paneDoneReport: async (owner, paneId, since) => { const done = (await paneReports.list(owner, paneId)).find((entry) => entry.status === "DONE" && entry.at >= since); return done ? `${paneId} reported done ${done.at.slice(11, 16)} UTC: ${done.summary}` : null; },
     ...(options.vault ? { vault: options.vault, vaultProtection: options.vault.protection } : {}),
     ...(options.browser ? { browser: options.browser } : {}),
     ...(options.config.browserEvidenceEnabled && options.config.browserEvidenceChromePath ? { urlLook: createUrlLook({ chromePath: options.config.browserEvidenceChromePath }) } : {}),
@@ -1303,7 +1301,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     rooms: liveRooms, operatorRooms: async (owner) => (await store.listRooms(owner)).filter((room) => nousSeesRoom({ ...room, nousExcluded: false })),
     createRoom: async (owner, name, traceId) => store.createRoom({ name, initialPaneCount: 0 }, traceId, owner),
     // R10-7: closed panes too (the tools filter them); the store's default left them out, so no closed-pane path ever ran on stable.
-    listPanes: async (roomId) => store.listPanes(roomId, true),
+    listPanes: async (roomId) => store.listPanes(roomId, true), engineerTabs: async (owner) => openEngineerTabs(store, await liveRooms(owner)),
     roomTool: (name, args, ctx) => options.roomTools.execute(name, args, ctx),
     ...(held && serverLoad ? { held: { level: async () => (await serverLoad.read()).level, hold: held.hold, holdPaidBrief: held.holdPaidBrief } } : {}),
     plans: {
@@ -1363,10 +1361,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     setNote: (owner, key, text) => repository.setNote(owner, key, text),
     auditNoteReplaced: async (owner, key, change) => { await store.recordAuditEvent({ actorUserId: owner, traceId: makeSpaceId("trace"), action: "nous.note_replace", targetType: "nous_note", targetId: key, metadata: change }); },
     listNotes: (owner) => repository.listNotes(owner),
-    // The newest 500 dialogue rows, as the turn history reads them (no tool rows).
-    listConversation: (owner) => repository.listMessages(owner, 500, 0), classify: createTextClassifier({ baseUrl: options.config.codexLbBaseUrl, keyFile: options.config.codexLbKeyFile, fallback: claudeTextRead(options.config) }), previewHold: (owner, ask) => previewHold(() => loadPreviewRequests(repository, owner), ask),
+    listConversation: conversationReader(repository), classify, read: reads.read, readKept: reads.readKept, npmCard, previewHold: (owner, ask) => previewHold(() => loadPreviewRequests(repository, owner), ask, classify),
     answerPrompt: (pane, input, traceId) => options.answerCli(pane, input, traceId),
     ...(options.pressKeys ? { pressKeys: options.pressKeys } : {}),
+    panePlacement: async (owner) => (await settings(owner)).panePlacement,
     allowances: async (owner) => { const value = await settings(owner); return { promote: value.mayPromote, warm: value.mayApproveWarm, neverBuy: value.neverBuy, turbo: value.turboMode }; }, coversApproval: (owner) => coversApproval(owner),
     ask: (input, askOptions) => late.service!.ask(input, askOptions),
     withdraw: async (owner, id, reason, answeredInChat, replacedBy) => {
@@ -1374,7 +1372,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return withdrawn?.inChat ? "IN_CHAT" : Boolean(withdrawn);
     },
     decision: (owner, id) => repository.getDecision(owner, id), answerDecision: (owner, id, input) => late.service!.answer(owner, id, input), answerCard: (owner, card, option) => late.needsYou!.recordedAnswer(owner, card, option),
-    settleDecision, approvedRerun: approvedPane.rerun,
+    settleDecision, decisionSent: (owner, id, outcome) => repository.setDecisionOutcome(owner, id, outcome, "OK"), approvedRerun: approvedPane.rerun,
     replyNow: (owner, turnId, text) => late.service!.replyNow(owner, turnId, text), laneReport: (owner, turnId, report) => late.service!.laneReport(owner, turnId, report), laneAssign: (owner, task) => late.service!.laneAssign(owner, task), operatorTurnMessages: (owner) => late.service?.operatorTurnMessages(owner) ?? [],
     copilots,
     paneBoard: async (owner) => renderPaneBoard(await paneBoard.board(owner)),
@@ -1440,14 +1438,14 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const ruleReviews = wireRuleReviews(app, { repository, store, ownRoot, late, routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), assertPerson: (request) => assertPerson(options, request), memoryMonthly, memory }, options.copilots.mail); const ruleReview = ruleReviews.decisions; const service = late.service = createNousService({ ...(ruleReview ? { ruleReview } : {}), // rule review: operator 17/12
     gatewayCost: options.ops?.gatewayAdmin?.turnRequestLogs ? async (turnId, since, until) => turnCallsCost(await options.ops!.gatewayAdmin!.turnRequestLogs!(turnId, since, until)) : undefined,
     repository, runner, tools, world, settings, cloudBox: managedBox(options.config), cloudBrowser: options.config.browserSessionsEnabled === true, welcomeLanguage: async (owner, browserLanguages) => agentWritingLanguageOf(await store.getUserSettings(owner), browserLanguages), annotate: (owner, text) => fileMentions.annotate(owner, text), linkAttachments: (owner, messageId, ids) => late.attachments?.link(owner, messageId, ids) ?? Promise.resolve(),
-    ...namedRefChecks((owner, id) => options.notifications.get(owner, id)),
-    onOperatorMessage: (owner, at) => { noteOperatorActive(owner, at); void options.notifications.releaseQuietHeld?.(owner).catch(() => {}); score.changed(owner); }, onAnswer: (owner, message) => late.followUp?.answered(owner, message), onChanged: (ownerUserId) => publishNousEvent(options.eventBus, { type: "NOUS_UPDATED", message: "Nous updated", payload: { ownerUserId } }),
+    ...namedRefChecks((owner, id) => options.notifications.get(owner, id), reads.kept),
+    onOperatorMessage: (owner, at) => { noteOperatorActive(owner, at); void options.notifications.releaseQuietHeld?.(owner).catch(() => {}); score.changed(owner); }, onAnswer: (owner, message) => { void late.followUp?.answered(owner, message); void inbox.wordsAnswered(owner, message).catch((error) => warn(error, "Inbox decision sync failed.")); }, onDecisionWords: inbox.decisionWords, onChanged: (ownerUserId) => publishNousEvent(options.eventBus, { type: "NOUS_UPDATED", message: "Nous updated", payload: { ownerUserId } }),
     requestActed: (owner, keys) => requestDone.acted(owner, keys),
     requestsNamed: (owner, requests, replyTo) => requestDone.named(owner, requests, replyTo),
     // shortcut: only Mail reviews have requiresReview memories (Marketing, Freelance and Job pass no review flag yet); add theirs when they do.
     reviewRequiredBy: async (owner, action) => action.copilot === "MAIL" && options.copilots.mail ? options.copilots.mail.reviewRequiredBy(owner, action.itemId) : null, reviewSenders: async (owner, action) => action.copilot === "MAIL" && options.copilots.mail ? options.copilots.mail.reviewSenders(owner, action.itemId, action.decision === "edit" ? action.text : undefined) : [],
     reviewUnsendable: async (owner, action, mail = options.copilots.mail) => !mail ? null : action.type === "MAIL_SEND" ? approvedMailUnsendable(mail, owner, action.mail).then((why) => why ? { why } : null) : action.copilot === "MAIL" ? mail.reviewUnsendable(owner, action.itemId) : null,
-    planTitle: async (owner, id) => { const plan = await store.getClipboardItem(owner, id); return plan ? planTitleOf(plan) : null; }, planBlockedSteps: async (owner, id) => ((await store.getClipboardItem(owner, id))?.steps ?? []).filter((step) => step.status === "BLOCKED").map(({ order, title }) => ({ order, title })),
+    classify, planTitle: async (owner, id) => { const plan = await store.getClipboardItem(owner, id); return plan ? planTitleOf(plan) : null; }, planBlockedSteps: async (owner, id) => ((await store.getClipboardItem(owner, id))?.steps ?? []).filter((step) => step.status === "BLOCKED").map(({ order, title }) => ({ order, title })),
     selectModel: pickModel,
     // Transitions enqueue a notice while monitor.read is still completing: use its freshly stored state here.
     tokenMode: async (owner) => {
@@ -1505,7 +1503,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       audit: async (owner: string, decisionId: string, host: string, commit: string | null) => { await store.recordAuditEvent({ actorUserId: owner, traceId: makeSpaceId("trace"),
         action: "nous.allowance.restart_host", targetType: "nous_decision", targetId: decisionId, metadata: { host, commit } }); }
     },
-    ...(options.controlRepository ? { mayPublish: {
+    ...(options.controlRepository ? { mayPublish: { npmCard,
       async facts(_owner: string, product: string) {
         return { train: (await listReleaseTrains(options.controlRepository!)).find((entry) => entry.product === product && isLiveTrain(entry)) ?? null };
       },
@@ -1723,10 +1721,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       ledger: (owner, since) => repository.listLedger(owner, since),
       ...(options.monitorEvents ? { waits: ownerWaitEvents } : {}),
       timeZone: async (owner) => ownerWorkingTimeZone(await store.getUserSettings(owner)), busy: (owner) => service.standingBusy(owner, "REVIEW"),
-      turnWrote: async (owner, turnId) => (await repository.listMessages(owner, 3_000, 3_000)).some((message) => message.turnId === turnId && message.kind === "TOOL" && message.status === "DONE"
-        && (message.meta.name === "space_note" || (message.meta.name === "space_files_write" && /upgrades\/queue\.md/.test(`${message.content} ${String(message.meta.result ?? "")}`)))),
-      dbFailures: async (owner, since) => (await repository.listMessages(owner, 3_000, 3_000)).filter((message) => message.kind === "TOOL" && message.status === "FAILED"
-        && message.meta.name === "space_db_query" && message.createdAt >= since && typeof message.meta.dbCode === "string")
+      // By time, not among the newest 3,000 messages: those cover 3-4 hours of the day under review.
+      turnWrote: async (owner, turnId) => (await repository.listTurnTools(owner, [turnId], ["space_note", "space_files_write"], new Date(Date.now() - NOUS_REVIEW_WINDOW_MS).toISOString()))
+        .some((message) => message.meta.name === "space_note" || (/upgrades\/queue\.md/.test(`${message.content} ${String(message.meta.result ?? "")}`))),
+      dbFailures: async (owner, since) => (await repository.listTurnTools(owner, null, ["space_db_query"], since, "FAILED")).filter((message) => typeof message.meta.dbCode === "string")
         .map((message) => ({ dbCode: String(message.meta.dbCode), dbGuess: typeof message.meta.dbGuess === "string" ? message.meta.dbGuess : null })),
       // R22-5: the reviewed turns' deferrals, whole (their DONE tool rows carry meta.deferral), including turns begun up to 2 h before that still wrote rows after it.
       deferrals: async (owner, since) => (await repository.listTurnTools(owner, (await repository.listTurnFacts(owner, new Date(Date.parse(since) - 2 * 3_600_000).toISOString())).map((turn) => turn.turnId),
@@ -1734,9 +1732,9 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         ? [{ ...(message.meta.deferral as Omit<NousDeferral, "at">), at: message.createdAt }] : []),
       // R65 (goal ee5a573e β): cards Space held because it had the answer (the holds' displays), and the day's lessons about asking what Space held.
       cardHolds: async (owner, since) => {
-        const turns = (await repository.listTurnFacts(owner, new Date(Date.parse(since) - 2 * 3_600_000).toISOString())).map((turn) => turn.turnId);
-        const held = (await repository.listTurnTools(owner, turns, ["space_notify_operator", "space_focus_pane"], since)).filter((message) => message.status === "REFUSED");
-        const lessons = (await repository.listNotes(owner)).filter((note) => /^lessons-/.test(note.key) && note.updatedAt >= since && NOUS_ASK_LAST_LESSON.test(`${note.key} ${note.text}`));
+        const held = await repository.listTurnTools(owner, null, ["space_notify_operator", "space_focus_pane"], since, "REFUSED");
+        const learned = (await repository.listNotes(owner)).filter((note) => /^lessons-/.test(note.key) && note.updatedAt >= since);
+        const tooSoon = await mapLimited(learned, 4, (note) => readsAs("ASKED_TOO_SOON", ASKED_TOO_SOON_QUESTION, note.text, reads.kept)), lessons = learned.filter((_, index) => tooSoon[index]);
         const count = (kind: string) => held.filter((message) => message.meta.cardHold === kind).length;
         return { rule: count("rule"), memory: count("memory"), lessons: lessons.map((note) => note.key), signin: count("signin"), records: count("records"), duplicate: count("duplicate") };
       },
@@ -1744,13 +1742,14 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         const token = sentryToken("SPACE_SENTRY_TOKEN_FILE");
         return sentryReleaseLines(token ? await sentryReleasesDeployedSince(token, since).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))) : null);
       },
-      mailFailures: async (owner, since) => (await repository.listMessages(owner, 3_000, 3_000)).filter((message) => message.kind === "TOOL" && message.status === "FAILED"
-        && message.meta.name === "space_mail_read" && message.createdAt >= since && typeof message.meta.mailCode === "string").map((message) => String(message.meta.mailCode)) },
+      mailFailures: async (owner, since) => (await repository.listTurnTools(owner, null, ["space_mail_read"], since, "FAILED"))
+        .filter((message) => typeof message.meta.mailCode === "string").map((message) => String(message.meta.mailCode)) },
     paneRound: async (owner, rooms) => {
       const checks = await paneWatch.list(owner).catch(() => []);
-      const parked = parkedPastDateLine(await parkedByNous(store, parkedPastDate(rooms, checks, Date.now()), parkedCloses.get(owner) ?? parkedCloses.set(owner, new Map()).get(owner)!), (id) => rooms.find(({ room }) => room.id === id)?.room.name ?? id);
+      const parked = parkedPastDateLine(await parkedUnfinished(await parkedByNous(store, parkedPastDate(rooms, checks, Date.now()), parkedCloses.get(owner) ?? parkedCloses.set(owner, new Map()).get(owner)!), (paneId) => lastWorkReport(owner, paneId)), (id) => rooms.find(({ room }) => room.id === id)?.room.name ?? id);
       parkedLines.set(owner, parked); // Pane Watch step 9: the daily review repeats the last one.
-      return [paneRoundLine(paneWatchEntries(rooms, checks, Date.now())), parked].filter(Boolean).join(" ") || null;
+      const late = await allPages((page) => store.listTaskItems(owner, { status: "OPEN", page, pageSize: 100 })).then((tasks) => lateTriggers(store, rooms, tasks, Date.now())).catch(() => null);
+      return [paneRoundLine(paneWatchEntries(rooms, checks, Date.now())), parked, late].filter(Boolean).join(" ") || null;
     },
     notice: (owner, key, line, items, soon) => service.notice(owner, key, line, undefined, { ...(items ? { items } : {}), ...(soon ? { soonMs: 5_000 } : {}) }),
     // R13-9: what waits for the operator at their pendings times (open decisions, needs-you cards, held copilot questions past their hour).
@@ -1804,7 +1803,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       .concat(owner === "user:operator" ? await rsiPieces({ enabled: Boolean(paneBoardRunner) && (await settings(owner)).standingOrders.rsi && (await tokens(owner)).mode === "NORMAL",
         modules: NOUS_PROMPT_MODULES, cases: await rsiCaseCounts(owner), now: Date.now() }) : []),
     sweep: async (owner) => withoutEngineerTickets(await readSweepSignals(), await options.copilots.engineer?.projects(owner).catch(() => []) ?? []), engineer: async (owner) => options.copilots.engineer ? pushIntake(options.copilots.engineer, store, owner) : null,
-    stuck: async (owner) => stuckPanes.list(owner), idleScored: (owner) => score.cached(owner)?.tiles.find((tile) => tile.key === "idlePanes")?.items.flatMap((item) => item.id ? [{ id: item.id, label: item.label, detail: item.detail }] : []) ?? null,
+    spaceAppPlan: reads.spaceAppPlan, stuck: async (owner) => stuckPanes.list(owner), idleScored: (owner) => score.cached(owner)?.tiles.find((tile) => tile.key === "idlePanes")?.items.flatMap((item) => item.id ? [{ id: item.id, label: item.label, detail: item.detail }] : []) ?? null,
     log: { warn: (details, message) => app.log.warn(details, message), info: (details, message) => app.log.info(details, message) }
   });
   /** NOUS_PANE_BOARD_UPDATED carries ids only (the stream is shared); a USER's stream gets it only for their rooms. */
@@ -2123,18 +2122,17 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     host: async (host) => (host === "BROWSER_HOST" ? options.browserHostHealth : options.paneHostHealth)?.().catch(() => null) ?? null,
     contains: spaceRepoContains,
     roomExists: async (roomId) => { try { await store.getRoom(roomId); return true; } catch (error) { return error instanceof SpaceNotFoundError ? false : null; } },
-    paneReports: (paneId) => paneReports.list(owner, paneId, 50),
+    paneReports: (paneId) => paneReports.list(owner, paneId),
     planOpen: async (planId) => { try { const plan = await store.getClipboardItem(owner, planId); return plan ? planOpen(plan) : false; } catch { return null; } }
   });
   const hostStale = createBrowserHostStaleWatch({ health: options.browserHostHealth ?? (async () => null), changedAt: () => paneSchemasChangedAt(), told: browserHostStaleToldStore() });
-  // R11-6 (a): open CLI panes whose MCP servers started before stable's newest MCP script change (stable only: dev's own checkout differs).
-  const mcpStale = createMcpStaleWatch({ changedAt: () => mcpServersChangedAt(), panes: async () => {
+  // R11-6 (a): open copilot panes whose MCP servers started before stable's newest MCP script change (stable only: dev's own checkout differs).
+  const mcpStale = createMcpStaleWatch({ changedAt: () => mcpServersChangedAt(), told: browserHostStaleToldStore(`${SPACE_INSTALL_ROOT}/var/inventory/mcp-stale-told.json`), panes: async () => {
     const found: McpStalePane[] = [];
     for (const room of await store.listRooms()) {
       if (room.archivedAt || !room.ownerUserId || room.nousExcluded) continue;
       for (const pane of await Promise.resolve(store.listPanes(room.id)).catch(() => [] as Pane[])) {
-        // A plain shell has no MCP servers.
-        if (pane.isClosed || !isCliPane(pane) || (pane.mode === "TERMINAL" && !pane.terminalRuntimeId?.startsWith("cli:"))) continue;
+        if (pane.isClosed || !isCopilotPaneMode(pane.mode)) continue;
         const session = await Promise.resolve(store.getActivePaneCliSession(pane.id)).catch(() => null);
         if (session?.startedAt) found.push({ owner: room.ownerUserId, room, pane, startedAt: session.startedAt });
       }
@@ -2195,7 +2193,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     await sharedRepository.dispose();
   });
 
-  const definitions = nousToolDefinitions({ copilots: Boolean(copilotDeps(options, ownerPanes)), publicInstall: options.config.publicDistribution === true });
+  const definitions = lazyNousToolDefinitions({ copilots: Boolean(copilotDeps(options, ownerPanes)), publicInstall: options.config.publicDistribution === true });
   async function progress(owner: string) {
     const now = Date.now();
     const from = new Date(now - NOUS_SCORECARD_WINDOW_DAYS * 86_400_000).toISOString();
@@ -2205,7 +2203,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     const [cards, recent, zone] = await Promise.all([allNotifications(options.notifications.list, owner, { status: "ALL", source: "NOUS" }).catch(() => []),
       windowNotifications(owner, from).catch(() => []), Promise.resolve(store.getUserSettings(owner)).then(ownerWorkingTimeZone)]);
     const line = scoreText(owner);
-    return { ...nousScorecard({ now, facts, decisions, events, tools: definitions }), predictions: predictionAccuracy(decisions, cards, from),
+    return { ...nousScorecard({ now, facts, decisions, events, tools: definitions() }), predictions: predictionAccuracy(decisions, cards, from),
       operatorAsks: operatorAsksByDay([...recent, ...cards], decisions, from, (at) => localDayHour(Date.parse(at), zone).day), ...(line ? { score: `${line} ${NOUS_SCORE_RULES}` } : {}) };
   }
   // 2/11 rule 6: every notification since `since`, newest first, paged until one is older.
@@ -2229,9 +2227,9 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   // space_db_query's description carries the live columns of the tables Nous reads most, so its first query names them right.
   const listTools = async () => {
     const columns = await nousDb?.columns() ?? "";
-    return columns ? definitions.map((tool) => tool.name === "space_db_query" ? { ...tool, description: `${tool.description} ${columns}` } : tool) : definitions;
+    return columns ? definitions().map((tool) => tool.name === "space_db_query" ? { ...tool, description: `${tool.description} ${columns}` } : tool) : definitions();
   };
-  registerNousMcpRoute(app, { secret: options.auth.sessionSecret, service, tools: listTools, routeOptions: options.routeOptions, attachments, subagents, cloudBrowser: options.config.browserSessionsEnabled === true, ...(options.computer ? { cellProven: options.computer.cellProven } : {}) });
+  registerNousMcpRoute(app, { secret: options.auth.sessionSecret, service, tools: listTools, routeOptions: options.routeOptions, attachments, subagents, roomAgent, cloudBrowser: options.config.browserSessionsEnabled === true, ...(options.computer ? { cellProven: options.computer.cellProven } : {}) });
   registerNousLoadRoute(app, { load, routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), parseQuery: options.parseQuery });
   registerTokenUsageRoute(app, { read: tokenUsage, routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), parseQuery: options.parseQuery });
   registerNousScoreRoutes(app, { score, routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), parseQuery: options.parseQuery });
@@ -2276,7 +2274,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   { routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), assertPerson: (request) => assertPerson(options, request), parseBody: options.parseBody,
     ...(liveVoice && liveRelay ? { relay: { tickets: liveRelay, websocketRouteOptions: liveVoice.websocketRouteOptions,
       audit: (provider: string, code: number) => app.log.info({ provider, code, event: "nous_live_relay_closed" }, "Nous Live relay closed") } } : {}) });
-  registerNousRoutes(app, service, { routeOptions: options.routeOptions, coversApproval, settleDecision, turnTrace: { root: join(dirname(artifactRoot), "nous-step-log"), facts: (owner, since) => repository.listTurnFacts(owner, since), calls: options.ops?.gatewayAdmin?.turnRequestLogs }, setNote: (owner, key, text) => repository.setNote(owner, key, text), selftest: { secret: options.auth.sessionSecret, owner: async () => (await store.getOwnerUser?.())?.id ?? null, runner, selectModel: pickModel },
+  const answerDecision = pinnedAnswer(store, options.vault, service.answer.bind(service));
+  registerNousRoutes(app, service, { answerDecision, rootPane: (roomId) => rootPaneOf(store, roomId), routeOptions: options.routeOptions, coversApproval, settleDecision, turnTrace: { root: join(dirname(artifactRoot), "nous-step-log"), facts: (owner, since) => repository.listTurnFacts(owner, since), calls: options.ops?.gatewayAdmin?.turnRequestLogs }, setNote: (owner, key, text) => repository.setNote(owner, key, text), listNotes: (owner) => repository.listNotes(owner), selftest: { secret: options.auth.sessionSecret, owner: async () => (await store.getOwnerUser?.())?.id ?? null, runner, selectModel: pickModel },
     previewCards: previewCardsOf(store, paneReportsRepository), stepTranslations: createStepTranslations({ translate: createCardTranslator({ baseUrl: options.config.codexLbBaseUrl ?? null, keyFile: options.config.codexLbKeyFile ?? null }),
       language: async (owner) => agentLanguageOf(await store.getUserSettings(owner)), warn: (error) => app.log.warn({ err: error }, "Nous step translation failed.") }),
     // Each provider names what it has left, as Nous's world does (plan clipboard:mjpENip0ilmC).
@@ -2334,8 +2333,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
 
   const needsYouAnswers = late.needsYou = registerNousPaneBoardRoutes(app, { routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request),
     rememberAlways: (owner, kind) => service.rememberAlways(owner, kind), alwaysKinds: async (owner) => ((await settings(owner)).alwaysApprove ?? []).map((rule) => rule.key),
-    neverBuy: async (owner) => (await settings(owner)).neverBuy, learnedApprovePercent: async (owner) => (await settings(owner)).learnedApprovePercent ?? NOUS_LEARNED_APPROVE_PERCENT,
-    quiet: async (owner) => (await ownerQuietNow(await store.getUserSettings(owner), owner)).quiet,
+    neverBuy: async (owner) => (await settings(owner)).neverBuy, classify, learnedApprovePercent: async (owner) => (await settings(owner)).learnedApprovePercent ?? NOUS_LEARNED_APPROVE_PERCENT,
     ledger: (owner, row) => repository.appendLedger({ ...row, ownerUserId: owner }), ledgerAnswers: (owner, source, kinds, since) => repository.ledgerAnswers(owner, source, kinds, since),
     assertPerson: (request) => assertPerson(options, request), parseBody: options.parseBody, parseQuery: options.parseQuery, board: paneBoard,
     async pane(owner, paneId) {
@@ -2387,13 +2385,11 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   // The unified «Εισερχόμενα» (plan clipboard:aE7U1J_gU9OV): one view of needs-you, decisions, done, updates, alerts, Nous's queue and requests.
   registerUnifiedInboxRoutes(app, { routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), assertPerson: (request) => assertPerson(options, request),
     parseBody: options.parseBody, parseQuery: options.parseQuery, notifications: options.notifications, decisions: (owner) => service.decisions(owner),
-    answerDecision: (owner, id, input) => service.answer(owner, id, input), inbox: async (owner) => (await service.state(owner)).inboxItems ?? [],
-    requests: nousRequests, answerNeedsYou: (request, id, input) => needsYouAnswers.operatorAnswer(request, id, input) });
+    answerDecision, inbox: async (owner) => (await service.state(owner)).inboxItems ?? [], requests: nousRequests, answerNeedsYou: (request, id, input) => needsYouAnswers.operatorAnswer(request, id, input) });
   const followUp = late.followUp = createRequestFollowUp({ reopen: (owner, id, note) => requestDone.reopen(owner, id, note, { operator: true }), send: (owner, content, sendOptions) => service.send(owner, content, sendOptions), byClientId: (owner, id) => service.operatorMessageByClientId(owner, id), getMessage: (owner, id) => repository.getMessage(owner, id), inbox, assertPerson: (request) => assertPerson(options, request), warn: (details, message) => app.log.warn(details, message) });
   registerInboxRoutes(app, { routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), assertPerson: (request) => assertPerson(options, request),
     parseBody: options.parseBody, parseQuery: options.parseQuery, repository: inboxRepository, inbox, notifications: options.notifications, followUp: followUp.route,
-    answerNeedsYou: (request, id, input) => needsYouAnswers.operatorAnswer(request, id, input), answerDecision: (owner, id, input) => service.answer(owner, id, input),
-    dismissDecision: (owner, id) => service.dismiss(owner, id), timeZone: async (owner) => ownerWorkingTimeZone(await store.getUserSettings(owner)),
+    answerNeedsYou: (request, id, input) => needsYouAnswers.operatorAnswer(request, id, input), answerDecision, dismissDecision: (owner, id) => service.dismiss(owner, id), timeZone: async (owner) => ownerWorkingTimeZone(await store.getUserSettings(owner)),
     askLive: createAskLive({ notifications: options.notifications, paneOpen: async (paneId) => { try { return !(await store.getPane(paneId)).isClosed; } catch (error) { if (error instanceof SpaceNotFoundError) return null; throw error; } },
       places: createNeedsYouPlaceReads({ store, ...(options.browserAgents ? { agents: options.browserAgents } : {}) }),
       handoffs: async (roomId) => store.listBrowserHandoffRequests(roomId), reports: (owner) => paneReports.latest(owner) }), workers: requestWorkersOf({ store, notes: (owner) => repository.listNotes(owner), projects: async (owner) => await options.copilots.engineer?.projects(owner) ?? [], paneReports, listForPlans: paneReportsRepository.listForPlans.bind(paneReportsRepository), releaseShipped, onStable: ticketIdOnStable }) });
@@ -2442,7 +2438,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     return sendBytes(request, reply, opened.handle, opened.size);
   });
   return {
-    service, listTools, executeTool: tools.execute, notes: (owner) => repository.listNotes(owner),
+    service, roomAgent, listTools, executeTool: tools.execute, notes: (owner) => repository.listNotes(owner),
     fileMentions, programs, serverLoadLevel: async () => serverLoad ? (await serverLoad.read().catch(() => null))?.level ?? null : null,
     providerRooms: async (owner) => { const state = await tokens(owner); return nousProviderRooms(state.accounts, state.api ?? null, Date.now(), state.geminiPanes); },
     attachmentPath: async (request, id) => (await attachments.file(await nousOwner(options, request), id)).path,
@@ -2455,11 +2451,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     inboxAsks: async (owner, threadId) => (await inboxRepository.thread(owner, threadId)) ? inboxThreadState(await inboxRepository.events(owner, threadId)).openAsks : null,
     active, providerRecovered: async (owner, room, _delivery, pool) => { if (room.kind === "AGENT_PROOF" || !nousSeesRoom(room) || !await enabled(owner)) return;
       await service.notice(owner, `provider-recovered:${pool}`, `Space Gateway: ${pool} has capacity again. Reconcile matching quota stops; do not duplicate continuation of the same turn.`, undefined, { routine: true }); void quotaHandover?.wake(owner, pool).catch(error => warn(error, "Quota recovery check failed.")); },
-    holdsCopilotQuestions,
+    holdsCopilotQuestions, expiringCode: async (card) => !(await holdsCopilotQuestions(card.ownerUserId) || await active(card.ownerUserId)) || reads.expiringCode(card),
     coversApproval,
     autoAnswer: async (record) => (await needsYouAnswers.autoAnswer(record))?.notification ?? null, approvalRate: (card) => needsYouAnswers.approvalRate(card),
     recommend: async (card) => baseRateRecommendation(await repository.listLedger(card.ownerUserId, new Date(Date.now() - 30 * 86_400_000).toISOString()), card),
-    principlePick: async (card) => memoryMonthly && principleAgainst(card.recommended, card.context) ? principlePick(card.recommended, card.context, card.options, operatorRules(await monthlyEntries())) : null,
     paneReports,
     async paceExempt(paneId, heldAt) {
       const { paneIds, emergencies } = await paceExemptions();
@@ -2502,7 +2497,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       })().catch((error) => warn(error, "Nous could not take a monitor event."));
     },
     notification(item) {
-      if (!options.autonomous || item.source === "ROOM_AGENT" || item.source === "NOUS" || item.severity === "INFO") return;
+      if (!options.autonomous || item.source === "ROOM_AGENT" || item.source === "NOUS" || (item.severity === "INFO" && item.source !== "COUNCIL")) return;
       void (async () => {
         // A held card carries what its copilot's memory and Space Memory hold about it, kept for later turns, and its line carries its hold A item and runs at once (plan clipboard:7L5KyWp3kQsP).
         if (item.payload?.heldForNous) {
@@ -2519,7 +2514,9 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     },
     async handles(event) {
       // A CLI's "Question for you" (kind QUESTION): the autopilot escalates it; Nous answers from its inbox line within 10 minutes, then it is the operator's.
-      return event.kind !== "STUCK" && event.kind !== "QUESTION" && await active(await roomOwner(event.roomId)).catch(() => false);
+      // A room Nous is kept out of never defers: its overlaps and prompts would wait for nobody (Alex 23/12).
+      if (event.kind === "STUCK" || event.kind === "QUESTION" || (await Promise.resolve(store.getRoom(event.roomId)).catch(() => null))?.nousExcluded) return false;
+      return active(await roomOwner(event.roomId)).catch(() => false);
     },
     standingOrders: standing
   };
@@ -2529,7 +2526,7 @@ import { registerSharedMemoryRoutes } from "./shared-memory-routes.js";
 import { registerUnifiedInboxRoutes } from "./unified-inbox-routes.js";
 import { createInboxService } from "../inbox/service.js";
 import { createRequestFollowUp, type RequestFollowUp } from "./request-follow-up.js";
-import { loadPreviewRequests, previewHold } from "./preview-first.js"; import { createTextClassifier } from "../text-classifier.js"; import { claudeTextRead } from "../claude-text-read.js";
+import { loadPreviewRequests, previewHold } from "./preview-first.js"; import { nousReads } from "./nous-reads.js"; import { openQuestionsOf } from "./open-questions.js"; import { mapLimited } from "../map-limited.js"; import { ASKED_TOO_SOON_QUESTION, readsAs } from "./held-once-reads.js"; import { cardNpmRequest } from "./release-channel.js";
 import { registerInboxRoutes } from "../inbox/routes.js";
 import { requestWorkersOf } from "../inbox/request-workers.js";
 import { createAskLive } from "../inbox/ask-live.js";

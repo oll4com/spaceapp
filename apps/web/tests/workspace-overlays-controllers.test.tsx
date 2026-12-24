@@ -39,7 +39,7 @@ describe("useToolbarVpn", () => {
   });
 
   it("reads the route and runtime settings once signed in and on each routing event", async () => {
-    api.cliVpnRoutingStatus.mockResolvedValue({ selectedRoute: "nord" });
+    api.cliVpnRoutingStatus.mockResolvedValue({ vpnSupported: true, selectedRoute: "nord" });
     api.cliRuntimeSettings.mockResolvedValue({ settings: [] });
     const onRuntimeSettings = vi.fn();
     const { result, rerender } = renderHook(({ authenticated }: { authenticated: boolean | undefined }) =>
@@ -50,7 +50,7 @@ describe("useToolbarVpn", () => {
     expect(result.current.toolbarVpnRoute).toBe("nord");
     expect(onRuntimeSettings).toHaveBeenCalledWith({ settings: [] });
     // A published status answers the event's read (it was a second request each time, 22/11); an event without one reads again.
-    act(() => { publishCliVpnRoutingStatus({ selectedRoute: "mullvad" } as never); });
+    act(() => { publishCliVpnRoutingStatus({ vpnSupported: true, selectedRoute: "mullvad" } as never); });
     await flush();
     expect(result.current.toolbarVpnRoute).toBe("mullvad");
     expect(api.cliVpnRoutingStatus).toHaveBeenCalledTimes(1);
@@ -62,9 +62,20 @@ describe("useToolbarVpn", () => {
     expect(result.current.toolbarVpnRoute).toBeNull();
   });
 
+  it("offers no city change where there is no VPN (the desktop app)", async () => {
+    api.cliVpnRoutingStatus.mockResolvedValue({ vpnSupported: false, selectedRoute: "direct" });
+    api.cliRuntimeSettings.mockResolvedValue({ settings: [] });
+    const { result } = renderHook(() => useToolbarVpn({ isAuthenticated: true, onRuntimeSettings: vi.fn() }));
+    await flush();
+    expect(result.current.toolbarVpnRoute).toBeNull();
+    await act(async () => { await result.current.rotateVpnCityFromToolbar(); });
+    expect(api.rotateCliMullvadCity).not.toHaveBeenCalled();
+    expect(result.current.vpnCityNotice).toBeNull();
+  });
+
   it("polls the routing status every minute while signed in, not while the tab is hidden, and at once when it shows again", () => {
     vi.useFakeTimers();
-    api.cliVpnRoutingStatus.mockResolvedValue({ selectedRoute: null });
+    api.cliVpnRoutingStatus.mockResolvedValue({ vpnSupported: true, selectedRoute: null });
     api.cliRuntimeSettings.mockResolvedValue({ settings: [] });
     renderHook(() => useToolbarVpn({ isAuthenticated: true, onRuntimeSettings: vi.fn() }));
     act(() => { vi.advanceTimersByTime(120_000); });
@@ -78,7 +89,7 @@ describe("useToolbarVpn", () => {
   });
 
   it("rotates the city of the selected provider and reports the result", async () => {
-    api.cliVpnRoutingStatus.mockResolvedValue({ selectedRoute: "mullvad" });
+    api.cliVpnRoutingStatus.mockResolvedValue({ vpnSupported: true, selectedRoute: "mullvad" });
     api.cliRuntimeSettings.mockResolvedValue({ settings: [] });
     api.rotateCliMullvadCity.mockResolvedValueOnce({ relay: { cityName: "Athens", countryName: "Greece" }, egressIpv4: "203.0.113.5" });
     const { result } = renderHook(() => useToolbarVpn({ isAuthenticated: true, onRuntimeSettings: vi.fn() }));

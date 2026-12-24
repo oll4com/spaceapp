@@ -1,4 +1,5 @@
 export * from "./store.js";
+export * from "./room-agent-guards.js";
 export * from "./terminal-modes.js";
 export * from "./cli-canary-status.js";
 export * from "./secret-text.js";

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   cliChatTurnRuntimeIdsFromEnv,
-  isCliChatQuotaError,
-  isCliChatTurnProviderId
+  isCliChatTurnProviderId,
+  isNativeChatTurn
 } from "../src/turn-runtime-policy.js";
 
 describe("cliChatTurnRuntimeIdsFromEnv", () => {
@@ -50,17 +50,16 @@ describe("isCliChatTurnProviderId", () => {
   });
 });
 
-describe("isCliChatQuotaError", () => {
-  it("matches provider quota/credit exhaustion messages", () => {
-    expect(isCliChatQuotaError("[API Error: 402 Insufficient credits. Add more using https://openrouter.ai]")).toBe(true);
-    expect(isCliChatQuotaError("403 chat pre-consumed quota failed, user quota: $0.21")).toBe(true);
-    expect(isCliChatQuotaError("You've reached your usage limit for this billing cycle.")).toBe(true);
-    expect(isCliChatQuotaError("cli:kimi has no available tokens/quota right now.")).toBe(true);
+describe("isNativeChatTurn", () => {
+  const turn = { agentSessionId: "session:a", agentAssistantMessageId: "message:a" } as Parameters<typeof isNativeChatTurn>[0];
+
+  it("needs both the chat session and its answer's message", () => {
+    expect(isNativeChatTurn(turn)).toBe(true);
+    expect(isNativeChatTurn({ ...turn, agentSessionId: undefined })).toBe(false);
+    expect(isNativeChatTurn({ ...turn, agentAssistantMessageId: undefined })).toBe(false);
   });
 
-  it("does not match ordinary errors or answers", () => {
-    expect(isCliChatQuotaError("command not found")).toBe(false);
-    expect(isCliChatQuotaError("The account balance inquiry feature works.")).toBe(false);
-    expect(isCliChatQuotaError("")).toBe(false);
+  it("is never a room agent mission's turn", () => {
+    expect(isNativeChatTurn({ ...turn, roomAgentMissionId: "mission:a" })).toBe(false);
   });
 });

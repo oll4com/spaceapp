@@ -1318,16 +1318,16 @@ export class PostgresGatewayRepository implements GatewayRepository {
   }
 
   async requestLogFacets(filter: Pick<GatewayRequestLogFilter, "from" | "to">) {
-    const facet = async (expression: string, limit: number) => {
+    const facet = async (expression: string) => {
       const values: unknown[] = [];
       const conditions = logFilterConditions({ from: filter.from, to: filter.to }, values);
       return (await this.pool.query<Record<string, unknown>>(`SELECT ${expression} AS value, count(*) AS n FROM space_gateway_request_logs l
-        ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""} GROUP BY 1 HAVING ${expression} IS NOT NULL ORDER BY 2 DESC, 1 LIMIT ${limit}`, values)).rows
+        ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""} GROUP BY 1 HAVING ${expression} IS NOT NULL ORDER BY 2 DESC, 1`, values)).rows
         .map((row) => ({ value: String(row.value), count: Number(row.n) }));
     };
     return {
-      models: await facet("l.model", 500), providers: await facet("l.provider", 20), statuses: await facet(groupSql.status, 5),
-      accounts: await facet("l.account_id", 1000), apiKeys: await facet("l.api_key_id", 1000), clients: await facet("l.client_name", 100)
+      models: await facet("l.model"), providers: await facet("l.provider"), statuses: await facet(groupSql.status),
+      accounts: await facet("l.account_id"), apiKeys: await facet("l.api_key_id"), clients: await facet("l.client_name")
     };
   }
 
@@ -1950,14 +1950,14 @@ export class InMemoryGatewayRepository implements GatewayRepository {
   }
   async requestLogFacets(filter: Pick<GatewayRequestLogFilter, "from" | "to">) {
     const rows = this.logs.filter((log) => matchesLogFilter(log, { from: filter.from, to: filter.to }));
-    const facet = (pick: (log: GatewayRequestLog) => string | null, limit: number) => {
+    const facet = (pick: (log: GatewayRequestLog) => string | null) => {
       const counts = new Map<string, number>();
       for (const log of rows) { const value = pick(log); if (value !== null) counts.set(value, (counts.get(value) ?? 0) + 1); }
-      return [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)).slice(0, limit);
+      return [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
     };
     return {
-      models: facet((log) => log.model, 500), providers: facet((log) => log.provider, 20), statuses: facet((log) => gatewayLogStatusCategory(log), 5),
-      accounts: facet((log) => log.accountId, 1000), apiKeys: facet((log) => log.apiKeyId, 1000), clients: facet((log) => log.clientName, 100)
+      models: facet((log) => log.model), providers: facet((log) => log.provider), statuses: facet((log) => gatewayLogStatusCategory(log)),
+      accounts: facet((log) => log.accountId), apiKeys: facet((log) => log.apiKeyId), clients: facet((log) => log.clientName)
     };
   }
   async aggregateRequestLogs(filter: GatewayRequestLogFilter, group: GatewayLogGroup, options: { limit?: number; orderBy?: "requests" | "costUsd" | "key" } = {}) {

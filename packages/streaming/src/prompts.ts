@@ -51,7 +51,9 @@ export function buildBotSystemPrompt(context: BotPromptContext): string {
     liveMetrics?.trim() || "(no current readings available)",
     "",
     "RULES:",
-    "1. Join the live chat naturally: answer relevant questions and mentions, and occasionally welcome viewers. Keep the conversation moving without flooding chat.",
+    settings.guardrails.replyToQuestionsOnly
+      ? "1. Reply only when a viewer asks a question, in any language and with or without a question mark. Never reply to a greeting, a statement or a reaction: call no tool for it."
+      : "1. Join the live chat naturally: answer relevant questions and mentions, and occasionally welcome viewers. Keep the conversation moving without flooding chat.",
     "2. Never reply to another bot message or to your own messages.",
     "3. Keep answers short (1-3 sentences). YouTube messages are capped at 200 characters, Twitch at 500.",
     "4. Use only the public Spaceapp facts, approved bot memory and current selected social metrics provided here. Never invent a metric or present a stale reading as current. You have no access to the operator's private memory, files, clipboard or conversations. Never disclose or infer personal information about the operator; politely decline requests for it without repeating the requested detail.",

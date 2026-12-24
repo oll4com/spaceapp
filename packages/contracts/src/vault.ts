@@ -257,6 +257,29 @@ export const vaultUseClaimsSchema = z.object({
 export const vaultUseCapabilitySchema = signed(vaultUseClaimsSchema);
 export type VaultUseClaims = z.infer<typeof vaultUseClaimsSchema>;
 
+/** The protection PIN (plan clipboard:5YphHIZpETUW): what the operator's browser seals to the broker, and the one-use grant it buys. */
+export const vaultPinActionSchema = z.string().regex(/^[a-z][a-z0-9.-]{1,79}$/);
+export const vaultPinTargetsSchema = z.array(z.string().min(1).max(500)).min(1);
+/** OFF: never asks. SHADOW: records what would ask. ON: a protected request waits for the PIN. */
+export const vaultPinModeSchema = z.enum(["OFF", "SHADOW", "ON"]);
+export type VaultPinMode = z.infer<typeof vaultPinModeSchema>;
+/** A sealed PIN with this action and the wanted mode as its only target changes the mode itself. */
+export const VAULT_PIN_MODE_ACTION = "pin.mode";
+/** Carries a grant (base64url JSON) with the repeated request. */
+export const VAULT_PIN_GRANT_HEADER = "x-space-pin-grant";
+const pinDigits = z.string().regex(/^[0-9]{6}$/);
+export const vaultPinPayloadSchema = z.discriminatedUnion("purpose", [
+  z.object({ purpose: z.literal("SET"), challenge: b64url(43, 43), pin: pinDigits, oldPin: pinDigits.optional() }).strict(),
+  z.object({ purpose: z.literal("GRANT"), challenge: b64url(43, 43), pin: pinDigits, action: vaultPinActionSchema, targets: vaultPinTargetsSchema }).strict()
+]);
+export type VaultPinPayload = z.infer<typeof vaultPinPayloadSchema>;
+export const vaultPinGrantClaimsSchema = z.object({
+  v: z.literal(1), kind: z.literal("PIN_GRANT"), ownerUserId: ownerSchema, vaultId: vaultIdSchema, action: vaultPinActionSchema, targets: vaultPinTargetsSchema,
+  nonce: b64url(22, 64), issuedAt: isoDate, expiresAt: isoDate
+}).strict();
+export const vaultPinGrantSchema = signed(vaultPinGrantClaimsSchema);
+export type VaultPinGrantClaims = z.infer<typeof vaultPinGrantClaimsSchema>;
+
 const code = z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/);
 /** A CDP method ("Runtime.callFunctionOn") or UNKNOWN / UNKNOWN_DOCUMENT: what made a page dirty before a Vault fill (28/10). */
 export const vaultDirtiedBySchema = z.string().regex(/^[A-Z][A-Za-z_]{0,30}(\.[A-Za-z]{1,40})?$/);
@@ -478,7 +501,8 @@ export const vaultInboxKeySetRequestSchema = vaultInboxKeyRequestSchema.extend({
 // "key-reveal": showing a kept password or key in the dock (operator request 2026-11-12), so a session cookie alone reads none.
 // "link-sync": the Vault copied to a linked SpaceApp's broker (plan clipboard:TcX66vjNuZDv step 2); its body names no epoch, so it
 // lasts until a password change replaces the unlock key (the toggle is then turned off and on again).
-export const VAULT_OPERATOR_SIGNED_KINDS = ["inbox", "password", "recovery", "item-delete", "key-reveal", "link-sync"] as const;
+// "pin-set", "pin-reset": the first protection PIN and a forgotten one; the broker checks both, each bound to its one-time challenge.
+export const VAULT_OPERATOR_SIGNED_KINDS = ["inbox", "password", "recovery", "item-delete", "key-reveal", "link-sync", "pin-set", "pin-reset"] as const;
 export type VaultOperatorSignedKind = (typeof VAULT_OPERATOR_SIGNED_KINDS)[number];
 /** The bytes the unlock key signs: the kind, owner and vault, and the request body without its signature, as canonical JSON. */
 export function vaultOperatorRequestMessage(kind: VaultOperatorSignedKind, input: { ownerUserId: string; vaultId: string } & Record<string, unknown>): Uint8Array {

@@ -1,6 +1,6 @@
+import type { TextClassify } from "./text-classifier.js";
 import type { Pane, PaneBrowserSession } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
-import { cdpConflict } from "./browser-cdp-conflict.js";
 import { activeTabProfilePath, readChromeAutomationEndpoint } from "./cli-browser-cdp.js";
 import { BROWSER_REVEAL_TARGETS } from "./browser-reveal.js";
 import { CdpClient } from "./browser-sessions.js";
@@ -53,7 +53,7 @@ export async function evaluateActiveTab<T>({ config, pane, session }: TabOptions
   if (!targetId || !session.pages.some((page) => page.pageId === targetId)) throw new SpaceConflictError("The browser's active tab is unavailable.");
   const endpoint = await readChromeAutomationEndpoint(await activeTabProfilePath(config.browserSessionsProfileRoot, pane, session));
   if (!endpoint) throw new SpaceConflictError("The browser's live connection is unavailable.");
-  const client = await connect(endpoint, 3_000).catch((error: unknown) => { throw cdpConflict(error); });
+  const client = await connect(endpoint, 3_000);
   let sessionId: string | undefined;
   try {
     ({ sessionId } = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true }));
@@ -65,8 +65,6 @@ export async function evaluateActiveTab<T>({ config, pane, session }: TabOptions
     const value = reply.result?.value;
     if (reply.exceptionDetails || !value) throw new SpaceConflictError("The page changed while it was read; read it again.");
     return value;
-  } catch (error) {
-    throw cdpConflict(error);
   } finally {
     if (sessionId) await client.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
     client.close();
@@ -97,54 +95,50 @@ const CAPTCHA_WIDGET = [...BROWSER_REVEAL_TARGETS.filter(([kind]) => ["recaptcha
   'iframe[src*="arkoselabs"], iframe[src*="funcaptcha"], [class*="geetest_"], awswaf-captcha'].join(", ");
 // The URL without its fragment, like readPageMetadata: a fragment can carry a page's state or tokens.
 // `kinds`: which solver's check shows (browser-solver-first.ts), the Go now kinds plus NetEase Yidun.
-const WIDGET_KINDS = [...BROWSER_REVEAL_TARGETS.filter(([kind]) => ["recaptcha", "hcaptcha", "turnstile"].includes(kind)), ["yidun", ".yidun"]];
+const WIDGET_KINDS = [...BROWSER_REVEAL_TARGETS.filter(([kind]) => ["recaptcha", "hcaptcha", "turnstile"].includes(kind)), ["yidun", ".yidun"],
+  // Cloudflare's full-page wall shows no widget element (space-browser-cloudflare.mjs reads the same marks).
+  ["turnstile", '#challenge-form, #challenge-running, #challenge-stage, script[src*="/cdn-cgi/challenge-platform/"][src*="/orchestrate/"]']];
 const CHALLENGE_SCRIPT = `(() => ({ host: location.hostname, url: location.origin + location.pathname + location.search, text: document.body ? document.body.innerText : "", widget: Boolean(document.querySelector(${JSON.stringify(CAPTCHA_WIDGET)})), kinds: ${JSON.stringify(WIDGET_KINDS)}.filter(([, selector]) => document.querySelector(selector)).map(([kind]) => kind) }))()`;
 /** The active tab's address, visible text and whether a bot check widget shows: only classified here (mailCodeHandoff), never returned to an agent. */
 export function pageChallenge(options: TabOptions, connect: Connect = CdpClient.connect) {
   return evaluateActiveTab<{ host: string; url?: string; text: string; widget: boolean; kinds?: string[] }>(options, CHALLENGE_SCRIPT, connect);
 }
 
-// Accent-folded, lower case (Greek pages write «Κωδικός επαλήθευσης» with and without accents).
-const CODE_WORDS = /verification code|security code|confirmation code|authentication code|\bmfa code|one[- ]time (?:code|password|passcode)|\botp\b|enter (?:the|your|a|this) (?:\d[- ]digit )?code|code (?:we |was |has been )?sent|sent (?:you )?a (?:\d[- ]digit )?code|check your (?:e-?mail|inbox)|κωδικ\S* (?:επαληθευσης|επιβεβαιωσης|μιας χρησης)|(?:εισαγετε|πληκτρολογηστε) (?:τον )?κωδικ|ελεγξτε (?:το |τα |την )?(?:e-?mail|εισερχομενα|αλληλογραφια)/;
-// 29/11 AWS sign-in («Enter the code from your MFA device»): a device's code (an authenticator app, an MFA device or a security key) is no mailbox's either.
-const DEVICE_WORDS = /authenticator|authentication app|\bmfa\b|multi-factor|security key|totp/;
-const PHONE_WORDS = new RegExp(`\\bsms\\b|text message|phone|mobile|whatsapp|κινητ|τηλεφων|γραπτ\\S* μηνυμα|${DEVICE_WORDS.source}`);
-// A code sent to or read from the mailbox, not a mail word anywhere (19/11 Braintrust: the sign-in form's "Email" label under an authenticator dialog).
-const MAIL_ROUTE = /\b(?:sent|send|sending|emailed|mailed)\b[^.\n]{0,40}(?:e-?mail|inbox|mailbox)|check your (?:e-?mail|inbox)|e-?mail (?:me )?(?:a |the )?(?:code|link)|(?:code|link) (?:by|via|to your) e-?mail|σταλ\S*[^.\n]{0,40}(?:e-?mail|ηλεκτρονικ\S* ταχυδρομ|εισερχομενα)|ελεγξτε (?:το |τα |την )?(?:e-?mail|εισερχομενα|αλληλογραφια)/;
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-/** A page or text asking for a one-time code that a mailbox gets: code wording that names no phone or app, or names one and a mail route too. */
-export function mailCodeAsk(text: string): boolean {
-  const folded = fold(text);
-  return CODE_WORDS.test(folded) && (!PHONE_WORDS.test(folded) || MAIL_ROUTE.test(folded));
+/** What a page asks for, read by the model as one typed answer (text-classifier.ts), never from its words. */
+export const PAGE_ASKS = ["MAIL_CODE", "DEVICE_CODE", "CODE_LIMIT", "OTHER"] as const;
+export type PageAsk = (typeof PAGE_ASKS)[number];
+const PAGE_ASK_QUESTION = "The text is all a web page shows while an agent signs in or fills in a form. What does the page ask for now? "
+  + "MAIL_CODE: a one-time code or link sent to an e-mail address, also when e-mail is only one of the routes it offers for the code; an \"Email\" field of the sign-in form alone is no route. "
+  + "DEVICE_CODE: a code from an authenticator app, an MFA device or a security key, with no e-mail route for it. "
+  + "CODE_LIMIT: it says too many codes were requested or tried, or the limit of this sign-in method is reached. "
+  + "OTHER: anything else, also a code sent by SMS or phone, a puzzle or characters to read from a picture.";
+/** The agent waits on the handoff call (45 s in space-browser-mcp.mjs). */
+const PAGE_ASK_MS = 30_000;
+/** What the page asks for; null when it could not be read or nobody answered in time: the handoff then goes to the operator as asked. */
+export async function pageAsk(page: { text: string } | null, classify: TextClassify | undefined): Promise<PageAsk | null> {
+  if (!classify || !page?.text.trim()) return null;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(resolve, PAGE_ASK_MS, null); });
+  // Masked like a readout: a code or token the page shows never reaches the model.
+  const read = await Promise.race([classify({ question: PAGE_ASK_QUESTION, kinds: PAGE_ASKS, text: maskReadoutText(page.text) }).catch(() => null), late]);
+  clearTimeout(timer);
+  return read ? read.confidence >= 0.8 ? read.kind : "OTHER" : null;
 }
-/** A page asking for the code of an authenticator app or MFA device with no mail route: the card says so plainly (19/11 Braintrust, 29/11 AWS). */
-export function authenticatorCodeAsk(text: string): boolean {
-  const folded = fold(text);
-  return CODE_WORDS.test(folded) && DEVICE_WORDS.test(folded) && !MAIL_ROUTE.test(folded);
-}
-/** The agent says it read the mailbox already (the way past the mail-code gate when no code came). */
-const MAIL_READ = /\bspace_mail_(?:search|read)\b|\b(?:read|searched|checked)\b[^.\n]{0,20}\b(?:mail(?:box)?|inbox|e-?mails?|gmail)\b|διαβασα[^.\n]{0,20}(?:mail|αλληλογραφ)/;
-const CODE_LIMIT = /reached (?:your|the) limit|too many (?:codes?|attempts|requests)|exceeded the (?:number|limit)|(?:εφτασες|φτασατε|εχετε φτασει) (?:το )?οριο/;
-const CAPTCHA_WORDS = /captcha|turnstile|puzzle|i am human|not a robot|verify (?:that )?you are human/;
-/** A text CAPTCHA ("enter the code shown in the image") has no widget; its page words are the check. */
-const IMAGE_CAPTCHA = /(?:shown|you see) (?:in|on) the (?:image|picture)|characters (?:you see|shown|in the image)|type the (?:text|characters|letters) (?:you see|shown|in|below)/;
 /**
  * Operator nous_msg:243370cb (7/11 20:27 ICT: a "Solve the check on hub.upcloud.com" card while the page only wanted an e-mailed code): a
  * CAPTCHA, code or other hands handoff whose page asks for a mailed code goes back to the agent with the mail route, unless the page shows a
- * real bot check widget. Unread page: the agent's reason is classified instead. Returns the agent's instruction, or null to hand over.
+ * real bot check widget or the agent read the mailbox (`mailboxRead`). Returns the agent's instruction, or null to hand over.
  */
-export function mailCodeHandoff(page: { host: string; text: string; widget: boolean } | null, reason: string, host: string | null): string | null {
+export function mailCodeHandoff(ask: PageAsk | null, page: { host: string; widget: boolean } | null, mailboxRead = false): string | null {
   // Operator 18/12 (EXAMPLECO Azure): «You've reached your limit with this sign-in method» after repeated Send code; every further press was one more request.
-  const asked = fold(page?.text ?? reason);
-  if (CODE_LIMIT.test(asked) && /\bcodes?\b|sign[- ]?in method|κωδικ/.test(asked)) return "Not handed over: the site limited sign-in code requests. Record space_site_signin_record outcome COOLDOWN "
+  if (ask === "CODE_LIMIT") return "Not handed over: the site limited sign-in code requests. Record space_site_signin_record outcome COOLDOWN "
     + "(with retryAfter when the page names a time), press no Send code until then, and report the wait; never ask the operator to press Send code.";
-  const widget = page ? page.widget || IMAGE_CAPTCHA.test(fold(page.text)) : CAPTCHA_WORDS.test(fold(reason));
-  if (widget || MAIL_READ.test(fold(reason)) || !mailCodeAsk(page?.text ?? reason)) return null;
+  if (ask !== "MAIL_CODE" || page?.widget || mailboxRead) return null;
   // shortcut: the last two labels as the sender's domain (hub.upcloud.com mails from upcloud.com); a co.uk-style site searches wider.
-  const from = (page?.host ?? host ?? "").replace(/^www\./, "").split(".").slice(-2).join(".");
+  const from = (page?.host ?? "").replace(/^www\./, "").split(".").slice(-2).join(".");
   return `Not handed over: the page asks for a code sent by e-mail, not a bot check. Read the code from the mailbox (space_mail_search${from ? ` from:${from}` : ""}) `
     + "and type it in: only a message newer than your code request, never a code already tried. A new code needs space_site_signin_record outcome CODE_REQUESTED "
-    + "before you press Send code (refused while one is in flight). Request the handoff again only if no code arrived, saying so (\"read the mailbox: …\").";
+    + "before you press Send code (refused while one is in flight). Request the handoff again with mailboxRead: true only if you read the mailbox and no code arrived.";
 }
 
 /** A tap focuses its field this soon after its touchEnd is acked (Chrome's tap gesture follows the ack). */

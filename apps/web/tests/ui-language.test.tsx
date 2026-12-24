@@ -274,7 +274,7 @@ describe("UI language (operator 1/11 11:59 BKK)", () => {
 
   it("the dock shell and the empty room follow the language (plan clipboard:32etNsBgtbI- step 5)", async () => {
     const docks = {
-      mountInlineSideSurface: true, showInlineSideSurface: true, showOverlaySideSurface: true, retainCompactSideSurface: true,
+      mountInlineSideSurface: true, showInlineSideSurface: true, showOverlaySideSurface: true, isSideSurfaceModal: true, isSideSurfaceDismissible: true, retainCompactSideSurface: true,
       activeSideSurface: "nous", activeSideSurfaceLabel: "Nous", activeSideSurfaceDockTitle: "Nous", activeSideSurfaceCloseLabel: "Close nous",
       navigateDock: () => undefined, setIsDesktopSideSurfaceOpen: () => undefined, closeCompactSideSurface: () => undefined, compactSideSurfaceRef: { current: null }
     } as unknown as SideSurfaces;

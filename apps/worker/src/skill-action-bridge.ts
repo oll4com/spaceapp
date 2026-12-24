@@ -9,6 +9,7 @@ import {
   type SpaceSkillToolId
 } from "@space/contracts";
 import { redactMemoryText, type SpaceStore } from "@space/runtime";
+import { bridgeOutput, cutNoted } from "./bridge-output.js";
 
 const skillActionBlockPattern = /```space-skill-actions\s*([\s\S]*?)```/gi;
 type SkillSummaryObservation = NonNullable<SpaceAgentSkillActionBridgeResponse["results"][number]["observation"]>["skills"][number];
@@ -106,10 +107,10 @@ function formatBridgeResponse(response: SpaceAgentSkillActionBridgeResponse): st
       lines.push(`  - ${summary.join("; ")}`);
     }
     if (observation?.body) {
-      lines.push(`  body=${observation.body.slice(0, 3000)}`);
+      lines.push(`  body=${observation.body}`);
     }
   }
-  return redactMemoryText(lines.join("\n")).slice(0, 12000);
+  return bridgeOutput(lines);
 }
 
 export async function executeSkillActionBridge(input: {
@@ -217,7 +218,7 @@ export async function executeSkillActionBridge(input: {
         skillId: skill.id,
         matchCount: 1,
         skills: [skillSummary(skill)],
-        body: redactMemoryText(skill.body).slice(0, 8000)
+        body: cutNoted(redactMemoryText(skill.body), 8000)
       }
     });
     executedActionCount += 1;

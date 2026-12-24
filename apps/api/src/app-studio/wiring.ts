@@ -5,6 +5,7 @@ import { makeSpaceId, SpaceConflictError, type SpaceEventBus, type SpaceStore } 
 import { persistAgentFile } from "../cli-agent-files.js";
 import { clearIdleClaudeSession, submitCliPrompt } from "../cli-prompt-submit.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
+import { startPaneWorkTrigger } from "../pane-work-trigger.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { NotificationService } from "../notifications/service.js";
@@ -86,8 +87,6 @@ export function registerAppStudio(app: FastifyInstance, deps: AppStudioWiring): 
     }
   });
   registerAppStudioRoutes(app, service, deps);
-  const queuePass = setInterval(() => void service.dispatchPending().catch((error: unknown) => deps.log.warn({ err: error }, "App Studio queue pass failed")), 60_000);
-  queuePass.unref();
-  app.addHook("onClose", async () => clearInterval(queuePass));
+  startPaneWorkTrigger(app, { eventBus, store, mode: "APP_STUDIO", updated: "APP_STUDIO_UPDATED", run: service.dispatchPending, warn: (error) => deps.log.warn({ err: error }, "App Studio queue pass failed") });
   return service;
 }

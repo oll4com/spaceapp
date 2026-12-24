@@ -81,6 +81,7 @@ const listedHistory = new Map<string, { historyId: string; at: number }>();
 const metadataThreads = new Map<string, GmailJson>();
 // An account's own write (labels, trash, send) changes threads after their listing: listings older than its last write do not count.
 const lastWrite = new Map<string, number>();
+const countReads = new Map<string, Promise<GmailJson | null>>();
 /** A listed thread's historyId counts this long: any change to a thread changes its historyId, so an older listing may be stale. */
 export const GMAIL_LISTED_FRESH_MS = 60_000;
 /** Technical bound on kept metadata copies (and listed historyIds): the oldest go first, and a dropped one is read from Gmail again. */
@@ -176,7 +177,15 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
     },
     async labelCounts(id) {
       // A badge never waits out a rate limit: the 0.4 + 0.8 + 1.6 s ladder rarely clears Gmail's per-minute quota and held /state ~3.7 s (5/12).
-      const body = await call(`/labels/${encodeURIComponent(id)}`, { retryRateLimit: false }).catch(() => null);
+      const read = () => call(`/labels/${encodeURIComponent(id)}`, { retryRateLimit: false }).catch(() => null);
+      // The pane's accounts and labels ask for the same counts at once: they share the call, never one from before a write.
+      const flight = `${key} ${id} ${lastWrite.get(key ?? "") ?? 0}`;
+      let shared = key ? countReads.get(flight) : undefined;
+      if (!shared) {
+        shared = read();
+        if (key) countReads.set(flight, shared.finally(() => countReads.delete(flight)));
+      }
+      const body = await shared;
       const unread = Number(body?.threadsUnread ?? body?.messagesUnread);
       const total = Number(body?.threadsTotal ?? body?.messagesTotal);
       return body && Number.isFinite(unread) && Number.isFinite(total) ? { unread, total } : null;

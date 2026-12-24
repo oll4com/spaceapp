@@ -36,7 +36,6 @@ describe("LivePane component", () => {
   beforeEach(() => {
     installSpaceRuntime(liveRuntime);
     vi.spyOn(api, "getLivePersonalMemory").mockResolvedValue({ items: [], revision: 0 });
-    vi.spyOn(api, "inspectRoomMission").mockImplementation(async roomId => ({ roomId, snapshot: null }));
   });
   afterEach(() => {
     cleanup();

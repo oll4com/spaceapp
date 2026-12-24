@@ -446,7 +446,7 @@ export function registerJobApplyAgentRoutes(app: FastifyInstance, service: JobAp
   });
 
   // Mail triage: file application emails under the Job Applications labels (never deletes). A pass also runs
-  // on the server every 15 minutes; the copilot can trigger one and file what the rules missed.
+  // on the server when new mail reaches the Mail Copilot pane; the copilot can trigger one and file what the rules missed.
   app.post(route("mail/organize"), routeOptions, async (request, reply) => {
     const bridge = await deps.requireBridge(request, reply);
     if (!bridge) return undefined;

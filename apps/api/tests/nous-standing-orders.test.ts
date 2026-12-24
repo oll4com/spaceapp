@@ -2062,6 +2062,31 @@ describe("2026-11-25 REVIEW: protect task-bound panes and pending deliverables f
     expect(await run(async () => ({ holds: () => false, submit: async () => { throw new Error("db down"); } }))).toEqual(["upgrade:held"]);
   });
 
+  it("submits a plan without a pane to the Engineer Copilot only when it was read as SpaceApp work", async () => {
+    const run = async (spaceAppPlan: StandingOrdersDeps["spaceAppPlan"]) => {
+      const submit = vi.fn<(piece: { key: string }) => Promise<void>>(async () => {});
+      const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+      const details = { [andy.id]: { status: "idle", since: iso(T0 - 50 * MIN), source: "native", modelId: "claude-opus-5-5" } };
+      await createStandingOrders({
+        closeouts: new InMemoryNousPaneCloseoutsRepository(), marks: new InMemoryNousPlanMarksRepository(),
+        settings: async () => nousSettingsSchema.parse({ enabled: true, standingOrders: { dailyReview: false, closeFinishedPanes: false } }),
+        owners: async () => [owner],
+        collect: async () => ({
+          rooms: [{ room, sample: { data: [andy], sampledAt: iso(T0), activity: { [andy.id]: "idle" } as never, details: details as never } }],
+          reports: [], notifications: [], decisions: [], copilotItems: [], plans: [plan("clipboard:p", null, 40, iso(T0 - 240 * MIN))] as never, checks: [], tasks: [], executions: [], summaries: [], pendingWorktrees: new Set<string>()
+        }),
+        requests: { zone: async () => "UTC", open: async () => [], progress: async () => {} },
+        utilizationLow: async () => "Utilization stayed under the 90% target for 15 min.",
+        dispatch, backlog: async () => [], engineer: async () => ({ holds: () => false, submit }), spaceAppPlan,
+        reportsSince: async () => [], standing: async () => "STARTED", notice: async () => {}, now: () => T0
+      }).tickOwner(owner);
+      return { submitted: submit.mock.calls.map(([piece]) => piece.key), dispatched: dispatch.mock.calls.map((call) => call[4]) };
+    };
+    expect(await run(async () => true)).toEqual({ submitted: ["plan:clipboard:p"], dispatched: [] });
+    // Another project's plan, or one nobody could read, goes to the free pane.
+    expect(await run(async () => false)).toEqual({ submitted: [], dispatched: ["plan:clipboard:p"] });
+  });
+
   it("detects dirty files and unmerged commits in managed worktrees via panePendingWorktrees without flagging clean or root-repo panes", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "space-standing-wt-"));
     const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();

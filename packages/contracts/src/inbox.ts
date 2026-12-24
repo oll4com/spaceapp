@@ -252,8 +252,8 @@ export const inboxActInputSchema = z.object({
   .refine((input) => input.verb !== "ANSWER" || Boolean(input.option || input.optionId || input.text), { message: "An answer needs an option or text.", path: ["text"] })
   .refine((input) => input.verb !== "FOLLOW_UP" || Boolean(input.prompt), { message: "Write what Nous should do next.", path: ["prompt"] });
 export type InboxActInput = z.infer<typeof inboxActInputSchema>;
-// Technical: the ids a select-all sends at once (the list's own page size).
-export const inboxDoneAllInputSchema = z.object({ ids: z.array(z.string().min(1).max(200)).min(1).max(500) }).strict();
+// "Seen all" sends every open row; the request body limit bounds it.
+export const inboxDoneAllInputSchema = z.object({ ids: z.array(z.string().min(1).max(200)).min(1) }).strict();
 
 /** `held`: it waits only on Nous or an agent (asks held for Nous, no open request of the operator's): never an operator card or count. */
 /** `openRequest`: an operator's request on it is still open; it shows under In progress, news or not, and leaves only when the work is done. */

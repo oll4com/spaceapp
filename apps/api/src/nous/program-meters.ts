@@ -1,6 +1,7 @@
 import type { GatewayFreeLedger, GatewayProvider } from "@space/contracts";
 import { AZURE_DAILY_DIR, readAzureAccountCredits, readAzureCredit } from "@space/gateway";
 import { readGrantKeys, type GrantKeys } from "../voice-grants.js";
+import { assemblyAiSeconds } from "../assemblyai-meter.js";
 import { LIVEKIT_GRANT_VALID_UNTIL, LIVEKIT_INFERENCE_GRANT_USD, LIVEKIT_STOP_SHARE, liveKitMeter } from "../livekit-meter.js";
 
 /**
@@ -9,7 +10,8 @@ import { LIVEKIT_GRANT_VALID_UNTIL, LIVEKIT_INFERENCE_GRANT_USD, LIVEKIT_STOP_SH
  * the grants pane's measure.py (the Gateway's Anthropic cost report). LiveKit's comes from Space's own LiveKit Inference ledger (livekit-meter.ts):
  * no LiveKit API reports Inference spend (its Analytics API lists room sessions only, and Space joins no room). Cartesia's comes from its usage
  * API with the admin key (`space-cartesia-admin.key`). Civo's from its charges API (`civo.key`), priced at its list prices. Z.AI's and Bedrock's come
- * from Space Gateway's free ledger (neither provider has a balance API); UpCloud, Fish Audio, Adaption, Make and Deepgram report their own balance.
+ * from Space Gateway's free ledger (neither provider has a balance API); UpCloud, Fish Audio, Adaption, Make, Deepgram and Neon report their own balance.
+ * Backblaze's is priced from its file list, Future AGI's and Canislog's come from their usage APIs, and AssemblyAI's from Space's own ledger (assemblyai-meter.ts).
  */
 // shortcut: Microsoft's $5,000 unlocked on 7/11, and Murf's $1,500 counted from the 50,333,143 characters it reported on 13/11 before Space spent
 // any ($0.03 per 1,000); read the credit lots' and Murf's own start amounts once Microsoft unlocks M3 or Murf reports a start.
@@ -35,6 +37,16 @@ const UPCLOUD_START_EUR = 1_000, ADAPTION_START_USD = 2_481.883;
 const FISH_CLAIMED_USD = 360, FISH_ALL_CLAIMS_USD = 540;
 const DEEPGRAM_PROJECT_URL = "https://api.deepgram.com/v1/projects/5da6fd2e-2360-46a3-8ec7-6eb5a300d402";
 const MAKE_ORGANIZATION_URL = "https://eu1.make.com/api/v2/organizations/9526068";
+// shortcut: Backblaze has no billing API, so Used is its billing page of 23/12/2026 plus what the files now in the bucket cost since; files deleted
+// in between, transactions and downloads are not in it (about 19% low over December). Read the billing page again and move both when that matters.
+const BACKBLAZE_TOTAL_USD = 4_000, BACKBLAZE_READ_USD = 46.64, BACKBLAZE_READ_AT = Date.parse("2026-12-23T11:32:00Z"), BACKBLAZE_USD_PER_BYTE_MONTH = 6.95 / 1e12;
+const DATADOG_TOTAL_USD = 100_000, DATADOG_START = "2026-12", DATADOG_END = "2027-12-14";
+// $1,000 a month for 6 months from 7/12/2026.
+const FUTURE_AGI_TOTAL_USD = 6_000, FUTURE_AGI_FIRST_MONTH = Date.UTC(2026, 11), FUTURE_AGI_END = "2027-06-07";
+// AssemblyAI's dashboard on 23/12/2026: $49.98 of the free $50 left (the $200 bonus needs a card), and its list price for the realtime model Space uses.
+// shortcut: stable and dev keep their own ledger, so each counts only its own sessions; read the dashboard again if dev uses it much.
+const ASSEMBLYAI_TOTAL_USD = 50, ASSEMBLYAI_READ_USD = 0.02, ASSEMBLYAI_USD_PER_HOUR = 0.3;
+const NEON_TOTAL_USD = 250, NEON_CREDIT_URL = "https://console.neon.tech/api/v2/billing/credit_balance?org_id=org-gentle-resonance-61324814";
 const METER_EVERY_MS = 6 * 3_600_000;
 
 const amount = (value: number, currency: string) => {
@@ -192,8 +204,67 @@ async function deepgram(key: string | undefined, fetcher: typeof fetch, now: num
     order.expiration ?? null, "Deepgram balances API", null, "crew@spaceapp.dev")) };
 }
 
+async function backblaze(key: string | undefined, fetcher: typeof fetch, now: number) {
+  if (!key) return null;
+  const { authorizationToken, apiInfo: { storageApi } } = await answerOf("Backblaze", fetcher, "https://api.backblazeb2.com/b2api/v4/b2_authorize_account",
+    { headers: { authorization: `Basic ${Buffer.from(key).toString("base64")}` } }) as { authorizationToken: string; apiInfo: { storageApi: { apiUrl: string; allowed: { buckets: Array<{ id: string }> } } } };
+  let byteMs = 0;
+  for (const bucket of storageApi.allowed.buckets) {
+    let next: string | null = "";
+    do {
+      const query = new URLSearchParams({ bucketId: bucket.id, maxFileCount: "10000", ...(next ? { startFileName: next } : {}) });
+      const page = await answerOf("Backblaze", fetcher, `${storageApi.apiUrl}/b2api/v4/b2_list_file_names?${query}`, { headers: { authorization: authorizationToken } }) as {
+        files: Array<{ contentLength: number; uploadTimestamp: number }>; nextFileName: string | null };
+      for (const file of page.files) byteMs += file.contentLength * Math.max(0, now - Math.max(BACKBLAZE_READ_AT, file.uploadTimestamp));
+      next = page.nextFileName;
+    } while (next);
+  }
+  return { id: "backblaze-flamethrower", benefits: [credit("Backblaze B2 credits", BACKBLAZE_TOTAL_USD, BACKBLAZE_READ_USD + byteMs / (30 * 86_400_000) * BACKBLAZE_USD_PER_BYTE_MONTH,
+    new Date(now).toISOString(), null, "Backblaze billing page of 23/12/2026, then the stored files at $6.95 per TB a month",
+    "Reads a little low: files deleted since 23/12/2026, transactions and downloads are not counted.", "space_owner@spaceapp.example")] };
+}
+
+async function datadog(key: string | undefined, fetcher: typeof fetch, now: number) {
+  if (!key) return null;
+  const answer = await answerOf("Canislog", fetcher, `https://api.datadoghq.eu/api/v1/usage/summary?start_month=${DATADOG_START}&end_month=${new Date(now).toISOString().slice(0, 7)}`, { headers: { authorization: `Bearer ${key}` } }) as { usage?: unknown };
+  if (!Array.isArray(answer.usage)) throw new Error("Canislog usage not read: no months in the answer.");
+  // Its cost API is closed to this organization, so only no usage at all is a known cost: $0.
+  const used = Object.entries(answer).filter(([, value]) => typeof value === "number" && value > 0).map(([name]) => name);
+  if (used.length) throw new Error(`Canislog use not priced: ${used.join(", ")}; add their prices to program-meters.ts.`);
+  return { id: "datadog-for-startups", benefits: [credit("Canislog credits", DATADOG_TOTAL_USD, 0, new Date(now).toISOString(), DATADOG_END,
+    "Canislog usage API (no product used since 12/2026)", null, "crew@spaceapp.dev")] };
+}
+
+async function futureAgi(key: string | undefined, fetcher: typeof fetch, now: number) {
+  if (!key) return null;
+  const [apiKey = "", secretKey = ""] = key.split(":");
+  let spent = 0;
+  for (let month = new Date(FUTURE_AGI_FIRST_MONTH); month.getTime() <= now; month.setUTCMonth(month.getUTCMonth() + 1)) {
+    const { result } = await answerOf("Future AGI", fetcher, `https://api.futureagi.com/usage/v2/usage-overview/?period=${month.toISOString().slice(0, 7)}`,
+      { headers: { "x-api-key": apiKey, "x-secret-key": secretKey } }) as { result?: { total_estimated_cost?: unknown } };
+    if (typeof result?.total_estimated_cost !== "number") throw new Error("Future AGI cost not read: no number in the answer.");
+    spent += result.total_estimated_cost;
+  }
+  return { id: "future-agi-startup-program", benefits: [credit("Future AGI platform credits", FUTURE_AGI_TOTAL_USD, spent, new Date(now).toISOString(), FUTURE_AGI_END,
+    "Future AGI usage API (estimated cost per month since 12/2026)", "$1,000 a month for 6 months; use above it in a month bills the card on file.", "space_owner@spaceapp.example")] };
+}
+
+async function neon(key: string | undefined, fetcher: typeof fetch, now: number) {
+  if (!key) return null;
+  const { credit_balance: balance } = await answerOf("Neon", fetcher, NEON_CREDIT_URL, { headers: { authorization: `Bearer ${key}` } }) as { credit_balance?: { balance_cents: number } };
+  return { id: "neon-oss-sponsorship", benefits: [credit("Neon credits", NEON_TOTAL_USD, spentFrom("Neon", NEON_TOTAL_USD, (balance?.balance_cents ?? NaN) / 100),
+    new Date(now).toISOString(), null, "Neon credit balance API", "Neon takes the credit off each invoice, so a month's use shows after the 1st.", "crew@spaceapp.dev")] };
+}
+
+async function assemblyAi(key: string | undefined, seconds: () => Promise<number>, now: number) {
+  if (!key) return null;
+  return { id: "assemblyai-startup-program", benefits: [credit("AssemblyAI free credit", ASSEMBLYAI_TOTAL_USD, ASSEMBLYAI_READ_USD + await seconds() / 3600 * ASSEMBLYAI_USD_PER_HOUR,
+    new Date(now).toISOString(), null, "AssemblyAI dashboard of 23/12/2026, then Space's own Live sessions at $0.30 an hour",
+    "The $200 bonus is not in the account: AssemblyAI adds it once a card is on file.", "crew@spaceapp.dev")] };
+}
+
 /** Every meter that answered, as a usage document; one that failed is left out (the line keeps its last reading) and warned once. */
-export async function readProgramMeters(deps: { keys?: () => Promise<GrantKeys>; fetch?: typeof fetch; azureDir?: string; now?: () => number; liveKitSpent?: () => Promise<number>;
+export async function readProgramMeters(deps: { keys?: () => Promise<GrantKeys>; fetch?: typeof fetch; azureDir?: string; now?: () => number; liveKitSpent?: () => Promise<number>; assemblyAiSeconds?: () => Promise<number>;
   gatewayLedger?: () => Promise<GatewayFreeLedger | undefined>; warn?(error: unknown, message: string): void } = {}): Promise<ProgramMeterDocument> {
   const now = (deps.now ?? Date.now)();
   const keys = (deps.keys ?? readGrantKeys)(), ledger = Promise.resolve(deps.gatewayLedger?.()), fetcher = deps.fetch ?? fetch;
@@ -202,6 +273,8 @@ export async function readProgramMeters(deps: { keys?: () => Promise<GrantKeys>;
     keys.then(({ upcloud: key }) => upcloud(key, fetcher, now)), keys.then(({ fishAudio: key }) => fishAudio(key, fetcher, now)),
     keys.then(({ adaption: key }) => adaption(key, fetcher, now)), keys.then(({ make: key }) => make(key, fetcher, now)),
     keys.then(({ deepgram: key }) => deepgram(key, fetcher, now)), ExamplecoAzure(deps.azureDir, now),
+    keys.then(({ backblaze: key }) => backblaze(key, fetcher, now)), keys.then(({ datadog: key }) => datadog(key, fetcher, now)),
+    keys.then(({ futureAgi: key }) => futureAgi(key, fetcher, now)), keys.then(({ neon: key }) => neon(key, fetcher, now)), keys.then(({ assemblyai: key }) => assemblyAi(key, deps.assemblyAiSeconds ?? assemblyAiSeconds, now)),
     // The registry's own Z.AI line (what + account), so the reading lands on it.
     ledger.then((read) => gatewayGrant(read, "ZAI", "zai-startup-program", "GLM API bonus credit (Startup Program, API only; never for a Coding Plan or it is recovered)",
       "space_mailbox_2@gmail.com", "2027-01-05T12:40:19.000Z")),

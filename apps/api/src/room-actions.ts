@@ -29,6 +29,7 @@ import { executeDurableRoomControl, RetryableRoomControlError, UnconfirmedRoomCo
 import { resolveMissionControlTarget, missionControlGuard, activeMissionStatuses, type RoomMissionControlTarget } from "./room-mission-control.js";
 import type { DecisionsService } from "./decisions-service.js";
 import { auditPaneClose, paneEndActorFromTrace } from "./pane-end-log.js";
+import { reopenedColor } from "./pane-guards.js";
 import { withCauseCode } from "./error-cause.js";
 
 const OPERATOR_INTERRUPTED = "Cancelled by the operator's pane interrupt.";
@@ -906,7 +907,7 @@ export function createRoomActionExecutor(options: {
         if (!options.paneController) throw withCauseCode(new Error("Pane controller is unavailable."), "RUNTIME_NOT_READY");
         let pane = await paneInRoom(bridge.roomId, request.action.paneId, bridge.agentPaneId);
         await assertPaneRuntimeEnabled(pane);
-        if (pane.isClosed) pane = await store.updatePane(pane.id, { isClosed: false, status: "IDLE" }, traceId);
+        if (pane.isClosed) pane = await store.updatePane(pane.id, { isClosed: false, status: "IDLE", categoryColor: reopenedColor(pane.categoryColor, traceId) }, traceId);
         return request.action.type === "start" ? options.paneController.start(pane, traceId)
           : options.paneController.resume(pane, request.action.taskId, traceId);
       }
@@ -1668,7 +1669,7 @@ export function createRoomActionExecutor(options: {
       case "reopen_pane": {
         const pane = await paneInRoom(bridge.roomId, request.action.paneId, bridge.agentPaneId);
         await assertPaneRuntimeEnabled(pane);
-        const reopened = await store.updatePane(pane.id, { isClosed: false, status: "IDLE" }, traceId);
+        const reopened = await store.updatePane(pane.id, { isClosed: false, status: "IDLE", ...(pane.isClosed ? { categoryColor: reopenedColor(pane.categoryColor, traceId) } : {}) }, traceId);
         return { paneId: reopened.id, isClosed: reopened.isClosed };
       }
     }

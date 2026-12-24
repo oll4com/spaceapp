@@ -23,6 +23,9 @@ export class SpaceApiError extends Error {
   }
 }
 
+/** The protection PIN dialog a held request waits on (live-api.ts): a timer over that request waits for it too. */
+export const pinDialog: { open: Promise<unknown> | null } = { open: null };
+
 /** The error's words without the `CODE: ` the request layer puts in front of them. */
 export function plainError(cause: unknown, fallback = String(cause)): string {
   if (!(cause instanceof Error)) return fallback;

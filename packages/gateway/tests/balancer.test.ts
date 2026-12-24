@@ -571,7 +571,7 @@ describe("pace cap (Space fork)", () => {
     expect(pick(short(), { ...claude, fillFirst: { reserve: "PRIORITY" } })).toBeDefined();
   });
 
-  it("spends the weeks a full reset credit renews first for optional work, least left first, until under 5% is left (operator 22/12)", () => {
+  it("spends the weeks a full reset credit renews first for optional work, least left first, until none is left (operator 22/12, 23/12)", () => {
     // 22/12: crew 19% and ops 10% of the week left, each past today's share and holding a credit; dev has none.
     const pool = (ops: Partial<AccountState> = {}, crew: Partial<AccountState> = {}) => [weekOf("dev", 20, 6 * day, 18),
       { ...weekOf("crew", 81, 6 * day, 60), weekResetCredits: 1, ...crew }, { ...weekOf("ops", 90, 6 * day, 60), weekResetCredits: 1, ...ops }];
@@ -582,11 +582,11 @@ describe("pace cap (Space fork)", () => {
     for (const fillFirst of [{ reserve: "NORMAL" as const, sticky: "dev" }, null]) {
       const drained = (ops?: Partial<AccountState>, crew?: Partial<AccountState>) => pick(pool(ops, crew), { ...optional, fillFirst });
       expect(drained()).toBe("ops");
-      expect(drained({ secondaryUsedPercent: 95 })).toBe("ops");
-      expect(drained({ secondaryUsedPercent: 96 })).toBe("crew");
+      expect(drained({ secondaryUsedPercent: 99 })).toBe("ops");
+      expect(drained({ secondaryUsedPercent: 100 })).toBe("crew");
       expect(drained({ usedPercent: 93 })).toBe("crew");
       expect(drained({ usedPercent: 93, primaryResetAt: now - 1 })).toBe("ops");
-      expect(drained({ weekResetCredits: 0 }, { secondaryUsedPercent: 96 })).toBe("dev");
+      expect(drained({ weekResetCredits: 0 }, { secondaryUsedPercent: 100 })).toBe("dev");
       expect(drained({ status: "RATE_LIMITED", resetAt: now + 3_600 })).toBe("crew");
       // Nous and the operator's turns keep their order.
       expect(pick(pool(), { ...claude, fillFirst })).toBe("dev");

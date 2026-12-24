@@ -33,7 +33,7 @@ export * from "./gateway-capacity.js";
 export * from "./system-health.js";
 export * from "./task-titles.js";
 export * from "./task-metadata.js";
-export { parseRoomQuickCommand, ROOM_SLASH_COMMANDS, type RoomQuickCommand } from "./room-quick-command.js";
+export { type RoomQuickCommand } from "./room-quick-command.js";
 export * from "./pane-catalog.js";
 export * from "./pane-names.js";
 export * from "./room-names.js";

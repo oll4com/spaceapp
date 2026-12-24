@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { Room, RoomAgentPaneStripItem, RoomAgentSession, RoomAgentStatus } from "@space/contracts";
-import { ChevronDown, ChevronUp, MessageSquareX, SlidersHorizontal } from "../ui-theme/app-icons.js";
+import type { Room, RoomAgentSession } from "@space/contracts";
+import { CheckCheck, ChevronDown, ChevronUp, MessageSquareX, SlidersHorizontal } from "../ui-theme/app-icons.js";
 import { DockIconButton, DockToolbar } from "../dock-kit/DockKit.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import {
@@ -8,33 +8,16 @@ import {
 } from "./room-agent-notifications.js";
 import { RoomAgentPaneStrip, paneStripSummary } from "./RoomAgentPaneStrip.js";
 
-const statusLabels: Record<RoomAgentStatus, string> = {
-  IDLE: "Ready",
-  QUEUED: "Queued",
-  RUNNING: "Answering",
-  PAUSED: "Paused",
-  RECOVERING: "Recovering",
-  BLOCKED: "Needs attention"
-};
-
-const statusTones: Record<RoomAgentStatus, string> = {
-  IDLE: "is-success",
-  QUEUED: "is-accent",
-  RUNNING: "is-accent",
-  PAUSED: "is-warning",
-  RECOVERING: "is-warning",
-  BLOCKED: "is-warning"
-};
-
-/** Status, room, one line about the panes (opens their list), settings and Clear. */
-export function RoomAgentHeader({ room, session, loading, clearing, canClear, onClear, onAskPane, onOpenPane, onMonitorChange, switchingMonitor }: {
+/** Monitoring on or off, room, one line about the panes (opens their list), settings and Clear. */
+export function RoomAgentHeader({ room, session, loading, clearing, canClear, onClear, onDismissFinished, onOpenPane, onMonitorChange, switchingMonitor }: {
   room: Room | null;
   session: RoomAgentSession | null;
   loading: boolean;
   clearing: boolean;
   canClear: boolean;
   onClear(): void;
-  onAskPane(item: RoomAgentPaneStripItem): void;
+  /** Present while "finished" notices are shown. */
+  onDismissFinished?: () => void;
   onOpenPane?: (paneId: string) => void;
   onMonitorChange(settings: { enabled?: boolean; autopilot?: boolean }): void;
   switchingMonitor: boolean;
@@ -42,7 +25,7 @@ export function RoomAgentHeader({ room, session, loading, clearing, canClear, on
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [panesOpen, setPanesOpen] = useState(false);
   const [desktopAlerts, setDesktopAlerts] = useState(roomAgentDesktopNotificationsEnabled);
-  const status = session?.status ?? "IDLE";
+  const monitoring = session?.monitor?.enabled;
   const panes = session?.paneStrip ?? [];
   const waiting = panes.some((item) => item.activity === "WAITING");
   return (
@@ -51,9 +34,11 @@ export function RoomAgentHeader({ room, session, loading, clearing, canClear, on
         className="room-agent-head"
         summary={room ? (
           <>
-            <span className={`dock-kit-badge room-agent-status ${loading ? "" : statusTones[status]}`} data-status={loading ? "CONNECTING" : status} role="status">
-              {loading ? "Connecting…" : statusLabels[status]}
-            </span>
+            {loading || monitoring !== undefined ? (
+              <span className={`dock-kit-badge room-agent-status ${loading ? "" : monitoring ? "is-success" : "is-warning"}`} role="status">
+                {loading ? "Connecting…" : monitoring ? "Monitoring" : "Monitoring off"}
+              </span>
+            ) : null}
             <span className="room-agent-room-name" title={room.name}>{room.name}</span>
           </>
         ) : (
@@ -70,6 +55,7 @@ export function RoomAgentHeader({ room, session, loading, clearing, canClear, on
             onClick={() => setSettingsOpen((open) => !open)}
           />
         ) : null}
+        {onDismissFinished ? <DockIconButton label="Dismiss all finished notices" icon={CheckCheck} onClick={onDismissFinished} /> : null}
         <DockIconButton label="Clear Room Agent history" icon={MessageSquareX} tone="danger" onClick={onClear}
           disabled={!room || clearing || !canClear} busy={clearing} />
       </DockToolbar>
@@ -83,7 +69,7 @@ export function RoomAgentHeader({ room, session, loading, clearing, canClear, on
       ) : null}
 
       {room && panesOpen && panes.length ? (
-        <RoomAgentPaneStrip id="room-agent-pane-list" items={panes} onOpenPane={onOpenPane} onAsk={onAskPane} />
+        <RoomAgentPaneStrip id="room-agent-pane-list" items={panes} onOpenPane={onOpenPane} />
       ) : null}
 
       {room && session?.monitor && settingsOpen ? (

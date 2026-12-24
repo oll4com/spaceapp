@@ -68,6 +68,25 @@ describe.skipIf(unavailable !== null)(`job apply repository on PostgreSQL${unava
     expect(await after(own.id)).toMatchObject({ status: "VERIFIED", externalConfirmation: "security code AB12cd34", role: "Backend" });
   });
 
+  it("migration 0509 gives a stored mail event its sender once, and leaves a row that names none alone", async () => {
+    const owner = "user:jobsender";
+    await pool.query("INSERT INTO users(id, email, role) VALUES ($1, $2, 'OPERATOR') ON CONFLICT (id) DO NOTHING", [owner, "jobsender@space.local"]);
+    const made: string[] = [];
+    for (const [message, payload] of [
+      ["Rejection email from Acme Talent: Update: your application", { category: "REJECTION", messageId: "m1", subject: "Update: your application" }],
+      ["Action needed: Mail from Acme from Pat Recruiter. Task: Interview: Mail from Acme", { category: "ACTION_NEEDED", messageId: "m2", subject: "Mail from Acme" }],
+      ["Action needed: (no subject) from no-reply@acme.example", { category: "ACTION_NEEDED", messageId: "m3", subject: "" }],
+      ["Archived 1 email under Job Applications/Rejections", { category: "REJECTION", count: 1 }],
+      ["Rejection email from Old Name: x", { category: "REJECTION", messageId: "m4", subject: "x", sender: "Stated" }]
+    ] as const) made.push((await repository.createEvent({ ownerUserId: owner, paneId: null, applicationId: null, runId: null, type: "MAIL", message, payload, artifactId: null })).id);
+    const sql = await readFile(new URL("../migrations/0509_event_sender_card_asker.sql", import.meta.url), "utf8");
+    await pool.query(sql);
+    await pool.query(sql);
+    const rows = await pool.query<{ id: string; sender: string | null }>("SELECT id, payload->>'sender' AS sender FROM job_apply_events WHERE owner_user_id = $1", [owner]);
+    const byId = new Map(rows.rows.map((row) => [row.id, row.sender]));
+    expect(made.map((id) => byId.get(id))).toEqual(["Acme Talent", "Pat Recruiter", "no-reply@acme.example", null, "Stated"]);
+  });
+
   it("keeps the copilot's Google account across other profile updates and clears it on request", async () => {
     expect((await repository.upsertProfile(owner, { candidate: { fullName: "Alex" } })).googleEmail).toBeNull();
     expect((await repository.upsertProfile(owner, { googleEmail: "me@gmail.com" })).googleEmail).toBe("me@gmail.com");
@@ -175,6 +194,20 @@ describe.skipIf(unavailable !== null)(`job apply repository on PostgreSQL${unava
     expect((await repository.listQueue(owner, "pane:other")).map((row) => row.company)).toEqual(["Umbrella", "Soylent"]);
     await repository.deleteQueuedApplication(owner, closed.id);
     await repository.deleteQueuedApplication(owner, gone.id);
+  });
+
+  it("lists only what was written since a time, with and without a status", async () => {
+    const owner = "user:jobsince";
+    await pool.query("INSERT INTO users(id, email, role) VALUES ($1, $2, 'OPERATOR') ON CONFLICT (id) DO NOTHING", [owner, "jobsince@space.local"]);
+    const add = (path: string) => repository.createApplication({ ownerUserId: owner, paneId: null, company: "Acme", role: "Dev", ats: "other", url: `https://acme.example/${path}`, status: "QUEUED", notes: null });
+    const old = await add("old");
+    await pool.query("UPDATE job_applications SET updated_at = now() - interval '1 hour' WHERE id = $1", [old.id]);
+    const recent = await add("recent");
+    const since = new Date(Date.now() - 60_000).toISOString();
+    expect((await repository.listApplications(owner, { since })).map((row) => row.id)).toEqual([recent.id]);
+    expect((await repository.listApplications(owner, { status: "QUEUED", since })).map((row) => row.id)).toEqual([recent.id]);
+    expect(await repository.listApplications(owner, {})).toHaveLength(2);
+    expect((await repository.applicationsVersion(owner)).split(":")[0]).toBe("2");
   });
 
   it("counts applications per day in a zone, apart from imported history and rows before a reset", async () => {

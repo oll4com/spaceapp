@@ -11,7 +11,7 @@ import { claudeTextRead } from "./claude-text-read.js";
 import { createTextClassifier, createTextReader } from "./text-classifier.js";
 import type { ConnectorCrypto, createConnectorService } from "./dot-connectors.js";
 import { createImapMailboxFactory, type MailboxFactory } from "./job-apply/mailbox.js";
-import { scheduleJobApplyMailTriage } from "./job-apply/mail-triage-timer.js";
+import { createMailTriageTrigger } from "./job-apply/mail-triage-trigger.js";
 import { InMemoryJobApplyRepository } from "./job-apply/memory-repository.js";
 import { createPostingPrecheck } from "./job-apply/posting-precheck.js";
 import { askHoldsRunKick, registerJobApplyRoutes } from "./job-apply/routes.js";
@@ -31,6 +31,7 @@ type JobApplyWiringDeps = {
   store: SpaceStore;
   /** Plan clipboard:7L5KyWp3kQsP step 3: the operator's pinned Space Memory entries sharing a question's words. */
   operatorMemory?: JobApplyServiceOptions["operatorMemory"];
+  ruleRead?: JobApplyServiceOptions["ruleRead"];
   config: Pick<SpaceApiConfig, "databaseUrl" | "browserEvidenceArtifactRoot" | "jobApplyRoot" | "instanceJobs" | "optionalModules" | "codexLbBaseUrl" | "codexLbKeyFile" | "instance" | "publicDistribution">;
   options: {
     jobApplyService?: JobApplyService;
@@ -60,7 +61,7 @@ type JobApplyWiringDeps = {
  * activity events reach the pane's room stream, "needs you" notifications and Telegram, the stable-only mail triage timer,
  * and the routes with the run kickoff typed into the pane's CLI. Returns the repository and service other wiring uses.
  */
-export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps): { jobApplyRepository: PostgresJobApplyRepository | InMemoryJobApplyRepository; jobApplyService: JobApplyService } {
+export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps): { jobApplyRepository: PostgresJobApplyRepository | InMemoryJobApplyRepository; jobApplyService: JobApplyService; onNewMail: (owner: string) => void } {
   const { store, config, options, auth, eventBus, defaultRouteRateLimitOptions, connectorCrypto, connectorServiceRef, notificationService, roomOwner,
     telegramIntegrationManager, roomPaneController, cliTerminalManager, assertRoomAccess } = deps;
   // Job Copilot pane: per-owner candidate profile, sealed mailbox credential, tracker, memory, fields, events and runs.
@@ -87,7 +88,7 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
     read: options.jobApplyMailRead ?? createTextReader({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: haiku }),
     precheck: haiku ? createPostingPrecheck(haiku)
       : config.codexLbKeyFile ? createPostingPrecheck(createTextReader({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, model: "gpt-5.6-luna" })) : undefined,
-    operatorMemory: deps.operatorMemory,
+    operatorMemory: deps.operatorMemory, ruleRead: deps.ruleRead,
     // Every activity event reaches the pane's room over the event stream; "needs you" moments and run
     // summaries also go to Telegram when the pane settings ask for it.
     onEvent: (event) => {
@@ -138,7 +139,7 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
           // One card per mail and one run summary per pane and kind, refreshed in place (operator 4/12: the same update 12 times in Updates).
           dedupeKey: !needsYou ? `job-apply:${event.type}:${event.paneId}` : mailNeedsYou && typeof event.payload.messageId === "string"
             ? `job-apply:mail:${String(event.payload.account ?? "")}:${event.payload.messageId}` : event.type === "QUESTION" ? needsYouKey("question", event.payload.questionId) : event.type === "REVIEW_REQUESTED" ? needsYouKey("review", event.payload.reviewId)
-            : event.type === "HANDOFF_REQUESTED" ? needsYouKey("handoff", event.paneId) : `job-apply:${event.type}:${event.id}`, payload: { eventId: event.id, ...jobApplyNeedsYouAsk(event), ...(focus ? { ask: focus.ask } : {}) }, telegram: false }, event));
+            : event.type === "HANDOFF_REQUESTED" ? needsYouKey("handoff", event.paneId) : `job-apply:${event.type}:${event.id}`, payload: { eventId: event.id, ...jobApplyNeedsYouAsk(event), ...(focus ? { ask: focus.ask } : needsYou ? { asker: pane.title } : {}) }, telegram: false }, event));
         if (!notifications.telegram || raised.payload.heldForNous || raised.payload.heldUntil) return; // held for Nous (Ask Last step 7) or the night: no direct line
         await telegramIntegrationManager.notify(`Job Copilot (${pane.title}): ${event.message}`).catch((error: unknown) => {
           app.log.warn({ err: error, paneId: event.paneId }, "Job Copilot Telegram notification failed");
@@ -146,8 +147,8 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
       })().catch((error: unknown) => app.log.warn({ err: error }, "Job Copilot event listener failed"));
     }
   });
-  // Job Copilot mail triage every 15 minutes (stable only; a dev copy would act on real Gmail).
-  scheduleJobApplyMailTriage(app, { enabled: config.instanceJobs["job-apply-mail-triage"] && options.jobApplyMailTriage !== false && config.optionalModules.has("job-copilot"), triage: (onError) => jobApplyService.triageMailForAllOwners(onError) });
+  // Job Copilot mail triage, started by the Mail Copilot pane's new mail (stable only; a dev copy would act on real Gmail).
+  const onNewMail = createMailTriageTrigger(app, { enabled: config.instanceJobs["job-apply-mail-triage"] && options.jobApplyMailTriage !== false && config.optionalModules.has("job-copilot"), triage: (owner) => jobApplyService.triageNewMail(owner) });
   if (config.optionalModules.has("job-copilot")) registerJobApplyRoutes(app, jobApplyService, {
     store, ...(config.instanceJobs["job-apply-mail-triage"] ? { inspect: (pane: Pane) => roomPaneController.inspect(pane, { fresh: true }), log: app.log } : {}),
     // A side task's open ask (13/11: Bob's Labelorr 2FA code) holds the run kick: typing over it would break its browser step.
@@ -193,5 +194,5 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
     parseQuery,
     audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "job_apply", targetId, metadata })
   });
-  return { jobApplyRepository, jobApplyService };
+  return { jobApplyRepository, jobApplyService, onNewMail };
 }

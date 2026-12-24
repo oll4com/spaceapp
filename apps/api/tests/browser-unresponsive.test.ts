@@ -74,11 +74,12 @@ describe('BROWSER_UNRESPONSIVE report to Nous', () => {
 });
 
 describe("a copilot's own relaunch ask (operator 21/11 18:05 BKK, Job Copilot Andy)", () => {
-  function deps(handoff = false, fenced = false, shared = false) {
+  function deps(handoff = false, fenced = false, shared = false, hung = true) {
     const a = { sessionId: 'browser_session:a', paneId: 'pane:a', profilePath: '/profiles/jobs' };
     const sessions = [a, { sessionId: 'browser_session:c', paneId: 'pane:c', profilePath: '/profiles/other' },
       ...(shared ? [{ sessionId: 'browser_session:b', paneId: 'pane:b', profilePath: '/profiles/jobs' }] : [])];
     const store = {
+      getPane: async (id: string) => pane(id, id),
       getActivePaneBrowserSession: async (paneId: string) => paneId === 'pane:a' ? a : null,
       listActivePaneBrowserSessions: async () => sessions,
       // With a shared Chrome the open handoff is on its other pane.
@@ -86,18 +87,28 @@ describe("a copilot's own relaunch ask (operator 21/11 18:05 BKK, Job Copilot An
     };
     registerVaultFenceHooks(store, { fenceHandoff: async () => undefined, fencedTargets: async (paneId: string) => fenced && paneId === (shared ? 'pane:b' : 'pane:a') ? ['page:1'] : [] });
     const relaunch = vi.fn(async () => undefined);
-    return { store: store as never, relaunch };
+    const getActive = vi.fn(async () => {
+      if (hung) throw new SpaceFeatureDisabledError('BROWSER_UNRESPONSIVE', 'not answering', { paneId: 'pane:a' });
+      return {};
+    });
+    return { store: store as never, browser: { getActive }, relaunch };
   }
-  const ask = { source: 'AGENT', status: 'NEEDS_DECISION', paneId: 'pane:a', summary: 'NO_RUN: Chrome hung on careers-sbs.icims.com/login', needs: 'needs decision: relaunch Chrome' };
+  const ask = { source: 'AGENT', status: 'NEEDS_DECISION', paneId: 'pane:a' };
 
-  it('relaunches the pane Chrome a needs-decision or blocked report asks for or says hangs', async () => {
-    for (const report of [ask, { ...ask, status: 'BLOCKED', summary: 'The browser is not responding on the login page', needs: null },
-      // DEV3D-043: saying it cannot restart Chrome itself is the reason to relaunch, not a refusal.
-      { ...ask, status: 'BLOCKED', summary: "Chrome is frozen and I can't restart Chrome.", needs: null },
-      { ...ask, summary: 'I could not restart the browser from the pane, please relaunch Chrome.', needs: null }]) {
+  it('relaunches a Chrome that does not answer the probe, whatever a needs-decision or blocked report says', async () => {
+    for (const report of [ask, { ...ask, status: 'BLOCKED' }, { ...ask, summary: 'The site is down' }]) {
       const d = deps();
       expect(await relaunchOnReport(d, report)).toBe(true);
       expect(d.relaunch).toHaveBeenCalledWith(['pane:a']);
+    }
+  });
+
+  it("leaves a Chrome that answers: 'Restart Browser Host' in a report relaunched the pane's own Chrome", async () => {
+    for (const summary of ['Restart Browser Host: HOST_BUSY for 45 minutes', 'needs decision: relaunch Chrome', 'The browser is not stuck, the site is down']) {
+      const d = deps(false, false, false, false);
+      expect(await relaunchOnReport(d, { ...ask, summary } as typeof ask)).toBe(false);
+      expect(d.browser.getActive).toHaveBeenCalledTimes(1);
+      expect(d.relaunch).not.toHaveBeenCalled();
     }
   });
 
@@ -111,16 +122,12 @@ describe("a copilot's own relaunch ask (operator 21/11 18:05 BKK, Job Copilot An
     }
   });
 
-  it("leaves Space's own reports, other statuses, other asks, a pane with no Chrome, an open handoff or Vault fill", async () => {
+  it("never probes for Space's own reports, other statuses, a pane with no Chrome, an open handoff or Vault fill", async () => {
     for (const [report, d] of [
-      [{ ...ask, source: 'AUTO' }, deps()], [{ ...ask, status: 'DONE' }, deps()], [{ ...ask, summary: 'Upwork Connects 0', needs: 'buy Connects?' }, deps()],
-      [{ ...ask, paneId: 'pane:none' }, deps()], [ask, deps(true)], [ask, deps(false, true)],
-      // DEV3D-026: a negated ask or state is no ask.
-      [{ ...ask, summary: 'Waiting on the operator; do not restart the browser', needs: null }, deps()],
-      [{ ...ask, summary: 'Chrome hung on the form, but don\'t relaunch the browser: the draft is unsaved', needs: null }, deps()],
-      [{ ...ask, status: 'BLOCKED', summary: 'The browser is not stuck, the site is down', needs: null }, deps()]
+      [{ ...ask, source: 'AUTO' }, deps()], [{ ...ask, status: 'DONE' }, deps()], [{ ...ask, paneId: 'pane:none' }, deps()], [ask, deps(true)], [ask, deps(false, true)]
     ] as const) {
       expect(await relaunchOnReport(d, report)).toBe(false);
+      expect(d.browser.getActive).not.toHaveBeenCalled();
       expect(d.relaunch).not.toHaveBeenCalled();
     }
   });

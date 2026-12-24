@@ -65,6 +65,7 @@ async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUT
   let listTargets = false;
   // A Chrome that stops answering (API audit 16/11): commands arrive and are never answered.
   let muted = false;
+  let answer: (method: string, expression: string) => unknown = () => undefined;
   server.on('connection', socket => socket.on('message', data => {
     const { id, method, sessionId, params } = JSON.parse(data.toString());
     cdpMethods.push(method);
@@ -78,14 +79,14 @@ async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUT
       const chrome = children.find(child => child.command === process.execPath && child.exitCode === null && child.signalCode === null);
       if (chrome) { chrome.exitCode = 0; chrome.emit('exit', 0, null); }
     }
-    const result = method === 'Target.createTarget' ? { targetId: `page:test:${++targets}` }
+    const result = answer(method, String(params?.expression)) ?? (method === 'Target.createTarget' ? { targetId: `page:test:${++targets}` }
       : method === 'Target.attachToTarget' ? { sessionId: `cdp:${params.targetId}` }
       : method === 'Page.captureScreenshot' ? { data: 'iVBORw0KGgo=' }
       : method === 'Runtime.evaluate' && String(params?.expression).includes("querySelectorAll('video, audio')") ? { result: { value: mediaPlaying } }
       : method === 'Runtime.evaluate' ? { result: { value: { href: currentUrl === 'about:blank' ? null : currentUrl, title: 'Lifecycle proof', scrollX: 0, scrollY: 0, videoPaused: null } } }
       : method === 'Browser.getWindowForTarget' ? { windowId: 1, bounds: { ...win } }
       : method === 'Target.getTargets' && listTargets ? { targetInfos: Array.from({ length: targets }, (_, index) => ({ targetId: `page:test:${index + 1}`, type: 'page' })) }
-      : {};
+      : {});
     socket.send(JSON.stringify({ id, result, ...(sessionId ? { sessionId } : {}) }));
     if (method === 'Page.navigate') socket.send(JSON.stringify({ method: 'Page.loadEventFired', sessionId, params: {} }));
   }));
@@ -111,6 +112,8 @@ async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUT
     profileId: 'profile:lifecycle', profilePath: join(root, profile), viewport: 'wide', targetUrl: null, status: 'READY', isActive: true });
   const manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_CHROME_PATH: process.execPath, SPACE_BROWSER_SESSIONS_XVFB_PATH: '/fixture/Xvfb', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true', SPACE_VPN_SOCKS_PROXIES: 'greece=10.20.1.2:1080,thailand=10.20.2.2:1080', ...env }), cdpSendTimeoutMs });
   return { manager, pane, store, session, children, cdpMethods, scriptSources, windowMoves, lifecycle, playMedia: (on: boolean) => { mediaPlaying = on; }, failWindowMoves: (on: boolean) => { windowMovesFail = on; }, listTargets: () => { listTargets = true; }, mute: (on: boolean) => { muted = on; },
+    answerWith: (next: typeof answer) => { answer = next; },
+    emit: (method: string, params: unknown, sessionId: string) => { for (const socket of server.clients) socket.send(JSON.stringify({ method, sessionId, params })); },
     hold: () => { holdChrome = true; }, release: () => releaseChrome?.(),
     async cleanup() { await manager.closeAll(); for (const socket of server.clients) socket.terminate(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, { recursive: true, force: true }); } };
 }
@@ -133,6 +136,116 @@ describe('managed browser runtime lifecycle', () => {
       expect(f.cdpMethods).toContain('Browser.getVersion');
       expect(f.children.filter(child => child.command === process.execPath)).toHaveLength(1);
     } finally { await f.cleanup(); }
+  });
+  describe('an action text over the contract limit (too_big, 23/12)', () => {
+    const labels = Array.from({ length: 500 }, (_, index) => `${index} `.padEnd(80, 'x'));
+    async function page(body: string) {
+      const f = await fixture('BROWSER');
+      f.answerWith((method, expression) => method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top' } } }
+        : method === 'Page.createIsolatedWorld' ? { executionContextId: 1 }
+        : method === 'Target.attachToTarget' ? { sessionId: 'C0FFEE' } // like Chrome's own ids, without a colon
+        : expression.includes('innerText') ? { result: { value: body } }
+        : expression.includes('HTMLSelectElement') ? { result: { value: { selectedIndex: 0, box: { x: 0, y: 0, width: 9, height: 9 }, labels, disabled: [], truncated: false } } }
+        : undefined);
+      await f.manager.getActive(f.pane);
+      const text = async (type: 'extract_text' | 'select_state') => (await f.manager.action(f.pane, { type }, 'trace')).text!;
+      /** The page asks for a passkey; answers the first page text that carries the note. */
+      const passkeyWaits = () => {
+        const binding = /__spaceWebAuthn_[0-9a-f]+/.exec(f.scriptSources.join())![0];
+        f.emit('Runtime.bindingCalled', { name: binding, executionContextId: 1, payload: JSON.stringify({ id: 1, kind: 'get', state: 'start' }) }, 'C0FFEE');
+        return vi.waitFor(async () => { const value = await text('extract_text'); expect(value.startsWith('Space: the page')).toBe(true); return value; });
+      };
+      return { ...f, text, passkeyWaits };
+    }
+    it('fits when a waiting passkey request puts its note before a text that already filled the limit', async () => {
+      const f = await page('a'.repeat(20_000));
+      try {
+        expect(await f.text('extract_text')).toBe('a'.repeat(20_000));
+        const noted = await f.passkeyWaits();
+        expect(noted.length).toBeLessThanOrEqual(20_000);
+        expect(noted.slice(-60)).toContain('more characters not shown]');
+      } finally { await f.cleanup(); }
+    });
+    it('says how much of a long page was cut and never leaves half a character', async () => {
+      const f = await page(`${'a'.repeat(19_899)}😀${'b'.repeat(10_000)}`);
+      try { expect(await f.text('extract_text')).toBe(`${'a'.repeat(19_899)}\n\n[Space: text cut here, 10002 more characters not shown]`); }
+      finally { await f.cleanup(); }
+    });
+    it('keeps the JSON of the largest dropdown whole, also while a passkey request waits: labels are left out and it says so', async () => {
+      const f = await page('');
+      try {
+        await f.passkeyWaits();
+        const json = await f.text('select_state');
+        expect(json.length).toBeLessThanOrEqual(20_000);
+        const state = JSON.parse(json) as { labels: string[]; truncated: boolean };
+        expect(state.truncated).toBe(true);
+        expect(state.labels).toEqual(labels.slice(0, state.labels.length));
+      } finally { await f.cleanup(); }
+    });
+    it.each([false, true])('keeps the diagnostics JSON whole: the newest entries stay and the missing ones are counted (passkey waits: %s)', async (waits) => {
+      const f = await page('');
+      type Report = { consoleEntryCount: number; networkEntryCount: number; consoleEntries: { values: string[] }[]; networkEntries: unknown[]; omittedForLength: { consoleEntries: number; networkEntries: number } };
+      const diagnostics = async () => {
+        const text = (await f.manager.action(f.pane, { type: 'diagnostics', limit: 500, includeNetwork: true }, 'trace')).text!;
+        expect(text.length).toBeLessThanOrEqual(20_000);
+        expect(text.startsWith('Space: the page')).toBe(waits);
+        return { text, report: JSON.parse(text.slice(text.indexOf('{'))) as Report };
+      };
+      const log = (...values: string[]) => f.emit('Runtime.consoleAPICalled', { type: 'log', args: values.map(value => ({ value })) }, 'C0FFEE');
+      try {
+        if (waits) await f.passkeyWaits();
+        for (let index = 0; index < 300; index += 1) log(`line ${index} "quoted"\n`);
+        f.emit('Network.requestWillBeSent', { requestId: '1', request: { url: 'https://example.test/', method: 'GET', headers: {} } }, 'C0FFEE');
+        await vi.waitFor(async () => expect((await diagnostics()).report.networkEntryCount).toBe(1));
+        const { text, report } = await diagnostics();
+        expect(report.networkEntries).toHaveLength(1);
+        expect(report.omittedForLength).toEqual({ consoleEntries: 300 - report.consoleEntries.length, networkEntries: 0 });
+        expect(report.consoleEntries.map(entry => entry.values[0])).toEqual(
+          Array.from({ length: 300 }, (_, index) => `line ${index} "quoted"\n`).slice(report.omittedForLength.consoleEntries));
+        expect(text.length).toBeGreaterThan(19_500); // no more left out than needed
+        // One entry that alone is over the limit goes too, and is counted.
+        log(...Array.from({ length: 10 }, () => 'x'.repeat(4_000)));
+        await vi.waitFor(async () => expect((await diagnostics()).report.consoleEntryCount).toBe(301));
+        const { report: huge } = await diagnostics();
+        expect(huge.consoleEntries).toEqual([]);
+        expect(huge.networkEntries).toHaveLength(1);
+        expect(huge.omittedForLength).toEqual({ consoleEntries: 301, networkEntries: 0 });
+      } finally { await f.cleanup(); }
+    });
+    it('keeps the JSON of a long recording whole: segments are left out and counted, the job, its files and the warnings stay', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'browser-record-'));
+      const f = await fixture('BROWSER', 'profile', undefined, { SPACE_ARTIFACT_ROOT: root });
+      const spawnFixture = mocks.spawn.getMockImplementation()!;
+      mocks.spawn.mockImplementation((command: string, args: string[], options?: unknown) => {
+        const child = spawnFixture(command, args, options);
+        if (command === 'ffmpeg') void (async () => {
+          const gif = args.at(-1)!.endsWith('.gif');
+          if (gif) child.stderr.write('no gif today'); else await writeFile(args.at(-1)!, 'webm');
+          setImmediate(() => child.emit('exit', gif ? 1 : 0, null));
+        })();
+        return child;
+      });
+      // A 30-minute recording's segments, without waiting for them: they join the one that was recorded.
+      const list = f.store.listBrowserCaptureSegments.bind(f.store);
+      vi.spyOn(f.store, 'listBrowserCaptureSegments').mockImplementation(jobId => {
+        const segments = list(jobId);
+        return f.store.getBrowserCaptureJob(jobId)?.status === 'COMPLETED' ? Array.from({ length: 360 }, (_, sequence) => ({ ...segments[0]!, sequence })) : segments;
+      });
+      f.answerWith((method, expression) => method === 'Page.captureScreenshot' ? { data: 'AAAA' }
+        : expression.includes('__space_pairing_mask') ? { result: { value: true } } : undefined);
+      try {
+        await f.manager.getActive(f.pane);
+        const text = (await f.manager.action(f.pane, { type: 'record', durationMs: 250, intervalMs: 100, format: 'both' }, 'trace')).text!;
+        expect(text.length).toBeLessThanOrEqual(20_000);
+        const report = JSON.parse(text) as { job: { status: string; artifactIds: string[] }; warnings: string[]; segments: { sequence: number }[]; omittedForLength: { segments: number } };
+        expect(report.job.status).toBe('COMPLETED');
+        expect(report.job.artifactIds).toHaveLength(2); // recording.webm and manifest.json
+        expect(report.warnings).toEqual(['gif:no gif today']);
+        expect(report.segments.length).toBeGreaterThan(0);
+        expect(report.omittedForLength).toEqual({ segments: 360 - report.segments.length });
+        expect(report.segments.at(-1)!.sequence).toBe(359);
+      } finally { await f.cleanup(); await rm(root, { recursive: true, force: true }); }
+    });
   });
   it.each([undefined, 'http://127.0.0.1:4911/browser-live-proof.html'])('restarts a stopped blank browser with target %s', async (targetUrl) => {
     const f = await fixture('BROWSER');

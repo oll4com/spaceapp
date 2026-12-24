@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cookieName, signSession } from "../src/auth.js";
 
 const { captured, rec } = vi.hoisted(() => {
-  const captured = { order: [] as string[], args: {} as Record<string, unknown[]>, notifies: true, notified: [] as unknown[], started: [] as unknown[] };
+  const captured = { order: [] as string[], args: {} as Record<string, unknown[]>, notifies: true, notified: [] as unknown[], started: [] as unknown[], newMail: [] as string[] };
   const rec = (name: string, result?: unknown) => (...args: unknown[]) => { captured.order.push(name); captured.args[name] = args; return result; };
   return { captured, rec };
 });
@@ -11,7 +11,7 @@ vi.mock("../src/alarms.js", async (orig) => ({ ...await orig<object>(), register
 vi.mock("../src/social-connections.js", async (orig) => ({ ...await orig<object>(), wireSocialConnections: rec("socialConnections", null) }));
 vi.mock("../src/appointments.js", async (orig) => ({ ...await orig<object>(), registerAppointments: rec("appointments") }));
 vi.mock("../src/signatures.js", async (orig) => ({ ...await orig<object>(), registerSignatures: rec("signatures") }));
-vi.mock("../src/job-apply-wiring.js", async (orig) => ({ ...await orig<object>(), registerJobApply: rec("jobApply", { jobApplyRepository: "job-repo", jobApplyService: "job-service" }) }));
+vi.mock("../src/job-apply-wiring.js", async (orig) => ({ ...await orig<object>(), registerJobApply: rec("jobApply", { jobApplyRepository: "job-repo", jobApplyService: "job-service", onNewMail: (owner: string) => { captured.newMail.push(owner); } }) }));
 vi.mock("../src/mail-copilot/kickoff.js", async (orig) => ({ ...await orig<object>(), createMailCopilotKickoff: rec("mailKickoff", { send: "kickoff-send" }) }));
 vi.mock("../src/mail-copilot/service.js", async (orig) => ({ ...await orig<object>(), createMailCopilotService: rec("mailService", {
   thread: async () => ({ messages: [{ from: "a@x.test", to: ["b@x.test"], cc: ["c@x.test"] }, { from: "d@x.test", to: [], cc: [] }] }) }) }));
@@ -56,6 +56,7 @@ function wire(input: { modules?: string[]; jobs?: Record<string, boolean>; optio
   const deps = {
     store: {
       getPane: async (id: string) => { paneReads.push(id); const pane = (input.panes ?? {})[id]; if (!pane) throw new Error("no pane"); return pane; },
+      getRoom: async (id: string) => ({ id, kind: id === "room:proof01" ? "AGENT_PROOF" : "STANDARD" }),
       upsertUser: async (user: { id: string }) => ({ id: `${user.id}:stored` }), recordAuditEvent: async (event: unknown) => { audits.push(event); }
     },
     config: { databaseUrl: undefined, optionalModules: new Set(input.modules ?? ALL), instanceJobs: { "mail-copilot-sync": true, ...input.jobs },
@@ -121,14 +122,24 @@ describe("copilot pane routes wiring (ARCH-001 step 77)", () => {
     }
   });
 
+  it("23/12: Mail's next daily sort shows only where the sync runs it: not on an instance without the job, not in an Agent Proof room", async () => {
+    const shown = async (input: Parameters<typeof wire>[0], roomId = "room:owned01") => { wire(input); return fn(arg("mailRoutes", 2).dailySorts)({ roomId }); };
+    expect(await shown({})).toBe(true);
+    expect(await shown({}, "room:proof01")).toBe(false);
+    expect(await shown({ jobs: { "mail-copilot-sync": false } })).toBe(false);
+    expect(await shown({ options: { mailCopilotSync: false } })).toBe(false);
+  });
+
   it("publishes Mail Copilot events to the pane's room and notifies the room owner only for a Mail Copilot pane", async () => {
     const pane = { id: "pane:mail0001", roomId: "room:owned01", mode: "MAIL_COPILOT" };
     const wired = wire({ panes: { "pane:mail0001": pane, "pane:term0001": { id: "pane:term0001", roomId: "room:owned01", mode: "TERMINAL" } } });
     const onEvent = (arg("mailService", 0) as unknown as { onEvent: (event: unknown) => void }).onEvent;
-    const event = { id: "mcev-0001", paneId: "pane:mail0001", type: "MAIL_RECEIVED", message: "New mail", threadId: "t1", accountEmail: "me@x.test", createdAt: "2026-11-01T00:00:00.000Z" };
+    const event = { id: "mcev-0001", ownerUserId: "user:owner01", paneId: "pane:mail0001", type: "MAIL_RECEIVED", message: "New mail", threadId: "t1", accountEmail: "me@x.test", createdAt: "2026-11-01T00:00:00.000Z" };
     onEvent(event); await vi.waitFor(() => expect(captured.notified).toHaveLength(1));
     expect(wired.published[0]).toMatchObject({ roomId: "room:owned01", paneId: "pane:mail0001", type: "MAIL_COPILOT_UPDATED", traceId: "mail-copilot:mcev-0001",
       payload: { eventId: "mcev-0001", type: "MAIL_RECEIVED", threadId: "t1", accountEmail: "me@x.test" } });
+    onEvent({ ...event, id: "mcev-0000", type: "NOTE", paneId: null });
+    expect(captured.newMail).toEqual(["user:owner01"]); // new mail alone starts Job Copilot's triage (operator 23/12)
     expect(captured.notified[0]).toMatchObject({ event, input: { roomId: "room:owned01", pane, owner: "user:owner01" } });
     captured.notifies = false;
     onEvent({ ...event, id: "mcev-0002" }); await vi.waitFor(() => expect(wired.published).toHaveLength(2));

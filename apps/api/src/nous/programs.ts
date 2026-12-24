@@ -114,7 +114,9 @@ export function mergeUsage(kept: NousProgramBenefit[], measured: NousProgramBene
   for (const line of measured) {
     const index = lines.findIndex((stored) => nousProgramBenefitKey(stored) === nousProgramBenefitKey(line));
     // Its notes (the pace, how it was measured) and the end date it reads are the report's too when it gives them.
-    if (index === -1) lines.push(line); else lines[index] = { ...lines[index]!, ...usageOf(line), notes: line.notes ?? lines[index]!.notes,
+    // A meter knows no planned split, so the stored one stays; its reading of what was used proves a PENDING or NOT_VERIFIED credit is there.
+    if (index === -1) lines.push(line); else lines[index] = { ...lines[index]!, ...usageOf(line), allocations: line.allocations.length ? line.allocations : lines[index]!.allocations,
+      status: line.used && (lines[index]!.status === "PENDING" || lines[index]!.status === "NOT_VERIFIED") ? line.status : lines[index]!.status, notes: line.notes ?? lines[index]!.notes,
       validUntil: line.validUntil ?? lines[index]!.validUntil, since: line.since ?? lines[index]!.since };
   }
   return lines;

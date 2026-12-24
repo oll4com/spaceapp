@@ -1,3 +1,4 @@
+import { saysQuotaSpent } from "../cli-adapters/notices.js";
 import { spawn } from "../safe-child-process.js";
 import { mkdir, readFile } from "node:fs/promises";
 import { createDecisionsService } from "../decisions-service.js";
@@ -36,14 +37,15 @@ export const AGENT_CHAT_PROMPT_LIMIT = 12_000;
 export const JEV_MODEL_ID = "openrouter/typesafe/jev-1.13";
 export const BASELINE_MODEL_ID = "baseline/scripted-pilot";
 
+/** Only while Space Gateway's live catalog does not answer (loadClaudeModels in benchmark-routes.ts). */
 export const CLAUDE_BENCHMARK_MODELS = [
-  { id: "claude/claude-opus-5-5", displayName: "Claude Opus 5.5" },
-  { id: "claude/claude-sonnet-5-5", displayName: "Claude Sonnet 5.5" },
+  { id: "claude/claude-opus-5-6", displayName: "Claude Opus 5.6" },
+  { id: "claude/claude-sonnet-5-6", displayName: "Claude Sonnet 5.6" },
   { id: "claude/claude-haiku-5-5", displayName: "Claude Haiku 5.5" },
-  { id: "claude/claude-fable-5-1", displayName: "Claude Fable 5.1" }
+  { id: "claude/claude-fable-5-2", displayName: "Claude Fable 5.2" }
 ] as const;
 // format: id-prefix
-const CLAUDE_MODEL_PATTERN = /^claude-(?:opus|sonnet|haiku|fable)-[0-9]+(?:-[0-9]+)?$/;
+export const CLAUDE_MODEL_PATTERN = /^claude-[a-z]+-[0-9]+(?:-[0-9]+)?$/;
 export const CLAUDE_ACCOUNT_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Run setting: pick the signed-in Claude account with the most quota left at each decision. */
 export const CLAUDE_ACCOUNT_AUTO = "auto";
@@ -143,16 +145,6 @@ export class ProviderFailure extends Error {
   constructor(readonly kind: ProviderFailureKind, message: string) {
     super(message);
   }
-}
-
-const QUOTA_PATTERN = /hit your (?:session|usage|weekly) limit|session limit|usage limit|quota|RESOURCE_EXHAUSTED|rate[ -]?limit|too many requests|\b429\b|credit balance|insufficient/i;
-
-/** Provider notices (quota, login) arrive as plain text; they are not the model's answer. */
-export function providerNoticeKind(text: string): ProviderFailureKind | null {
-  if (text.includes("{")) return null;
-  if (QUOTA_PATTERN.test(text)) return "quota";
-  if (/log ?in (?:is )?required|not logged in|authentication|unauthori[sz]ed|login required/i.test(text)) return "error";
-  return null;
 }
 
 export async function getCodexApiKey(): Promise<string | null> {
@@ -476,7 +468,7 @@ function requestAgentChat(request: AgentRequest): Promise<AgentReply> {
         return;
       }
       const detail = (stderr.trim() || stdout.trim() || `exit ${code ?? "unknown"}`).replace(/\s+/g, " ").slice(0, 200);
-      finish(new ProviderFailure(QUOTA_PATTERN.test(detail) ? "quota" : "error", `${target.runtimeId}: ${detail}`));
+      finish(new ProviderFailure(saysQuotaSpent(detail) ? "quota" : "error", `${target.runtimeId}: ${detail}`));
     });
     child.stdin.on("error", () => undefined);
     child.stdin.end(prompt);

@@ -263,7 +263,6 @@ it("displays asteroids benchmark, token usage, server actions and other tools in
     action("benchmark", "Asteroids Benchmark"),
     action("token-usage", "Token usage"),
     action("server-restart", "Server actions"),
-    action("system-analytics", "System analytics"),
     action("system-services", "System services"),
     action("quick-links", "Quick Links"),
     action("reload-room", "Reload window"),
@@ -291,7 +290,6 @@ it("displays asteroids benchmark, token usage, server actions and other tools in
   expect(screen.getByRole("button", { name: "Asteroids Benchmark" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Token usage" })).toBeNull();
   expect(screen.getByRole("button", { name: "Server actions" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "System analytics" })).toBeNull();
   expect(screen.queryByRole("button", { name: "System services" })).toBeNull();
   expect(screen.getByRole("button", { name: "Reload window" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Clip Tool" })).toBeTruthy();

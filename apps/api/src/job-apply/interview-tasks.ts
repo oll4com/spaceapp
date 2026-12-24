@@ -279,7 +279,7 @@ export function renderInterviewReminder(tasks: readonly TaskItem[], nowMs: numbe
 }
 
 /**
- * ONE reminder a day at 10:00 in the owner's zone (after quiet hours), from the 15-minute triage timer: an ATTENTION
+ * ONE reminder a day from 10:00 in the owner's zone (after quiet hours), with the first new mail (mail-triage-trigger.ts): an ATTENTION
  * notification Nous takes into its inbox. Once per local day, also across restarts (the day's dedupe key is looked up).
  */
 export async function remindInterviews(deps: { store: InterviewTaskStore; notifications: InterviewNotifications; sent: Set<string> }, owner: string, now: Date): Promise<boolean> {

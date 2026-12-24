@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NOUS_MODEL_AA_CATEGORIES, type NousModelAaCategory, type NousModelRow, type NousModelsView } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
@@ -61,7 +62,7 @@ function KindRing({ counts, label }: { counts: Array<{ id: Exclude<Kind, "all">;
 export function NousModels({ active }: { active: boolean }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [view, setView] = useState<NousModelsView | null>(null);
+  const [view, setView] = useKeptState<NousModelsView>("models");
   const [error, setError] = useState<string | null>(null);
   const [kind, setKind] = useNousUiState<Kind>("models.kind", "all", isKind);
   const [sort, setSort] = useNousUiState<Sort>("models.sort", "check", isSort);
@@ -70,7 +71,7 @@ export function NousModels({ active }: { active: boolean }) {
   const [query, setQuery] = useState("");
   const load = useCallback(async () => {
     try { setView(await api.nousModels()); setError(null); } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : "The models could not be loaded."); }
-  }, []);
+  }, [setView]);
   // The ranking changes once a day: one read each time the tab opens.
   useEffect(() => { if (active) void load(); }, [active, load]);
   // Only categories some model has a score in (the free Artificial Analysis list has no Coding or Agentic index), each with how many models it covers.

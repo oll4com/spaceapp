@@ -95,12 +95,12 @@
 }
 @media (prefers-reduced-motion: reduce) { .nous-load-bar > span { transition: none; } }
 
-/* Token usage inside Quotas (plan clipboard:qH5emwVaV6yO). */
-.nous-token-usage:not(.nous-stage > *) { margin-top: 1rem; }
+/* Token costs (plan clipboard:qH5emwVaV6yO): Nous and everything else keep one colour each in the ring, the tiles and the bars. */
+.nous-token-usage { --nous-cost-nous: #49c4b1; --nous-cost-other: #a391ed; }
 .nous-token-usage h3, .nous-token-usage h4 { margin: 0.5rem 0 0; }
 .nous-token-usage p { margin: 0; }
 .nous-token-risers { list-style: none; margin: 0; padding: 0; font-size: var(--dock-font-sm); }
-.nous-token-risers li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.15rem 0; }
+.nous-token-risers li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0.15rem 0; }
 .nous-token-risers li span:first-child { min-width: 0; overflow-wrap: anywhere; }
 
 /* Token usage rows: name and value on one line, the bar and the detail full width below, so nothing wraps into the bar (operator 5/11). */
@@ -118,8 +118,12 @@
 .nous-load-linked-parts { font-size: var(--dock-font-sm); }
 
 .nous-cost-summary { display:flex; align-items:center; flex-wrap:wrap; gap:1rem; padding:1.2rem; border-radius:var(--space-radius-md); background:linear-gradient(125deg, #49c4b118, #a391ed16); }
+.nous-cost-summary > :last-child { flex:1 1 12rem; min-width:0; }
 .nous-cost-summary p { margin:.2rem 0; }
 .nous-cost-ring { width:5rem; aspect-ratio:1; border-radius:50%; background:GrayText; mask:radial-gradient(circle, transparent 49%, black 51%); }
-.nous-cost-key { display:flex; flex-wrap:wrap; gap:1rem; font-size: var(--dock-font-sm); }
-.nous-cost-key span::before { content:''; display:inline-block; width:.65em; height:.65em; margin-right:.4em; border-radius:50%; background:#49c4b1; }
-.nous-cost-key span:last-child::before { background:#a391ed; }
+.nous-token-usage .nous-cost-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.nous-token-usage .nous-load-work { grid-template-columns: minmax(0, 1fr); }
+.nous-cost-split dt::before { content: ""; display: inline-block; width: 0.65em; height: 0.65em; margin-right: 0.4em; border-radius: 50%; background: var(--nous-cost-other); }
+.nous-cost-split .is-nous dt::before { background: var(--nous-cost-nous); }
+.nous-load-parts.is-nous .nous-load-bar > span { background: var(--nous-cost-nous); }
+.nous-load-parts.is-other .nous-load-bar > span { background: var(--nous-cost-other); }

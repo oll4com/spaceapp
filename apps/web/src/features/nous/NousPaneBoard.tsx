@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { NousDecision, NousOverview, NousPaneBoard as Board, NousPaneBoardAnswerInput, NousPaneBoardPane, NousPaneWaitsOn } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { EngineerDockLine } from "../engineer-copilot-pane/EngineerDockLine.js";
@@ -48,7 +49,7 @@ const needsMe = (pane: NousPaneBoardPane) => pane.summary.needsOperator || pane.
 export function NousPaneBoard({ active, decisions, overview, renderDecision, onSent }: {
   active: boolean; decisions: NousDecision[]; overview: NousOverview | null; renderDecision(decision: NousDecision): ReactNode; onSent?(): void;
 }) {
-  const [board, setBoard] = useState<Board | null>(null);
+  const [board, setBoard] = useKeptState<Board>("paneBoard");
   const [error, setError] = useState<string | null>(null);
   // Both filters stay as the operator left them (nous_msg:40a252b1); a room that closed reads as every room below.
   const [filter, setFilter] = useNousUiState<WaitsFilter>("panes.waitsOn", "ALL", isWaitsFilter);
@@ -58,7 +59,7 @@ export function NousPaneBoard({ active, decisions, overview, renderDecision, onS
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(() => api.nousPaneBoard().then((result) => { setBoard(result.board); setError(null); })
-    .catch((err: unknown) => setError(messageOf(err, "The pane board could not be loaded."))), []);
+    .catch((err: unknown) => setError(messageOf(err, "The pane board could not be loaded."))), [setBoard]);
   useEffect(() => {
     if (!active) return;
     let timer: number | null = null;

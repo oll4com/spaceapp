@@ -1,6 +1,6 @@
 import { holdCodeOf, panesTowardCap, withHoldCode } from "@space/contracts";
 import { appendFile, mkdir } from "node:fs/promises";
-import { PANE_CATALOG_VERSION, SPACE_INSTALL_ROOT, paneCountsSchema, PANE_TYPES, isAgentRuntimeReady, type AntigravityUsageAccountList, type Pane } from "@space/contracts";
+import { PANE_CATALOG_VERSION, paneCountsSchema, PANE_TYPES, isAgentRuntimeReady, type AntigravityUsageAccountList, type Pane } from "@space/contracts";
 import { SpaceConflictError, makeSpaceId, type SpaceStore } from "@space/runtime";
 import type { createCliSessionAccounts } from "./cli-session-account-profile.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
@@ -31,6 +31,7 @@ export function paneCountsByName(counts: unknown) {
 }
 
 type SpaceControlPanesOpenDeps = {
+  installRoot: string;
   store: SpaceStore;
   cliTerminalManager: CliTerminalManager;
   cliRuntimeRegistryCache: Pick<ReturnType<typeof createAgentRuntimeRegistryCache>, "read" | "readFresh">;
@@ -48,12 +49,12 @@ type SpaceControlPanesOpenDeps = {
  * an incident report (also kept in the live voice logs) instead of an error.
  */
 export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
-  const { store, cliTerminalManager, cliRuntimeRegistryCache, cliRuntimeVisibility, gatewayCliAccounts, antigravityUsageProvider, roomPaneCommands,
+  const { installRoot, store, cliTerminalManager, cliRuntimeRegistryCache, cliRuntimeVisibility, gatewayCliAccounts, antigravityUsageProvider, roomPaneCommands,
     youtubePlaybackStore, controlSend } = deps;
   async function openControlPanes(actor: ControlActor, roomId: string, action: ResourceAction, requestId?: string) {
     const recordDebugIncident = async (incident: Record<string, unknown>) => {
       try {
-        const dir = `${SPACE_INSTALL_ROOT}/var/live-voice-logs`;
+        const dir = `${installRoot}/var/live-voice-logs`;
         await mkdir(dir, { recursive: true });
         await appendFile(`${dir}/debug-incidents.jsonl`, JSON.stringify(incident) + "\n", "utf8");
       } catch (err) {

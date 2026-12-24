@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { SPACE_AGENT_HOME, UBX_GOAL_ID, UBX_MONTHLY_TARGET_EUR, UBX_PLAN_IDS, UBX_REFRESH_MS, unboxExpertSnapshotSchema,
+import { SPACE_AGENT_HOME, UBX_GOAL_ID, UBX_MONTHLY_TARGET_EUR, UBX_PLAN_IDS, UBX_REFRESH_MS, planStepSettled, unboxExpertSnapshotSchema,
   type ClipboardItem, type NousDecision, type NousGoal, type NousOperatorRequest, type SpaceNotification,
   type ExampleStoreReport, type ExampleStoreSource } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
@@ -98,7 +98,7 @@ async function projectSources(deps: Dependencies, owner: string, at: string): Pr
     { id: "goal", label: "Recorded goal progress", value: goal?.limit ? goal.progress : null, unit: "PERCENT" }];
   work.tables.push(table("plans", "Pending plans", [["title", "Plan"], ["progress", "%"], ["status", "Status"], ["next", "Next step"], ["pane", "Pane"], ["wait", "Waiting on"], ["dependencies", "Dependencies"]],
     pending.map((plan) => ({ id: plan.id, cells: { title: plan.title ?? plan.id, progress: plan.progressPercentage, status: plan.executionStatus,
-      next: plan.steps.find((step) => step.status !== "COMPLETED")?.title ?? null,
+      next: plan.steps.find((step) => !planStepSettled(step))?.title ?? null,
       pane: plan.paneTitle ?? plan.paneId, wait: plan.waitsOn ? `${plan.waitsOn.kind}: ${plan.waitsOn.what}` : null, dependencies: plan.dependsOn.join(", ") } }))));
   const results = await Promise.allSettled([
     everyPage((page) => deps.store.listTaskItems(owner, { page, pageSize: 100 })), deps.requests(owner), deps.decisions(owner), deps.notifications(owner)

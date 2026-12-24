@@ -20,10 +20,20 @@ export const HANDS_LABEL = {
   PERSONAL_DATA: "personal data only they hold",
   OPERATOR_ORDER: "what the operator ordered themselves"
 } as const satisfies Record<OperatorHands, string>;
+const HANDS_FOR_YOU: Partial<Record<string, string>> = {
+  [HANDS_LABEL.IDENTITY]: "an identity check or your own interview or test",
+  [HANDS_LABEL.DEVICE_APPROVAL]: "an approval on your own phone or bank app",
+  [HANDS_LABEL.PERSONAL_DATA]: "personal data only you hold",
+  [HANDS_LABEL.OPERATOR_ORDER]: "what you ordered yourself"
+};
+/** A HANDS_LABEL as the operator's own card says it to them. */
+export const handsForYou = (label: string) => HANDS_FOR_YOU[label] ?? label;
 /** The hands done on a web page: a pane's ask for them goes with that page. */
 export const PAGE_HANDS: ReadonlySet<OperatorHands> = new Set(["SIGN_IN", "CAPTCHA", "PAYMENT", "IDENTITY"]);
 /** The kinds a reason alone never closes until the operator answers (operator 22/11 nous_msg:6573b247). */
 export const SECURITY_HANDS: ReadonlySet<OperatorHands> = new Set(["SIGN_IN", "CODE", "CAPTCHA", "PAIRING", "VAULT", "PAYMENT", "IDENTITY"]);
+/** R65: the hands whose answer a memory fact may already hold; what the others do (sign in, a code, pay, a call) no memory does. */
+export const MEMORY_HANDS: ReadonlySet<OperatorHands> = new Set(["PERSONAL_DATA", "OPERATOR_ORDER"]);
 
 /** Φ1.6 (R83-1): a PAYMENT item's payment, typed: the pane has passed sign-in, CAPTCHA and plan choice and stands at the card form with this amount verified. */
 export const paymentAskSchema = z.object({
@@ -37,3 +47,5 @@ export type PaymentAsk = z.infer<typeof paymentAskSchema>;
 /** The hands a card declares, in order: a pane's needs-you on the card itself, Nous's on each item; values that are no kind are skipped. */
 export const declaredHands = (payload: Record<string, unknown>): OperatorHands[] => [payload as { hands?: unknown }, ...(Array.isArray(payload.items) ? payload.items as Array<{ hands?: unknown }> : [])]
   .map((item) => item?.hands).filter((hands): hands is OperatorHands => typeof hands === "string" && Object.hasOwn(HANDS_LABEL, hands));
+/** The card's own agent said it needs no hands (a question, a decision): nothing reads its words for some. */
+export const declaresNoHands = (payload: Record<string, unknown>): boolean => payload.hands === "NONE";

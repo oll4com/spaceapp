@@ -417,7 +417,7 @@ describe("Space public demo app", () => {
     await enableAdminMode();
     const resources = await openResourcesView("services");
 
-    expect(await within(resources).findByRole("heading", { name: "Services & infrastructure" })).toBeTruthy();
+    expect(await within(resources).findByRole("heading", { name: "Services" })).toBeTruthy();
     const serviceCard = (name: string) => within(resources).getByRole("heading", { name }).closest("article") as HTMLElement;
     await waitFor(() => expect(serviceCard("Storage readiness").textContent).toContain("Healthy"));
     expect(serviceCard("Storage readiness").textContent).toContain("Demo service readiness");
@@ -462,11 +462,6 @@ describe("Space public demo app", () => {
     });
 
     const view = within(resources).getByRole("combobox", { name: "Resource view" });
-    fireEvent.change(view, { target: { value: "sessions" } });
-    await waitFor(() => expect(within(resources).getByText("Space CLI sessions").closest(".resources-embedded-metric")?.textContent).toContain("Cleanup eligible"));
-    expect(within(resources).getByText("Running").parentElement?.textContent).toBe("Running3");
-
-    // Provider routing (one fixed sentence) and Connection & API (Performance's own metrics) are gone from the views.
     const values = [...(view as HTMLSelectElement).options].map((option) => option.value);
     expect(values).not.toContain("provider");
     expect(values).not.toContain("connection");

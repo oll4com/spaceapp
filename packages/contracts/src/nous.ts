@@ -525,6 +525,14 @@ const refId = z.string().min(1).max(200);
 export const nousCopilotSchema = z.enum(["MAIL", "MARKETING", "FREELANCE", "JOB", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY", "MONITORING", "ENGINEER"]);
 export type NousCopilot = z.infer<typeof nousCopilotSchema>;
 
+/** deploy/space-guard's deletes: only on another server, named by `host`. */
+export const NOUS_ROOT_DELETES = ["host.vm-destroy", "host.ct-destroy", "host.vm-snapshot-delete", "host.ct-snapshot-delete", "host.volume-delete", "host.site-remove",
+  "host.subscription-remove", "host.database-remove", "host.hestia-site-remove", "host.hestia-database-remove", "host.hestia-user-remove", "host.hestia-backup-delete"] as const;
+/** deploy/space-guard's actions this server's agents ask for. The two in NOUS_ROOT_ACCEPTED need the operator's yes (on this server only), every other one the protection PIN too. */
+export const nousRootActionSchema = z.enum(["host.shell", "host.root-session", "host.service-restart", "host.package-install", ...NOUS_ROOT_DELETES]);
+export type NousRootAction = z.infer<typeof nousRootActionSchema>;
+export const NOUS_ROOT_ACCEPTED: readonly NousRootAction[] = ["host.service-restart", "host.package-install"];
+
 /**
  * What the server runs on the operator's yes. The model proposes it with the question; after the yes the server runs
  * exactly this, so a critical action never depends on what the model says later.
@@ -557,12 +565,19 @@ export const nousDecisionActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("SPACE_CONTROL"), roomId: refId, actions: z.array(z.record(z.string(), z.unknown())).min(1).max(20) }).strict(),
   /** Rebuilds the Vault broker from stable's committed code and restarts it, as root (scripts/space-vault-broker-reinstall.mjs). */
   z.object({ type: z.literal("VAULT_BROKER_REINSTALL") }).strict(),
+  /** One root action through deploy/space-guard (docs/agents/protection-pin.md); an agent asks, a signed-in ADMIN's press runs it. */
+  z.object({ type: z.literal("ROOT_COMMAND"), action: nousRootActionSchema, args: z.array(z.string().min(1).max(3_000)).min(1).max(2),
+    /** Another server, by its name in /etc/space-guard.json; without it this one. */
+    host: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/).optional() }).strict(),
   /** Makes a staged agent site public on its *.sites domain (plan coWUp-NOwDb6 step 10, apps/api/src/public-sites-service.ts). */
   z.object({ type: z.literal("PUBLIC_SITE"), siteId: z.string().regex(/^psite:[A-Za-z0-9_-]{1,40}$/) }).strict(),
   /** One mail Nous wrote, sent as shown on the card from a connected Gmail account (plan pmNfryW0N_6D: Nous Cloud sends mail only on the operator's yes). */
   z.object({ type: z.literal("MAIL_SEND"), mail: mailComposeInputSchema.omit({ track: true }).extend({ text: z.string().max(20_000) }) }).strict()
 ]);
 export type NousDecisionAction = z.infer<typeof nousDecisionActionSchema>;
+
+export const nousRootCommandText = ({ action, args }: { action: NousRootAction; args: readonly string[] }): string =>
+  action === "host.shell" ? args.join(" ") : [action, ...args].join(" ");
 
 /**
  * R27-1: a test VM or CT (vmid) on a host, or one of its snapshots, that an agent pane created and recorded when it made it
@@ -609,6 +624,7 @@ export const nousDecisionRefsSchema = z.object({
   /** Operator 3/12 (nous_msg:d2349e51): Nous's own "read the text first" ask is never run by an allowance. */
   operatorReadsFirst: z.literal(true).optional()
     .describe("true when the operator must read this before it runs: no allowance (\"May send to third parties\" included) approves it; it stays their card."),
+  irreversible: z.literal(true).optional().describe("Written by the server from the ask's IRREVERSIBLE effect; never set it."),
   /** R13-12: the site an EXTERNAL ask is about; Space puts its Vault logins and its mail on the card. */
   site: z.string().trim().min(3).max(200).optional().describe("The site an EXTERNAL ask is about (e.g. upwork.com): Space adds its Vault logins and its mail of 30 days to the card."),
   /** R10-18 (operator rule d5ee2808: an e-mail is approved as its exact text): written by the server at ask time, re-checked on the yes. */

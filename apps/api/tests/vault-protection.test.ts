@@ -513,7 +513,7 @@ describe("Vault fill path for agents and Nous", () => {
     /** The host reads a key off the page (mode KEY_CAPTURE, operator 18/12); keyCaptureStatus: what it answers. */
     hostKeyCapture?: boolean; keyCaptureStatus?: "SAVED" | "BLOCKED";
     /** The browser's tabs (the flow hold, nous_msg:722364f3); absent: the browser lists none. */
-    tabs?: { activePageId: string; pages: Array<{ pageId: string; isActive: boolean }> } } = {}) {
+    tabs?: { activePageId: string; pages: Array<{ pageId: string; isActive: boolean; url?: string }> } } = {}) {
     const repository = fakeRepository();
     const { body } = await enrollment((await generateVaultTransportKey()).publicKey, "user:alice");
     const { sealedServerShare: _sealed, ...rest } = body;
@@ -626,6 +626,93 @@ describe("Vault fill path for agents and Nous", () => {
       expect((await same.generate("NEW_ACCOUNT")).json()).toMatchObject({ status: "BLOCKED", reason: "SIGNIN_WORKS" });
       expect(same.vaultFill).not.toHaveBeenCalled();
     } finally { await same.app.close(); }
+  });
+
+  it("keeps each SuccessFactors company's sign-in apart by the live page's company (ČSOB and Allianz, 23/12)", async () => {
+    const SF = "https://career5.successfactors.eu";
+    const at = (query: string, origin = SF) => bridgeApp({ grants: [[SF]], origin, hostTakesPolicy: true,
+      tabs: { activePageId: "target-1", pages: [{ pageId: "target-1", isActive: true, url: `${SF}/career${query}` }] } });
+    /** The domain record holds another company's working login, whose label names that company. */
+    const allianz = async (app: Awaited<ReturnType<typeof at>>, label = "Allianz careers (SuccessFactors AZGROUPPROD)") => {
+      await app.repository.addPending("user:alice", { id: newVaultHandle("vault_pending"), kind: "NEW_ACCOUNT", handle: "vault_item:allianz", label, origin: SF,
+        sealedUsername: null, sealedPassword: null, paneId: null, createdAt: new Date().toISOString(), loginPage: null } as never);
+      await app.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "SUCCESS", method: "VAULT_LOGIN", vaultHandle: "vault_item:allianz" }, "cli:test");
+    };
+    const works = { status: "BLOCKED", reason: "SIGNIN_WORKS" };
+    const other = await at("?company=C0016941732P&lang=en");
+    try {
+      await allianz(other);
+      const created = (await other.generate("NEW_ACCOUNT")).json();
+      expect(created).toMatchObject({ status: "FILLED" });
+      expect(created.next).toContain('accountLabel "C0016941732P"');
+      expect((await other.siteSignins.get("user:alice", SF, "C0016941732P"))!.history.map((event) => event.outcome)).toEqual(["CHANGED"]);
+      expect(await other.siteSignins.get("user:alice", SF)).toMatchObject({ vaultHandle: "vault_item:allianz", successCount: 1 });
+      // Once its own sign-in works, that company is refused too.
+      await other.siteSignins.record("user:alice", { site: SF, accountLabel: "C0016941732P", outcome: "SUCCESS" }, "cli:test");
+      expect((await other.generate("NEW_ACCOUNT")).json()).toMatchObject(works);
+    } finally { await other.app.close(); }
+    // The same company (any case), no company, and a tab that is on another origin than the fill: the domain record refuses.
+    for (const [query, origin] of [["?company=azgroupprod", SF], ["", SF], ["?company=C0016941732P", "https://career2.successfactors.eu"]] as const) {
+      const same = await at(query, origin);
+      try {
+        await allianz(same);
+        if (origin !== SF) await same.siteSignins.record("user:alice", { site: SF, accountLabel: new URL(origin).host, outcome: "SUCCESS", method: "VAULT_LOGIN" }, "cli:test");
+        expect((await same.generate("NEW_ACCOUNT")).json(), query).toMatchObject(works);
+        expect(same.vaultFill).not.toHaveBeenCalled();
+      } finally { await same.app.close(); }
+    }
+    // An older record whose login's label lacks the id: its notes name the company, or it counts as another company's (Nous's decision 23/12).
+    for (const [notes, answer] of [["Allianz candidate account, company=AZGROUPPROD", works], [undefined, { status: "FILLED" }]] as const) {
+      const legacy = await at("?company=AZGROUPPROD");
+      try {
+        await allianz(legacy, "Allianz careers");
+        if (notes) await legacy.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "CHANGED", notes }, "cli:test");
+        expect((await legacy.generate("NEW_ACCOUNT")).json(), notes).toMatchObject(answer);
+      } finally { await legacy.app.close(); }
+    }
+    // An unusual tab address falls back to the domain record instead of failing the call.
+    const odd = await bridgeApp({ grants: [[SF]], origin: SF, hostTakesPolicy: true, tabs: { activePageId: "target-1", pages: [{ pageId: "target-1", isActive: true, url: "not a url" }] } });
+    try {
+      await allianz(odd);
+      expect((await odd.generate("NEW_ACCOUNT")).json()).toMatchObject(works);
+    } finally { await odd.app.close(); }
+    // An unknown main login that does not work is no reason to keep the company out of its own record.
+    const failed = await at("?company=C0016941732P");
+    try {
+      await failed.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "FAILURE", method: "VAULT_LOGIN" }, "cli:test");
+      expect((await failed.generate("NEW_ACCOUNT")).json()).toMatchObject({ status: "FILLED" });
+      expect((await failed.siteSignins.list("user:alice")).map((row) => row.accountLabel)).toContain("C0016941732P");
+    } finally { await failed.app.close(); }
+    // 24/12: a main record whose login left the Vault counts as another company's, unless its notes name this one.
+    for (const [query, answer] of [["?company=C0016941732P", { status: "FILLED" }], ["?company=AZGROUPPROD", works]] as const) {
+      const gone = await at(query);
+      try {
+        await gone.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "SUCCESS", method: "VAULT_LOGIN", vaultHandle: "vault_item:gone", notes: "Allianz AZGROUPPROD" }, "cli:test");
+        expect((await gone.generate("NEW_ACCOUNT")).json(), query).toMatchObject(answer);
+      } finally { await gone.app.close(); }
+    }
+    // A working main record without a Vault login (SSO) keeps guarding.
+    const unknown = await at("?company=C0016941732P");
+    try {
+      await unknown.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "SUCCESS", method: "VAULT_LOGIN" }, "cli:test");
+      expect((await unknown.generate("NEW_ACCOUNT")).json()).toMatchObject(works);
+    } finally { await unknown.app.close(); }
+  });
+
+  it("still refuses a password change on a company's page while the domain's or the company's sign-in works", async () => {
+    const SF = "https://career5.successfactors.eu";
+    for (const accountLabel of ["main", "C0016941732P"]) {
+      const app = await bridgeApp({ origin: SF, hostStatus: "SUBMITTED", hostTakesPolicy: true, tabs: { activePageId: "target-1", pages: [{ pageId: "target-1", isActive: true, url: `${SF}/career?company=C0016941732P` }] } });
+      try {
+        const claims = (await app.repository.getActiveDelegation("user:alice"))!.certificate.claims;
+        claims.items[0]!.origins.push(SF);
+        await app.siteSignins.record("user:alice", { site: SF, accountLabel, outcome: "SUCCESS", method: "VAULT_LOGIN", vaultHandle: app.handle }, "cli:test");
+        expect((await app.generate("CHANGE_PASSWORD")).json(), accountLabel).toMatchObject({ status: "BLOCKED", reason: "SIGNIN_WORKS" });
+        // A submitted fill there is an attempt on the record that guards the page.
+        expect((await app.fill({ submit: true })).json(), accountLabel).toMatchObject({ status: "SUBMITTED" });
+        expect((await app.siteSignins.get("user:alice", SF, accountLabel))!.pendingAttempt, accountLabel).toMatchObject({ vaultHandle: app.handle });
+      } finally { await app.app.close(); }
+    }
   });
 
   it("records a submitted Vault login as pending, without claiming sign-in success", async () => {

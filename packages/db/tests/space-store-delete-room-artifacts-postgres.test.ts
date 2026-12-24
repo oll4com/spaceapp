@@ -28,11 +28,16 @@ it.skipIf(postgresUnavailable)("keeps a deleted room's Apps/Android release APK 
     await pool.query(`INSERT INTO rooms(id,name,room_order,owner_user_id) VALUES ('room:other-user','Other',0,'user:owner-b'),('room:first','First',1,'user:owner-a'),('room:second','Second',2,'user:owner-a'),('room:build','Build',3,'user:owner-a'),('room:lonely','Lonely',4,'user:owner-c')`);
     await pool.query(`CREATE TABLE panes (id text PRIMARY KEY, room_id text NOT NULL REFERENCES rooms(id) ON DELETE CASCADE)`);
     await pool.query(`INSERT INTO panes VALUES ('pane:build','room:build')`);
-    await pool.query(`CREATE TABLE artifacts (id text PRIMARY KEY, room_id text REFERENCES rooms(id) ON DELETE SET NULL, pane_id text REFERENCES panes(id) ON DELETE SET NULL, metadata jsonb NOT NULL DEFAULT '{}', expires_at timestamptz, pinned_at timestamptz, deleted_at timestamptz)`);
+    await pool.query(`CREATE TABLE artifacts (id text PRIMARY KEY, room_id text REFERENCES rooms(id) ON DELETE SET NULL, pane_id text REFERENCES panes(id) ON DELETE SET NULL, metadata jsonb NOT NULL DEFAULT '{}', expires_at timestamptz, pinned_at timestamptz, deleted_at timestamptz,
+      turn_id text, workflow_id text, kind text NOT NULL DEFAULT 'EXPORT', mime_type text NOT NULL DEFAULT 'application/pdf', storage_uri text NOT NULL DEFAULT 'space-artifact://agent-files/file.pdf', sha256 text NOT NULL DEFAULT repeat('0', 64), byte_size bigint NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now())`);
+    await pool.query("CREATE TABLE job_apply_profiles (cv_artifact_id text, cover_letter_artifact_id text)");
+    await pool.query("INSERT INTO job_apply_profiles VALUES ('a:job-cv', 'a:cover-letter'), (NULL, NULL)");
     await pool.query(`INSERT INTO artifacts(id,room_id,pane_id,metadata) VALUES
       ('a:release','room:build','pane:build','{"folder":"Apps/Android"}'),
       ('a:test-build','room:build','pane:build','{"folder":"Apps/Android/Builds"}'),
-      ('a:plain','room:build',NULL,'{}'),
+      ('a:plain-file','room:build',NULL,'{}'),
+      ('a:job-cv','room:build',NULL,'{}'),
+      ('a:cover-letter','room:build',NULL,'{}'),
       ('a:lonely-release','room:lonely',NULL,'{"folder":"Apps/Android"}')`);
     const store = new PostgresSpaceStore(pool);
     await store.deleteRoom("room:build");
@@ -41,11 +46,18 @@ it.skipIf(postgresUnavailable)("keeps a deleted room's Apps/Android release APK 
       "SELECT id, room_id, round(extract(epoch FROM expires_at-now())/86400)::int AS days FROM artifacts ORDER BY id");
     // The release APK stays listed (owner's first room) and unexpired; a test build and other files keep the 7-day sweep; an owner without rooms left keeps the old expiry.
     expect(rows.rows).toEqual([
+      { id: "a:cover-letter", room_id: null, days: 7 },
+      { id: "a:job-cv", room_id: null, days: 7 },
       { id: "a:lonely-release", room_id: null, days: 7 },
-      { id: "a:plain", room_id: null, days: 7 },
+      { id: "a:plain-file", room_id: null, days: 7 },
       { id: "a:release", room_id: "room:first", days: null },
       { id: "a:test-build", room_id: null, days: 7 }
     ]);
+    // The sweep spares the CV and cover letter a job profile names, until the profile names other files.
+    const sweep = async () => (await store.deleteExpiredBrowserArtifacts(new Date(Date.now() + 8 * 86_400_000).toISOString())).map((artifact) => artifact.id).sort();
+    expect(await sweep()).toEqual(["a:lonely-release", "a:plain-file", "a:test-build"]);
+    await pool.query("UPDATE job_apply_profiles SET cv_artifact_id = 'a:job-cv-2' WHERE cv_artifact_id = 'a:job-cv'");
+    expect(await sweep()).toEqual(["a:job-cv"]);
   } finally {
     await pool.end();
     if (created) { try { docker(["exec", "--user", "root", name, "chmod", "0777", "/var/run/postgresql"]); } finally { docker(["rm", "--force", "--volumes", name]); } }

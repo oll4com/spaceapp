@@ -25,11 +25,13 @@ export const councilRunIdSchema = z.string().regex(/^council_run:[A-Za-z0-9_-]{6
 // format: id-prefix
 export const councilModelIdSchema = z.string().regex(/^(?:codex|claude|antigravity|opencode|openrouter)\/[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/);
 export type CouncilModelId = z.infer<typeof councilModelIdSchema>;
+/** The model behind a catalog id: another provider, effort level or free tier of it is the same voice, so it votes once. */
+export const councilModelVoice = (modelId: string): string => modelId.slice(modelId.lastIndexOf("/") + 1).toLowerCase().replaceAll(".", "-")
+  // format: id-prefix
+  .replace(/[:-]free$/, "").replace(/-(?:minimal|low|medium|high|xhigh|thinking)$/, "");
 
 export const councilRunStatusSchema = z.enum(["PLANNING", "NEEDS_INPUT", "AWAITING_APPROVAL", "RUNNING", "COMPLETED", "FAILED", "INTERRUPTED", "CANCELLED"]);
 export type CouncilRunStatus = z.infer<typeof councilRunStatusSchema>;
-/** Statuses that hold the owner's single active run (a partial unique index in migration 0195). */
-export const COUNCIL_ACTIVE_STATUSES: readonly CouncilRunStatus[] = ["PLANNING", "NEEDS_INPUT", "AWAITING_APPROVAL", "RUNNING"];
 export const councilStageSchema = z.enum(["PLAN", "RESEARCH", "ANSWERS", "MERGE", "REVIEW", "FINAL", "DONE"]);
 export type CouncilStage = z.infer<typeof councilStageSchema>;
 
@@ -44,7 +46,7 @@ export type CouncilModel = z.infer<typeof councilModelSchema>;
 
 export const councilModelsResponseSchema = z.object({
   models: z.array(councilModelSchema),
-  coordinatorDefault: councilModelIdSchema,
+  coordinatorDefault: councilModelIdSchema.nullable(),
   webSearch: z.boolean()
 }).strict();
 export type CouncilModelsResponse = z.infer<typeof councilModelsResponseSchema>;
@@ -63,7 +65,9 @@ export const councilPlanSchema = z.object({
   /** Share of reviewers that must score a Top-3 position 7 or more before the rounds stop early. */
   agreementTarget: z.number().min(0.5).max(1),
   criteria: z.array(councilCriterionSchema).min(1).max(6),
-  searchQueries: z.array(z.string().trim().min(3).max(200)).max(COUNCIL_MAX_SEARCHES)
+  searchQueries: z.array(z.string().trim().min(3).max(200)).max(COUNCIL_MAX_SEARCHES),
+  /** The question is about AI models, so their names stay in the answers; who wrote which stays hidden. */
+  aboutModels: z.boolean().optional()
 }).strict();
 export type CouncilPlan = z.infer<typeof councilPlanSchema>;
 
