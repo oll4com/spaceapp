@@ -4,7 +4,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
-import { run, readSecret } from "../src/cli.mjs";
+import { run as launch, readSecret } from "../src/cli.mjs";
 import {
   applyConfigRepairs,
   initializeInstallation,
@@ -13,6 +13,9 @@ import {
   SPACEAPP_UPGRADE_POLICY,
   upgradePath
 } from "../src/index.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 const launcherManifest = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
