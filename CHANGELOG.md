@@ -12,6 +12,7 @@ Semantic Versioning.
 - First setup says that the free OpenCode usage limit is reached instead of showing a general failure.
 - A browser pane on a Google account opens in Docker installs; its browser runs without a visible window there.
 - `init`, `rollback`, `uninstall` and `reinstall` exit 1 instead of 0 when they refuse a change because there is no terminal.
+- Opening the memory graph on a large database no longer stops the whole app; the graph is built in its own process.
 
 ## [1.3.1] - 2026-12-23
 
