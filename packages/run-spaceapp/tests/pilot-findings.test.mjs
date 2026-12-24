@@ -106,6 +106,25 @@ test("a backup without CLI settings is still a backup", async () => {
   assert.match(fixture.stderr.value(), /no CLI settings/);
 });
 
+test("a failed pause or Ctrl+C during a backup still resumes the writers (review 2026-12-24)", async () => {
+  for (const stop of ["pause", "signal"]) {
+    const calls = [];
+    const fixture = await installation(async (spec) => {
+      calls.push(...["pause", "unpause"].filter((action) => spec.args?.includes(action)));
+      if (stop === "pause" && spec.args?.includes("pause")) return 1;
+      if (spec.args?.includes("scripts/portable-backup.mjs")) {
+        process.kill(process.pid, "SIGINT");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return 130;
+      }
+      return 0;
+    });
+    assert.notEqual(await run(["backup"], fixture.options), 0);
+    assert.deepEqual(calls, ["pause", "unpause"]);
+    assert.equal(process.listenerCount("SIGINT"), 0);
+  }
+});
+
 test("uninstall --purge-data runs unattended with purgeConfirm", async () => {
   const calls = [];
   const { options } = await installation(async (spec) => { calls.push(spec.args); return 0; });

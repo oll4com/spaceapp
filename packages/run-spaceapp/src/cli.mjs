@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { PromptController } from "./prompt-controller.mjs";
@@ -1634,12 +1634,14 @@ function checkpointId() {
 }
 
 async function manifestEntry(path, logicalPath) {
-  const content = await readFile(path);
-  return {
-    path: logicalPath,
-    bytes: content.length,
-    sha256: createHash("sha256").update(content).digest("hex")
-  };
+  // Streamed: readFile refuses a database dump over 2 GiB, so such an install could never update (review 2026-12-24).
+  const digest = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of createReadStream(path)) {
+    digest.update(chunk);
+    bytes += chunk.length;
+  }
+  return { path: logicalPath, bytes, sha256: digest.digest("hex") };
 }
 
 async function cpDirectory(source, destination) {
@@ -1673,15 +1675,20 @@ async function collectFiles(directory, logicalDirectory) {
 async function backupWithWritersPaused(execute, root, config, io) {
   const options = { profile: config.profile, companionsEnabled: config.companionsEnabled };
   io.stdout.write("Pausing SpaceApp writers for the backup; the app and CLI sessions resume afterwards...\n");
-  const pauseCode = await execute(composeCommand("pauseWriters", root, options), io);
-  if (pauseCode !== 0) return pauseCode;
   let backupCode = 1;
   let resumeCode = 1;
+  // Ctrl+C reaches docker as well, which ends the step; this process must live on to resume the writers (review 2026-12-24).
+  const stayAlive = () => {};
+  process.on("SIGINT", stayAlive);
+  process.on("SIGTERM", stayAlive);
   try {
-    backupCode = await execute(composeCommand("backup", root, options), io);
+    backupCode = await execute(composeCommand("pauseWriters", root, options), io);
+    if (backupCode === 0) backupCode = await execute(composeCommand("backup", root, options), io);
   } finally {
     resumeCode = await execute(composeCommand("unpauseWriters", root, options), io).catch(() => 1);
-    if (resumeCode !== 0) io.stderr.write(`SpaceApp writers could not be resumed (exit ${resumeCode}). Run "${UNIVERSAL_COMMAND} up".\n`);
+    if (resumeCode !== 0) io.stderr.write(`SpaceApp writers could not be resumed (exit ${resumeCode}). Run "${UNIVERSAL_COMMAND} doctor --fix".\n`);
+    process.off("SIGINT", stayAlive);
+    process.off("SIGTERM", stayAlive);
   }
   return backupCode !== 0 ? backupCode : resumeCode;
 }
