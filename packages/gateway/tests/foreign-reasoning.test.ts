@@ -103,6 +103,7 @@ describe("withoutEncryptedReasoning", () => {
       temperature: 0.2,
       input: originalInput,
     };
+    const snapshot = structuredClone(body);
 
     const result = withoutEncryptedReasoning(body);
 
@@ -118,6 +119,7 @@ describe("withoutEncryptedReasoning", () => {
         },
       ],
     });
+    expect(body).toEqual(snapshot);
     expect(body.input).toHaveLength(4);
     expect(originalItem.content).toHaveLength(2);
     expect(result).not.toBe(body);
