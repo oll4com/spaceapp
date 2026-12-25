@@ -31,6 +31,13 @@ export function linksMissingFromText(html: string, text: string): Array<{ text: 
   return [...links].map(([url, label]) => ({ text: label, url }));
 }
 
+/** Tags out, entities decoded once (`&amp;lt;` stays `&lt;`); links and line breaks are not kept, unlike `htmlToText`. */
+export function stripHtml(html: string): string {
+  return decodeHtmlEntities(html
+    .replace(/<(style|script|noscript)\b[\s\S]*?<\/\1\b[^>]*>/gi, " ") // format: html
+    .replace(/<[^>]+>/g, " "));
+}
+
 export function htmlToText(html: string): string {
   const text = html
     .replace(/<!--[\s\S]*?-->/g, " ")
