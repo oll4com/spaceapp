@@ -16,6 +16,7 @@ import { sendApiError } from "./http-errors.js";
 import { registerLiveHistoryRoutes } from "./live-history-routes.js";
 import { createLivePersonalMemory } from "./live-personal-memory.js";
 import { buildLiveRoomContext } from "./live-room-context.js";
+import { stripHtml } from "./mail-html-text.js";
 import { fetchPublicUrl, PublicUrlRefusedError } from "./public-url-fetch.js";
 import type { RoomPaneController } from "./room-pane-control.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -152,18 +153,7 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
       }
       const html = resp.text;
       const title = html.match(/<title>([^<]+)<\/title>/i)?.[1]?.trim() || rawUrl; // format: html
-      const cleanText = html
-        .replace(/<script[\s\S]*?<\/script>/gi, " ") // format: html
-        .replace(/<style[\s\S]*?<\/style>/gi, " ") // format: html
-        .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ") // format: html
-        .replace(/<[^>]+>/g, " ")
-        .replace(/&nbsp;/gi, " ") // format: html
-        .replace(/&amp;/gi, "&") // format: html
-        .replace(/&lt;/gi, "<")
-        .replace(/&gt;/gi, ">")
-        .replace(/&quot;/gi, '"') // format: html
-        .replace(/\s+/g, " ")
-        .trim();
+      const cleanText = stripHtml(html).replace(/\s+/g, " ").trim();
 
       return {
         url: rawUrl,
