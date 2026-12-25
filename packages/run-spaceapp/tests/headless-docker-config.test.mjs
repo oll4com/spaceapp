@@ -8,7 +8,7 @@ const env = { USERPROFILE: "C:\\Users\\a", LOCALAPPDATA: "C:\\Users\\a\\AppData\
 
 test("the headless Docker config keeps no credentials but still finds a per-user Docker Desktop's compose plugin", () => {
   assert.deepEqual(headlessDockerConfig(env), {
-    auths: {},
+    auths: { "x.invalid": {} },
     cliPluginsExtraDirs: [
       "C:\\Users\\a\\.docker\\cli-plugins",
       "C:\\Users\\a\\AppData\\Local\\Programs\\DockerDesktop\\resources\\cli-plugins",
