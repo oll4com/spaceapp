@@ -11725,9 +11725,9 @@
     },
     {
       "path": "apps/api/src/job-apply/mailbox.ts",
-      "sourceObjectId": "b0392e9e7e7c5a21c0e68e1df2526ad1ca27b86f",
-      "sha256": "4b48d7238898193f9cd6a0b1aafc05def4f98aaa372713d656cae7fb98cd1da4",
-      "size": 10387
+      "sourceObjectId": "ae6e75fa2d46c725785cc7202dbf54f2c941c531",
+      "sha256": "b4d4300f088c58d136f88ceba46845c599df2ed61560197c2676f0b80bfa25b1",
+      "size": 10184
     },
     {
       "path": "apps/api/src/job-apply/memory-repository.ts",
@@ -11845,9 +11845,9 @@
     },
     {
       "path": "apps/api/src/live-routes.ts",
-      "sourceObjectId": "c52cbcc75f66b1aff00eb680d96477f20ad8934e",
-      "sha256": "a1437f90ad9cd0ec80d166f64db9d0c78ea846befeedcae4c9a212a77fc182f4",
-      "size": 14750
+      "sourceObjectId": "a87d189042277bd8d5396676acba3ffc04bd9377",
+      "sha256": "86fd2c7c1bd5aba7cf36a958c47c113094410b5e02356eed3a0ac20d6cef8ecb",
+      "size": 14336
     },
     {
       "path": "apps/api/src/live-watch-identity.ts",
@@ -12139,9 +12139,9 @@
     },
     {
       "path": "apps/api/src/mail-html-text.ts",
-      "sourceObjectId": "436a366acebf29b4df0ee579a8533533e76b9472",
-      "sha256": "750baf319dd50f2a9fb092491462f0be3104042e059decf247c2eb2fcb0a9bc7",
-      "size": 3296
+      "sourceObjectId": "a17590ab54e7ad78e298f76c4d1e2e400f98a4c0",
+      "sha256": "cc56eb82dcd44084e6da31f3dd680f3988b153e8b249c481c8c18f412b88cec8",
+      "size": 3624
     },
     {
       "path": "apps/api/src/maintenance-autopilot-routes.ts",
@@ -18631,9 +18631,9 @@
     },
     {
       "path": "apps/api/tests/job-apply.test.ts",
-      "sourceObjectId": "26b6734641ee1d1b34bd3da1cfd25b27d77e5326",
-      "sha256": "60e872b611daf6af191ddb19dbc53bf1d923bea6fd0706821737214cb0e983a7",
-      "size": 88042
+      "sourceObjectId": "19e840d7b4df648b58118b8c68bc8356b352d837",
+      "sha256": "c67b840b82ed076f6614ee4e64272191daa22e262132004a3358e9154df3eba4",
+      "size": 88155
     },
     {
       "path": "apps/api/tests/job-copilot-continuity.test.ts",

@@ -129,6 +129,7 @@ describe("job apply mailbox decoding", () => {
     expect(extractCode(text, /security code field on your application[:\s]*([A-Za-z0-9]{8})/i)).toBe("AB12cd34");
     expect(extractLinks(greenhouseMail, "greenhouse.io/verify")).toEqual(["https://boards.greenhouse.io/verify?token=abcdef"]);
     expect(sourceToText("<p>You&rsquo;re in &#8211; R&amp;D&nbsp;&lt;team&gt;</p>")).toBe("You're in \u2013 R&D <team>");
+    expect(sourceToText("<script>x()</script >a<style>b{}</style\n>c &amp;lt;b&amp;gt;")).toBe("a c &lt;b&gt;");
   });
 
   it("reads a Gmail rate limit from its reason or status code, never from the message's words (Φ3 (26))", async () => {
