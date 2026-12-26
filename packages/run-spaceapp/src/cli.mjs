@@ -509,10 +509,6 @@ export async function run(argv, {
     }
     return 0;
   }
-  if (command === "doctor") {
-    assertNoArgs(args, "doctor");
-    return doctor({ root, platform, stdout, stderr, execute, stdin, inspectResources, request });
-  }
   if (command === "selftest") {
     if (args.length) throw new Error("Usage: selftest [--json]");
     return selftestCommand({ root, config, stdout, request, json: globalFlags.json });
@@ -522,10 +518,6 @@ export async function run(argv, {
     if (args.length > 0 && !validOut) throw new Error(`Usage: ${UNIVERSAL_COMMAND} support-bundle [--out <file>]`);
     const outPath = validOut ? args[1] : null;
     return supportBundleCommand({ root, config, platform, arch, stdout, stderr, execute: runtimeExecute, request, outPath });
-  }
-  if (command === "repair") {
-    const dryRun = args.includes("--dry-run");
-    return repairRuntime({ root, config, platform, stdin, stdout, stderr, execute: runtimeExecute, request, sleep, dryRun, localImages: globalFlags.localImages });
   }
   if (command === "reinstall") {
     assertNoArgs(args, "reinstall");
