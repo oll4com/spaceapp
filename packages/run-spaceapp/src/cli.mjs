@@ -136,7 +136,8 @@ export function headlessDockerConfig(env = process.env) {
     env.LOCALAPPDATA && win32.join(env.LOCALAPPDATA, "Programs", "DockerDesktop", "resources", "cli-plugins"),
     (env.ProgramFiles || env.PROGRAMFILES) && win32.join(env.ProgramFiles || env.PROGRAMFILES, "Docker", "Docker", "resources", "cli-plugins")
   ].filter(Boolean);
-  return { auths: {}, cliPluginsExtraDirs: dirs };
+  // Empty auths make docker pick the wincred helper by itself, which fails over SSH: one entry that matches no registry prevents it.
+  return { auths: { "x.invalid": {} }, cliPluginsExtraDirs: dirs };
 }
 
 export async function withHeadlessDockerConfig(platform, spec, run, env = process.env) {
