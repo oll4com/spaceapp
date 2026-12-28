@@ -2997,7 +2997,7 @@ describe("Space API CLI runtimes", () => {
         capabilities: ["CLI"],
         ...readyRuntimeAuth,
         status: "ENABLED",
-        statusReason: "Codex CLI direct VS Code/Codex parity wrapper, /etc cwd, and credential smoke are verified.",
+        statusReason: "Codex is ready.",
         commandName: "codex-vscode-parity",
         detectedCommandPath: "/opt/spaceapp/bin/codex-vscode-parity",
         defaultModelId: null,
@@ -3817,6 +3817,19 @@ describe("Space API CLI runtimes", () => {
     await app.close();
   });
 
+  it("never starts a root shell by itself, only through its own pane", async () => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Root start", initialPaneCount: 0 });
+    const pane = store.createPane({ roomId: room.id, title: "CLI ROOT", mode: "TERMINAL", cwd: "/etc", terminalRuntimeId: "cli:root" });
+    const manager = new CliTerminalManager({
+      store,
+      config: getApiConfig({ SPACE_CLI_ROOT_ENABLED: "true" }),
+      discoverRuntimes: async () => ({ data: [{ id: "cli:root", capabilities: ["CLI"], ...readyRuntimeAuth, status: "ENABLED", detectedCommandPath: "/bin/bash" }] }) as never
+    });
+    await expect(manager.ensurePaneTransportReady(pane, "req:root-start")).rejects.toThrow("opened by a person");
+    expect(await store.getActivePaneCliSession(pane.id)).toBeNull();
+  });
+
   it("builds a scoped root environment without host credentials", () => {
     const env = buildCliEnvironment(
       getApiConfig({
@@ -3883,7 +3896,7 @@ describe("Space API CLI runtimes", () => {
       defaultModelId: "gpt-5.6-sol",
       supportedReasoningEfforts: [],
       detectedCommandPath: commandPath,
-      statusReason: "Codex CLI direct VS Code/Codex parity wrapper, /etc cwd, and credential smoke are verified."
+      statusReason: "Codex is ready."
     });
     expect(registry.data.find((runtime) => runtime.id === "cli:claude")).toMatchObject({
       adapterStatus: "ERROR",
@@ -3981,7 +3994,7 @@ describe("Space API CLI runtimes", () => {
       // "sonnet" alias, a label only; only a pane's own claude:* pick pins a session model.
       defaultModelId: "sonnet",
       supportedReasoningEfforts: [],
-      statusReason: "Claude Code direct Anthropic operator parity wrapper, /etc cwd, MCP access, and credential smoke are verified."
+      statusReason: "Claude Code is ready."
     });
 
     await writeFile(join(commandDir, "claude"), "#!/bin/sh\nexit 0\n", "utf8");
@@ -4013,7 +4026,7 @@ describe("Space API CLI runtimes", () => {
       providerId: "google",
       commandName: "gemini-vscode-parity",
       detectedCommandPath: commandPath,
-      statusReason: "The official Google Antigravity CLI is installed; authentication is handled natively inside the CLI."
+      statusReason: "Gemini is ready."
     });
   });
 
@@ -4061,6 +4074,13 @@ describe("Space API CLI runtimes", () => {
     // The public distribution runs its CLIs in the CLI container: the API never runs the wrapper there.
     const publicRegistry = await discoverAgentRuntimes({ ...await enabledCliConfig(commandDir), publicDistribution: true });
     expect(publicRegistry.data.find((runtime) => runtime.id === "cli:qoder")).toMatchObject({ authState: "READY", status: "ENABLED" });
+    // The desktop app keeps a missing CLI openable (its pane offers the install) and says so.
+    vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "x".repeat(32));
+    try {
+      const desktop = await discoverAgentRuntimes({ ...await enabledCliConfig(commandDir), publicDistribution: true });
+      expect(desktop.data.find((runtime) => runtime.id === "cli:qoder")).toMatchObject({ authState: "READY", status: "ENABLED", statusReason: expect.stringContaining("not installed on this computer") });
+      expect(desktop.data.find((runtime) => runtime.id === "cli:droid")).toMatchObject({ statusReason: "Droid is ready." });
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("shows a CLI whose wrapper the public image lacks as Not installed with its real cause, not ERROR", async () => {
@@ -4182,7 +4202,7 @@ describe("Space API CLI runtimes", () => {
       // 144328aa29 added per-CLI descriptor default model ids (labels only; no --model is passed).
       defaultModelId: "kimi-code/k3",
       supportedReasoningEfforts: [],
-      statusReason: "Kimi Code subscription direct operator parity wrapper, /etc cwd, MCP access, and credential smoke are verified."
+      statusReason: "Kimi Code is ready."
     });
 
     const bootstrapRegistry = await discoverAgentRuntimes(await enabledCliConfig(commandDir, {
@@ -4260,7 +4280,7 @@ describe("Space API CLI runtimes", () => {
       // 144328aa29 added per-CLI descriptor default model ids (labels only; no --model is passed).
       defaultModelId: "grok-4.7",
       supportedReasoningEfforts: [],
-      statusReason: "Grok Build account direct operator parity wrapper, /etc cwd, MCP access, and credential smoke are verified."
+      statusReason: "Grok Build is ready."
     });
 
     const bootstrapRegistry = await discoverAgentRuntimes(await enabledCliConfig(commandDir, {

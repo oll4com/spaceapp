@@ -4,6 +4,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { installSpaceRuntime, SpaceApiError } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { FilesPane } from "../src/features/files-pane/FilesPane.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 import { CreateModal, DeleteModal, RenameModal } from "../src/features/files-pane/FileOperationsModals.js";
 import { FilePermissionsModal } from "../src/features/files-pane/FilePermissionsModal.js";
 import { FileListView } from "../src/features/files-pane/FileListView.js";
@@ -121,6 +122,23 @@ describe("FilesPane Component", () => {
     await waitFor(() => expect(screen.getByText("Workspace").closest("[data-tree-path]")?.getAttribute("data-tree-path")).toBe("/workspaces/room-1"));
     expect(screen.queryByText("Packages")).toBeNull();
     expect(list.mock.calls.every(([input]) => input?.path === "/workspaces/room-1")).toBe(true);
+  });
+
+  it("stays in the room's folder when a public install's room without a project is opened from its title or the rooms list", async () => {
+    noteServerModules({ publicInstall: true, installRoot: "/data/com.spaceapp.native" });
+    try {
+      vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+      const list = vi.spyOn(liveRuntime.api, "filesList").mockImplementation(async ({ path = "" } = {}) =>
+        ({ currentPath: path, parentPath: "/", canGoUp: true, workspaceRoot: "/opt/spaceapp", entries: [] }) as never);
+      render(<FilesPane projectPath="/workspaces/room-1" />);
+      await waitFor(() => expect(list).toHaveBeenCalled());
+      for (const path of ["/data/com.spaceapp.native", "/opt/spaceapp", "/Users/me/alpha"]) {
+        await act(async () => { window.dispatchEvent(new CustomEvent("space:files:navigate", { detail: { path } })); });
+      }
+      expect(list.mock.calls.slice(-3).map(([input]) => input?.path)).toEqual(["/workspaces/room-1", "/workspaces/room-1", "/Users/me/alpha"]);
+    } finally {
+      noteServerModules({ publicInstall: false });
+    }
   });
 
   it("handles empty entries safely", async () => {
@@ -376,6 +394,48 @@ describe("Files list keyboard and labels", () => {
     fireEvent.click(label);
     fireEvent.dblClick(label);
     expect(onNavigateUp).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["C:\\Users\\me\\room", "\\"], ["/opt/spaceapp", "/"]])("renames a file in its own folder under %s", async (root, separator) => {
+    localStorage.setItem("space.fileManager.mode", "admin");
+    vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+    const oldPath = `${root}${separator}old.txt`;
+    vi.spyOn(liveRuntime.api, "filesList").mockResolvedValue({ currentPath: root, parentPath: null, canGoUp: false, workspaceRoot: root, entries: [{ name: "old.txt", path: oldPath, isDirectory: false, size: 1, mtime: "2026-12-23T12:00:00.000Z", birthtime: "2026-12-23T12:00:00.000Z", permissions: "rw-r--r--", owner: "space", group: "space" }] } as never);
+    const rename = vi.spyOn(liveRuntime.api, "filesRename").mockResolvedValue({ ok: true } as never);
+    render(<FilesPane />);
+    fireEvent.click(await screen.findByTitle("Rename"));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "new.txt" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(rename).toHaveBeenCalledWith({ oldPath, newPath: `${root}${separator}new.txt`, mode: "admin" });
+  });
+
+  it("shows a renamed folder in the folder tree at once, and never a hidden one", async () => {
+    localStorage.setItem("space.fileManager.mode", "admin");
+    vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+    const folder = (name: string) => ({ name, path: `/opt/spaceapp/${name}`, isDirectory: true, size: 1, mtime: "2026-12-23T12:00:00.000Z", birthtime: "2026-12-23T12:00:00.000Z", permissions: "rwxr-xr-x", owner: "space", group: "space" });
+    let entries = [folder("before"), folder("kept")];
+    vi.spyOn(liveRuntime.api, "filesList").mockImplementation(async () => ({ currentPath: "/opt/spaceapp", parentPath: null, canGoUp: false, workspaceRoot: "/opt/spaceapp", entries }) as never);
+    vi.spyOn(liveRuntime.api, "filesRename").mockImplementation(async () => { entries = [folder(".hidden"), folder("after"), folder("kept")]; return { ok: true } as never; });
+    const { container } = render(<FilesPane />);
+    const tree = () => [...container.querySelectorAll("[data-tree-label]")].map((node) => node.getAttribute("data-tree-label")).filter((name) => /before|after|kept|hidden/.test(name!));
+    await waitFor(() => expect(tree()).toEqual(["before", "kept"]));
+    fireEvent.click(screen.getAllByTitle("Rename")[0]!);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "after" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(tree()).toEqual(["after", "kept"]));
+  });
+
+  it("splits a Windows path into folders and offers no server folders", async () => {
+    const root = "C:\\Users\\me\\rooms\\one";
+    vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+    const list = vi.spyOn(liveRuntime.api, "filesList").mockResolvedValue({ currentPath: root, parentPath: null, canGoUp: false, workspaceRoot: root, entries: [] } as never);
+    localStorage.setItem("space.fileManager.mode", "admin");
+    render(<FilesPane pane={{ id: "pane:win", roomId: "room:win", title: "Files", type: "FILES", cwd: root } as never} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Users" }));
+    await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ path: "C:\\Users" })));
+    expect(screen.queryByText("Config (/etc)")).toBeNull();
   });
 
   it("names the toolbar filter and path inputs", () => {

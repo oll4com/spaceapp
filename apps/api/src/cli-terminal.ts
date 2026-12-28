@@ -13,6 +13,7 @@ import {
   readGeminiPaneConversation,
   writeGeminiPaneConversation
 } from "./gemini-native-session.js";
+import { launcherHasCli } from "./desktop-cli-adapter.js";
 import { issueControlToken } from "./space-control-token.js";
 import { projectRoomTerminalRuns, projectRoomTerminalScreen, restoreRoomTerminalGeometry, type TerminalRun } from "./room-terminal-screen.js";
 import { CLAUDE_EFFORT_LEVELS, claudeCopilotLaunch, claudePaneModelFamily } from "./cli-adapters/model-picker.js";
@@ -289,8 +290,11 @@ interface ManagedCliSession {
   controlQueue: Promise<void>;
   controlOutput: string;
   controlOutputRevision: number;
+  /** Desktop app: this OpenCode is still starting and would drop what is typed; `earlyInput` keeps it until then. */
+  holdsEarlyInput?: boolean;
+  earlyInput?: Array<() => Promise<void>>;
   /** When live output last asked the terminal for a color (OSC 4/10/11/12 "?"). */
-  colorQueryAtMs?: number;
+  terminalQueryAtMs?: CliTerminalQueryTimes;
   codexModelControlGeometry?: boolean;
   roomScreenCols: number;
   roomScreenRows: number;
@@ -777,19 +781,29 @@ function chunkTerminalOutput(data: string): string[] {
   return chunks.length ? chunks : [data];
 }
 
-// eslint-disable-next-line no-control-regex -- terminal OSC color queries are what this matches
-const cliColorQuery = /\u001b\](?:4;\d{1,3}|1[0-2]);\?/;
-// eslint-disable-next-line no-control-regex -- terminal OSC color replies are what this matches
-const cliColorReply = /\u001b\](?:4;\d{1,3}|1[0-2]);rgb:[0-9a-f]{1,4}(?:\/[0-9a-f]{1,4}){2}(?:\u0007|\u001b\\)/gi;
-const cliColorReplyWindowMs = 1000;
+/* eslint-disable no-control-regex -- terminal queries and their replies are what these match */
+const cliTerminalQueries = {
+  color: { query: /\u001b\](?:4;\d{1,3}|1[0-2]);\?/, reply: /\u001b\](?:4;\d{1,3}|1[0-2]);rgb:[0-9a-f]{1,4}(?:\/[0-9a-f]{1,4}){2}(?:\u0007|\u001b\\)/gi },
+  // ESC[1;2R to ESC[1;16R is also F3 with Shift, Alt or Ctrl, so it always passes.
+  cursor: { query: /\u001b\[\??6n/, reply: /\u001b\[(?!1;(?:[2-9]|1[0-6])R)\??\d{1,4};\d{1,4}R/g },
+  mode: { query: /\u001b\[\??\d{1,5}\$p/, reply: /\u001b\[\??\d{1,5};\d\$y/g },
+  device: { query: /\u001b\[[>=]?0?c/, reply: /\u001b\[[?>][\d;]{0,32}c/g }
+};
+/* eslint-enable no-control-regex */
+type CliTerminalQueryKind = keyof typeof cliTerminalQueries;
+type CliTerminalQueryTimes = Partial<Record<CliTerminalQueryKind, number>>;
+const cliTerminalQueryKinds = Object.keys(cliTerminalQueries) as CliTerminalQueryKind[];
+const cliTerminalReplyWindowMs = 1000;
 
 /**
- * xterm.js answers every color query it parses, including the ones in a transcript it replays on attach or writes
+ * xterm.js answers every query it parses, including the ones in a transcript it replays on attach or writes
  * when a hidden pane is shown, long after the CLI stopped waiting. Droid waits 500 ms once at start; a late reply
- * lands in its prompt as "11;rgb:0909/0b0b/0c0c". A reply passes only shortly after a live query.
+ * lands in its prompt as "11;rgb:0909/0b0b/0c0c", and a CLI still starting echoes one as "^[[2;1R".
+ * A reply passes only shortly after a live query of its own kind.
  */
-export function dropStaleCliColorReplies(data: string, queryAtMs: number | undefined, nowMs: number): string {
-  return queryAtMs !== undefined && nowMs - queryAtMs <= cliColorReplyWindowMs ? data : data.replace(cliColorReply, "");
+export function dropStaleCliTerminalReplies(data: string, queryAtMs: CliTerminalQueryTimes | undefined, nowMs: number): string {
+  return cliTerminalQueryKinds.reduce((rest, kind) =>
+    nowMs - (queryAtMs?.[kind] ?? -Infinity) <= cliTerminalReplyWindowMs ? rest : rest.replace(cliTerminalQueries[kind].reply, ""), data);
 }
 
 export function sanitizeCliTerminalInput(runtimeId: string, data: string): string {
@@ -2103,6 +2117,8 @@ export class CliTerminalManager {
     // A hibernated pane continues its conversation on the next message; an explicit launch mode is the caller's own choice.
     if (!session && !selection.launchMode && await this.wakeHibernatedPane(pane, traceId)) session = await this.options.store.getActivePaneCliSession(pane.id);
     if (!session) {
+      // No request to hold for the protection PIN here (protected-actions.ts): a person opens the root shell in its own pane.
+      if (runtimeId === "cli:root") throw new SpaceConflictError("A root shell starts only from its own CLI ROOT pane, opened by a person.");
       let modelId = pane.modelId ?? runtime.defaultModelId;
       let reasoningEffort = pane.reasoningEffort;
       // Without a Codex app-server to ask (public installs, dev) Codex resolves its own defaults at launch.
@@ -3262,6 +3278,7 @@ export class CliTerminalManager {
       detached: false,
       transportReady: false,
       inputReady: restoredInputReady,
+      holdsEarlyInput: Boolean(process.env.SPACE_LOCAL_AUTH_SECRET) && session.runtimeId === "cli:opencode" && session.purpose === "NORMAL" && !inspected,
       restartedAfterHostLoss: restoringAfterHostLoss,
       codexModelControlReady: restoredCodexModelControlReady,
       startupOutput,
@@ -4007,8 +4024,16 @@ export class CliTerminalManager {
     if (parsed.data.type === "input") {
       const message = parsed.data;
       if (!await this.authorizeHostMutation(managed, socket, client, message.leaseId, "input")) return;
+      // Terminal replies and Ctrl+C go through; so does the answer to the adapter's install question, asked while the CLI is missing.
+      if (managed.holdsEarlyInput && message.display !== "hidden" && message.data !== "\u0003" &&
+        launcherHasCli(join(this.options.config.cliCommandPath ?? "", "opencode-vscode-parity"))) {
+        const held = managed.earlyInput ??= [];
+        if (held.length === 0) setTimeout(() => void this.releaseEarlyInput(managed), cliStartupReadyTimeoutMs).unref();
+        held.push(() => this.handleClientMessage(managed, socket, client, raw).catch((error: unknown) => this.closeWithError(socket, error)));
+        return;
+      }
       const sanitizedInput = sanitizeCliTerminalInput(managed.runtimeId, message.data);
-      const terminalData = message.display === "hidden" ? dropStaleCliColorReplies(sanitizedInput, managed.colorQueryAtMs, Date.now()) : sanitizedInput;
+      const terminalData = message.display === "hidden" ? dropStaleCliTerminalReplies(sanitizedInput, managed.terminalQueryAtMs, Date.now()) : sanitizedInput;
       if (!terminalData) return;
       if (message.display !== "hidden" && managed.purpose === "NORMAL") client.onOperatorInput?.(managed.paneId, terminalData);
       const receivedAtMs = Date.now();
@@ -4102,7 +4127,8 @@ export class CliTerminalManager {
       const message = parsed.data;
       if (!await this.authorizeHostMutation(managed, socket, client, message.leaseId, "resize")) return;
       const geometryChanged = !managed.roomScreenGeometryKnown || managed.roomScreenCols !== message.cols || managed.roomScreenRows !== message.rows;
-      if (!managed.codexModelControlGeometry && !geometryChanged && message.force) {
+      // A LOGIN size is never stored, so after a reload it always reads as changed and its screen stayed blank.
+      if (!managed.codexModelControlGeometry && (!geometryChanged || managed.purpose === "LOGIN") && message.force) {
         const nudgeCols = message.cols > 10 ? message.cols - 1 : message.cols + 1;
         await this.withFreshHostAttachment(managed, () =>
           this.hostForRuntime(managed.runtimeId, managed.sessionId).resize(
@@ -4156,6 +4182,14 @@ export class CliTerminalManager {
     };
     if (this.options.withOperatorMutation) await this.options.withOperatorMutation(managed.paneId, stop);
     else await stop();
+  }
+
+  /** In the session's own queue, so what is typed meanwhile stays behind the held input. */
+  private releaseEarlyInput(managed: ManagedCliSession): Promise<void> {
+    return this.enqueueTerminalMutation(managed.sessionId, async () => {
+      managed.holdsEarlyInput = false;
+      for (const run of managed.earlyInput?.splice(0) ?? []) if (!managed.closed) await run();
+    });
   }
 
   private failInputPersistence(socket: WebSocket, client: CliTerminalSocketContext): void {
@@ -4314,10 +4348,14 @@ export class CliTerminalManager {
       if (openModes) this.sendSerialized(socket, this.serialize({ type: "output", stream: "stdout", data: openModes }));
       let framesSinceYield = 0;
       let replayPendingTail = "";
+      // Chunks are cut at 8 KB, so a trimmed tail can start inside an escape sequence: its remainder would show as text.
+      let trimmedStart = firstSequence > 0;
       for (const chunk of transcript) {
         if (chunk.stream !== "stdout" && chunk.stream !== "stderr") continue;
         if (!chunk.content) continue;
-        const raw = replayPendingTail ? `${replayPendingTail}${chunk.content}` : chunk.content;
+        const stored = trimmedStart ? chunk.content.slice(Math.max(0, chunk.content.indexOf("\x1b"))) : chunk.content;
+        trimmedStart = false;
+        const raw = replayPendingTail ? `${replayPendingTail}${stored}` : stored;
         const { visible: content, held } = splitUploadPathOutput(raw);
         replayPendingTail = held;
         if (!content) continue;
@@ -4542,13 +4580,20 @@ export class CliTerminalManager {
     managed.terminalModes = trackTerminalModes(managed.terminalModes, data);
     managed.controlOutput = `${managed.controlOutput}${data}`.slice(-16_000);
     managed.controlOutputRevision += 1;
+    // OpenCode shows the cursor on its own screen once its input box is up; its texts are cut in a narrow pane (measured 23/12).
+    if (managed.holdsEarlyInput && managed.terminalModes.set.has(1049)) {
+      const newest = managed.controlOutput.slice(-(data.length + 5)); // one split across chunks ends in this one
+      if (newest.lastIndexOf("\u001b[?25h") > newest.lastIndexOf("\u001b[?1049h")) void this.releaseEarlyInput(managed);
+    }
     // 14/11 10:24 UTC: an attach replayed ~40k chunks of a Gemini pane, each re-scanning all 16 kB, and held the API loop 2.55 s.
     // A marker arrives in the newest output, so its tail (1 kB for one split across chunks) gates the full check.
     if (!managed.inputReady && !managed.composerSeen) {
       managed.composerSeen = cliComposerReady(managed.runtimeId, managed.controlOutput.slice(-(data.length + 1024))) === true
         && cliComposerReady(managed.runtimeId, managed.controlOutput) === true;
     }
-    if (cliColorQuery.test(data)) managed.colorQueryAtMs = Date.now();
+    for (const kind of cliTerminalQueryKinds) {
+      if (cliTerminalQueries[kind].query.test(data)) (managed.terminalQueryAtMs ??= {})[kind] = Date.now();
+    }
     this.scheduleQwenAuthBootstrap(managed);
     if (!managed.codexModelControlReady && isCodexDirectParityRuntime(managed.runtimeId)) {
       managed.startupOutput = `${managed.startupOutput}${data}`.slice(-16_000);

@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from "react";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import type { NousSharedFile } from "../../live-api.js";
 import { fetchAllAgentFiles } from "../agent-files/agent-files-api.js";
@@ -17,17 +18,17 @@ const POLL_MS = 20_000;
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
 export function useSharedFiles(active: boolean) {
-  const [files, setFiles] = useState<NousSharedFile[] | null>(null);
+  const [files, setFiles] = useKeptState<NousSharedFile[]>("shared");
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     try { setFiles(keepSame<NousSharedFile[] | null>(await api.nousSharedFiles())); setError(null); } catch (failure) { setError(messageOf(failure, "The shared files could not be loaded.")); }
-  }, []);
+  }, [setFiles]);
   useEffect(() => {
     if (!active) return;
     void load();
     return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
-  const removed = useCallback((shareId: string) => setFiles((current) => current?.filter((file) => file.shareId !== shareId) ?? null), []);
+  const removed = useCallback((shareId: string) => setFiles((current) => current?.filter((file) => file.shareId !== shareId) ?? null), [setFiles]);
   return { files, error, count: files?.length ?? 0, retry: load, removed };
 }
 
@@ -57,7 +58,7 @@ export function NousShared({ files, error, onRetry, onRemoved }: { files: NousSh
       {files?.map((file) => (
         <article key={file.shareId} className="nous-shared-entry" aria-label={file.name}>
           <button type="button" className="nous-shared-open" disabled={busy === file.shareId} onClick={() => void open(file)} title={`Open ${file.name}`}>
-            <span className="nous-shared-icon" aria-hidden="true"><FileSymlink /></span>
+            <span className="nous-shared-icon" aria-hidden="true"><FileSymlink />{file.mime.startsWith("image/") ? <img src={api.agentFilePreviewUrl(file.artifactId, true)} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true; }} /> : null}</span>
             <span className="nous-shared-name">{file.name}</span>
           </button>
           {file.note ? <p className="nous-shared-note">{file.note}</p> : null}

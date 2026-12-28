@@ -32,7 +32,7 @@ answer). Your reports add what only you know: where you are in the task and what
   you report other work; it ends with their answer, a `done` or `failed` report that names the ask, or `needs-you "..." --needs none`
   when it no longer needs them; closing the pane does not end it.
   For a decision Nous can make, use `needs-decision`.
-- `waiting`: you wait for something that will happen on its own (a deploy, a ticket, a date).
+- `waiting`: you wait for something that will happen on its own (a deploy, a ticket, a date). Only your own trigger task (`space-task trigger`) can go on with the work: `--next <task:id>`, the id alone; the pane then closes and the task reopens it.
 - `done` / `failed`: the task ended. One line in the summary; the full report (what changed, tests, ticket, next,
   what is still needed) in `--report-file`. A task that leaves decisions or answers to the operator is not done: report
   `needs-you` for them with `--plan` and keep the plan under 100 %; Space refuses a `done` whose report says so.

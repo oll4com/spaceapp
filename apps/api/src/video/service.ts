@@ -145,7 +145,7 @@ export function createVideoService(options: VideoServiceOptions) {
     await options.notifications.raise(withStated({ ownerUserId: owner, roomId: roomId ?? null, paneId: pane?.id ?? null, source: "VIDEO", kind: `VIDEO_${kind.toUpperCase()}`,
       severity: kind === "ready" ? "INFO" : "ATTENTION", title: trimmed(title, 200), body: trimmed(body, 2000),
       link: { ...(roomId ? { roomId } : {}), ...(pane ? { paneId: pane.id, target: `request:${request.id}` } : {}) }, dedupeKey: `video:${kind}:${request.id}`,
-      payload: { requestId: request.id, ...(kind === "question" ? { ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "VIDEO", questionId: request.id }) } : {}) },
+      payload: { requestId: request.id, ...(kind === "question" ? { asker: null, ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "VIDEO", questionId: request.id }) } : {}) },
       telegram: settings.telegram ? true : null }, { payload: { stated } })).catch(() => undefined);
   }
   const clearNotices = (owner: string, requestId: string, kinds: NoticeKind[]) =>
@@ -354,7 +354,7 @@ export function createVideoService(options: VideoServiceOptions) {
     }
     return false;
   }
-  /** The queue pass (once a minute): QUEUED work goes to an idle, unpaused Video pane whose editor is at an empty prompt (the engine sweeps old work dirs itself). */
+  /** The queue pass (pane-work-trigger.ts): QUEUED work goes to an idle, unpaused Video pane whose editor is at an empty prompt (the engine sweeps old work dirs itself). */
   async function dispatchQueued(): Promise<number> {
     const owners = [...new Set((await store.listRooms()).map((room) => room.ownerUserId).filter((owner): owner is string => Boolean(owner)))];
     let started = 0;

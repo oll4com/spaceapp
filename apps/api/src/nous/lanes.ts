@@ -9,6 +9,7 @@ import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps
 import type { NousTurnItem } from "./turn-items.js";
 import { operatorPaneReason, operatorPromptedRecently } from "../queue-operator-grants.js";
 import { PANE_STEWARD_ORDERS } from "./pane-steward-prompt.js";
+import { NOUS_SAVE_REQUEST, nousMemoryOnly } from "./save-request.js";
 import { COPILOT_DESK_ORDERS } from "./copilot-desk-prompt.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "./subagents.js";
 import { NO_PANE, OPEN_REQUESTS } from "../space-lines.js";
@@ -28,6 +29,8 @@ export interface NousLane {
   helperTools?: readonly string[];
   /** Why a call of one of its tools is refused for its arguments (3.2); null when it may. */
   argsRefusal?(name: string, args: Record<string, unknown>): string | null;
+  /** Why a call may not run while the server is OVERLOADED (operator 24/12); a lane without this takes no turn then. */
+  overloadRefusal?(name: string, args: Record<string, unknown>): string | null;
   /** Whether an inbox line is this lane's (by its key, and its text where the key is shared). */
   routes(line: { key: string; line: string }): boolean;
   /** Its default model; `nous.models.<id>` overrides it. Operator 18/12 (nous_decision:cb5b8b3c): Sonnet 5.5. */
@@ -47,6 +50,10 @@ const operatorPaneKey = (key: string): boolean => { const id = /pane:[\w-]+/.exe
 // 3.1: copilot rounds and the notices of copilot panes (Mail, Marketing, Freelance, Engineer Copilot, briefs untaken, reopened or missing copilot panes).
 const DESK_KEYS = ["copilot-round:", "mail-copilot-", "mail-send-blocked:", "mail-draft-unsent:", "marketing-copilot:", "freelance-copilot:", "engineer-copilot:", "briefs-waiting:", "copilot-no-pane:", "copilot-briefs-wait:", "copilot-reopen:", "copilot-window:"];
 // shortcut: a Desk card's items must each name a ref, not that the ref is a copilot's card; check the ref against the copilot items if a lane misuses it.
+/** Operator 24/12 (finished panes stayed open 4 h of a night's OVERLOADED): closes, saves, answers and checks go on then; panes and work wait. */
+const stewardOverload = (name: string, args: Record<string, unknown>): string | null =>
+  name === "space_open_panes" || (name === "space_send_to_pane" && !(NOUS_SAVE_REQUEST.test(String(args.text)) || nousMemoryOnly(String(args.text))) && !(args.when === "calm" && args.priority !== "urgent"))
+    ? "The server is OVERLOADED: you open no panes and start no work now. Send the text with when \"calm\" (Space holds it until the load allows); saves, closes, answers and checks go at once. Nothing was done." : null;
 const deskArgs = (name: string, args: Record<string, unknown>): string | null =>
   name === "space_copilot_control" && args.action !== "pause" && args.action !== "resume" ? "The Copilot Desk only pauses or resumes a copilot: starting or stopping its CLI or its run goes up to Nous (needsNous)."
     : name === "space_notify_operator" && (args.plan || !Array.isArray(args.items) || !args.items.length || (args.items as Array<{ ref?: unknown }>).some((item) => typeof item?.ref !== "string" || !item.ref.trim()))
@@ -72,6 +79,7 @@ export const NOUS_LANES: readonly NousLane[] = [
     // 20/12: its orders say "read it" and "the next step the plan already names"; without these reads 82% of its reports went up to Nous.
     tools: ["space_world", "space_pane_board", "space_pane_reports", "space_read_pane", "space_room_status", "space_plan_read", "space_memory_recall", "space_pane_checked", "space_send_to_pane", "space_answer_pane", "space_close_pane", "space_open_panes", "space_subagents", "space_lane_report"],
     helperTools: ["space_world", "space_pane_board", "space_pane_reports", "space_read_pane", "space_room_status", "space_plan_read", "space_memory_recall"],
+    overloadRefusal: stewardOverload,
     routes: ({ key, line }) => PANE_KEYS.some((prefix) => key.startsWith(prefix)) && !COPILOT_LINE.test(line) && !operatorPaneKey(key),
     orders: PANE_STEWARD_ORDERS,
   },

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import type { Pane } from "@space/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { messageKeepingBrowserHostClient } from "../src/browser-input-client.js";
 import { getApiConfig } from "../src/config.js";
-import { wakeNativeService } from "../src/native-demand.js";
+import { nativeDatabaseReady, wakeNativeService } from "../src/native-demand.js";
 import { createWorkerReadinessChecker, isWorkerIdle } from "../src/worker-readiness.js";
 
 const closers: Array<() => Promise<unknown> | void> = [];
@@ -33,6 +33,19 @@ describe("desktop services on demand", () => {
     expect([asked, up]).toEqual([["temporal\n"], true]);
     vi.stubEnv("SPACE_NATIVE_DEMAND_PORT", "1");
     await wakeNativeService("temporal");
+  });
+
+  it("waits for the desktop's database, and not at all on the server", async () => {
+    await nativeDatabaseReady();
+    const root = await mkdtemp(join(tmpdir(), "space-demand-"));
+    closers.push(() => rm(root, { recursive: true, force: true }));
+    vi.stubEnv("SPACE_NATIVE_DATABASE_READY", join(root, "ready"));
+    let ready = false;
+    const waiting = nativeDatabaseReady().then(() => { ready = true; });
+    await new Promise((done) => setTimeout(done, 100));
+    expect(ready).toBe(false);
+    await writeFile(join(root, "ready"), "");
+    await waiting;
   });
 
   it("reads a stopped Temporal as idle without starting it, and as an error on the server", async () => {

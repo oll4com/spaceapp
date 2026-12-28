@@ -4,7 +4,7 @@ import { cliPaneTitle } from "../../cli-adapters/terminal-screen.js";
 
 // Display labels for pane modes and the titles of new and minimized panes.
 
-const paneModeLabels: Record<Pane["mode"], string> = {
+export const paneModeLabels: Record<Pane["mode"], string> = {
   CHAT: "Chat",
   CODE: "Code",
   BROWSER: "Browser",

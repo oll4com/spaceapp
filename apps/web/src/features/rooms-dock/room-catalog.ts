@@ -1,5 +1,6 @@
 import type { Room } from "@space/contracts";
 import { api } from "../../api.js";
+import { hasOwnProject } from "../pane-visibility/server-modules.js";
 
 // The room catalog: its display order, a manual reorder and a bounded full read.
 
@@ -49,7 +50,8 @@ export function reorderRoomsById(rooms: Room[], draggedRoomId: string, targetRoo
 
 /** Creates the project folder before a room points at it; best effort. */
 export async function ensureProjectFolder(targetPath: string) {
-  if (!targetPath || !targetPath.trim()) return;
+  // A public install's root is no project: the server refuses it.
+  if (!targetPath || !targetPath.trim() || !hasOwnProject(targetPath.trim())) return;
   try {
     // The shared client attaches the CSRF token that this mutation requires.
     await api.ensureProject({ path: targetPath.trim() });

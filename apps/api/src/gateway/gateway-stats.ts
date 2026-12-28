@@ -6,6 +6,7 @@ import {
   type GatewaySignalStatus, type GatewayUsageAggregate
 } from "@space/contracts";
 import type { GatewayRepository, GatewayUsageHistoryPoint } from "@space/db";
+import { logsSince } from "./gateway-headroom.js";
 
 /**
  * Space Gateway statistics for the admin views, after codex-lb's dashboard (MIT, Soju06/codex-lb): KPIs, cost
@@ -131,7 +132,7 @@ export async function buildGatewayDashboard(input: {
     errorSummary(repository, now - 7 * DAY, now + 1),
     errorSummary(repository, now - 5 * 60_000, now + 1),
     repository.listRequestLogs({ limit: 10 }),
-    repository.listRequestLogs({ limit: 200, filter: { from: iso(now - 60_000) } }),
+    logsSince(repository, iso(now - 60_000)),
     repository.aggregateRequestLogs(filter, "provider"),
     repository.aggregateRequestLogs({ ...filter, statuses: [...errorStatuses] }, "failure")
   ]);
@@ -151,7 +152,7 @@ export async function buildGatewayDashboard(input: {
   }).sort((a, b) => (b.p95Ms ?? -1) - (a.p95Ms ?? -1) || (b.ttftP95Ms ?? -1) - (a.ttftP95Ms ?? -1));
 
   const liveByAccount = new Map<string, { requests: number; tokens: number; lastAt: string; model: string; transport: string | null }>();
-  for (const log of lastMinute.filter((item) => item.accountId && item.source !== "limit_warmup")) {
+  for (const log of lastMinute.rows.filter((item) => item.accountId && item.source !== "limit_warmup")) {
     const entry = liveByAccount.get(log.accountId!);
     const tokens = (log.inputTokens ?? 0) + (log.outputTokens ?? 0);
     if (!entry) liveByAccount.set(log.accountId!, { requests: 1, tokens, lastAt: log.requestedAt, model: log.model, transport: log.transport });

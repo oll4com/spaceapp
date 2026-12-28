@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { UBX_REFRESH_MS, type UnboxExpertSource } from "@space/contracts";
+import { useKeptData } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { DockButton, DockState } from "../dock-kit/DockKit.js";
 import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
@@ -25,7 +26,7 @@ const OVERVIEW: Array<[string, Array<[source: string, metric: string]>]> = [
 export function NousUnboxExpert({ active }: { active: boolean }) {
   const query = useQuery({ queryKey: ["nous", "unboxexpert"], queryFn: () => api.nousUnboxExpert(), enabled: active,
     refetchInterval: active ? UBX_REFRESH_MS : false, retry: 1 });
-  const report = query.data?.report;
+  const report = useKeptData("unboxexpert", query.data?.report);
   return <div className="nous-decisions nous-programs nous-ubx" aria-label="UnboxExpert dashboard">
     <div className="nous-ubx-heading"><p>Traffic, revenue and work in one place.</p>
       <DockButton disabled={query.isFetching || !active} onClick={() => void query.refetch()}>{query.isFetching ? "Refreshing…" : "Refresh"}</DockButton></div>

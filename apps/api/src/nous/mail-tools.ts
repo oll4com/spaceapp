@@ -248,7 +248,7 @@ export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" 
     },
     async space_mail_modify(args: Args<"space_mail_modify">, ctx: NousToolContext): Promise<NousToolOutcome> {
       if (!deps.mail?.modify) return fail("Mail organizing is unavailable");
-      if (["label", "unlabel", "move"].includes(args.action) && !args.labels?.length) return fail(`${args.action} needs labels`, `Give "labels" (Gmail label names or ids) for ${args.action}. Nothing changed.`);
+      if (["label", "unlabel", "move"].includes(args.action) && !args.labels?.length) return { ...fail(`${args.action} needs labels`, `Give "labels" (Gmail label names or ids) for ${args.action}. Nothing changed.`), refused: true };
       // The message names a mail by its subject or sender, never by its thread id.
       const thread = args.operatorMessageId ? await deps.mail.read(ctx.owner, args.account, args.threadId).catch(() => null) : null;
       const ordered = Boolean(thread && await operatorOrder(ctx, args.operatorMessageId, { tool: "space_mail_modify", account: args.account, action: args.action, labels: args.labels,

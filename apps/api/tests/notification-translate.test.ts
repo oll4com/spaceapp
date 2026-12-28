@@ -49,7 +49,7 @@ describe("needs-you cards in the operator's language", () => {
   const card = (body = "The backup at /var/backups/vzdump-qemu-207.vma.zst is 40 GB.\n\nChecked first:\nDisk usage at 91 %") => ({
     ownerUserId: "user:1", roomId: "room:1", paneId: "pane:1", source: "MONITORING_COPILOT" as const, kind: "MONITORING_REVIEW", severity: "ATTENTION" as const,
     title: "Monitoring Copilot needs you", body, link: { roomId: "room:1", paneId: "pane:1" }, dedupeKey: "monitoring:review:1", telegram: false,
-    payload: { ask: { question: "Approve data delete on qm:207?", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION" as const, copilot: "MONITORING", item: "REVIEW" as const, itemId: "monrev:1" } } }
+    payload: { asker: "Monitoring 1", ask: { question: "Approve data delete on qm:207?", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION" as const, copilot: "MONITORING", item: "REVIEW" as const, itemId: "monrev:1" } } }
   });
   const setup = (language: UiLanguage | undefined) => {
     const repository = new InMemorySpaceNotificationsRepository();

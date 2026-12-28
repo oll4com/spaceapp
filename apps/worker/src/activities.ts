@@ -77,7 +77,7 @@ import {
 } from "./room-action-bridge.js";
 import { executeSkillActionBridge, parseSkillActionBlock } from "./skill-action-bridge.js";
 import { ROOM_AGENT_TURN_HEARTBEAT_INTERVAL_MS } from "./room-supervisor-state.js";
-import { isCliChatQuotaError, isCliChatTurnProviderId, isNativeChatTurn } from "./turn-runtime-policy.js";
+import { isCliChatTurnProviderId, isNativeChatTurn } from "./turn-runtime-policy.js";
 import { evaluateCompletedTaskResult } from "./task-result-evaluation.js";
 import { noteActivityFailureReason } from "./activity-observability.js";
 import { observeTurnActivity, recordTurnStatePersistenceFailure } from "./turn-observability.js";
@@ -85,6 +85,7 @@ import { dotGatewayDeveloperInstructions, dotGatewayDynamicTools, dotGatewayIden
 import { runDotCliTurn } from "./dot-cli-turn.js";
 import { openCodeTurnUsage, openCodeTurnUsageSource, type OpenCodeTurnUsage } from "./opencode-turn-usage.js";
 import { CODEX_RUNTIME_UNAVAILABLE_TEXTS, CODEX_TURN_TIMEOUT_TEXT, isLightCodexPane, LIGHT_CODEX_RUNTIME_ID, SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { cutNoted } from "./bridge-output.js";
 
 let cachedStore: PostgresSpaceStore | null = null;
 
@@ -873,7 +874,7 @@ function buildToolObservationFollowUpPrompt(toolMessageContent: string, original
     ""
   ].join("\n");
   // Stay within the native turn schema even for a long request and result.
-  return `${context}\n${redactMemoryText(toolMessageContent).slice(0, Math.min(6500, 8000 - context.length - 1))}`;
+  return `${context}\n${cutNoted(redactMemoryText(toolMessageContent), Math.min(6500, 8000 - context.length - 1))}`;
 }
 
 function deferredToolMessageContent(): string {
@@ -2629,15 +2630,6 @@ async function runCliAgentTurnImplementation(
     if (error instanceof CliAgentTurnOutputLimitError) {
       return recordCliAgentTurnFailure(
         parsed, "CLI_CHAT_TURN_OUTPUT_TOO_LARGE", failureMessage, {}, options.completionStore
-      );
-    }
-    if (isCliChatQuotaError(failureMessage)) {
-      return recordCliAgentTurnFailure(
-        parsed,
-        "CLI_CHAT_TURN_QUOTA_EXHAUSTED",
-        `${runtimeId} has no available tokens/quota right now. Top up the provider or pick another chat provider.`,
-        {},
-        options.completionStore
       );
     }
     return recordCliAgentTurnFailure(

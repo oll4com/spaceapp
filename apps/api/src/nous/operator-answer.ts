@@ -18,7 +18,7 @@ export function operatorAnswerHandler(deps: Pick<NousToolDeps, "decision" | "lis
       if (!deps.listConversation) return unwired;
       // Only their own words, written after the ask, answer it.
       const theirs = async (askedAt: string, id: string) => {
-        const message = (await deps.listConversation!(ctx.owner)).find((row) => row.id === args.operatorMessageId);
+        const message = (await deps.listConversation!(ctx.owner, { ids: [args.operatorMessageId] })).find((row) => row.id === args.operatorMessageId);
         if (!message || message.ownerUserId !== ctx.owner || message.kind !== "OPERATOR" || message.meta.person !== true) {
           return refused("Not the operator's own message", `${args.operatorMessageId} is not a message the operator wrote (space_conversation lists theirs). Nothing recorded: only their own words answer ${id}.`);
         }

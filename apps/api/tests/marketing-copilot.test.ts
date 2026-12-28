@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { defaultMarketingCopilotPaneMetadata, marketingWordingIssues, type MarketingCopilotPaneMetadata, type Pane } from "@space/contracts";
+import { defaultMarketingCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type Pane, type Room } from "@space/contracts";
 import { InMemoryMarketingCopilotRepository } from "@space/db";
+import { createMarketingCopilotScheduler } from "../src/marketing-copilot/scheduler.js";
 import { createMarketingCopilotService } from "../src/marketing-copilot/service.js";
 import { PaneCloseRefusedError } from "../src/pane-guards.js";
+import type { TextRead } from "../src/text-classifier.js";
+import { findingRead } from "./support/text-read-fake.js";
 
 const owner = "user:operator";
 
@@ -10,12 +13,12 @@ function pane(settings: Partial<MarketingCopilotPaneMetadata["settings"]> = {}):
   const metadata = defaultMarketingCopilotPaneMetadata();
   return { id: "pane:mkt000001", roomId: "room:mkt000001", mode: "MARKETING_COPILOT", title: "Marketing Copilot 1", marketingCopilotMetadata: { ...metadata, settings: { ...metadata.settings, ...settings } } } as Pane;
 }
-function setup(start = "2026-10-14T10:00:00.000Z") {
+function setup(start = "2026-10-14T10:00:00.000Z", read: TextRead = findingRead("seamless")) {
   let clock = Date.parse(start);
   const now = () => new Date(clock).toISOString();
   const repository = new InMemoryMarketingCopilotRepository(now);
   const events: string[] = [];
-  const service = createMarketingCopilotService({ repository, now, onEvent: (event) => events.push(event.type) });
+  const service = createMarketingCopilotService({ repository, read, now, onlyAgent: async () => true, onEvent: (event) => events.push(event.type) });
   return { service, repository, events, advance: (ms: number) => { clock += ms; } };
 }
 const body = "SpaceApp runs many AI coding CLIs side by side in rooms you host yourself.";
@@ -87,17 +90,17 @@ describe("Marketing Copilot publication gate", () => {
     expect((await service.beginPublish(owner, target, (await draft()).id)).status).toBe("PUBLISHING");
   });
 
-  it("counts a post the site removed at submit (a failure that says 'removed by') in the 7-day removal hold, not other failures", async () => {
+  it("counts a post the site removed at submit (its failure declares `removed`) in the 7-day removal hold, not other failures", async () => {
     const { service, advance } = setup();
     const target = pane({ autonomy: "FULL" });
     const draft = async () => (await service.createPost(owner, target, { channel: "LINKEDIN", kind: "POST", body, assets: [] })).post;
     const timeout = await draft();
     await service.beginPublish(owner, target, timeout.id);
-    await service.failPublish(owner, target, { postId: timeout.id, reason: "the page did not load" });
+    await service.failPublish(owner, target, { postId: timeout.id, reason: "the page was removed by a browser restart" });
     advance(86_400_000 + 1);
     const filtered = await draft();
     await service.beginPublish(owner, target, filtered.id);
-    await service.failPublish(owner, target, { postId: filtered.id, reason: "Sorry, this post has been removed by LinkedIn's filters" });
+    await service.failPublish(owner, target, { postId: filtered.id, reason: "The filters took it down", removed: true });
     advance(86_400_000 + 1);
     await expect(service.beginPublish(owner, target, (await draft()).id)).rejects.toThrow(new RegExp(`LinkedIn removed ${filtered.id} in the last 7 days`));
     advance(7 * 86_400_000);
@@ -154,16 +157,34 @@ describe("Marketing Copilot publication gate", () => {
   it("never lets unqualified absolute claims out without the operator's approval", async () => {
     const { service } = setup();
     const target = pane({ autonomy: "FULL" });
-    expect(marketingWordingIssues("Seamless, instant room switching with zero downtime.")).toEqual(["instant", "zero-downtime", "seamless"]);
-    expect(marketingWordingIssues("Room switches open in 200 ms.")).toEqual(["latency-number"]);
-    expect(marketingWordingIssues("Room switches open in 200 ms (target, not benchmarked).")).toEqual([]);
-    expect(marketingWordingIssues("There is no guarantee of exactly-once delivery.")).toEqual([]);
     const { post, wordingIssues } = await service.createPost(owner, target, { channel: "X", kind: "POST", body: "The fastest, seamless agent workspace.", assets: [] });
     expect(wordingIssues).toEqual(["seamless"]);
     await expect(service.beginPublish(owner, target, post.id)).rejects.toThrow(/unqualified claims \(seamless\)/);
     await service.requestReview(owner, target, { postId: post.id });
     await service.decideReview(owner, target, post.id, { decision: "approve" });
     expect((await service.beginPublish(owner, target, post.id)).status).toBe("PUBLISHING");
+  });
+
+  it("asks the model once for a text, again when it changed, and holds a post it did not read (Φ6 (46))", async () => {
+    const texts: string[] = [];
+    let answers = true;
+    const { service, repository } = setup(undefined, async (input) => { texts.push(input.text); return answers ? findingRead("seamless")(input) : null; });
+    const target = pane({ autonomy: "FULL" });
+    const { post } = await service.createPost(owner, target, { channel: "X", kind: "POST", body: "A seamless workspace.", assets: [] });
+    expect((await repository.getPost(owner, post.id))!.evidence.wording).toMatchObject({ claims: ["seamless"] });
+    await expect(service.beginPublish(owner, target, post.id)).rejects.toThrow(/unqualified claims \(seamless\)/);
+    expect(texts).toEqual(["\nA seamless workspace."]);
+    answers = false;
+    expect((await service.updatePost(owner, post.id, { body: "A workspace." })).wordingIssues).toEqual(["not-checked"]);
+    await expect(service.beginPublish(owner, target, post.id)).rejects.toThrow(/did not answer what this post claims/);
+    answers = true;
+    expect((await service.beginPublish(owner, target, post.id)).status).toBe("PUBLISHING");
+    // The operator's approval needs no reading and is never undone by one.
+    answers = false;
+    const second = (await service.createPost(owner, target, { channel: "LINKEDIN", kind: "POST", body: "Another workspace.", assets: [] })).post;
+    expect((await service.requestReview(owner, target, { postId: second.id })).wordingIssues).toEqual(["not-checked"]);
+    await service.decideReview(owner, target, second.id, { decision: "approve" });
+    expect((await service.beginPublish(owner, target, second.id)).status).toBe("PUBLISHING");
   });
 });
 
@@ -267,10 +288,95 @@ describe("Marketing Copilot reviews, briefs and runs", () => {
     await service.reportBrief(owner, target, { eventId: (brief as { item: { id: string } }).item.id, outcome: "drafted", summary: "Drafted a 4-post thread" });
     // The approved post is not due yet: the run finishes.
     expect(await service.nextItem(owner, target, { waitMs: 0 })).toEqual({ done: true, reason: "QUEUE_EMPTY" });
+    expect((await service.runView(owner, target, true)).next).toEqual({ reason: "SCHEDULED_POST", at: "2026-10-14T12:00:00.000Z" });
     advance(3 * 3_600_000);
+    expect((await service.runView(owner, target, true)).next).toBeNull();
     await service.startRun(owner, target.id);
     expect(await service.nextItem(owner, target, { waitMs: 0 })).toMatchObject({ done: false, kind: "PUBLISH", post: { id: later.id } });
     expect((await service.runView(owner, target)).backlog).toBe(1);
+  });
+
+  it("shows a scheduled post on a full channel only when a slot opens before its hour", async () => {
+    const { service, repository, advance } = setup();
+    // perDays 3: the slot opens after the post's 24 hours are over, so duePosts sends it back to review instead (independent review 23/12).
+    const target = pane({ channels: { ...defaultMarketingCopilotPaneMetadata().settings.channels, X: { enabled: true, autonomyCap: "ASSIST", posts: 1, perDays: 3 } } });
+    const approved = async (scheduledAt?: string) => {
+      const { post } = await service.createPost(owner, target, { channel: "X", kind: "POST", body: `${body} ${scheduledAt ?? "now"}`, assets: [], ...(scheduledAt ? { scheduledAt } : {}) });
+      await service.requestReview(owner, target, { postId: post.id });
+      await service.decideReview(owner, target, post.id, { decision: "approve" });
+      return post;
+    };
+    const first = await approved();
+    const soon = await approved("2026-10-14T12:00:00.000Z");
+    // The unscheduled post is due now and may take the slot first; publishing, it still may.
+    expect(await service.nextStart(owner, target)).toBeNull();
+    await service.beginPublish(owner, target, first.id);
+    expect(await service.nextStart(owner, target)).toBeNull();
+    await service.finishPublish(owner, target, { postId: first.id, url: "https://x.com/spaceapp/status/1846" });
+    expect(await service.nextStart(owner, target)).toBeNull();
+    // The default X channel has room for it.
+    expect(await service.nextStart(owner, pane())).toEqual({ reason: "SCHEDULED_POST", at: "2026-10-14T12:00:00.000Z" });
+    // Its hour passed on the full channel: it waits for a slot, and a later post's hour is not the next start.
+    const later = await approved("2026-10-18T12:00:00.000Z");
+    advance(3 * 3_600_000);
+    expect(await service.duePosts(owner, target)).toEqual([]);
+    expect(await service.nextStart(owner, target)).toBeNull();
+    // Without it, the slot opens on 17/10, before the later post's hour.
+    await repository.updatePost(owner, soon.id, { status: "IN_REVIEW" });
+    expect(await service.nextStart(owner, target)).toEqual({ reason: "SCHEDULED_POST", at: later.scheduledAt });
+    const closed = pane({ channels: { ...defaultMarketingCopilotPaneMetadata().settings.channels, X: { enabled: true, autonomyCap: "ASSIST", posts: 0, perDays: 1 } } });
+    expect(await service.nextStart(owner, closed)).toBeNull();
+  });
+
+  it("23/12: a late reading of an old post does not hide the one that fills the channel", async () => {
+    const { service, advance } = setup();
+    const target = pane({ channels: { ...defaultMarketingCopilotPaneMetadata().settings.channels, X: { enabled: true, autonomyCap: "ASSIST", posts: 1, perDays: 1 } } });
+    const approved = async (text: string, scheduledAt?: string) => {
+      const { post } = await service.createPost(owner, target, { channel: "X", kind: "POST", body: `${body} ${text}`, assets: [], ...(scheduledAt ? { scheduledAt } : {}) });
+      await service.requestReview(owner, target, { postId: post.id });
+      await service.decideReview(owner, target, post.id, { decision: "approve" });
+      return post;
+    };
+    const publish = async (text: string) => {
+      const post = await approved(text);
+      await service.beginPublish(owner, target, post.id);
+      return service.finishPublish(owner, target, { postId: post.id, url: `https://x.com/spaceapp/status/${text}` });
+    };
+    const old = await publish("1846");
+    advance(7 * 24 * 3_600_000);
+    await publish("1847");
+    advance(60_000);
+    await service.recordPostMetrics(owner, target, { postId: old.id, metrics: { likes: 3 } });
+    const next = await approved("later", "2026-10-21T14:00:00.000Z");
+    expect(await service.nextStart(owner, target)).toBeNull();
+    advance(4 * 3_600_000);
+    expect(await service.duePosts(owner, target)).toEqual([]);
+    await expect(service.beginPublish(owner, target, next.id)).rejects.toThrow(/the next slot opens at 2026-10-22T10:00:00.000Z/);
+  });
+
+  it("23/12: the hour shown is the one the scheduler starts the pane at; none without a CLI or with a second pane, paused, off or refused by the pane", async () => {
+    const at = "2026-10-14T12:00:00.000Z";
+    const { service, repository, advance } = setup();
+    const target = pane(), { settings } = defaultMarketingCopilotPaneMetadata();
+    const { post } = await service.createPost(owner, target, { channel: "X", kind: "POST", body, assets: [], scheduledAt: at });
+    await service.requestReview(owner, target, { postId: post.id });
+    await service.decideReview(owner, target, post.id, { decision: "approve" });
+    const started: string[] = [];
+    const scheduler = createMarketingCopilotScheduler({ service, log: { warn: vi.fn() }, store: { listRooms: () => [{ id: target.roomId, ownerUserId: owner } as Room], listPanes: () => [target] },
+      hasAgent: async () => true, hasActiveRun: async () => false, startRun: async (_owner, entry) => { started.push(entry.id); }, notifyDue: async () => {} });
+    expect((await service.runView(owner, target, true)).next).toEqual({ reason: "SCHEDULED_POST", at });
+    expect((await service.runView(owner, target)).next).toBeNull();
+    expect(await createMarketingCopilotService({ repository, now: () => "2026-10-14T10:00:00.000Z", onlyAgent: async () => false }).nextStart(owner, target)).toBeNull();
+    expect(await service.nextStart(owner, pane({ paused: true }))).toBeNull();
+    expect(await service.nextStart(owner, pane({ channels: { ...settings.channels, X: { ...settings.channels.X, enabled: false } } }))).toBeNull();
+    advance(Date.parse(at) - Date.parse("2026-10-14T10:00:00.000Z") - 60_000);
+    await scheduler.tick();
+    expect(started).toEqual([]);
+    advance(120_000);
+    await scheduler.tick();
+    expect(started).toEqual([target.id]);
+    await repository.updatePost(owner, post.id, { scheduledAt: "2026-10-14T20:00:00.000Z", evidence: { notFromPanes: [target.id] } });
+    expect(await service.nextStart(owner, target)).toBeNull();
   });
 
   it("22/12: a taken brief comes back before the run ends; only the publishing pane fails a post, hands it to another pane, and a failed one found live is published", async () => {
@@ -376,7 +482,7 @@ it("publishes through a connected account only after the same gates, and records
   const repository = new InMemoryMarketingCopilotRepository(now);
   const sent: unknown[] = [];
   let answer: () => Promise<string> = async () => "https://x.com/spaceapp/status/1846";
-  const service = createMarketingCopilotService({ repository, now, social: { post: async (_owner, input) => { sent.push(input); return answer(); } } });
+  const service = createMarketingCopilotService({ repository, read: findingRead(), now, social: { post: async (_owner, input) => { sent.push(input); return answer(); } } });
   const target = pane();
   const { post } = await service.createPost(owner, target, { channel: "X", kind: "POST", body, assets: [] });
   await expect(service.publishApi(owner, target, post.id)).rejects.toThrow(/MARKETING_NEEDS_REVIEW/);

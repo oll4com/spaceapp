@@ -55,13 +55,6 @@ export function isSpam(message: StreamingChatMessage, recent: StreamingChatMessa
   return false;
 }
 
-export function isViewerQuestion(text: string): boolean {
-  const message = text.trim();
-  return /[?？;;]/u.test(message) ||
-    /^(?:who|what|when|where|why|how|which|can|could|do|does|did|is|are|will|would|should)\b/i.test(message) ||
-    /^(?:ποιος|ποια|ποιο|πότε|που|πού|γιατί|πως|πώς|μπορεί|είναι)(?:\s|$)/iu.test(message);
-}
-
 export function messageLengthCap(platform: "YOUTUBE" | "TWITCH"): number {
   return platform === "YOUTUBE" ? 200 : 500;
 }

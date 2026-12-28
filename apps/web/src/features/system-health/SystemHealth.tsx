@@ -49,22 +49,22 @@ import {
   MemoryStick,
   Minimize2,
   Network,
+  PanelTopOpen,
   ServerCog,
-  Settings,
   ShieldCheck,
   Terminal,
   Gauge as Wallet,
   X,
   type LucideIcon,
 } from "../ui-theme/app-icons.js";
-import { computeQuotaAggregates, type QuotaBreakdownItem } from "../desktop-widgets/quota-aggregates.js";
 import { lowQuotaText } from "../desktop-widgets/quota-low.js";
 import {
   ToolbarMetrics,
   getToolbarMetricsSnapshot,
 } from "../toolbar-metrics/ToolbarMetrics.js";
-import { NousCloudPanel } from "./NousCloudPanel.js";
-import { formatAppTime } from "../date-time-settings/date-time-settings.js";
+import { openManage } from "../server-actions/manage-navigation.js";
+import { quotaPools } from "./quota-pools.js";
+import { formatAppTime, formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { useAppVersion } from "../app-version/use-app-version.js";
 import { useUiText } from "../ui-language/ui-language.js";
 import { getAgentsIndicatorBorder, type AgentDashboardSummary } from "../agents-dashboard/dashboard-model.js";
@@ -76,6 +76,7 @@ import {
   formatHealthValue,
   healthRailStorageKey,
   healthThresholdStorageKey,
+  metricView,
   readHealthThresholds,
   resourceView,
   serviceTone,
@@ -91,7 +92,6 @@ import {
   type HealthTelemetry,
 } from "./use-health-telemetry.js";
 import { RecoverableSurface } from "../SurfaceErrorBoundary.js";
-const SystemTopologyMap = lazy(() => import("./SystemTopologyMap.js").then(module => ({ default: module.SystemTopologyMap })));
 import { rangeFits, useHistoryPeriodDays } from "../history-period/use-history-period.js";
 import "./system-health.css";
 
@@ -158,17 +158,7 @@ function summaryMetrics(t: HealthTelemetry): SummaryMetric[] {
   });
   const cooldown = computeCodexCooldown(t.accounts, t.environment, t.clock);
   const items: SummaryMetric[] = [
-    {
-      ...basic("accounts", "Account remaining", Wallet),
-      value:
-        t.environment?.isCodexEnabled === false
-          ? "OFF"
-          : formatHealthValue(metric("accounts")?.value, "PERCENT"),
-      tone:
-        t.environment?.isCodexEnabled === false
-          ? "disabled"
-          : t.toneFor("accounts"),
-    },
+    basic("accounts", "Account remaining", Wallet),
   ];
   if (cooldown) {
     items.push({
@@ -230,34 +220,7 @@ function summaryMetrics(t: HealthTelemetry): SummaryMetric[] {
 // One AI quota tile: the subscription pool with the least room left, every pool in its tooltip, per provider and never an account count (operator 6/11); API budgets stay in the AI
 // section, never on the rail (operator 3/11 nous_msg:7c5ae4e4).
 function quotaTileOf(telemetry: HealthTelemetry) {
-  const aggregates = computeQuotaAggregates(telemetry.accounts, telemetry.antigravityAccounts, null, telemetry.claudeAccounts);
-  const lb = telemetry.environment?.lbUsage;
-  const at = (iso: number) => formatAppTime(iso, { weekday: "short", hour: "2-digit", minute: "2-digit" });
-  const nextReset = (items: QuotaBreakdownItem[], key: "fiveHourResetAt" | "weeklyResetAt") => {
-    const next = Math.min(...items.map((item) => Date.parse(item[key] ?? "")).filter((t) => t > telemetry.clock));
-    return Number.isFinite(next) ? ` (resets ${at(next)})` : "";
-  };
-  const pools = [
-    { tag: "CLAUDE", label: "Claude Max", metric: aggregates.claudeMax, list: telemetry.claudeAccounts, off: false, fallback: null },
-    { tag: "CODEX", label: "Codex", metric: aggregates.codex, list: telemetry.accounts, off: telemetry.environment?.isCodexEnabled === false,
-      fallback: lb?.activeAccountsRemainingPercent ?? lb?.allAccountsRemainingPercent ?? null },
-    { tag: "AGY", label: "Antigravity", metric: aggregates.antigravityCombined, list: telemetry.antigravityAccounts, off: false, fallback: null },
-  // Only pools this installation has: a provider with no account, or switched off, is left out (plan clipboard:sJpyQIBFGszW).
-  ].filter(({ list, off }) => !off && Boolean(list?.data?.length)).map(({ metric, list, fallback, ...pool }) => {
-    const percent = metric.percent5h ?? metric.percentWeekly ?? fallback;
-    const window = metric.percent5h != null ? "5h" : "weekly";
-    const accounts = metric.accounts;
-    const reason = list?.error ? `source failed: ${list.error}` : list?.isStale ? "source is stale"
-      : !list ? "not loaded yet" : !accounts.length ? "no accounts" : "no account reports a quota";
-    const share = (value: number | null, items: QuotaBreakdownItem[], key: "fiveHourResetAt" | "weeklyResetAt") =>
-      value == null ? "—" : `${Math.round(value)}%${nextReset(items, key)}`;
-    const line = percent == null
-      ? `${pool.label}: No data (${reason})`
-      : metric.percent5h == null && metric.percentWeekly == null
-        ? `${pool.label}: ${Math.round(percent)}% weekly (Space Gateway pool)`
-        : `${pool.label}: 5h ${share(metric.percent5h, accounts.filter((a) => a.fiveHourPercent != null), "fiveHourResetAt")} · week ${share(metric.percentWeekly, accounts.filter((a) => a.weeklyPercent != null), "weeklyResetAt")}`;
-    return { ...pool, percent, window, line };
-  });
+  const pools = quotaPools(telemetry);
   const known = pools.filter((pool) => pool.percent != null);
   const pick = known.reduce<(typeof pools)[number] | null>((low, pool) => !low || pool.percent! < low.percent! ? pool : low, null);
   const percent = pick?.percent == null ? null : Math.round(pick.percent);
@@ -358,16 +321,7 @@ function ThresholdEditor({
         }
       }}
     >
-      <header className="health-section-heading">
-        <div>
-          <h2>Alert thresholds</h2>
-          <p>
-            Personal settings for this browser. Service readiness checks remain
-            active.
-          </p>
-        </div>
-        <Settings aria-hidden="true" />
-      </header>
+      <p>Yours, saved in this browser. Service checks always alert.</p>
       <div className="health-table-scroll">
         <table>
           <thead>
@@ -462,6 +416,7 @@ function HealthVersionCard() {
     <article className="health-service-card">
       <header>
         <Activity aria-hidden="true" />
+        <h3>Version</h3>
         <StatusBadge
           tone={
             version?.updateAvailable
@@ -472,7 +427,6 @@ function HealthVersionCard() {
           }
         />
       </header>
-      <h3>Version</h3>
       <p>{version?.appRelease ?? "Loading version…"}</p>
       <dl>
         <div>
@@ -502,11 +456,7 @@ function HealthWindow({
   thresholds,
   onThresholds,
   isAdmin = false,
-  onReopenPane, onReopenAllDetached, onCloseSession,
 }: {
-  onReopenPane?: (roomId: string, paneId: string) => Promise<void> | void;
-  onReopenAllDetached?: () => Promise<void> | void;
-  onCloseSession?: (paneId: string) => Promise<void> | void;
   telemetry: HealthTelemetry;
   section: HealthSection;
   onSection: (section: HealthSection) => void;
@@ -516,7 +466,6 @@ function HealthWindow({
   thresholds: HealthThresholds;
   onThresholds: (thresholds: HealthThresholds) => boolean;
   isAdmin?: boolean;
-  onManage?: (id: "accounts" | "provider" | "cli") => void;
 }) {
   const embedded = useWorkspaceSurface();
   const ref = useRef<HTMLElement>(null);
@@ -524,21 +473,20 @@ function HealthWindow({
   const [maximized, setMaximized] = useState(false);
   const [range, setRange] = useState<SystemHealthRange>("1m");
   const historyDays = useHistoryPeriodDays();
-  const [retained, setRetained] = useState<SystemHealthHistory | null>(null);
+  // Every period read once stays: choosing it again shows it at once while a new read runs.
+  const [retained, setRetained] = useState<Partial<Record<SystemHealthRange, SystemHealthHistory>>>({});
   const [historyError, setHistoryError] = useState(false);
   useEffect(() => {
-    if (range === "1m" || (section !== "performance" && section !== "overview"))
-      return;
+    if (range === "1m" || section !== "performance") return;
     let disposed = false,
       inFlight = false;
-    setRetained(null);
     const load = async () => {
       if (inFlight || disposed || document.visibilityState === "hidden") return;
       inFlight = true;
       try {
         const result = await api.systemHealthHistory(range);
         if (!disposed) {
-          setRetained(result);
+          setRetained((current) => ({ ...current, [range]: result }));
           setHistoryError(false);
         }
       } catch {
@@ -556,10 +504,7 @@ function HealthWindow({
       document.removeEventListener("visibilitychange", load);
     };
   }, [range, section]);
-  // Extended per-device (disk I/O, device busy) and per-interface (rx/tx/utilization) metrics.
-  // Disabled per user preference to keep only basic metrics (CPU, Memory, Swap, Root disk, Space disk) in the Performance view,
-  // while preserving the underlying logic and code structure.
-  const ENABLE_EXTENDED_DEVICE_METRICS = false;
+  // Only the basic metrics (CPU, memory, swap, disks, latency, requests), by operator preference: no per-device or per-interface ones.
   const isExtendedDeviceMetric = (id: string) =>
     id.startsWith("disk:") ||
     id.startsWith("network:") ||
@@ -572,7 +517,7 @@ function HealthWindow({
   const signals = telemetry.metrics.filter(
     (m) =>
       !(m.id === "swap" && m.detail === "No swap configured") &&
-      (ENABLE_EXTENDED_DEVICE_METRICS || !isExtendedDeviceMetric(m.id)),
+      !isExtendedDeviceMetric(m.id),
   );
   const issues = [
     ...signals
@@ -582,7 +527,7 @@ function HealthWindow({
         label: m.label,
         detail: `${formatHealthValue(m.value, m.unit)} · ${m.detail}`,
         tone: telemetry.toneFor(m.id),
-        since: telemetry.states.get(m.id)?.since ?? m.sampledAt,
+        when: `Since ${formatUserTime(telemetry.states.get(m.id)?.since ?? m.sampledAt, { withDate: true })}`,
       })),
     ...services
       .filter((s) =>
@@ -593,7 +538,7 @@ function HealthWindow({
         label: s.label,
         detail: s.detail,
         tone: serviceTone(s, telemetry.clock),
-        since: s.checkedAt,
+        when: `Checked ${formatAppTime(s.checkedAt)}`,
       })),
   ];
   const unavailable = [
@@ -602,7 +547,7 @@ function HealthWindow({
         (m) =>
           ["stale", "unavailable"].includes(telemetry.toneFor(m.id)) &&
           !(m.id === "swap" && m.detail === "No swap configured") &&
-          (ENABLE_EXTENDED_DEVICE_METRICS || !isExtendedDeviceMetric(m.id)),
+          !isExtendedDeviceMetric(m.id),
       )
       .map((m) => m.label),
     ...services
@@ -611,13 +556,7 @@ function HealthWindow({
       )
       .map((s) => s.label),
   ];
-  const performanceMetrics = telemetry.metrics.filter((m) => {
-    if (m.id === "accounts") return false;
-    if (!ENABLE_EXTENDED_DEVICE_METRICS && isExtendedDeviceMetric(m.id)) {
-      return false;
-    }
-    return true;
-  });
+  const performanceMetrics = telemetry.metrics.filter((m) => m.id !== "accounts" && !isExtendedDeviceMetric(m.id));
   const metric =
     performanceMetrics.find((m) => m.id === selected) ??
     performanceMetrics.find((m) => m.id === "cpu");
@@ -628,23 +567,11 @@ function HealthWindow({
     }
   }, [metric?.id, range]);
 
-  const chartIds =
-    metric?.id.endsWith(":rx") || metric?.id.endsWith(":tx")
-      ? [`${metric.id.slice(0, -3)}:rx`, `${metric.id.slice(0, -3)}:tx`]
-      : metric?.id.endsWith(":read") || metric?.id.endsWith(":write")
-        ? [
-            // format: id-prefix
-            `${metric.id.replace(/:(read|write)$/, "")}:read`,
-            // format: id-prefix
-            `${metric.id.replace(/:(read|write)$/, "")}:write`,
-          ]
-        : [metric?.id];
-  const series =
-    range === "1m"
-      ? telemetry.history
-      : retained?.range === range
-        ? retained.series
-        : [];
+  const series = range === "1m" ? telemetry.history : retained[range]?.series ?? [];
+  const toneRank: HealthTone[] = ["critical", "warning", "unavailable", "stale", "healthy", "disabled"];
+  const servicesByTone = [...services].sort((a, b) =>
+    toneRank.indexOf(serviceTone(a, telemetry.clock)) - toneRank.indexOf(serviceTone(b, telemetry.clock)));
+  const attention = services.filter((s) => !["healthy", "disabled"].includes(serviceTone(s, telemetry.clock))).length;
   const issueList = (
     <div className="health-issue-list">
       {issues.length ? (
@@ -655,9 +582,7 @@ function HealthWindow({
             className={`health-issue is-${i.tone}`}
             onClick={() => {
               onSection(
-                services.some((s) => s.id === i.id)
-                  ? "services"
-                  : "performance",
+                services.some((s) => s.id === i.id) ? "services" : metricView(i.id),
               );
               onSelect(i.id);
             }}
@@ -666,15 +591,14 @@ function HealthWindow({
             <span>
               <strong>{i.label}</strong>
               <small>{i.detail}</small>
-              <small>Since {formatAppTime(i.since)}</small>
+              <small>{i.when}</small>
             </span>
             <StatusBadge tone={i.tone} />
           </button>
         ))
       ) : (
         <div className="health-empty">
-          <Check aria-hidden="true" />
-          No active threshold or service alerts.
+          {telemetry.snapshot ? <><Check aria-hidden="true" /> No active alerts</> : "Waiting for the first measurements…"}
         </div>
       )}
       {!!unavailable.length && (
@@ -723,8 +647,8 @@ function HealthWindow({
           {section !== "overview" && <nav className="resources-detail-navigation" aria-label="Resource details">
             <button type="button" onClick={() => onSection("overview")}>← Back</button>
             <select className="resources-detail-select" aria-label="Resource view" value={section} onChange={e => onSection(e.target.value as HealthSection)}>
-              <optgroup label="AI usage"><option value="ai">Accounts & quotas</option><option value="analytics">Token usage & analytics</option><option value="sessions">CLI sessions</option>{isAdmin && <option value="nouscloud">Nous Cloud</option>}</optgroup>
-              <optgroup label="System"><option value="performance">Performance & latency</option><option value="processes">Processes</option><option value="services">Service readiness</option><option value="topology">Topology</option><option value="alerts">Alerts & thresholds</option></optgroup>
+              <optgroup label="AI usage"><option value="ai">Accounts & quotas</option><option value="analytics">Token usage</option></optgroup>
+              <optgroup label="System"><option value="performance">Performance & alerts</option><option value="processes">Processes</option><option value="services">Services</option></optgroup>
             </select>
           </nav>}
           <main className="health-main">
@@ -738,237 +662,222 @@ function HealthWindow({
               {[
                 // Only when this installation has an AI account (plan clipboard:sJpyQIBFGszW).
                 ...(quota.pools.length ? [{ label: "Accounts & quotas", section: "ai", icon: Wallet, value: quota.pick ? `${quota.pick.tag} ${quota.value}` : quota.value, detail: quota.summary }] : []),
-                { label: "CLI sessions", section: "sessions", icon: Terminal, value: summary.find(m => m.id === "cli")?.value ?? "—", detail: "Running CLI sessions" },
                 { label: "System", section: "performance", icon: Cpu, value: `CPU ${summary.find(m => m.id === "cpu")?.value ?? "—"} · RAM ${summary.find(m => m.id === "memory")?.value ?? "—"}`, detail: `Latency ${summary.find(m => m.id === "rtt")?.value ?? "—"} · processes & services` },
               ].map(item => <button type="button" className="resources-summary-row" key={item.section} onClick={() => onSection(item.section as HealthSection)}>
                 <span className="resources-summary-icon"><item.icon aria-hidden="true" /></span>
                 <span className="resources-summary-info"><strong>{item.label}</strong><small>{item.detail}</small></span>
                 <b className="resources-summary-value">{item.value}</b>
               </button>)}
-              <button type="button" className="resources-alert-summary" onClick={() => onSection("alerts")}>
-                {issues.length ? `${issues.length} ${issues.length === 1 ? "alert needs" : "alerts need"} attention` : unavailable.length ? "Some measurements are unavailable" : "Alerts & thresholds"}
+              <button type="button" className={`resources-alert-summary${issues.length ? " has-alerts" : ""}`} onClick={() => onSection("performance")}>
+                {issues.length ? `${issues.length} ${issues.length === 1 ? "alert needs" : "alerts need"} attention` : unavailable.length ? "Some measurements are unavailable" : "Performance & alerts"}
               </button>
             </div>}
-            {(section === "ai" || section === "sessions") && <ToolbarMetrics
-              presentation="embedded" sharedTelemetry={telemetry} initialPanel={section === "ai" ? "accounts" : "cli"}
-              environment={telemetry.environment} onReopenPane={onReopenPane} onReopenAllDetached={onReopenAllDetached} onCloseSession={onCloseSession}
-              onOpenAnalytics={tab => { onSelect(tab); onSection("analytics"); }}
+            {section === "ai" && <ToolbarMetrics
+              presentation="embedded" sharedTelemetry={telemetry} initialPanel="accounts" environment={telemetry.environment}
+              onOpenAnalytics={onSection}
             />}
-            {section === "analytics" && <Suspense fallback={<p role="status">Loading analytics…</p>}>
-              <TokenUsageWorkspace shellMode="desktop" initialTab={["overview", "models", "resources", "sessions", "bench"].includes(selected) ? selected as "overview" | "models" | "resources" | "sessions" | "bench" : "overview"} onClose={() => onSection("overview")} />
+            {section === "analytics" && <Suspense fallback={<p role="status">Loading token usage…</p>}>
+              <TokenUsageWorkspace />
             </Suspense>}
             {section === "performance" && (
-              <div className="health-performance-layout">
-                <nav
-                  className="health-performance-list"
-                  aria-label="Performance metrics"
-                >
-                  {performanceMetrics
-                    .filter(
-                      (m) =>
-                        ![
-                          "memory-used",
-                          "memory-available",
-                          "swap-used",
-                        ].includes(m.id) && !m.id.endsWith("-free"),
-                    )
-                    .map((m) => {
-                      const Icon = groupIcons[m.group];
-                      return (
-                        <button
-                          type="button"
-                          key={m.id}
-                          aria-pressed={metric?.id === m.id}
-                          onClick={() => onSelect(m.id)}
-                        >
-                          <Icon aria-hidden="true" />
-                          <span>
-                            <strong>{m.label}</strong>
-                            <small>{formatHealthValue(m.value, m.unit)}</small>
-                          </span>
-                          <i
-                            className={`health-dot is-${telemetry.toneFor(m.id)}`}
-                          />
-                          <HealthChart
-                            compact
-                            series={telemetry.history.filter(
-                              (s) => s.id === m.id,
-                            )}
-                            percent={m.unit === "PERCENT"}
-                            rangeSeconds={60}
-                            endAt={new Date(telemetry.clock).toISOString()}
-                          />
-                        </button>
-                      );
-                    })}
-                </nav>
-                <section className="health-performance-detail">
-                  {metric ? (
-                    <>
-                      <header className="health-section-heading">
-                        <div>
-                          <span className="health-eyebrow">PERFORMANCE</span>
-                          <h2>{metric.label}</h2>
-                          <p>{metric.detail}</p>
-                        </div>
-                        <div className="health-large-value">
-                          <strong>
-                            {formatHealthValue(metric.value, metric.unit)}
-                          </strong>
-                          <StatusBadge tone={telemetry.toneFor(metric.id)} />
-                        </div>
-                      </header>
-                      <div
-                        className="health-range-controls"
-                        aria-label="History range"
-                      >
-                        {(Object.keys(rangeLabels) as SystemHealthRange[]).filter((r) => rangeFits(r, historyDays)).map(
-                          (r) => {
-                            const isUnsupported =
-                              metric.id === "rtt" &&
-                              !["1m", "10m"].includes(r);
-                            return (
-                              <button
-                                type="button"
-                                key={r}
-                                disabled={isUnsupported}
-                                aria-pressed={range === r && !isUnsupported}
-                                title={
-                                  isUnsupported
-                                    ? "Connection latency is measured in this browser session and retains up to 10 minutes."
-                                    : undefined
-                                }
-                                onClick={() => setRange(r)}
-                              >
-                                {rangeLabels[r]}
-                              </button>
-                            );
-                          },
-                        )}
-                      </div>
-                      {historyError && range !== "1m" && (
-                        <p className="health-error">
-                          Retained history is temporarily unavailable.
-                        </p>
-                      )}
-                      {metric.id === "rtt" && range !== "1m" && (
-                        <p className="health-coverage">
-                          Connection history is local to this browser session
-                          and retains up to 10 minutes.
-                        </p>
-                      )}
-                      <HealthChart
-                        series={(metric.id === "rtt"
-                          ? telemetry.history
-                          : series
-                        ).filter((s) => chartIds.includes(s.id))}
-                        percent={metric.unit === "PERCENT"}
-                        rangeSeconds={
-                          metric.id === "rtt"
-                            ? Math.min(600, rangeSeconds[range])
-                            : rangeSeconds[range]
-                        }
-                        endAt={new Date(telemetry.clock).toISOString()}
-                      />
-                      <div className="health-detail-facts">
-                        {performanceMetrics
-                          .filter((m) => m.group === metric.group)
-                          .map((m) => (
-                            <div key={m.id}>
-                              <small>{m.label}</small>
-                              <strong>
-                                {formatHealthValue(m.value, m.unit)}
-                              </strong>
-                              {m.total != null && m.unit === "BYTES" && (
-                                <span>
-                                  of {formatHealthValue(m.total, m.unit)}
-                                </span>
-                              )}
-                              <StatusBadge tone={telemetry.toneFor(m.id)} />
-                            </div>
-                          ))}
-                      </div>
-                      <p className="health-updated">
-                        Updated{" "}
-                        {formatAppTime(metric.sampledAt)} · Live
-                        samples every 2 seconds
-                      </p>
-                    </>
-                  ) : (
-                    <p className="health-empty">
-                      Waiting for performance telemetry…
-                    </p>
-                  )}
-                </section>
-              </div>
-            )}
-            {section === "topology" && (
-              <RecoverableSurface fallback={<p className="health-empty" role="status">Loading topology…</p>}>
-                <SystemTopologyMap />
-              </RecoverableSurface>
-            )}
-            {section === "processes" && (
-              <RecoverableSurface fallback={<p className="health-empty" role="status">Loading processes…</p>}>
-                <LazyHealthProcessTable thresholds={thresholds} />
-              </RecoverableSurface>
-            )}
-            {section === "nouscloud" && isAdmin && <NousCloudPanel />}
-            {section === "services" && (
-              <div className="health-stack">
-                <header className="health-section-heading">
-                  <div>
-                    <span className="health-eyebrow">SERVICE READINESS</span>
-                    <h2>Services & infrastructure</h2>
-                    <p>Independent checks refresh every 10 seconds.</p>
-                  </div>
-                </header>
-                <div className="health-services-grid">
-                  {services.map((s) => (
-                    <article
-                      className={`health-service-card is-${serviceTone(s, telemetry.clock)}`}
-                      key={s.id}
-                    >
-                      <header>
-                        <ServerCog aria-hidden="true" />
-                        <StatusBadge tone={serviceTone(s, telemetry.clock)} />
-                      </header>
-                      <h3>{s.label}</h3>
-                      <p>{s.detail}</p>
-                      <dl>
-                        {s.values.map((v) => (
-                          <div key={v.label}>
-                            <dt title={v.label}>{v.label}</dt>
-                            <dd title={v.value}>{v.value}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                      <small>
-                        Checked {formatAppTime(s.checkedAt)}
-                      </small>
-                    </article>
-                  ))}
-                  <HealthVersionCard />
-                </div>
-              </div>
-            )}
-            {section === "alerts" && (
               <div className="health-stack">
                 <section className="health-panel">
                   <header className="health-section-heading">
                     <div>
                       <h2>Active alerts</h2>
                       <p>
-                        Threshold changes require two consecutive samples.
-                        Service failures appear immediately.
+                        A threshold alert needs two samples in a row; a service failure shows at once.
                       </p>
                     </div>
                   </header>
                   {issueList}
                 </section>
-                <ThresholdEditor
-                  thresholds={thresholds}
-                  onSave={onThresholds}
-                />
+                <div className="health-performance-layout">
+                  <nav
+                    className="health-performance-list"
+                    aria-label="Performance metrics"
+                  >
+                    {performanceMetrics
+                      .filter(
+                        (m) =>
+                          ![
+                            "memory-used",
+                            "memory-available",
+                            "swap-used",
+                          ].includes(m.id) && !m.id.endsWith("-free"),
+                      )
+                      .map((m) => {
+                        const Icon = groupIcons[m.group];
+                        return (
+                          <button
+                            type="button"
+                            key={m.id}
+                            aria-pressed={metric?.id === m.id}
+                            onClick={() => onSelect(m.id)}
+                          >
+                            <Icon aria-hidden="true" />
+                            <span>
+                              <strong>{m.label}</strong>
+                              <small>{formatHealthValue(m.value, m.unit)}</small>
+                            </span>
+                            <i
+                              className={`health-dot is-${telemetry.toneFor(m.id)}`}
+                            />
+                            <HealthChart
+                              compact
+                              series={telemetry.history.filter(
+                                (s) => s.id === m.id,
+                              )}
+                              percent={m.unit === "PERCENT"}
+                              rangeSeconds={60}
+                              endAt={new Date(telemetry.clock).toISOString()}
+                            />
+                          </button>
+                        );
+                      })}
+                  </nav>
+                  <section className="health-performance-detail">
+                    {metric ? (
+                      <>
+                        <header className="health-section-heading">
+                          <div>
+                            <h2>{metric.label}</h2>
+                            <p>{metric.detail}</p>
+                          </div>
+                          <div className="health-large-value">
+                            <strong>
+                              {formatHealthValue(metric.value, metric.unit)}
+                            </strong>
+                            <StatusBadge tone={telemetry.toneFor(metric.id)} />
+                          </div>
+                        </header>
+                        <div
+                          className="health-range-controls"
+                          aria-label="History range"
+                        >
+                          {(Object.keys(rangeLabels) as SystemHealthRange[]).filter((r) => rangeFits(r, historyDays)).map(
+                            (r) => {
+                              const isUnsupported =
+                                metric.id === "rtt" &&
+                                !["1m", "10m"].includes(r);
+                              return (
+                                <button
+                                  type="button"
+                                  key={r}
+                                  disabled={isUnsupported}
+                                  aria-pressed={range === r && !isUnsupported}
+                                  title={
+                                    isUnsupported
+                                      ? "Connection latency is measured in this browser session and retains up to 10 minutes."
+                                      : undefined
+                                  }
+                                  onClick={() => setRange(r)}
+                                >
+                                  {rangeLabels[r]}
+                                </button>
+                              );
+                            },
+                          )}
+                        </div>
+                        {historyError && range !== "1m" && (
+                          <p className="health-error">
+                            Retained history is temporarily unavailable.
+                          </p>
+                        )}
+                        {metric.id === "rtt" && range !== "1m" && (
+                          <p className="health-coverage">
+                            Connection history is local to this browser session
+                            and retains up to 10 minutes.
+                          </p>
+                        )}
+                        <HealthChart
+                          series={(metric.id === "rtt"
+                            ? telemetry.history
+                            : series
+                          ).filter((s) => s.id === metric.id)}
+                          percent={metric.unit === "PERCENT"}
+                          rangeSeconds={
+                            metric.id === "rtt"
+                              ? Math.min(600, rangeSeconds[range])
+                              : rangeSeconds[range]
+                          }
+                          endAt={new Date(telemetry.clock).toISOString()}
+                        />
+                        <div className="health-detail-facts">
+                          {performanceMetrics
+                            .filter((m) => m.group === metric.group && m.id !== metric.id)
+                            .map((m) => (
+                              <div key={m.id}>
+                                <small>{m.label}</small>
+                                <strong>
+                                  {formatHealthValue(m.value, m.unit)}
+                                </strong>
+                                {m.total != null && m.unit === "BYTES" && (
+                                  <span>
+                                    of {formatHealthValue(m.total, m.unit)}
+                                  </span>
+                                )}
+                                <StatusBadge tone={telemetry.toneFor(m.id)} />
+                              </div>
+                            ))}
+                        </div>
+                        <p className="health-updated">
+                          Updated{" "}
+                          {formatAppTime(metric.sampledAt)} · Live
+                          samples every 2 seconds
+                        </p>
+                      </>
+                    ) : (
+                      <p className="health-empty">
+                        Waiting for performance telemetry…
+                      </p>
+                    )}
+                  </section>
+                </div>
+                <details className="health-threshold-fold">
+                  <summary>Alert thresholds</summary>
+                  <ThresholdEditor thresholds={thresholds} onSave={onThresholds} />
+                </details>
+              </div>
+            )}
+            {section === "processes" && (
+              <RecoverableSurface fallback={<p className="health-empty" role="status">Loading processes…</p>}>
+                <LazyHealthProcessTable thresholds={thresholds} />
+              </RecoverableSurface>
+            )}
+            {section === "services" && (
+              <div className="health-stack">
+                <header className="health-section-heading">
+                  <div>
+                    <h2>Services</h2>
+                    <p>{attention ? `${attention} of ${services.length} need attention` : services.length ? `All ${services.length} checks are fine` : "Waiting for the first checks…"} · checked every 10 seconds</p>
+                  </div>
+                  {isAdmin && <button type="button" onClick={() => { onClose(); openManage("system-services"); }}>Manage system services</button>}
+                </header>
+                <div className="health-services-grid">
+                  {servicesByTone.map((s) => (
+                    <article
+                      className={`health-service-card is-${serviceTone(s, telemetry.clock)}`}
+                      key={s.id}
+                    >
+                      <header>
+                        <ServerCog aria-hidden="true" />
+                        <h3>{s.label}</h3>
+                        <StatusBadge tone={serviceTone(s, telemetry.clock)} />
+                      </header>
+                      <p>{s.detail}</p>
+                      {s.values.length > 0 && <dl>
+                        {s.values.map((v) => (
+                          <div key={v.label}>
+                            <dt title={v.label}>{v.label}</dt>
+                            <dd title={v.value}>{v.at ? formatUserTime(v.at, { withDate: true }) : v.value}</dd>
+                          </div>
+                        ))}
+                      </dl>}
+                    </article>
+                  ))}
+                  <HealthVersionCard />
+                </div>
               </div>
             )}
           </main>
@@ -978,7 +887,6 @@ function HealthWindow({
             <i className="health-live-dot" />
             {telemetry.error ? "Reconnecting" : "Live"}
           </span>
-          <span>Resources 2s · Services 10s · Models 30s · Accounts 60s</span>
           <small>
             {telemetry.snapshot
               ? `Updated ${formatAppTime(telemetry.snapshot.sampledAt)}`
@@ -995,14 +903,11 @@ export function SystemHealth({
   railVisible,
   indicatorsVisible = true,
   environment,
-  onManage,
   isAdmin = false,
   minimizedBarToggle,
+  onShowToolbar,
   onOpenAgentsDashboard,
   agentsSummary,
-  onReopenPane,
-  onReopenAllDetached,
-  onCloseSession,
   readOnly = false,
   initialSection = "overview",
   onClose,
@@ -1013,15 +918,13 @@ export function SystemHealth({
   railVisible: boolean;
   indicatorsVisible?: boolean;
   environment: CodexEnvironment | null;
-  /** Admin-only views (Nous Cloud). */
+  /** Shows "Manage system services". */
   isAdmin?: boolean;
-  onManage?: (id: "accounts" | "provider" | "cli") => void;
   minimizedBarToggle?: ReactNode;
+  /** Shows the "Show room toolbar" button at the top of the rail. */
+  onShowToolbar?: () => void;
   onOpenAgentsDashboard?: () => void;
   agentsSummary?: AgentDashboardSummary | null;
-  onReopenPane?: (roomId: string, paneId: string) => Promise<void> | void;
-  onReopenAllDetached?: () => Promise<void> | void;
-  onCloseSession?: (paneId: string) => Promise<void> | void;
   /** When true, indicator buttons are display-only: no panel opens on click. */
   readOnly?: boolean;
 }) {
@@ -1135,7 +1038,7 @@ export function SystemHealth({
         }>
       ).detail;
       setOpen("health");
-      setSection(detail?.resources && detail.metric ? (detail.metric === "cli" ? "sessions" : ["accounts", "codex-reset"].includes(detail.metric) ? "ai" : "performance") : resourceView(detail?.section ?? "overview"));
+      setSection(detail?.resources && detail.metric ? metricView(detail.metric) : resourceView(detail?.section ?? "overview"));
       setSelected(detail?.metric ?? (detail?.section === "connection" ? "rtt" : detail?.section === "models" || detail?.section === "usage" ? "models" : "cpu"));
       setExpanded(false);
     };
@@ -1254,7 +1157,6 @@ export function SystemHealth({
 
     const resourceWindow = <div className="health-theme-root" {...theme}>
               <HealthWindow
-                onReopenPane={onReopenPane} onReopenAllDetached={onReopenAllDetached} onCloseSession={onCloseSession}
                 telemetry={telemetry}
                 section={section}
                 onSection={setSection}
@@ -1264,21 +1166,13 @@ export function SystemHealth({
                 thresholds={thresholds}
                 onThresholds={save}
                 isAdmin={isAdmin}
-                onManage={
-                  onManage
-                    ? (id) => {
-                        close();
-                        onManage(id);
-                      }
-                    : undefined
-                }
               />
           </div>;
 
   return (
     <>
       <span ref={source} hidden />
-      {railVisible && !open && (indicatorsVisible || (minimizedBarToggle && upperRailVisibility.isVisible("minimized-bar"))) && (
+      {railVisible && !open && (indicatorsVisible || onShowToolbar || (minimizedBarToggle && upperRailVisibility.isVisible("minimized-bar"))) && (
         <nav
           ref={rail}
           className={`health-indicator-rail${expanded && indicatorsVisible ? " is-expanded" : ""}`}
@@ -1291,6 +1185,17 @@ export function SystemHealth({
             setVisibilityMenu((current) => current ? null : { x: event.clientX, y: event.clientY });
           }}
         >
+          {onShowToolbar ? (
+            <button
+              type="button"
+              className="room-toolbar-visibility-button"
+              title="Show room toolbar"
+              aria-label="Show room toolbar"
+              onClick={onShowToolbar}
+            >
+              <PanelTopOpen aria-hidden="true" style={{ rotate: "180deg" }} />
+            </button>
+          ) : null}
           {minimizedBarToggle && upperRailVisibility.isVisible("minimized-bar")
             ? minimizedBarToggle
             : null}
@@ -1404,8 +1309,9 @@ export function SystemHealth({
                   aria-label={ariaLabel}
                   title={title}
                   onClick={readOnly ? undefined : () => {
+                    if (m.id === "cli" && onOpenAgentsDashboard) { onOpenAgentsDashboard(); return; }
                     setSelected(m.id);
-                    setSection(m.id === "cli" ? "sessions" : ["accounts", "codex-reset"].includes(m.id) ? "ai" : "performance");
+                    setSection(metricView(m.id));
                     setOpen("health");
                   }}
                 >

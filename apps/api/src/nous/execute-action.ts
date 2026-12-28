@@ -2,7 +2,7 @@ import { sendApprovedMail } from "./mail-tools.js";
 import type { NousActionResult } from "./decision-outcome.js";
 import { marketingStaleHeld } from "./copilot-actions.js";
 import type { createApprovedPaneDelivery } from "./approved-pane-delivery.js";
-import { freelanceLeadDecisionSchema, freelanceMessageReviewDecisionSchema, jobApplyReviewDecideSchema, mailCopilotReviewDecideSchema, mailRuleDecisionSchema, marketingPostReviewDecisionSchema, type NousDecision, type Pane } from "@space/contracts";
+import { freelanceLeadDecisionSchema, freelanceMessageReviewDecisionSchema, jobApplyReviewDecideSchema, mailCopilotReviewDecideSchema, mailRuleDecisionSchema, marketingPostReviewDecisionSchema, SPACE_INSTALL_ROOT, type NousDecision, type Pane } from "@space/contracts";
 import type { RailAnswerBy } from "@space/db";
 import { autoAnswered } from "./predictions.js";
 import type { ReleaseTrainInput } from "../release-trains.js";
@@ -12,6 +12,9 @@ import { OPERATOR_READS_ACCOUNT_HELD, operatorReadsAccount } from "./allowances.
 import { confirmedControlBatch, failedFirst } from "./tools.js";
 import { allowPaneQueueCommand } from "../queue-operator-grants.js";
 import { reinstallVaultBroker } from "../service-restarts.js";
+import { runRootGuard } from "../root-guard.js";
+import { openRootSession } from "../root-session.js";
+import type { OperatorPress } from "./irreversible-yes.js";
 import { ownerOf } from "../pane-reports.js";
 import type { NousWiringOptions } from "./wiring-options.js";
 
@@ -23,7 +26,7 @@ export interface ExecuteActionDeps {
 }
 
 /** The action of a decision the operator approved; the server runs exactly this, as the operator. `retry`: re-run on that approval (approved-pane-delivery.ts). */
-export async function executeNousAction({ options, held, approvedPane, ownerPanes }: ExecuteActionDeps, decision: NousDecision, retry = false, railBy?: RailAnswerBy): Promise<NousActionResult> {
+export async function executeNousAction({ options, held, approvedPane, ownerPanes }: ExecuteActionDeps, decision: NousDecision, retry = false, railBy?: RailAnswerBy, press?: OperatorPress): Promise<NousActionResult> {
   const { store } = options;
   const action = decision.action!;
   const owner = decision.ownerUserId;
@@ -74,6 +77,21 @@ export async function executeNousAction({ options, held, approvedPane, ownerPane
     return `${outcome.display} in ${room.name}.`;
   }
   if (action.type === "VAULT_BROKER_REINSTALL") return (options.vaultBrokerReinstall ?? reinstallVaultBroker)(); if (action.type === "PUBLIC_SITE") return options.publicSites ? options.publicSites.approve(owner, action.siteId) : Promise.reject(new Error("Public sites are not available."));
+  if (action.type === "ROOT_COMMAND") {
+    if (!press) throw new Error("A root command runs only on the operator's own press.");
+    const ran = await runRootGuard(action.action, action.args, press.grant, action.host);
+    const { code } = ran;
+    const session = code === 0 && action.action === "host.root-session" ? await openRootSession(store, action.args[0]!) : null;
+    const text = session ? "The CLI ROOT pane is open to the agent that asked for 15 minutes; closing or restarting that pane ends it." : ran.text;
+    const { paneId, roomId } = decision.refs;
+    // The agent that asked gets its result as a prompt, through the same path as an approved pane text.
+    const told = paneId && roomId ? await executeNousAction({ options, held, approvedPane, ownerPanes },
+      { ...decision, category: "DIRECTION", action: { type: "PANE_TEXT", roomId, paneId, mode: "PROMPT", text: `The operator approved your root command (${decision.id}).\n${text}`
+        + (session ? `\nType there and read its screen: node ${SPACE_INSTALL_ROOT}/scripts/space-admin-action.mjs root-input ${session} '<text>' (without a text it only reads).` : "") } })
+      .then(() => "", (error: Error) => `\nThe pane that asked was not told: ${error.message.slice(0, 200)}`) : "";
+    if (code !== 0) throw new Error(text + told);
+    return text + told;
+  }
   if (action.type === "MAIL_SEND") return sendApprovedMail(options.copilots.mail, owner, action, decision.id);
   if (action.type === "RELEASE_APPROVE") {
     await options.releaseTrain({ op: "approve" as ReleaseTrainInput["op"], product: action.product }, { roomId: "", pane: null, paneSelf: false, operatorApproved: true });

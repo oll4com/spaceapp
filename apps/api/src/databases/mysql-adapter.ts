@@ -6,6 +6,7 @@ import type {
   DatabaseTableDataResponse,
   DatabaseTableMeta
 } from "@space/contracts";
+import { SqlWriteError } from "./types.js";
 import type {
   DatabaseAdapter,
   DatabaseCapabilities,
@@ -472,6 +473,7 @@ export class MySqlAdapter implements DatabaseAdapter {
   async executeSql(options: SqlExecutionOptions): Promise<SqlExecutionResult> {
     const sessionId = options.sessionId || `mysql_session_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     const startTime = Date.now();
+    const probe = Boolean(options.readOnly) && !this.isReadOnly;
     const conn: PoolConnection = await this.pool.getConnection();
 
     try {
@@ -486,6 +488,11 @@ export class MySqlAdapter implements DatabaseAdapter {
         await conn.query(`USE ${escapeIdentifier(options.database)}`);
       }
 
+      if (probe) {
+        await conn.query("SET SESSION TRANSACTION READ ONLY");
+        // Preparing takes one statement only, so "SET SESSION TRANSACTION READ WRITE; DELETE ..." is refused here.
+        await (await conn.prepare(options.sql)).close();
+      }
       const [res, fields] = await conn.query(options.sql);
       const executionTimeMs = Date.now() - startTime;
 
@@ -521,8 +528,15 @@ export class MySqlAdapter implements DatabaseAdapter {
         executionTimeMs,
         affectedRows
       };
+    } catch (error) {
+      // 1792: refused in a read-only transaction. 1064 and 1295: several statements, or one MySQL cannot prepare. A typo is 1064 too:
+      // the caller's normal run then reports it.
+      if (probe && [1792, 1064, 1295].includes((error as { errno?: number }).errno ?? 0)) throw new SqlWriteError("This SQL writes to the database.");
+      throw error;
     } finally {
       this.activeQueries.delete(sessionId);
+      // A connection that cannot be made writable again never goes back to the pool.
+      if (probe) await conn.query("SET SESSION TRANSACTION READ WRITE").catch(() => conn.destroy());
       conn.release();
     }
   }

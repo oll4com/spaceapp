@@ -1838,7 +1838,7 @@ export function AgentFilesDock({ activeRoom, refreshKey = null, paneTitles }: Ag
                 >
                   {showThumbnail ? (
                     <img
-                      src={api.agentFilePreviewUrl(entry.artifact.id)}
+                      src={api.agentFilePreviewUrl(entry.artifact.id, true)}
                       alt=""
                       loading="lazy"
                       decoding="async"

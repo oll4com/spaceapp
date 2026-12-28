@@ -4,7 +4,7 @@ import { BOT_CHECK_ASK, CARD_ENTRY_STEPS_REFUSAL, CARD_FREEZE_ASK, CHECKOUT_PAYM
 import { NOUS_PANE_NOTICE_PREFIX, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST } from "./pane-notices.js";
 import { labTestHold } from "./pane-watch.js";
 import type { OperatorDocumentItem } from "./operator-document-request.js";
-import { HANDS_LABEL, type OperatorHands, type PaymentAsk } from "./operator-hands.js";
+import { declaredHands, declaresNoHands, HANDS_LABEL, type OperatorHands, type PaymentAsk } from "./operator-hands.js";
 
 /**
  * Operator 2/12 (nous_msg:48a2da9a, nous_msg:4d3d0284): Mail Copilot's SK885776 stock and price question reached Needs you through Nous's card. Nous's
@@ -75,9 +75,9 @@ export function notHandsRefusal(items: readonly HandsItem[], checked?: readonly 
 
 /** A held question a refused card may free to Needs you: only one that needs the operator's hands (2/12: a lessons refusal freed the SK885776 question). */
 export const heldNeedsHands = (card: { title: string; body: string | null; payload: Record<string, unknown> }) =>
-  Boolean((card.payload.ask as { code?: unknown } | undefined)?.code)
+  Boolean((card.payload.ask as { code?: unknown } | undefined)?.code) || declaredHands(card.payload).length > 0
   // 5/12 card 72208: its "Checked first" evidence ("signed in as oll4com") is no ask; it passed a PR text Nous could write as a sign-in.
-  || Boolean(handsKind([card.title, (card.body ?? "").split(NEEDS_YOU_CHECKED_HEADER)[0]!, (card.payload.ask as { question?: unknown } | undefined)?.question ?? ""].join("\n")));
+  || !declaresNoHands(card.payload) && Boolean(handsKind([card.title, (card.body ?? "").split(NEEDS_YOU_CHECKED_HEADER)[0]!, (card.payload.ask as { question?: unknown } | undefined)?.question ?? ""].join("\n")));
 
 interface HeldStore {
   get?(owner: string, id: string): Promise<SpaceNotification | null>;

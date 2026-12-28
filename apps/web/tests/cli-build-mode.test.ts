@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { claudeFooterCountsBackgroundWork, cliBuildModeState, cycleCliToPlanMode, returnCliToBuildMode } from '../src/cli-adapters/cli-build-mode.js';
+import { cliBuildModeState, cycleCliToPlanMode, returnCliToBuildMode } from '../src/cli-adapters/cli-build-mode.js';
 const codexPlan = '›\ngpt-6 high · /etc\nPlan mode (shift+tab to cycle)';
 const codexBuild = '› Ask Codex to do anything\ngpt-6 high · /etc';
 function target(screens: string[]) {
@@ -76,13 +76,10 @@ describe('return to native Build', () => {
     await returnCliToBuildMode('cli:claude', control);
     expect(control.write.mock.calls).toEqual([['\x1b[Z']]);
   });
-  it('counts the background shells in the Claude footer, never in the conversation', () => {
+  it('reads the mode from a Claude footer that counts shells, never from the conversation', () => {
     const screen = (footer: string) => `────\n❯ \n────\n  ${footer}`;
-    expect(claudeFooterCountsBackgroundWork(screen('⏵⏵ bypass permissions on · 1 shell · ↓ to manage'))).toBe(true);
-    expect(claudeFooterCountsBackgroundWork(screen('⏵⏵ bypass permissions on · 1 shell · ← …'))).toBe(true);
-    expect(claudeFooterCountsBackgroundWork(screen('⏸ plan mode on (shift+tab to cycle) · 2 shells'))).toBe(true);
-    expect(claudeFooterCountsBackgroundWork(screen('⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents'))).toBe(false);
-    expect(claudeFooterCountsBackgroundWork(`⏵⏵ bypass permissions on · 1 shell\n${screen('⏵⏵ bypass permissions on (shift+tab to cycle)')}`)).toBe(false);
+    expect(cliBuildModeState('cli:claude', screen('⏵⏵ bypass permissions on · 1 shell · ← …'))).toBe('build');
+    expect(cliBuildModeState('cli:claude', `⏵⏵ bypass permissions on · 1 shell\n${screen('⏸ plan mode on · 2 shells')}`)).toBe('plan');
   });
   it('cycles OpenCode with Shift+Tab through a custom agent to Build', async () => {
     const control = target(['Plan', 'Space-Free-Lite', 'Build'].map(agent => `┃ ${agent} · model\nshift+tab agents ctrl+p commands`));

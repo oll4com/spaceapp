@@ -13,18 +13,17 @@ export const COPILOT_MEMORY_SOURCES = [
 const QUESTION_STOPWORDS = new Set(("a an and any are as at be been by can could did do does for from has have how in is it its many much of on or our please "
   + "should that the their this to was we were what when which who will with would you your yes no experience years year open").split(" "));
 /** Spellings a question and a memory write differently (28/10: "on-call duty?" vs "on call rotation", "Golang" vs "Go"). */
-const QUESTION_VARIANTS: Record<string, string[]> = { oncall: ["call"], golang: ["go"], go: ["golang"], k8s: ["kubernetes"], kubernetes: ["k8s"],
+const QUESTION_VARIANTS: Record<string, string[]> = { oncall: ["call"], call: ["oncall"], golang: ["go"], go: ["golang"], k8s: ["kubernetes"], kubernetes: ["k8s"],
   postgres: ["postgresql"], postgresql: ["postgres"], js: ["javascript"], javascript: ["js"], ts: ["typescript"], typescript: ["ts"],
   // Plan clipboard:7L5KyWp3kQsP step 3 (1/11: Heritage asked "GPA" while Job memory said "grades"; "grade point average", "degree/final grade" split to grade).
   gpa: ["grade", "grades"], grade: ["gpa", "grades"], grades: ["gpa", "grade"], dob: ["birth", "birthday"], birth: ["dob", "birthday"], birthday: ["birth", "dob"] };
 
 /**
  * Queue item 34: the words of a copilot question worth looking up in its memory, with their usual variants (every one since 31/10): "Are you open to
- * on-call duty?" → oncall, call, duty; "Kafka/Snowflake/Terraform?" → kafka, snowflake, terraform.
+ * on-call duty?" → call, oncall, duty; "Kafka/Snowflake/Terraform?" → kafka, snowflake, terraform.
  */
 export function questionMemoryTerms(question: string): string[] {
-  const text = question.toLowerCase().replace(/\bon[\s-]+call\b/g, "oncall");
-  const words = text.split(/[^\p{L}\p{N}+#]+/u).filter((word) => word.length >= 2 && !QUESTION_STOPWORDS.has(word));
+  const words = question.toLowerCase().split(/[^\p{L}\p{N}+#]+/u).filter((word) => word.length >= 2 && !QUESTION_STOPWORDS.has(word));
   return [...new Set(words.flatMap((word) => [word, ...(QUESTION_VARIANTS[word] ?? [])]))];
 }
 
@@ -69,14 +68,15 @@ export async function searchCopilotMemories(client: PgClientLike, owner: string,
 
 /** R12-5: the memories worth checking before a copilot raises a review or a question (websearch syntax: any of the words). */
 export const COPILOT_NEVER_QUERY = "never or no or not or don't or ποτέ or ποτε or όχι or οχι or μην or δεν or καμία or καμια or κανένα or κανενα or κανείς or κανεις or ουδέποτε or ουδεποτε";
-// Nous 1/11 (flmem:Gs0w0eSD8Cuy "no reply yet" refused Cleo/Dana's Upwork review): a status ("yet", "so far", "received") is no rule.
-const NEVER_RAISE = /\b(?:never|no|not|don'?t|do not)\s+(?:(?:a|an|any|send|write|raise|ask|make|for)\s+){0,2}(?:reply|replies|draft|drafts|review|reviews|question|questions|notification|notifications|thank-you|card|cards)\b(?!\s+(?:yet|so\s+far|received)\b)/iu;
-/** R13-5: Greek negations and acts, read case- and accent-folded («Καμία απάντηση», «μην ρωτάς», «δεν θέλω ειδοποίηση»). */
-// 30/11 (mailmem:hmD40AGHt6IY refused the GARVEE reply): «όσα δεν θέλουν/χρειάζονται απάντηση», «δεν αφορά απαντήσεις» describe mail, they ban nothing;
-// 3/12 (mailmem:OHw49_5nTfJw refused the Pharos reply): so does the singular «ό,τι δεν θέλει απάντηση» («δεν θέλω ειδοποίηση» still bans).
-const greekBan = (acts: string) => new RegExp(`(?:^|[^\\p{L}])(?:ποτε|οχι|μην|δεν|καμια|κανενα|κανεις|ουδεποτε)\\s+(?!(?:θελει|θελουν|χρειαζ|απαιτ|αφορ)\\p{L}*)(?:\\p{L}+\\s+){0,2}?(?:${acts})`, "u");
-const GREEK_RAISE = greekBan("απαντ|προχειρ|ελεγχ|ειδοποι");
-const GREEK_ASK = greekBan("ερωτ|ρωτ");
+/**
+ * What the model read of one rule memory (plan clipboard:eGnPLOrIPPAU step 21 (47); until 23/12 nine regexes over its words). `forbids`: what it
+ * bans. `missingAttachmentOnly`: it bans only a draft claiming an attachment it lacks. `replySays`: it holds only when the sender's reply says one of
+ * these. `reviewKinds`: the kinds of mail it requires the operator's review for, as word beginnings with their synonyms. `reviewOnly`: the ids
+ * and addresses that requirement is limited to. `lifts`: it says an earlier ban was lifted.
+ */
+export interface RuleReading { forbids: Array<"REVIEW" | "QUESTION">; missingAttachmentOnly: boolean; replySays: string[]; reviewKinds: string[]; reviewOnly: string[]; lifts: boolean }
+/** null: not read. An unread ban forbids nothing and an unread requirement holds, so what nobody read reaches the operator (Mail). */
+export interface RuleReader { rules(texts: string[]): Promise<Array<RuleReading | null>>; claimsAttachment(draft: string): Promise<boolean | null> }
 const BAN_WORDS = new Set(("never not don reply replies draft drafts review reviews request requests question questions notification notifications raise ask card cards send write "
   + "ποτε οχι μην δεν καμια κανενα κανεις ουδεποτε απαντηση απαντας απαντα προχειρο ελεγχος ερωτηση ρωτας ειδοποιηση και για που την τον της του στο στη απο αυτο").split(" "));
 /** R16-10 (29/10 19:33 BKK: «ζητά» and «τις» alone matched): Greek and English function words never count as shared words (folded). */
@@ -85,7 +85,8 @@ const FUNCTION_WORDS = new Set(("τις των τους στις στους στ
   + "also about after all but into just more need needs only other over same some such than then them there these they those very want wants asks asked "
   + "new one get got via per out here now just been being").split(" "));
 const fold = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-const contentWords = (text: string) => new Set(fold(text).split(/[^\p{L}\p{N}]+/u)
+const wordsOf = (text: string) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const contentWords = (text: string) => new Set(wordsOf(text)
   .filter((word) => word.length >= 3 && !QUESTION_STOPWORDS.has(word) && !BAN_WORDS.has(word) && !FUNCTION_WORDS.has(word)));
 /**
  * R16-10: what a memory is scoped to by its own words: item ids (`mktpost:6833N9ggK1om`, or a bare 12-character id with a digit; a
@@ -100,13 +101,6 @@ function namedScope(text: string): { ids: Set<string>; addresses: Set<string> } 
   }
   return { ids, addresses: new Set((text.match(/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? []).map((address) => address.toLowerCase())) };
 }
-/**
- * Step 3 (jobmem:S60Ur8lh8uZK "never ask the operator for … grades or GPA"): "never ask" forbids a question whatever it asks about.
- * 7/12 (mktmem:mpdL8xch379j "Slot questions: never ask …" refused LinkedIn review mktpost:6e2-uA0OpsAm): it never forbids a review.
- */
-const NEVER_ASK = /\b(?:never|don'?t|do not)\s+ask\b/iu;
-const forbids = (text: string, review: boolean) => NEVER_RAISE.test(text) || GREEK_RAISE.test(fold(text))
-  || (!review && (NEVER_ASK.test(text) || GREEK_ASK.test(fold(text))));
 /** The item's words with their usual variants (QUESTION_VARIANTS), so "GPA" meets a memory about grades. */
 const withVariants = (words: Set<string>) => new Set([...words].flatMap((word) => [word, ...(QUESTION_VARIANTS[word] ?? [])]));
 /** Step 3: how many of a copilot question's own words a text holds (a variant counts for its word), and their share of the question's words. */
@@ -122,57 +116,34 @@ export const questionWordMatch = (question: string, text: string): { matched: nu
  */
 const RULE_MEMORY_KINDS: ReadonlySet<string> = new Set(["LESSON", "PREFERENCE", "CHANNEL_RULE"]);
 
-/**
- * Arize 13/11 (thread 1a1a6d8a2e7817ff): mailmem:IaqhrZdR-y8H, a rule about Needs you cards, refused the review its own EXCEPTION (operator
- * 12/11 23:06 BKK, mailmem:SLvZ9IZgCRc4) requires: "funding / startup program / ... mail ... always gets a DRAFT + space_mail_review_request".
- * A sentence saying always/must/«πάντα» … review, read folded; the kinds of mail it names are the words before that verb.
- */
-const REVIEW_REQUIRED = /(?<!(?:not|never|δεν|οχι)\s)(?<![\p{L}\p{N}])(?:always|must|παντα)(?![\p{L}\p{N}])[^,;:]*?(?:review|ελεγχ)/u;
 const REVIEW_QUERY = "always or must or πάντα or παντα";
-// Words every mail rule and summary uses, and the "including …" qualifier, never name the kind of mail a review is required for.
+// Words every mail rule uses never name the kind of mail a review is required for.
 const MAIL_WORDS = new Set("mail mails email emails message messages thread threads exception".split(" "));
-const stem = (word: string) => word.length > 4 ? word.replace(/s$/, "") : word;
-/**
- * 21/11 lessons-1121-investor-review-autosent (mailrev:exampleRev35 "Follow-up to examplevc VC … deck/demo" went out under maySend): the
- * funding rule names "funding / startup program / credits", the mail said "VC". A funding-kind mail carries the family's words, so a rule
- * naming any of them requires its review. Read folded; "VC" has two letters, below contentWords' three.
- */
-const FUNDING_MAIL = /(?<![\p{L}\p{N}])(?:fund(?:s|ing|raising)?|investors?|investments?|vcs?|venture capital|grants?|accelerators?|credits|startup programs?|χρηματοδοτ\p{L}*|επενδυτ\p{L}*)(?![\p{L}\p{N}])/u;
-const FUNDING_WORDS = "funding investor grant credits startup program accelerator".split(" ");
-const reviewWords = (item: string) => {
-  const words = withVariants(contentWords(item));
-  if (FUNDING_MAIL.test(fold(item))) for (const word of FUNDING_WORDS) words.add(word);
-  return words;
-};
 type Scope = ReturnType<typeof namedScope>;
 const elsewhere = (named: Set<string>, mine: Set<string>) => named.size > 0 && ![...named].some((value) => mine.has(value));
 const scopedElsewhere = (text: string, own: Scope) => { const scope = namedScope(text); return elsewhere(scope.ids, own.ids) || elsewhere(scope.addresses, own.addresses); };
 /**
- * Whether a sentence of the memory requires a review for mail of a kind the item names (one shared word, plurals folded). With `own`, that
- * sentence must not name other items' ids or addresses (funding-review-auto-sent 13/11 17:23Z: mailmem:SLvZ9IZgCRc4's "first case: Turso …
- * pat@turso.example … mailrev:exampleRev26" sentence scoped its rule for all funding mail to Turso, so a Google review went out unread).
+ * Whether the rule requires a review for mail of a kind the item names. With `own`, a requirement limited to other items' ids or addresses does not
+ * hold (13/11 17:23Z: the "first case: Turso …" example of the funding rule is no such limit).
  */
-function requiresReview(text: string, words: Set<string>, own?: Scope): boolean {
-  const item = new Set([...words].map(stem));
-  return text.split(/[.;!?\n]+\s/).some((raw) => {
-    const sentence = fold(raw);
-    const found = REVIEW_REQUIRED.exec(sentence);
-    if (!found || (own && scopedElsewhere(raw, own))) return false;
-    const kinds = sentence.slice(0, found.index).replace(/\([^)]*\)/g, " ").split(/(?<![\p{L}\p{N}])(?:including|even)(?![\p{L}\p{N}])/u)[0]!;
-    return [...contentWords(kinds)].some((word) => !MAIL_WORDS.has(word) && item.has(stem(word)));
+function requiresReview(reading: RuleReading, item: string, own?: Scope): boolean {
+  if (own && scopedElsewhere(reading.reviewOnly.join(" "), own)) return false;
+  const words = wordsOf(item);
+  return reading.reviewKinds.some((kind) => {
+    const parts = wordsOf(kind).filter((word) => !MAIL_WORDS.has(word));
+    // "vc" is a word of its own; a longer beginning meets its inflected forms ("invest", "επενδυτ").
+    return parts.length > 0 && parts.every((part) => words.some((word) => part.length < 4 ? word === part : word.startsWith(part)));
   });
 }
 
-/**
- * 15/11 (mailrev:exampleRev24, a plain "Yes" to an invitation, refused by mailmem:j6H55OdbjIyR «Ποτέ μην αφήνεις πρόχειρο … που λέει ότι έχει
- * συνημμένο … χωρίς να το έχει»; same class as WIM 2/11): a rule about a draft claiming an attachment it lacks forbids only such a draft.
- * Both read folded.
- */
-const ATTACHMENT_RULE = /(?=[\s\S]*(?:attach|συνημμ|επισυναπ))(?=[\s\S]*(?:without|missing|χωρις|λειπ))/u;
-const ATTACHMENT_CLAIM = /attach|enclosed|screenshot|συνημμ|επισυναπ|στιγμιοτυπ|αρχει|(?<![\p{L}\p{N}])(?:png|jpe?g|pdf|files?)(?![\p{L}\p{N}])/u;
 /** The draft a review would send: its text (subject and body) and how many files it carries. */
 export interface ForbiddingDraft { text: string; files: number }
-const claimsMissingAttachment = (item: string, draft?: ForbiddingDraft) => ATTACHMENT_CLAIM.test(fold(draft?.text ?? item)) && !draft?.files;
+/** 11/12 (mailmem:F_mSXhL2eNa5 «Replies of «όχι» … no reply»): `said` is the sender's own new text, quotes stripped; unread, the rule holds. */
+const replyUnmet = (reading: RuleReading, said: string | undefined) => {
+  if (!reading.replySays.length || said === undefined) return false;
+  const text = ` ${wordsOf(said).join(" ")} `;
+  return !reading.replySays.some((reply) => text.includes(` ${wordsOf(reply).join(" ")} `));
+};
 
 /**
  * 20/11 (mktmem:D6zG6M9OgGXq, whose quoted "Never ask the agent…" refused two Reddit replies): the LESSON a copilot learns when the operator
@@ -208,13 +179,12 @@ function appliesTo(item: string, about: readonly string[]): (memory: RuleMemory)
 
 /**
  * 7/12 (operator lifted the 14/11 LinkedIn stop, mktmem:ByOIv58T3qhg; the stop mktmem:rIrKx54SJX6y still refused): a newer memory saying a
- * rule was lifted, cancelled or revoked supersedes an older ban it names by id or key, or whose key words (else two of its words) it
- * holds on the same channel. Read folded; the 'simple' text search needs both Greek spellings.
+ * rule was lifted (`RuleReading.lifts`) supersedes an older ban it names by id or key, or whose key words (else two of its words) it
+ * holds on the same channel. The 'simple' text search needs both Greek spellings.
  */
 const LIFT_QUERY = "lifted or lift or lifts or cancelled or canceled or revoked or withdrawn or superseded or άρση or αρση or ακυρώθηκε or ακυρωθηκε or ακύρωσε or ακυρωσε";
-const LIFT = /(?<![\p{L}])(?:lift(?:ed|s)?|cancel+(?:ed|s)?|revoked|withdrawn|superseded|αρση|ακυρ\p{L}*)(?![\p{L}])/u;
-function lifts(lift: RuleMemory, ban: RuleMemory): boolean {
-  if (lift.id === ban.id || !lift.updatedAt || !ban.updatedAt || lift.updatedAt < ban.updatedAt || !LIFT.test(fold(memoryText(lift)))) return false;
+function mayLift(lift: RuleMemory, ban: RuleMemory): boolean {
+  if (lift.id === ban.id || !lift.updatedAt || !ban.updatedAt || lift.updatedAt < ban.updatedAt) return false;
   if (lift.text.includes(ban.id) || (ban.key && lift.key === ban.key)) return true;
   if (ban.channel && lift.channel && ban.channel !== lift.channel) return false;
   const words = contentWords(memoryText(lift));
@@ -222,41 +192,68 @@ function lifts(lift: RuleMemory, ban: RuleMemory): boolean {
   return keyWords.length ? keyWords.every((word) => words.has(word)) : [...contentWords(memoryText(ban))].filter((word) => words.has(word)).length >= 2;
 }
 
+const readAll = async <T extends RuleMemory>(reader: RuleReader, memories: T[]): Promise<Array<{ memory: T; reading: RuleReading | null }>> => {
+  const readings = await reader.rules(memories.map(memoryText));
+  return memories.map((memory, index) => ({ memory, reading: readings[index] ?? null }));
+};
+/** Every rule that may require a review: "always …", and "never … without me" too. */
+async function requirements<T extends RuleMemory>(list: (query: string) => Promise<T[]>, reader: RuleReader) {
+  const always = (await list(REVIEW_QUERY)).filter(ruleKind);
+  const never = (await list(COPILOT_NEVER_QUERY)).filter((memory) => ruleKind(memory) && !always.some(({ id }) => id === memory.id));
+  return { always: await readAll(reader, always), never: await readAll(reader, never) };
+}
+
 /**
- * The rule memories that require a review of this item (`requiresReview`, Arize 13/11). Nous 13/11: such a review is the operator's to read.
- * Scope is read per requiring sentence, not the whole memory: requiring a review too often only shows the operator one more mail.
+ * The rule memories that require a review of this item (`requiresReview`, Arize 13/11). Nous 13/11: such a review is the operator's to read. A rule
+ * nobody could read may require it, or forbid it (`mayForbid`): the operator reads it then too.
+ * Scope is the requirement's own, not the whole memory's: requiring a review too often only shows the operator one more mail.
  */
-export async function reviewRequiringMemories<T extends RuleMemory>(list: (query: string) => Promise<T[]>, item: string, about: readonly string[] = []): Promise<T[]> {
-  const words = reviewWords(item);
+export async function reviewRequiringMemories<T extends RuleMemory>(list: (query: string) => Promise<T[]>, reader: RuleReader, item: string, about: readonly string[] = []): Promise<T[]> {
   const own = itemScope(item, about);
-  return (await list(REVIEW_QUERY)).filter((memory) => ruleKind(memory) && requiresReview(memoryText(memory), words, own));
+  const concerns = mayForbid<T>(item, about);
+  const { always, never } = await requirements(list, reader);
+  return [...always.filter(({ memory, reading }) => reading ? requiresReview(reading, item, own) : !scopedElsewhere(memoryText(memory), own)),
+    ...never.filter(({ memory, reading }) => reading ? requiresReview(reading, item, own) : concerns(memory))].map(({ memory }) => memory);
+}
+
+/** The rule memories about the item, before their meaning is read: they share a word with it (two when not scoped to its correspondent, channel or company). */
+function mayForbid<T extends RuleMemory>(item: string, about: readonly string[], scoped: (memory: T) => boolean = () => false): (memory: T) => boolean {
+  const words = withVariants(contentWords(item));
+  const applies = appliesTo(item, about);
+  return (memory) => applies(memory) && [...contentWords(memoryText(memory))].filter((word) => words.has(word)).length >= (scoped(memory) ? 1 : 2);
 }
 
 /**
  * R12-5 (29/10 09:16 BKK: review mailrev:exampleRev41, a Telnyx thank-you, reached Needs you while mailmem:HkyoywEn0sDc said "no draft, no
- * review request, no question, never a notification"): the copilot's own memory that forbids raising this item, or null. A memory forbids
- * when it says never/no + reply, draft, review, question or notification and shares a word with the item (two words when it is not
- * scoped to the item's correspondent, channel or company). `list` is the copilot's memory search; `scoped` tells a scoped memory;
+ * review request, no question, never a notification"): the copilot's own memory that forbids raising this item, or null: one about the item
+ * (`mayForbid`) that the model read as a ban. `list` is the copilot's memory search; `scoped` tells a scoped memory;
  * `about` holds the item's own ids and addresses (its id, the mail account and correspondent). Only a rule kind (`RULE_MEMORY_KINDS`) may
  * forbid: a FACT, CLIENT or other record says what happened, never what to do. For a `review`, a memory never forbids what it itself, or a
- * rule memory updated since, requires a review for (`requiresReview`, Arize 13/11); a question stays forbidden. A rule about claimed attachments
- * (`ATTACHMENT_RULE`) forbids only a `draft` (else the item's text) that claims an attachment and carries no file (15/11). A ban a newer
- * memory lifts (`lifts`, 7/12) forbids nothing; "never ask" forbids only a question.
+ * rule memory updated since, requires a review for (`requiresReview`, Arize 13/11), nor when it bans only questions; a question stays forbidden. A
+ * rule about claimed attachments forbids only a `draft` (else the item's text) that claims an attachment and carries no file (15/11). A ban a newer
+ * memory lifts (`mayLift`, 7/12) forbids nothing.
  */
-export async function forbiddingMemory<T extends RuleMemory>(list: (query: string) => Promise<T[]>,
-  item: string, scoped: (memory: T) => boolean = () => false, about: readonly string[] = [], review = false, draft?: ForbiddingDraft): Promise<T | null> {
-  const words = withVariants(contentWords(item));
-  const applies = appliesTo(item, about);
+export async function forbiddingMemory<T extends RuleMemory>(list: (query: string) => Promise<T[]>, reader: RuleReader,
+  item: string, scoped: (memory: T) => boolean = () => false, about: readonly string[] = [], review = false, draft?: ForbiddingDraft, said?: string): Promise<T | null> {
   const own = itemScope(item, about);
   const found = await list(COPILOT_NEVER_QUERY);
-  const liftMemories = [...found, ...await list(LIFT_QUERY)].filter((memory) => !scopedElsewhere(memoryText(memory), own));
-  const bans = found.filter((memory) => applies(memory) && forbids(memoryText(memory), review) && !liftMemories.some((lift) => lifts(lift, memory))
-    && (!ATTACHMENT_RULE.test(fold(memoryText(memory))) || claimsMissingAttachment(item, draft))
-    && [...contentWords(memoryText(memory))].filter((word) => words.has(word)).length >= (scoped(memory) ? 1 : 2));
-  if (!review || !bans.length) return bans[0] ?? null;
-  const required = await reviewRequiringMemories(list, item, about);
-  return bans.find((memory) => !requiresReview(memoryText(memory), words)
-    && !required.some((rule) => rule.id !== memory.id && Boolean(rule.updatedAt && memory.updatedAt && rule.updatedAt >= memory.updatedAt))) ?? null;
+  const bans: Array<{ memory: T; reading: RuleReading }> = [];
+  for (const { memory, reading } of await readAll(reader, found.filter(mayForbid(item, about, scoped)))) {
+    if (!reading || !(review ? reading.forbids.includes("REVIEW") : reading.forbids.length) || replyUnmet(reading, said)) continue;
+    if (reading.missingAttachmentOnly && (draft?.files || await reader.claimsAttachment(draft?.text ?? item) === false)) continue;
+    bans.push({ memory, reading });
+  }
+  if (!bans.length) return null;
+  const lifting = [...found, ...await list(LIFT_QUERY)].filter((memory) => !scopedElsewhere(memoryText(memory), own));
+  const standing: typeof bans = [];
+  for (const ban of bans) {
+    if (!(await readAll(reader, lifting.filter((lift) => mayLift(lift, ban.memory)))).some(({ reading }) => reading?.lifts)) standing.push(ban);
+  }
+  if (!review || !standing.length) return standing[0]?.memory ?? null;
+  const { always, never } = await requirements(list, reader);
+  const required = [...always, ...never].filter(({ reading }) => reading && requiresReview(reading, item, own)).map(({ memory }) => memory);
+  return standing.find(({ memory, reading }) => !requiresReview(reading, item)
+    && !required.some((rule) => rule.id !== memory.id && Boolean(rule.updatedAt && memory.updatedAt && rule.updatedAt >= memory.updatedAt)))?.memory ?? null;
 }
 
 /** The refusal an agent reads: the memory id and its text, which is the habit to apply instead. */

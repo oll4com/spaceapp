@@ -210,6 +210,11 @@
 
 .account-quota-meta button {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  min-height: 1.5rem;
   border: 1px solid #3e5551;
   border-radius: var(--space-radius-sm);
   background: #17211f;
@@ -217,6 +222,15 @@
   padding: 0.16rem 0.4rem;
   font: inherit;
   font-size: var(--space-font-size-xs);
+}
+
+.account-quota-meta button svg {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+.account-quota-meta button svg:not(:first-child) {
+  margin-inline-start: 0.3rem;
 }
 
 .account-quota-meta button:hover:not(:disabled),
@@ -256,6 +270,7 @@
 .account-quota-cell {
   --cell-color: #5d6669;
   display: grid;
+  align-content: start;
   gap: 0.18rem;
   min-width: 0;
 }
@@ -602,4 +617,29 @@
 
 :is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"], body[data-color-mode="light"], html[data-color-mode="light"]) .api-provider-total b {
   color: #17232d;
+}
+
+.account-quota-id,
+.account-quota-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0.38rem;
+  min-width: 0;
+}
+
+.account-quota-body:empty {
+  display: none;
+}
+
+/* A provider's own fine print, one click away; a failed one opens by itself. */
+.api-provider-details summary {
+  width: fit-content;
+  cursor: pointer;
+  font-size: var(--space-font-size-xs);
+  color: var(--modern-muted, #9aa5a3);
+}
+
+.api-provider-details .api-provider-facts {
+  margin-top: 0.35rem;
 }

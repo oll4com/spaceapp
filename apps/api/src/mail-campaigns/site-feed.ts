@@ -14,7 +14,6 @@ export const MAIL_SITE_FEED_SITE = "unboxexpert.example";
 export const MAIL_UNSUBSCRIBE_ROUTE = "/api/public/mail/unsubscribe";
 export const MAIL_WEB_ROUTE = "/api/public/mail/web";
 const isSiteSender = (sender: { address: string }) => sender.address.toLowerCase().endsWith(`@${MAIL_SITE_FEED_SITE}`);
-const SITE_LIST_NAME = /^(example.invalid customers|unboxexpert)\b/i;
 export const UNSUBSCRIBE_REASONS = ["too_often", "not_relevant", "never_signed_up", "spam", "other"] as const;
 const COMMENT_MAX = 1000; // the page's textarea maxlength
 /** The /u/ page's optional reason and comment as one line for the suppression note and the feed; anything else in the body is ignored. */
@@ -59,12 +58,12 @@ export function registerMailSiteFeed(app: FastifyInstance, service: MailCampaign
     // The operator's account only: any member can add a sender with the site's address, unproven (REV1127-007).
     const owner = "user:operator";
     if (!(await repository.listSenders(owner)).some(isSiteSender)) return reply.code(404).send({ error: `No sender writes from ${MAIL_SITE_FEED_SITE}.` });
-    // Scope (plan step 3): the site's senders, their campaigns and those campaigns' lists, templates and opens, plus the lists named for the
-    // site ("example.invalid customers …", "UnboxExpert …"). public-host hosts other sites, so the owner's other outreach never leaves Space.
+    // Scope (plan step 3): the site's senders, their campaigns and those campaigns' lists, templates and opens, plus the lists
+    // whose `site` is this one. public-host hosts other sites, so the owner's other outreach never leaves Space.
     const senders = (await service.senders(owner)).filter(isSiteSender);
     const campaigns = (await repository.listCampaigns(owner, {})).filter((campaign) => senders.some((sender) => sender.id === campaign.senderId));
     const campaignLists = new Set(campaigns.flatMap((campaign) => campaign.listIds));
-    const lists = (await service.lists(owner)).filter((list) => campaignLists.has(list.id) || SITE_LIST_NAME.test(list.name));
+    const lists = (await service.lists(owner)).filter((list) => campaignLists.has(list.id) || list.site === MAIL_SITE_FEED_SITE);
     const query = request.query as { listId?: unknown; offset?: unknown; html?: unknown; archive?: unknown };
     // Newsletter archive and admin preview (plan vxtgxdSGE586 step 4): mails for nobody in particular (`archiveVersion`). `archive` lists the DONE
     // campaigns whose mail needs no recipient's values (the public archive shows only these); `html` is one campaign's mail, any status (admin preview).

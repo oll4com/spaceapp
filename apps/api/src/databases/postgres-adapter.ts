@@ -1,4 +1,4 @@
-import pg from "pg";
+import pg, { type QueryConfig } from "pg";
 import type {
   DatabaseCatalog,
   DatabaseColumnMeta,
@@ -7,6 +7,7 @@ import type {
   DatabaseTableDataResponse,
   DatabaseTableMeta
 } from "@space/contracts";
+import { SqlWriteError } from "./types.js";
 import type {
   DatabaseAdapter,
   DatabaseCapabilities,
@@ -608,6 +609,7 @@ export class PostgresAdapter implements DatabaseAdapter {
   async executeSql(options: SqlExecutionOptions): Promise<SqlExecutionResult> {
     const sessionId = options.sessionId || `session_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     const startTime = Date.now();
+    const probe = Boolean(options.readOnly) && !this.isReadOnly;
     const client = await this.pool.connect();
 
     try {
@@ -628,7 +630,10 @@ export class PostgresAdapter implements DatabaseAdapter {
         await client.query(`SET search_path TO ${escapeIdentifier(options.schema)}, public`);
       }
 
-      const res = await client.query(options.sql);
+      // The SELECT takes the snapshot: from then on PostgreSQL refuses SET TRANSACTION READ WRITE.
+      if (probe) await client.query("BEGIN READ ONLY; SELECT 1");
+      // The extended protocol takes one statement, so "COMMIT; DELETE ..." cannot leave the read-only transaction.
+      const res = await client.query(probe ? { text: options.sql, queryMode: "extended" } as QueryConfig : options.sql);
       const executionTimeMs = Date.now() - startTime;
 
       // Handle multi-statement results or single result
@@ -650,7 +655,14 @@ export class PostgresAdapter implements DatabaseAdapter {
         affectedRows: resultObj?.rowCount ?? undefined,
         command: resultObj?.command
       };
+    } catch (error) {
+      const { code, routine } = error as { code?: string; routine?: string };
+      // read_only_sql_transaction, active_sql_transaction (VACUUM), a procedure's own COMMIT, and the parser's refusal of several statements.
+      if (probe && (["25006", "25001", "2D000"].includes(code ?? "") || routine === "exec_parse_message")) throw new SqlWriteError("This SQL writes to the database.");
+      throw error;
     } finally {
+      // Ends the read-only transaction; after an error PostgreSQL turns this into a rollback.
+      if (probe) await client.query("COMMIT").catch(() => undefined);
       this.activeQueries.delete(sessionId);
       client.release();
     }

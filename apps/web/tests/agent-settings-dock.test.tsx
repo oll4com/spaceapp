@@ -141,6 +141,19 @@ describe("AgentSettingsDock", () => {
     }
   });
 
+  it("shows how updates work instead of a login password in the desktop app, and search finds updates and OpenCode", () => {
+    noteServerModules({ localOwner: true });
+    try {
+      renderDock();
+      expect(screen.queryByRole("button", { name: "Login password", hidden: true })).toBeNull();
+      const search = screen.getByRole("searchbox", { name: "Search settings" });
+      fireEvent.change(search, { target: { value: "update" } });
+      expect(screen.getByRole("button", { name: "Updates" })).toBeTruthy();
+      fireEvent.change(search, { target: { value: "opencode" } });
+      expect(screen.getByRole("button", { name: "Panes" })).toBeTruthy();
+    } finally { noteServerModules({ localOwner: false }); }
+  });
+
   it("saves the default provider and reports failures", async () => {
     const updated = { defaultProviderId: "provider:b" } as ProviderSettings;
     api.updateProviderSettings.mockResolvedValueOnce(updated);
@@ -205,6 +218,9 @@ describe("AgentSettingsDock", () => {
     // rc11 on Windows: "Nous" led to Language (its help mentions Nous) and "CLI providers" found nothing.
     fireEvent.change(search, { target: { value: "nous" } });
     expect([section("Nous"), section("Language")].map((item) => item.getAttribute("data-title-match"))).toEqual(["true", null]);
+    // 1.3.1 on Windows: a copilot that is off has no section of its own, so its switch in Modules must answer.
+    fireEvent.change(search, { target: { value: "Job Copilot" } });
+    expect(section("Modules").hidden).toBe(false);
     fireEvent.change(search, { target: { value: "CLI providers" } });
     expect(section("Default provider").hidden).toBe(false);
     fireEvent.keyDown(search, { key: "Escape" });

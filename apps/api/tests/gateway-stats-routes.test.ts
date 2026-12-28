@@ -125,6 +125,13 @@ describe("Space Gateway statistics routes", () => {
     expect(failed.errorRate).toMatchObject({ errors: 1, errorRate: 0.2, topError: { code: "http_500", count: 1 } });
   });
 
+  it("counts every request of the last minute per live account, not its newest 200 (23/12: 260 in one live minute)", async () => {
+    const { app, repository } = await setup();
+    await repository.insertRequestLogs(Array.from({ length: 600 }, (_, index) => log({ requestId: `busy-${index}`, requestedAt: "2030-01-08T11:59:45.000Z", accountId: proId })));
+    const { live } = (await app.inject({ url: "/api/admin/gateway/dashboard?range=7d", headers: authHeaders("ADMIN") })).json();
+    expect(live.map((item: { accountId: string; requests: number }) => [item.accountId, item.requests])).toEqual(expect.arrayContaining([[proId, 600], [plusId, 1]]));
+  });
+
   it("reports health signals with codex-lb thresholds", async () => {
     const { app } = await setup();
     const health = (await app.inject({ url: "/api/admin/gateway/health", headers: authHeaders("ADMIN") })).json();

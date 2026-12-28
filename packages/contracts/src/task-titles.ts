@@ -28,9 +28,8 @@ export function cleanTaskText(value: string): string {
     .replace(/<image\b[^>]*>([\s\S]*?)<\/image>/gi, " ")
     // format: html
     .replace(/<image\b[^>]*>/gi, " ")
-    .replace(/\[(?:image|file|attachment|εικόνα|εικονα|αρχείο|αρχειο|συνημμένο)\s*#?\s*\d+\]/giu, " ")
-    .replace(/\b(?:Image|File|Attachment)\s*#\s*\d+\b/gi, " ")
-    .replace(/(?:αρχείο|αρχειο|εικόνα|εικονα|συνημμένο)\s*#?\s*\d+/giu, " ")
+    // Attachment markers as the CLIs and the composer write them: "[Image #1]", "[File #2]".
+    .replace(/\[\p{L}+\s*#\s*\d+\]/gu, " ")
     .replace(/(['"]?)(?:https?:\/\/[^\s<>]*\/)?(?:\/[^\s<>]*)?\/cli-uploads\/[^\s<>"']+\1/gi, " ")
     // format: file-path
     .replace(/\b(?:upload[_-][\w-]+|clipboard-image-\d+)\.[\w]+\b/gi, " ")
@@ -43,7 +42,6 @@ export function cleanTaskText(value: string): string {
 /** Automatic titles never consist of filenames, paths or attachment labels. */
 export function shortTaskTitle(value: string, fallback = ""): string {
   const clean = cleanTaskText(value)
-    .replace(/^(?:title|suggested title|τίτλος)\s*[:：-]\s*/iu, "")
     .replace(/(?:^|\s)(?:[A-Za-z]:\\|[./~])[^\s]+/g, " ")
     // format: file-path
     .replace(/(?:^|\s)[^\s<>]+\.(?:png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|csv|txt|md|json|jsonl|tsx?|jsx?|py|ya?ml|toml|sql|log)(?=\s|$|[.,;:])/gi, " ")
@@ -71,13 +69,13 @@ export function looksLikeCredentialToken(value: string): boolean {
   return /[A-Z]/.test(text) && /[a-z]/.test(text) && /\d/.test(text);
 }
 
-/** Conservative local noise filter; uncertain substantive changes go to one summary call. */
+/** Conservative local noise filter; an acknowledgement of two words goes to the summary call, which answers "same work". */
 export function isSubstantiveTaskRequest(value: string): boolean {
-  if(/^\s*(?:#\s*AGENTS\.md instructions for\b|Another language model started to solve this problem and produced a summary\b)/i.test(value))return false;
+  // The heading Codex opens a thread with, before the project's rules.
+  if (/^\s*#\s*AGENTS\.md\b/.test(value)) return false;
   const text = cleanTaskText(value);
   if (looksLikeCredentialToken(text)) return false;
   const normalized = taskRequestFingerprint(text).normalize("NFD").replace(/\p{M}/gu, "");
-  if (!normalized || /^(?:yes|no|ok|okay|thanks|thank you|continue|go ahead|proceed|resume|ναι|οχι|ενταξει|συνεχισε|συνεχεια|ευχαριστω|προχωρα|κανε το)(?:\s+(?:please|παρακαλω))?$/.test(normalized)) return false;
   // format: source-code
   if (/^(?:\/\w+|[$>]\s|(?:cd|ls|pwd|cat|rg|git|npm|pnpm|node|curl|sudo|systemctl)\s)/i.test(text)) return false;
   return normalized.length >= 8 && normalized.split(" ").length >= 2;

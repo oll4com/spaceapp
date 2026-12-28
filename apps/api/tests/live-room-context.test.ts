@@ -5,7 +5,7 @@ const room = { id: "room:context", name: "Build", description: "Release tools" }
 const pane = { id: "pane:one", title: "Assistant", mode: "TERMINAL", status: "IDLE", modelId: "configured", reasoningEffort: "high", terminalRuntimeId: "cli:codex", isClosed: false } as Pane;
 describe("authenticated Live room context projection", () => {
   it("separates configured models from verified observations and revisions actual facts", async () => {
-    const read = (effectiveModelId?: string) => buildLiveRoomContext({ room, panes: [pane], objective: "Publish", inspect: async () => ({ state: "BUSY", ...(effectiveModelId ? { effectiveModelId, modelVerificationStatus: "VERIFIED" } : {}), tasks: [{ taskId: "task:actual", title: "Work", status: "RUNNING" }] }) });
+    const read = (effectiveModelId?: string) => buildLiveRoomContext({ room, panes: [pane], inspect: async () => ({ state: "BUSY", ...(effectiveModelId ? { effectiveModelId, modelVerificationStatus: "VERIFIED" } : {}), tasks: [{ taskId: "task:actual", title: "Work", status: "RUNNING" }] }) });
     const a = await read(), b = await read(), c = await read("observed");
     expect(a.panes[0]).toMatchObject({ configuredModelId: "configured", effectiveModelId: null, modelVerification: "UNKNOWN", task: { id: "task:actual", status: "RUNNING" } });
     expect(a.revision).toBe(b.revision); expect(c.revision).not.toBe(a.revision);

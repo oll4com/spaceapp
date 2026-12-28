@@ -34,8 +34,8 @@ export function safeBrowserPagesForResponse(result: unknown): unknown {
 
 export function safeBrowserObservationText(value: string | null | undefined): string | null {
   if (!value) return null;
-  const text = redactMemoryText(value).replace(/\s+\n/g, "\n").trim();
-  return text ? text.slice(0, 5000) : null;
+  // Not cut here: the Browser Host already cut it (clipActionText) and says so in the last line, which a second cut dropped (23/12).
+  return redactMemoryText(value).replace(/\s+\n/g, "\n").trim() || null;
 }
 
 export function safeBrowserActionRequestForResponse(request: SpaceAgentBrowserActionRequest): SpaceAgentBrowserActionRequest {

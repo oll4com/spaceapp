@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { copilotRunStartSchema } from "./copilot.js";
+import { copilotNextStartSchema, copilotRunStartSchema } from "./copilot.js";
 import { needsYouAboutWhy } from "./notifications.js";
 import { keyCountWithin } from "./record-rules.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
@@ -368,7 +368,8 @@ export const marketingRunViewSchema = z.object({
   backlog: z.number().int().min(0),
   /** Operator 19/12: every run of this pane active in the last 24 hours, summed, so the header does not drop to 0 on each new run. */
   last24h: marketingRunCountersSchema.optional(),
-  started: copilotRunStartSchema.nullable().optional()
+  started: copilotRunStartSchema.nullable().optional(),
+  next: copilotNextStartSchema.nullable().optional()
 }).strict();
 export type MarketingRunView = z.infer<typeof marketingRunViewSchema>;
 
@@ -440,39 +441,14 @@ export const marketingPublishDoneSchema = z.object({
 }).strict();
 export const marketingPublishFailedSchema = z.object({ postId: marketingPostIdSchema, reason: z.string().trim().min(1).max(1000),
   /** This pane's browser cannot reach the post's account: the approval stays and another open Marketing pane publishes it. */
-  otherPane: z.boolean().optional() }).strict();
+  otherPane: z.boolean().optional(), removed: z.boolean().optional() }).strict();
 /** An approved post the copilot's own pacing holds: it keeps its approval and comes back as a PUBLISH item at `until` (queue item 19, 27/10). */
 export const marketingPublishDeferSchema = z.object({ postId: marketingPostIdSchema, until: z.string().datetime({ offset: true }), reason: z.string().trim().min(1).max(500) }).strict();
 
-// Unqualified absolute claims SpaceApp's public documents never make (the same rules as
-// scripts/check-public-claims.mjs ABSOLUTE_RULES; a contracts test keeps the two lists equal).
-export const MARKETING_ABSOLUTE_RULES: ReadonlyArray<{ id: string; pattern: RegExp; allow?: RegExp }> = [
-  { id: "zero-latency", pattern: /\bzero[- ]latency\b/i },
-  { id: "crosstalk", pattern: /\b(?:zero|no)[- ]cross[- ]?talk\b/i },
-  { id: "instant", pattern: /\binstant(?:ly|aneous(?:ly)?)?\b(?!-UI)/i },
-  { id: "sub-millisecond-bound", pattern: /\bsub-\d+(?:\.\d+)?\s?(?:ms|milliseconds?)\b/i },
-  { id: "hundred-percent", pattern: /\b100\s?%\s+(?:parity|free|isolat\w*|reliab\w*|uptime|compatib\w*|secure|safe|complete)/i },
-  { id: "speed-superlative", pattern: /\b(?:ultra[- ]fast|blazing(?:ly)?[- ]fast|lightning[- ]fast)\b/i },
-  { id: "zero-downtime", pattern: /\bzero[- ]downtime\b/i },
-  { id: "guarantee", pattern: /\bguarantee(?:s|d)?\b/i, allow: /\b(?:no|not|never|without)\b[^.]{0,48}\bguarantee|\bguarantee[^.]{0,24}\b(?:is|are) not\b/i },
-  { id: "exactly-once", pattern: /\bexactly[- ]once\b/i, allow: /\b(?:no|not|never|without)\b[^.]{0,48}\bexactly[- ]once|\bexactly[- ]once[^.]{0,32}\b(?:is|are) not\b/i },
-  { id: "seamless", pattern: /\bseamless(?:ly)?\b/i },
-  { id: "never-lose", pattern: /\bnever (?:lose|loses|lost|drops?)\b/i }
-];
-export const MARKETING_LATENCY_RULE = {
-  number: /\b\d+(?:[.,]\d+)?\s?(?:ms|milliseconds?)\b/i,
-  context: /\b(?:latency|switch\w*|fast(?:er)?|speed|respon\w*|p9\d|per snip|load\w*|render\w*|open(?:s|ing)?)\b/i,
-  qualifier: /\]\(|\b(?:target|goal|gate|budget|unverified|not (?:verified|benchmarked|measured)|estimate[sd]?)\b/i
-};
-/** The unqualified absolute or latency claims a post makes, by rule id, line by line like the public-claims check. */
-export function marketingWordingIssues(text: string): string[] {
-  const issues = new Set<string>();
-  for (const line of text.split("\n")) {
-    for (const rule of MARKETING_ABSOLUTE_RULES) if (rule.pattern.test(line) && !rule.allow?.test(line)) issues.add(rule.id);
-    if (MARKETING_LATENCY_RULE.number.test(line) && MARKETING_LATENCY_RULE.context.test(line) && !MARKETING_LATENCY_RULE.qualifier.test(line)) issues.add("latency-number");
-  }
-  return [...issues];
-}
+/** The unqualified claims SpaceApp's public documents never make, by the ids of scripts/check-public-claims.mjs (a contracts test keeps them equal);
+ *  the API asks the model which of them a text makes (copilot-wording.ts). */
+export const MARKETING_CLAIMS = ["zero-latency", "crosstalk", "instant", "sub-millisecond-bound", "hundred-percent", "speed-superlative", "zero-downtime", "guarantee", "exactly-once", "seamless",
+  "never-lose", "latency-number"] as const;
 
 // ---- analytics -------------------------------------------------------------------------------------
 /** One daily value of a public metric (GitHub stars, npm downloads, ...), per owner. */

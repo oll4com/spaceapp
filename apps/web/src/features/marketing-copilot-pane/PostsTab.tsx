@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { MARKETING_ASSET_ALT_MAX, MARKETING_CAMPAIGN_TEMPLATES, MARKETING_CHANNEL_DEFAULT_FORMAT, MARKETING_CHANNEL_DEFAULT_VIDEO_FORMAT, MARKETING_CHANNEL_LABELS, marketingWordingIssues, type MarketingCampaign, type MarketingPost, type MarketingPostKind, type MarketingPostStatus } from "@space/contracts";
+import { MARKETING_ASSET_ALT_MAX, MARKETING_CAMPAIGN_TEMPLATES, MARKETING_CHANNEL_DEFAULT_FORMAT, MARKETING_CHANNEL_DEFAULT_VIDEO_FORMAT, MARKETING_CHANNEL_LABELS, type MarketingCampaign, type MarketingPost, type MarketingPostKind, type MarketingPostStatus } from "@space/contracts";
 import { api } from "../../api.js";
 import { Check, ExternalLink, Rocket, RotateCcw, Send, Undo2, X } from "../ui-theme/app-icons.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
@@ -66,7 +66,9 @@ function PostCard({ post, paneId, onChanged, nousReviewing = false }: { post: Ma
   const altsEdited = alts.some((alt, index) => alt.trim() !== (post.assets[index]?.alt ?? ""));
   const edited = body !== post.body || (title || null) !== post.title || altsEdited;
   const limit = CHARACTER_LIMIT[post.channel];
-  const issues = marketingWordingIssues(`${title}\n${body}`);
+  // The claims the server read in the saved text; an edited one is not read again here.
+  const wording = post.evidence.wording as { claims?: unknown } | undefined;
+  const issues = !edited && Array.isArray(wording?.claims) ? wording.claims as string[] : [];
   async function run(action: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);

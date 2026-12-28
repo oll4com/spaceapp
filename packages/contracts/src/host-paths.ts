@@ -13,6 +13,8 @@ const fromEnv = (name: string, linux: string, other: () => string) => env[name] 
 
 /** Where Space is installed: bin, secrets, var and the default room project. */
 export const SPACE_INSTALL_ROOT = fromEnv("SPACE_HOST_INSTALL_ROOT", "/opt/spaceapp", () => `${userHome}/.spaceapp`);
+/** The install root the web bundle knows (it has no env): the one its rooms and panes name, also where the server's differs (Native). */
+export const WEB_INSTALL_ROOT = "/opt/spaceapp";
 /** The home of the user the CLI panes and agents run as (its .codex, skills and plugins). */
 export const SPACE_AGENT_HOME = fromEnv("SPACE_HOST_AGENT_HOME", "/var/lib/spaceapp-user", () => userHome);
 /** Where Space Memory and the agent guidance documents live. */

@@ -219,6 +219,8 @@ const publicScripts = new Set([
   "scripts/space-monitoring-copilot-mcp.mjs",
   "scripts/space-engineer-copilot-mcp.mjs",
   "scripts/space-site-signins-tools.mjs",
+  // apps/api/tests/user-mcp-servers.test.ts starts it; missing, the public API suite failed (1.3.2 candidate 7571ac5b).
+  "scripts/space-user-mcp.mjs",
   "scripts/space-security-inventory.mjs",
   "scripts/space-security-probe.sh",
   "scripts/space-security-scanner-setup.mjs",
@@ -511,6 +513,10 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACXBIWXM
     return text.replace('      await new PostgresSpaceStore(pool).createRoom({ name: "Before M2" }, undefined, "user:operator");',
       `      await client.query(\`INSERT INTO rooms (id, name, description, room_order, pane_cap, trace_id, created_at, updated_at, kind, owner_user_id)
         VALUES ('room:beforem2', 'Before M2', '', 0, 16, 'trace:tenants', now(), now(), 'WORKSPACE', 'user:operator')\`);`);
+  }
+  if (path === "apps/api/tests/vault-broker-pin.test.ts") {
+    // 1.3.2 rehearsal: deploy/space-guard is a private host script; its one case goes, the broker's own PIN cases stay.
+    return text.replace(/  it\("lets deploy\/space-guard run [\s\S]*?\n  \}\);\n\n?/, "").replace('import { spawnSync } from "node:child_process";\n', "");
   }
   if (path === "apps/api/tests/setup.test.ts") {
     return text.replace('expect(login.cookies[0]?.name).toBe("space_session")', 'expect(login.cookies.find(cookie => cookie.name === "space_session")?.value).toBeTruthy()');
@@ -1126,6 +1132,11 @@ export async function runCli(argv) {
   }
   const sourceCommit = git(["rev-parse", "HEAD"], sourceRoot);
   const tree = trackedTree(sourceCommit, sourceRoot);
+  // Without this a fixed or renamed test leaves its entry behind and the list only grows (review 1.2.1: 60 entries, then 74).
+  const staleExclusions = resolve(sourceRoot) === repoRoot ? [] : [...privateOnlyTests.keys()].filter((path) => !tree.paths.includes(path));
+  if (staleExclusions.length) {
+    throw new Error(`scripts/public-test-exclusions.json names tests the source does not have: ${staleExclusions.join(", ")}`);
+  }
   let temporaryRoot = null;
   const outputRoot = options.verify
     ? join(temporaryRoot = await mkdtemp(join(tmpdir(), "spaceapp-public-export-")), "tree")

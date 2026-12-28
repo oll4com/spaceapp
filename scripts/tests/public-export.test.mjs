@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -153,6 +153,9 @@ test("public path policy never exports SpaceApp Native or the licence service", 
 test("public path policy exports application tests except the reviewed private-only ones", () => {
   // Review F15 (2026-10-14): every app and package test is public unless it cannot pass outside
   // the private environment; scripts/public-test-exclusions.json names each one with its reason.
+  // Only shrinks: a new private case goes to its own small file, or its fixture is made neutral.
+  const exclusions = JSON.parse(readFileSync(new URL("../public-test-exclusions.json", import.meta.url), "utf8"));
+  assert.ok(Object.keys(exclusions).length <= 43, "scripts/public-test-exclusions.json grew");
   assert.equal(isPublicExportPath("apps/api/tests/private-runtime.test.ts"), true);
   // Third-party licence texts ship with the code that carries them (Claude review 1.1.7 F5).
   assert.equal(isPublicExportPath("THIRD_PARTY_LICENSES/google-material-symbols.txt"), true);
@@ -162,7 +165,9 @@ test("public path policy exports application tests except the reviewed private-o
   assert.equal(isPublicExportPath("scripts/tests/private-ops.test.mjs"), false);
   // *-postgres tests ship: public CI pulls the compose file's PostgreSQL image, and without it they skip.
   assert.equal(isPublicExportPath("packages/db/tests/new-feature-repository-postgres.test.ts"), true);
-  assert.equal(isPublicExportPath("packages/db/tests/task-titles-postgres.integration.test.ts"), false);
+  assert.equal(isPublicExportPath("packages/db/tests/task-titles-postgres.integration.test.ts"), true);
+  assert.equal(isPublicExportPath("packages/gateway/tests/key-pools.test.ts"), true);
+  assert.equal(isPublicExportPath("packages/gateway/tests/key-pools-hand-sync.test.ts"), false);
   assert.equal(isPublicExportPath("apps/api/tests/postgres-free.test.ts"), true);
   assert.equal(isPublicExportPath("apps/api/tests/constant-time-token.test.ts"), true);
   assert.equal(isPublicExportPath("apps/api/tests/route-rate-limits.test.ts"), true);

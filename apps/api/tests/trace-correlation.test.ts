@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ServiceError } from "@temporalio/client";
 import { InMemorySpaceStore } from "@space/runtime";
-import { parseTraceparent, type RoomAgentSupervisorQueueItem } from "@space/contracts";
+import { parseTraceparent } from "@space/contracts";
 import { createApp } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
 import { apiDomainMetrics } from "../src/api-metrics.js";
@@ -245,21 +245,10 @@ describe("workflow starters", () => {
     expect(apiDomainMetrics.render()).not.toContain("10.0.0.9");
   });
 
-  it("adds the traceparent to queued room-agent turns and links background actions to their origin", async () => {
-    requestTraceContexts.remember("req:roomagent0001", createRequestTraceContext(inbound));
-    const signalWithStart = vi.fn(async () => ({ signaledRunId: "run-2" }));
+  it("links background room actions to their origin", async () => {
     const start = vi.fn(async () => ({}));
-    const clientFactory = vi.fn(async () => ({ client: { workflow: { signalWithStart, start } }, close: vi.fn(async () => undefined) })) as unknown as TemporalClientFactory;
+    const clientFactory = vi.fn(async () => ({ client: { workflow: { start } }, close: vi.fn(async () => undefined) })) as unknown as TemporalClientFactory;
     const coordinator = new TemporalRoomAgentWorkflowCoordinator({ address: "unused", namespace: "default", taskQueue: "proof", clientFactory });
-    const item: RoomAgentSupervisorQueueItem = {
-      missionId: "room_agent_mission:trace",
-      turn: { ...turn, traceId: "req:roomagent0001", permissionMode: null, collaborationMode: "default" }
-    };
-
-    await coordinator.enqueue(item);
-    const signalOptions = (signalWithStart.mock.calls[0] as unknown as [string, { signalArgs: RoomAgentSupervisorQueueItem[] }])[1];
-    expect(parseTraceparent(signalOptions.signalArgs[0]?.turn.traceparent)?.traceId).toBe(inboundTraceId);
-
     requestTraceContexts.remember("req:internal0001", createRequestTraceContext(inbound));
     await coordinator.enqueueAction("room_agent_action:1", {
       roomId: turn.roomId, missionId: "room_agent_mission:trace", agentPaneId: turn.paneId, agentSessionId: "agent_session:1",

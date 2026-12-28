@@ -1,4 +1,4 @@
-import type { ClipboardItem, ManagedPlanExecution } from "@space/contracts";
+import { isEngineerTab, type ClipboardItem, type ManagedPlanExecution, type Pane } from "@space/contracts";
 import type { NousPlanMarksRepository, PaneReport } from "@space/db";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import { nextPlanStep } from "./digest.js";
@@ -22,7 +22,7 @@ export interface NousPlanActivity {
   changedAt: string; hours: number;
   /** The pane working on it: null when no open pane does; its state is null when the room could not be read. */
   pane: { label: string; state: string | null; since: string | null } | null;
-  /** No open pane Nous sees, but a live pane in a room Nous is kept out of (nousExcluded) works on it: never stalled, never "open a pane". */
+  /** No open pane Nous sees, but a live pane in a room Nous is kept out of (nousExcluded) or an Engineer Copilot tab works on it: never stalled, never "open a pane". */
   elsewhere: boolean;
   /** The pane's newest report, "HH:MM UTC status: summary". */
   lastReport: string | null;
@@ -71,7 +71,7 @@ export async function nousPlanActivity(input: {
   /** A hard server hold (merge queue paused or down, plan controller off: plan-map.ts HARD_HOLDS) is on: every held plan stays held. */
   hardHold?: boolean;
   stalledHours?: number; now?: Date;
-  /** The plans live panes in Nous-excluded rooms work on (`plansOnHiddenPanes`). */
+  /** The plans live panes Nous does not list work on (`hiddenRoomPlans`), and the ids of the open Engineer Copilot tabs. */
   elsewhere?: Set<string>;
 }): Promise<NousPlanActivity[]> {
   const now = input.now ?? new Date();
@@ -100,7 +100,7 @@ export async function nousPlanActivity(input: {
     // run while no pane works on it. Only a hard server hold, or a plan with no runnable step (the waiting ones marked BLOCKED), stays held.
     const hidden = parkEndsItself(plan, now.getTime()) || (hold !== null && (input.hardHold === true || !openStep || pane?.state === "working"));
     // 28/11 08:02 UTC (operator ran clipboard:CCIzkVBIbPpG in their Nous-off room Alex; Nous dispatched it again): their pane counts as the plan's.
-    const elsewhere = !open && input.elsewhere?.has(plan.id) === true;
+    const elsewhere = !open && Boolean(input.elsewhere?.has(plan.id) || (plan.paneId && input.elsewhere?.has(plan.paneId)));
     // 28/11 14:10 UTC (Emma worked on clipboard:wlUxcV7ZoUHe while its own pane Bob sat done; Space sent Bob "Continue plan"): another open pane working with its newest report on the plan holds it.
     const workedBy = (input.reports ?? []).some((entry) => entry.planId === plan.id && entry.paneId !== plan.paneId
       && input.samples.some(({ sample }) => sample?.data.some((other) => other.id === entry.paneId && !other.isClosed) && sample.activity[entry.paneId] === "working"));
@@ -119,7 +119,7 @@ export async function nousPlanActivity(input: {
 
 const paneText = (item: NousPlanActivity) => item.pane
   ? `pane ${item.pane.label} ${item.pane.state ?? "state unknown"}${item.pane.since ? ` since ${minute(item.pane.since)}` : ""}`
-  : item.elsewhere ? "on a pane in a room Nous is kept out of (the operator's; do not open another)" : "no open pane";
+  : item.elsewhere ? "on a pane in a room Nous is kept out of or an Engineer Copilot CLI tab (do not open another)" : "no open pane";
 
 /** Plans a live pane in a Nous-excluded room works on: the newest report naming the plan is that pane's, and its newest report names no other plan. */
 export function plansOnHiddenPanes(planReports: PaneReport[], latest: PaneReport[], hiddenPanes: Set<string>): Set<string> {
@@ -128,14 +128,14 @@ export function plansOnHiddenPanes(planReports: PaneReport[], latest: PaneReport
     && [null, report.planId].includes(newest.get(report.paneId)?.planId ?? null)).map((report) => report.planId!));
 }
 
-/** `plansOnHiddenPanes` for the owner's Nous-excluded rooms: only their open panes' ids and reports are read, nothing else; a failed read hides no plan. */
-export async function hiddenRoomPlans(read: { rooms(): Promise<Array<{ id: string; nousExcluded?: boolean | null; archivedAt?: unknown }>>; panes(roomId: string): Promise<Array<{ id: string }>>;
+/** `plansOnHiddenPanes` for the Nous-excluded rooms' open panes and every open Engineer Copilot tab, plus the tabs' own ids (a plan bound to one); a failed read hides no plan. */
+export async function hiddenRoomPlans(read: { rooms(): Promise<Array<{ id: string; nousExcluded?: boolean | null; archivedAt?: unknown }>>; panes(roomId: string): Promise<Array<Pick<Pane, "id"> & Partial<Pick<Pane, "engineerCopilotMetadata">>>>;
   planReports(): Promise<PaneReport[]> }, latest: PaneReport[]): Promise<Set<string>> {
   try {
-    const rooms = (await read.rooms()).filter((room) => room.nousExcluded && !room.archivedAt);
-    if (!rooms.length) return new Set();
-    const panes = new Set((await Promise.all(rooms.map((room) => read.panes(room.id)))).flat().map((pane) => pane.id));
-    return plansOnHiddenPanes(await read.planReports(), latest, panes);
+    const rooms = (await read.rooms()).filter((room) => !room.archivedAt);
+    const panes = (await Promise.all(rooms.map(async (room) => (await read.panes(room.id)).filter((pane) => room.nousExcluded || isEngineerTab(pane))))).flat();
+    if (!panes.length) return new Set();
+    return new Set([...plansOnHiddenPanes(await read.planReports(), latest, new Set(panes.map((pane) => pane.id))), ...panes.filter(isEngineerTab).map((tab) => tab.id)]);
   } catch { return new Set(); }
 }
 

@@ -155,6 +155,10 @@ body:has(.desktop-window-titlebar):not(:fullscreen):not([data-browser-fullscreen
 .source-control-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin-bottom: .6rem; }
 .source-control-dialog p { margin: 0 0 .5rem; }
 .source-control-dialog code { font-family: ui-monospace, monospace; }
+.source-control-pr-comments { display: grid; gap: .5rem; margin: 0 0 .5rem; padding: 0; list-style: none; }
+.source-control-pr-comments li { padding: .45rem .55rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius-sm); }
+.source-control-pr-job { display: flex; align-items: center; justify-content: space-between; gap: .5rem; overflow-wrap: anywhere; }
+.source-control-pr-comments p { margin: .25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .source-control-dialog-actions { display: flex; justify-content: flex-end; gap: .45rem; margin-top: .6rem; }
 .source-control-defaults-dialog { display: grid; gap: .75rem; }
 .source-control-defaults-desc { color: var(--dock-muted); font-size: var(--space-font-size-xs); line-height: 1.4; }

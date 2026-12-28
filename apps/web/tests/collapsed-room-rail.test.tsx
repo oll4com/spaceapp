@@ -40,7 +40,6 @@ function Rail({ overrides, onPopovers }: { overrides: Partial<CollapsedRoomRailP
       snip={{ isSnipToolOpen: false, setIsSnipToolOpen: vi.fn() }}
       isBrowserFullscreen={false}
       minimized={{ showInRail: true, count: 2, runningCount: 1, expanded: false, onToggle: vi.fn() }}
-      onShowToolbar={vi.fn()}
       paneMenus={<span data-testid="pane-menus" />}
       {...overrides}
     />
@@ -65,8 +64,7 @@ describe("CollapsedRoomRail", () => {
   it("closes the rail popovers before acting", () => {
     let popovers: ReturnType<typeof useToolbarPopovers> | null = null;
     const openStickyNote = vi.fn();
-    const onShowToolbar = vi.fn();
-    render(<Rail overrides={{ openStickyNote, onShowToolbar }} onPopovers={(value) => { popovers = value; }} />);
+    render(<Rail overrides={{ openStickyNote }} onPopovers={(value) => { popovers = value; }} />);
     fireEvent.click(screen.getByRole("button", { name: "Music" }));
     expect(popovers!.isVibeMusicOpen).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Sticky note" }));
@@ -74,8 +72,6 @@ describe("CollapsedRoomRail", () => {
     expect(openStickyNote).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Pane layout" }));
     expect(popovers!.isCollapsedPaneLayoutMenuOpen).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Show room toolbar" }));
-    expect(onShowToolbar).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the Notification Center one click away on the rail, with its unread count (operator 4/11: it had vanished)", () => {

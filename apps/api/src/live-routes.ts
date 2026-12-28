@@ -16,8 +16,8 @@ import { sendApiError } from "./http-errors.js";
 import { registerLiveHistoryRoutes } from "./live-history-routes.js";
 import { createLivePersonalMemory } from "./live-personal-memory.js";
 import { buildLiveRoomContext } from "./live-room-context.js";
+import { stripHtml } from "./mail-html-text.js";
 import { fetchPublicUrl, PublicUrlRefusedError } from "./public-url-fetch.js";
-import type { RoomAgentService } from "./room-agent.js";
 import type { RoomPaneController } from "./room-pane-control.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -34,13 +34,12 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
   auth: AuthConfig;
   store: SpaceStore;
   roomPaneController: RoomPaneController;
-  roomAgentService: RoomAgentService;
   routeOptions: Pick<RouteShorthandOptions, "config">;
   assertRoomAccess: (roomId: string, user: AuthUser | null | undefined) => Promise<Room>;
   /** The Agents Dashboard sample, so Live and the Dashboard agree on who is working. */
   readDashboardAgents?: (roomId: string) => Promise<{ activity: Record<string, string> }>;
 }) {
-  const { config, auth, store, roomPaneController, roomAgentService, routeOptions: defaultRouteRateLimitOptions,
+  const { config, auth, store, roomPaneController, routeOptions: defaultRouteRateLimitOptions,
     assertRoomAccess } = options;
   app.post("/api/live/search", defaultRouteRateLimitOptions, async (request) => {
     const body = (request.body as { query?: string; limit?: number; weatherPlace?: string }) || {};
@@ -154,18 +153,7 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
       }
       const html = resp.text;
       const title = html.match(/<title>([^<]+)<\/title>/i)?.[1]?.trim() || rawUrl; // format: html
-      const cleanText = html
-        .replace(/<script[\s\S]*?<\/script>/gi, " ") // format: html
-        .replace(/<style[\s\S]*?<\/style>/gi, " ") // format: html
-        .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ") // format: html
-        .replace(/<[^>]+>/g, " ")
-        .replace(/&nbsp;/gi, " ") // format: html
-        .replace(/&amp;/gi, "&") // format: html
-        .replace(/&lt;/gi, "<")
-        .replace(/&gt;/gi, ">")
-        .replace(/&quot;/gi, '"') // format: html
-        .replace(/\s+/g, " ")
-        .trim();
+      const cleanText = stripHtml(html).replace(/\s+/g, " ").trim();
 
       return {
         url: rawUrl,
@@ -191,9 +179,9 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
     const pending = liveContextReads.get(key);
     if (pending) return pending;
     const read = (async () => {
-      const [panes, mission, board] = await Promise.all([store.listPanes(roomId), roomAgentService.inspectMission(roomId).catch(() => null),
+      const [panes, board] = await Promise.all([store.listPanes(roomId),
         options.readDashboardAgents?.(roomId).catch(() => null) ?? null]);
-      return buildLiveRoomContext({ room, panes, objective: mission?.snapshot?.objective, dashboard: board?.activity,
+      return buildLiveRoomContext({ room, panes, dashboard: board?.activity,
         inspect: pane => roomPaneController.inspect(pane, fresh === "true" ? { fresh: true } : undefined) });
     })();
     liveContextReads.set(key, read);
@@ -244,7 +232,8 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
     audit: async (owner, room, event) => {
       if (!(store instanceof PostgresSpaceStore)) return;
       const key = createHash("sha256").update(JSON.stringify([owner, room])).digest("hex");
-      const directory = `${SPACE_INSTALL_ROOT}/var/live-voice-logs/owners`;
+      // This instance's own var: dev cannot write stable's (EROFS, Sentry SPACEAPP-API-31).
+      const directory = join(config.installRoot, "var/live-voice-logs/owners");
       await mkdir(directory, { recursive: true, mode: 0o700 });
       await appendFile(join(directory, `${key}.jsonl`), JSON.stringify({ ...event, ownerId: owner, roomId: room, recordedAt: nowIso() }) + "\n", { mode: 0o600 });
     }

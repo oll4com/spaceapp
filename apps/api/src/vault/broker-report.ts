@@ -13,7 +13,7 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 export const VAULT_BROKER_BUNDLE_PATH = "/usr/local/libexec/space-vault/broker.mjs";
 /** The bundle's sources: esbuild follows these imports; the dependencies (zod, @noble/curves) come from the lockfile. */
 export const VAULT_BROKER_SOURCES = [
-  "apps/api/src/vault-broker-main.ts", "apps/api/src/vault/broker-server.ts", "apps/api/src/vault/broker-client.ts", "apps/api/src/source-control/errors.ts",
+  "apps/api/src/vault-broker-main.ts", "apps/api/src/vault/broker-server.ts", "apps/api/src/vault/broker-pin.ts", "apps/api/src/vault/broker-client.ts", "apps/api/src/source-control/errors.ts",
   "packages/contracts/src/vault.ts", "packages/contracts/src/vault-crypto.ts", "packages/contracts/src/vault-password.ts", "packages/contracts/src/vault-fill.ts",
   "package-lock.json"
 ] as const;

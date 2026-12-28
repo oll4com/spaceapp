@@ -194,11 +194,18 @@ export function useMailbox(paneId: string, enabled: boolean, initial: Partial<Ma
   useEffect(() => {
     if (!enabled) return;
     let timer: number | undefined;
-    const unsubscribe = subscribeMailCopilotLiveEvents(paneId, () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => void refresh(), LIVE_REFRESH_DEBOUNCE_MS);
-    });
-    return () => { unsubscribe(); window.clearTimeout(timer); };
+    // One live refresh at a time: Gmail takes 1-3 s, so overlapping ones only slowed each other (lag report 24/12). Events meanwhile get one more.
+    let running = false, again = false, stopped = false;
+    const live = async () => {
+      if (running) { again = true; return; }
+      running = true;
+      await refresh();
+      running = false;
+      if (again && !stopped) { again = false; schedule(); }
+    };
+    const schedule = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void live(), LIVE_REFRESH_DEBOUNCE_MS); };
+    const unsubscribe = subscribeMailCopilotLiveEvents(paneId, schedule);
+    return () => { unsubscribe(); stopped = true; window.clearTimeout(timer); };
   }, [enabled, paneId, refresh]);
 
 

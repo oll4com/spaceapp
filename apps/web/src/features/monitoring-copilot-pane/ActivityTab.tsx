@@ -101,7 +101,7 @@ export function ActivityTab({ paneId, events, actions, onChanged }: { paneId: st
         <section className="jc-card mc-actions" aria-label={t("Changes the watch officer made")}>
           <strong>{t("Changes")}</strong>
           <ul className="jc-list">
-            {actions.slice(0, 10).map((action) => (
+            {actions.map((action) => (
               <li key={action.id} className="mc-action" data-status={action.status.toLowerCase()}>
                 <div className="jc-row">
                   <span>{t("{kind} on {target}", { kind: t(ACTION_KIND[action.kind]), target: action.target })}</span>

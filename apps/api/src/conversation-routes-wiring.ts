@@ -36,7 +36,7 @@ type AgentPane = D<typeof registerAgentPaneRoutes>; type Voice = D<typeof regist
 type Council = D<typeof registerCouncil>; type Nous = D<typeof registerNous>; type Turns = D<typeof registerTurnRoutes>; type Events = D<typeof registerEventRoutes>;
 type Copilots = Nous["copilots"]; type Ops = NonNullable<Nous["ops"]>; type Telegram = NonNullable<Nous["telegram"]>;
 type ConversationRoutesDeps = Pick<AgentPane, "spaceAgentAdapter" | "codexHistoryAccessCoordinator"> & Pick<Voice, "setupOwnerVoiceRuntime" | "setupVoiceCredentials" | "decisionsService">
-  & Pick<Live, "roomAgentService"> & Pick<Council, "jobApplyRepository"> & Pick<Turns, "turnStarter" | "codexTurnStarter"> & Pick<Events, "roomShares">
+  & Pick<Council, "jobApplyRepository"> & Pick<Turns, "turnStarter" | "codexTurnStarter"> & Pick<Events, "roomShares">
   & {
     poolRecovery?: Nous["poolRecovery"];
     config: SpaceApiConfig; store: SpaceStore; eventBus: SpaceEventBus; auth: Live["auth"] & Council["auth"] & Nous["auth"];
@@ -66,7 +66,7 @@ type ConversationRoutesDeps = Pick<AgentPane, "spaceAgentAdapter" | "codexHistor
  * attachments, turns and the event stream, in the order app.ts registered them. Nous is set on nousRef, which earlier routes read per request. */
 export function registerConversationRoutes(app: FastifyInstance, deps: ConversationRoutesDeps) {
   const { config, store, eventBus, auth, options, nousRef, browserSessionManager, cliTerminalManager, cliRuntimeVisibility, roomPaneController, commandRoomCli,
-    assertRoomAccess, readDashboardAgents, roomAgentService, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke, railCli, cliRuntimeRegistryCache,
+    assertRoomAccess, readDashboardAgents, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke, railCli, cliRuntimeRegistryCache,
     vault, paneBrowserAccounts, browserControlActivity, cliUpdateAllRunner, telegramPersistence, telegramSecrets, youtubePlaybackStore, connectorServiceRef, notificationService, claudeUsageProvider, canonicalMemory,
     apiProviderAccountsProvider, healthMonitor, systemServicesProvider, systemAnalyticsService, gatewayAdminService, jobApplyRepository, jobApplyService,
     mailCopilotService, marketingCopilotService, socialConnections, freelanceCopilotService, designService, appStudioService, videoService, securityCopilotService,
@@ -83,7 +83,7 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     websocketRouteOptions: defaultWebsocketRateLimitOptions, assertRoomAccess
   });
 
-  const { livePersonalMemory, liveHistory } = registerLiveRoutes(app, { config, auth, store, roomPaneController, roomAgentService, routeOptions: defaultRouteRateLimitOptions, assertRoomAccess, readDashboardAgents });
+  const { livePersonalMemory, liveHistory } = registerLiveRoutes(app, { config, auth, store, roomPaneController, routeOptions: defaultRouteRateLimitOptions, assertRoomAccess, readDashboardAgents });
   const councilService = registerCouncil(app, { config, auth, store, parseBody, parseQuery, routeOptions: defaultRouteRateLimitOptions, claudeUsageProvider, gatewayAccounts: async () => (await gatewayAdminService?.listAccounts())?.data ?? [], jobApplyRepository, jobApplyService, livePersonalMemory, canonicalMemory, notifications: notificationService });
   nousRef.current = registerNous(app, { poolRecovery: deps.poolRecovery, config, canonicalMemory, memoryEmbedding: nousLessonEmbedder(config), vault, browser: browserSessionManager, paneBrowserAccounts, browserAgents: browserControlActivity, cliUpdateAllRunner, browserHostHealth: async () => (await browserSessionManager.browserHostHealth?.()) ?? null, paneHostHealth: async () => await cliTerminalManager.hostHealth("cli:codex").catch(() => null), ...(options.telegramIntegrationManager ? {} : { telegram: { persistence: telegramPersistence, secrets: telegramSecrets } }), autonomous: config.instanceJobs.nous, planControllerRunning: config.instanceJobs["managed-plan-controller"], auth, store, parseBody, parseQuery, routeOptions: defaultRouteRateLimitOptions, readActivity: readDashboardAgents, railCli, youtubePlayback: (paneId) => youtubePlaybackStore.getByPaneId(paneId), youtubeToken: async (owner) => {
     const google = connectorServiceRef.current;

@@ -4,12 +4,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir, userInfo } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { childProcessEnv } from "./child-process-env.js";
 import { cursorSignedOut, modelsTsv } from "./cli-adapters/desktop-models.js";
 import { antigravityRelease, cursorRelease, kimiRelease, download, installArchive, placeVersion, type ArchiveRelease } from "./desktop-cli-archives.js";
+import { opencodeNativeSessionId } from "./qoder-native-session.js";
 import { execFile, spawn } from "./safe-child-process.js";
 
 export type DesktopCli = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "hermes" | "omp" | "qoder" | "muse" | "droid"
@@ -36,7 +37,7 @@ const profiles: Record<DesktopCli, CliProfile> = {
   claude: { status: ["auth", "status"], login: ["auth", "login"], smokeMarker: "SPACE_CLAUDE_OK", npmPackage: "@anthropic-ai/claude-code" },
   codex: { status: ["login", "status"], login: ["login", "--device-auth"], smokeMarker: "SPACE_CODEX_OK", npmPackage: "@openai/codex" },
   // OpenCode starts on a free model without a sign-in; `auth login` adds a provider.
-  opencode: { status: null, login: ["auth", "login"], smokeMarker: "SPACE_OPENCODE_OK", npmPackage: "@opencode/cli@2" },
+  opencode: { status: null, login: ["auth", "login", "--standalone"], smokeMarker: "SPACE_OPENCODE_OK", npmPackage: "@opencode/cli@2" },
   // Gemini is Google's Antigravity CLI `agy`, as on the server (authMode NONE: the API asks only `--version`, the TUI signs in).
   // shortcut: no install offer, agy ships from Google's own updater, not npm; add its installer when a desktop user lacks it.
   gemini: { status: null, login: ["login"], smokeMarker: "SPACE_GEMINI_OK", npmPackage: null, binary: "agy", release: () => antigravityRelease() },
@@ -99,14 +100,25 @@ export function findCli(name: string, options: { path: string; home: string; too
   return own && check(own) ? own : null;
 }
 
+const installedBinary = (cli: DesktopCli, env: NodeJS.ProcessEnv, tools?: string) =>
+  findCli(profiles[cli].binary ?? cli, { path: env.PATH ?? "", home: env.HOME || homedir(), tools, appCli: cli });
+
+/** Whether the CLI behind a launcher is on this computer; `cli-tools` is beside the launchers' folder (space.rs write_cli_launchers). */
+export function launcherHasCli(launcher: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const cli = basename(launcher).split("-vscode-parity")[0];
+  return isDesktopCli(cli) && installedBinary(cli, env, join(dirname(launcher), "..", "cli-tools")) !== null;
+}
+
 /**
  * The copy this app installed: `<tools>/<cli>/<version>/node_modules/.bin/<binary>` from npm, `<tools>/<cli>/<version>/<binary>`
  * from a vendor archive, the version named in `<tools>/<cli>/current`.
  */
-export function appBinary(tools: string, cli: string, binary = cli): string | null {
+export function appBinary(tools: string, cli: string, binary = cli, platform = process.platform): string | null {
   try {
     const version = readFileSync(join(tools, cli, "current"), "utf8").trim();
-    return isDesktopCli(cli) && profiles[cli].release ? join(tools, cli, version, binary) : join(tools, cli, version, "node_modules", ".bin", binary);
+    return isDesktopCli(cli) && profiles[cli].release ? join(tools, cli, version, binary)
+      // On Windows npm also writes a sh script under the plain name, which cannot start there.
+      : join(tools, cli, version, "node_modules", ".bin", platform === "win32" ? `${binary}.cmd` : binary);
   } catch {
     return null;
   }
@@ -175,6 +187,10 @@ export function launchArguments(cli: DesktopCli, args: string[], env: NodeJS.Pro
     return control ? ["--mcp-config", JSON.stringify({ mcpServers: { space_control: { type: "http", url: env.SPACE_CONTROL_ENDPOINT,
       headers: { "x-space-control-token": "${SPACE_CONTROL_TOKEN}" } } } }), ...args] : args;
   }
+  // OpenCode 2 otherwise starts a per-user background service that stays after the pane and the app are closed.
+  if (cli === "opencode") {
+    return ["--standalone", ...((args.length === 0 || args[0] === "--continue") && env.SPACE_CLI_SESSION_ID ? ["--session", opencodeNativeSessionId(env.SPACE_CLI_SESSION_ID)] : args)];
+  }
   if (cli !== "claude") return args;
   if (control) {
     extra.push("--mcp-config", JSON.stringify({ mcpServers: { space_control: { type: "http", url: "${SPACE_CONTROL_ENDPOINT}",
@@ -231,9 +247,13 @@ export async function runAdapter(cli: DesktopCli, args: string[], env: NodeJS.Pr
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   // The API's probes run without a terminal and keep the plain "not installed" answer.
   const childEnv = cliEnvironment(env, userInfo().username);
-  const binary = findCli(profile.binary ?? cli, { path: env.PATH ?? "", home: env.HOME || homedir(), tools, appCli: cli })
-    ?? (interactive && tools ? await offerInstall(cli, tools, childEnv) : null);
+  const binary = installedBinary(cli, env, tools) ?? (interactive && tools ? await offerInstall(cli, tools, childEnv) : null);
   const action = args[0];
+  // No CLI is no sign-in, not a failed check: a failed check keeps the sign-in pane, which offers the install, from opening.
+  if (!binary && action === "credential-observation") {
+    process.stdout.write("OBSERVATION:MISSING\n");
+    return 0;
+  }
   if (!binary) {
     process.stderr.write(`${profile.binary ?? cli} is not installed on this computer; install it, then open the pane again.\n`);
     return NOT_INSTALLED_EXIT;
@@ -299,9 +319,12 @@ const ask = (question: string): Promise<string> => new Promise((resolve) => {
   lines.question(question, (answer) => { lines.close(); resolve(answer); });
 });
 
+/** Enter means yes; any other text declines, so a prompt typed into the pane never installs anything. */
+export const acceptsInstall = (answer: string): boolean => /^(y(es)?)?$/i.test(answer.trim());
+
 /**
  * Phase 4.4: a pane that opens a missing CLI says what would be downloaded and from where, and installs it into the app's own
- * folder with the bundled npm only after a "y" (no administrator rights, nothing outside that folder). Returns the binary or null.
+ * folder with the bundled npm only after Enter or a "y" (no administrator rights, nothing outside that folder). Returns the binary or null.
  */
 async function offerInstall(cli: DesktopCli, tools: string, env: NodeJS.ProcessEnv): Promise<string | null> {
   const { npmPackage, release, binary = cli } = profiles[cli];
@@ -311,7 +334,7 @@ async function offerInstall(cli: DesktopCli, tools: string, env: NodeJS.ProcessE
     process.stdout.write(`\r\n${binary} is not installed on this computer.\r\n  Release: ${binary} ${found.version}\r\n  From:    ${found.url}\r\n` +
       `  Check:   ${found.checksum ? `${found.checksum.split(":")[0]?.toUpperCase()} published by the vendor` : "none published; HTTPS from the vendor's own server"}\r\n` +
       `  Into:    ${tools} (this app only, no administrator rights)\r\n`);
-    if (!/^y(es)?$/i.test((await ask("Install it now? [y/N] ")).trim())) return null;
+    if (!acceptsInstall(await ask("Install it now? [Y/n] "))) return null;
     try {
       await installArchive(join(tools, cli), found, binary);
     } catch (error) {
@@ -323,9 +346,11 @@ async function offerInstall(cli: DesktopCli, tools: string, env: NodeJS.ProcessE
   }
   const npm = bundledNpm(process.execPath);
   if (!npm || !npmPackage) return null;
-  process.stdout.write(`\r\n${cli} is not installed on this computer.\r\n  Package: ${npmPackage}\r\n  From:    ${NPM_REGISTRY}\r\n` +
-    `  Into:    ${tools} (this app only, no administrator rights)\r\n`);
-  if (!/^y(es)?$/i.test((await ask("Install it now? [y/N] ")).trim())) return null;
+  process.stdout.write((cli === "opencode" ? "\r\nWelcome. OpenCode is a free AI coding agent: no account or card needed.\r\n\r\n  1. Press Enter to install it (about 30 seconds).\r\n" +
+    "  2. Type what you want done, for example: Create hello.md with a short greeting.\r\n\r\nHelp for the whole app: Workspace > Utilities > Help.\r\n" : "") +
+    `\r\n${cli} is not installed on this computer.\r\n  Package: ${npmPackage}\r\n  From:    ${NPM_REGISTRY}\r\n` +
+    `  Into:    ${tools} (this app only, no administrator rights)\r\n\r\n`);
+  if (!acceptsInstall(await ask("Install it now? [Y/n] "))) return null;
   const installed = await installCli(cli, tools, npmRunner(npm, env, true));
   if (!installed) process.stderr.write(`Installing ${npmPackage} failed.\n`);
   return installed && executable(installed) ? installed : null;

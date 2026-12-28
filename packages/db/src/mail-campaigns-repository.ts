@@ -23,8 +23,8 @@ export type MailEgressRoutePatch = Partial<Pick<MailEgressRoute, "label" | "stat
 /** A route's mail since a time (SENT, SENDING or UNKNOWN) and how much of it hard-bounced or drew a complaint. */
 export interface MailRouteCounts { sent: number; hard: number; complained: number }
 export type MailTemplateCreateRecord = Pick<MailTemplate, "ownerUserId" | "name" | "language" | "paneId"> & { content: MailTemplateContent; fingerprint: string; madeBy: MailMadeBy };
-export type MailListCreateRecord = Omit<MailList, "id" | "archivedAt" | "createdAt" | "updatedAt">;
-export type MailListPatch = Partial<Pick<MailList, "name" | "description" | "consentBasis" | "archivedAt">>;
+export type MailListCreateRecord = Omit<MailList, "id" | "site" | "archivedAt" | "createdAt" | "updatedAt"> & { site?: string | undefined };
+export type MailListPatch = Partial<Pick<MailList, "name" | "description" | "consentBasis" | "site" | "archivedAt">>;
 export interface MailContactFilter { listId?: string; health?: MailHealth[]; q?: string; limit?: number; offset?: number }
 export type MailCampaignCreateRecord = Omit<MailCampaign, "id" | "status" | "fingerprint" | "approval" | "audience" | "pauseReason" | "pauseCode" | "createdAt" | "updatedAt">;
 export type MailCampaignPatch = Partial<Pick<MailCampaign, "name" | "goal" | "templateId" | "templateVersion" | "senderId" | "listIds" | "schedule" | "pacing"
@@ -278,7 +278,7 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
 
   async createList(input: MailListCreateRecord) {
     if ([...this.lists.values()].some((row) => row.ownerUserId === input.ownerUserId && row.name.toLowerCase() === input.name.toLowerCase())) throw new Error(`A list named ${input.name} exists.`);
-    const at = this.now(); const row: MailList = { ...copy(input), id: newId("mlist"), archivedAt: null, createdAt: at, updatedAt: at };
+    const at = this.now(); const row: MailList = { ...copy(input), site: input.site ?? null, id: newId("mlist"), archivedAt: null, createdAt: at, updatedAt: at };
     this.lists.set(row.id, row); return copy(row);
   }
   async getList(owner: string, id: string) { const row = this.owned(this.lists, owner, id); return row ? copy(row) : null; }
@@ -543,7 +543,7 @@ const versionOf = (row: Row): MailTemplateVersion => ({ templateId: row.template
   html: row.html as string, text: row.body_text as string, variables: row.variables as MailTemplateVersion["variables"],
   attachments: (row.attachments as MailTemplateVersion["attachments"] | undefined) ?? [], fingerprint: row.fingerprint as string, madeBy: row.made_by as MailMadeBy, createdAt: isoNow(row.created_at) });
 const listOf = (row: Row): MailList => ({ id: row.id as string, ownerUserId: row.owner_user_id as string, name: row.name as string, description: row.description as string,
-  source: row.source as MailList["source"], consentBasis: row.consent_basis as MailList["consentBasis"], archivedAt: iso(row.archived_at), createdAt: isoNow(row.created_at), updatedAt: isoNow(row.updated_at) });
+  source: row.source as MailList["source"], consentBasis: row.consent_basis as MailList["consentBasis"], site: (row.site as string | null) ?? null, archivedAt: iso(row.archived_at), createdAt: isoNow(row.created_at), updatedAt: isoNow(row.updated_at) });
 const contactOf = (row: Row): MailContact => ({ id: row.id as string, ownerUserId: row.owner_user_id as string, address: row.address as string, domain: row.domain as string, name: row.name as string,
   attributes: row.attributes as Record<string, string>, health: row.health as MailHealth, healthReasons: row.health_reasons as string[], healthCheckedAt: iso(row.health_checked_at),
   softBounces: row.soft_bounces as number, lastEngagedAt: iso(row.last_engaged_at), createdAt: isoNow(row.created_at), updatedAt: isoNow(row.updated_at) });
@@ -675,8 +675,8 @@ export class PostgresMailCampaignsRepository implements MailCampaignsRepository 
   }
 
   async createList(input: MailListCreateRecord) {
-    const [row] = await this.rows(`INSERT INTO mail_campaign_lists(id,owner_user_id,name,description,source,consent_basis) VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [newId("mlist"), input.ownerUserId, input.name, input.description, input.source, input.consentBasis]);
+    const [row] = await this.rows(`INSERT INTO mail_campaign_lists(id,owner_user_id,name,description,source,consent_basis,site) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [newId("mlist"), input.ownerUserId, input.name, input.description, input.source, input.consentBasis, input.site ?? null]);
     return listOf(row!);
   }
   async getList(owner: string, id: string) { const [row] = await this.rows("SELECT * FROM mail_campaign_lists WHERE owner_user_id=$1 AND id=$2", [owner, id]); return row ? listOf(row) : null; }
@@ -684,7 +684,7 @@ export class PostgresMailCampaignsRepository implements MailCampaignsRepository 
     return (await this.rows("SELECT * FROM mail_campaign_lists WHERE owner_user_id=$1 AND ($2 OR archived_at IS NULL) ORDER BY name", [owner, includeArchived])).map(listOf);
   }
   async updateList(owner: string, id: string, patch: MailListPatch) {
-    const set = assignments(patch, { name: "name", description: "description", consentBasis: "consent_basis", archivedAt: "archived_at" }, JSON_COLUMNS, 3);
+    const set = assignments(patch, { name: "name", description: "description", consentBasis: "consent_basis", site: "site", archivedAt: "archived_at" }, JSON_COLUMNS, 3);
     const [row] = await this.rows(`UPDATE mail_campaign_lists SET ${[...set.sql, "updated_at=now()"].join(",")} WHERE owner_user_id=$1 AND id=$2 RETURNING *`, [owner, id, ...set.values]);
     return row ? listOf(row) : null;
   }

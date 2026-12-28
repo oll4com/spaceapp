@@ -69,7 +69,12 @@ export interface SqlExecutionOptions {
   sql: string;
   limit?: number;
   sessionId?: string;
+  /** Run it only if the database itself accepts it as a read; else SqlWriteError and nothing has changed. */
+  readOnly?: boolean;
 }
+
+/** The database refused a `readOnly` statement: it writes, or it is several statements and may (docs/agents/protection-pin.md). */
+export class SqlWriteError extends Error {}
 
 export interface SqlExecutionResult {
   sessionId: string;

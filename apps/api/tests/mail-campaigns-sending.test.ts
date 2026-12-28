@@ -2,7 +2,7 @@
 // unsubscribe tokens, and the gate: test copies only to own seeds, a review card a person answers, any change sends it back, approval
 // freezes the audience, the sender job paces, never mails twice, re-checks suppression and health, treats a lost answer as UNKNOWN,
 // retries transient errors, marks refused recipients INVALID, pauses on bounces, and an untouched approval goes stale.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mailCampaignCreateSchema, mailCampaignFingerprintInput, mailSenderCreateSchema, mailSuppressionInputSchema, mailTemplateCreateSchema, notificationRaiseInputSchema, nousDecisionKind, type NotificationRaiseInput } from "@space/contracts";
 import { InMemoryMailCampaignsRepository } from "@space/db";
 import { inSendWindow } from "../src/mail-campaigns/campaigns.js";
@@ -14,8 +14,11 @@ import { parseCsv } from "../src/mail-campaigns/import.js";
 import { buildBrief } from "../src/notifications/needs-you-brief.js";
 import { SmtpError, smtpSubmit } from "../src/mail-campaigns/smtp.js";
 import type { MailTransports } from "../src/mail-campaigns/transports.js";
+import { finishSendOnSigterm } from "../src/mail-campaigns/wiring.js";
 import { fakeSmtp } from "./fixtures/fake-smtp.js";
 import { passingDns, stubMailSite } from "./fixtures/mail-campaigns-dns.js";
+import type { TextClassify } from "../src/text-classifier.js";
+import { kindRead } from "./support/text-read-fake.js";
 import { COPILOT_ACTION_DECISIONS } from "../src/nous/copilot-actions.js";
 
 stubMailSite();
@@ -93,7 +96,7 @@ describe("campaign messages", () => {
   });
 });
 
-async function fixture(options: { fail?: (to: string) => Error | null; csv?: string; perMinute?: number; send?: (raw: Buffer, envelope: { from: string; to: string }) => Promise<{ providerId: string }>; covers?: () => boolean; checkFails?: () => boolean; unsubscribeBases?: Record<string, string>; trackingRelay?: string; trackingRelays?: Record<string, string>; templateHtml?: string;
+async function fixture(options: { fail?: (to: string) => Error | null; csv?: string; perMinute?: number; send?: (raw: Buffer, envelope: { from: string; to: string }) => Promise<{ providerId: string }>; covers?: () => boolean; checkFails?: () => boolean; unsubscribeBases?: Record<string, string>; trackingRelay?: string; trackingRelays?: Record<string, string>; templateHtml?: string; classify?: TextClassify;
   seedMessage?: (owner: string, account: string, messageId: string) => Promise<{ labels: string[]; headers: Array<{ name: string; value: string }> } | null> } = {}) {
   let clock = Date.parse("2026-10-27T08:00:00Z");
   const now = () => new Date(clock).toISOString();
@@ -109,7 +112,7 @@ async function fixture(options: { fail?: (to: string) => Error | null; csv?: str
     return answer ?? { providerId: `id-${sent.length}` };
   } }) } as unknown as MailTransports;
   const repository = new InMemoryMailCampaignsRepository(now);
-  const service = createMailCampaignsService({ repository, transports, now, campaigns: {
+  const service = createMailCampaignsService({ repository, transports, now, classify: options.classify ?? kindRead("SENDER_LIMIT", "sending too many"), campaigns: {
     notify: { raise: async (input) => { cards.push(input); }, resolve: async (_owner, keyName) => { resolved.push(keyName); } },
     mailPane: async () => ({ id: "pane:mailpane1", roomId: "room:mailroom1" }), ownMailboxes: async () => ["operator@gmail.com"], unsubscribeKey: key, dns: passingDns, seedMessage: options.seedMessage, trackingRelay: options.trackingRelay ?? null, trackingRelays: options.trackingRelays,
     ...(options.unsubscribeBases ? { unsubscribeBase: "https://oll4.com/u/?t=", unsubscribeBases: options.unsubscribeBases } : { unsubscribeBase: null }),
@@ -448,6 +451,19 @@ describe("the campaign gate and the sender job", () => {
     expect(await repository.takeNextSend(owner, lost.id)).toBeNull();
   });
 
+  it("a refusal the model did not read, or read unsure, is tried again and never makes the contact INVALID (Φ6 (55))", async () => {
+    for (const answer of [null, { kind: "OTHER", confidence: 0.6 }]) {
+      const { service, repository, owner, campaign, setClock, tick } = await fixture({ classify: (async () => answer) as TextClassify,
+        fail: (to) => to === "bob@shop.gr" ? new SmtpError(550, "RCPT TO: 550 5.1.1 no such user", "RCPT TO") : null });
+      await service.submit(owner, campaign.id);
+      await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+      setClock("2026-11-02T08:00:00Z"); // Monday 10:00 Athens
+      for (let minute = 0; minute < 3; minute++) await tick(1);
+      expect((await repository.listSends(owner, campaign.id, { limit: 10 })).find((send) => send.address === "bob@shop.gr")!.attempts).toBeGreaterThan(0);
+      expect((await service.contact(owner, "bob@shop.gr")).contact.health).not.toBe("INVALID");
+    }
+  });
+
   it("a mail host's own rate limit (550 at RCPT TO) pauses the campaign and keeps the send and the contact as they were (4/12)", async () => {
     const { service, repository, owner, campaign, setClock, tick } = await fixture({ fail: (to) => to === "bob@shop.gr"
       ? new SmtpError(550, "RCPT TO: 550 Email account info@brand.example is sending too many emails - rate\noverlimit", "RCPT TO") : null });
@@ -507,6 +523,32 @@ describe("the campaign gate and the sender job", () => {
     for (let minute = 0; minute < 3; minute++) await tick(1);
     expect(sent).toHaveLength(15);
     expect((await service.campaign(owner, campaign.id)).status).toBe("DONE");
+  });
+
+  it("SIGTERM mid-send: the current mail is stored as SENT, no second one starts, then the process ends (23/12)", async () => {
+    const answer = Promise.withResolvers<{ providerId: string }>();
+    const started = Promise.withResolvers<void>();
+    const { service, repository, owner, campaign, sent, tick } = await fixture({ send: () => { started.resolve(); return answer.promise; } });
+    await service.submit(owner, campaign.id);
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    const before = process.listeners("SIGTERM");
+    const off = finishSendOnSigterm(() => service.stopSending());
+    const onSigterm = process.listeners("SIGTERM").find((listener) => !before.includes(listener))!;
+    const kill = vi.spyOn(process, "kill").mockReturnValue(true);
+    try {
+      const pass = tick(0);
+      await started.promise;
+      onSigterm("SIGTERM");
+      expect(kill).not.toHaveBeenCalled();
+      answer.resolve({ providerId: "late" });
+      await pass;
+      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(process.pid, "SIGTERM"));
+      expect(sent).toHaveLength(1);
+      expect((await service.results(owner, campaign.id)).stats.byStatus).toEqual({ SENT: 1, PENDING: 3 });
+      expect((await repository.listSends(owner, campaign.id, { status: ["SENT"] }))[0]).toMatchObject({ providerId: "late" });
+      // Nothing in flight: no wait at all.
+      expect(service.stopSending()).toBeNull();
+    } finally { kill.mockRestore(); off(); }
   });
 
   it("load: 300 recipients through the real SMTP client into a local sink at 10 a minute, each once, a 4xx retried (plan vxtgxdSGE586 step 8)", async () => {

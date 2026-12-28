@@ -172,6 +172,12 @@ export async function vaultDigest(value: unknown): Promise<string> {
   return b64.encode(new Uint8Array(await subtle().digest("SHA-256", utf8.encode(vaultCanonicalJson(value)))));
 }
 
+/** What a protection PIN grant allows: exactly this request. The browser and the API each compute it, so neither takes the other's word. */
+export async function vaultPinRequestTargets(method: string, url: string, body: unknown): Promise<string[]> {
+  const { pathname, search } = new URL(url, "http://space.invalid");
+  return [await vaultDigest([method, pathname + search, body ?? null])];
+}
+
 /** X25519 key pair (PKCS8 private, raw public) for sealing to a browser's ephemeral key or the broker. */
 export async function generateVaultTransportKey(): Promise<{ privateKey: Uint8Array; publicKey: Uint8Array }> {
   const seed = x25519.utils.randomSecretKey();

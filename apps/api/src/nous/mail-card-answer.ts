@@ -22,7 +22,7 @@ export async function mailCardAnswer(id: string, answer: string, act: { get(id: 
   const option = ask.options?.find((each) => each.toLowerCase() === answer.trim().toLowerCase());
   const yesNo = MAIL_FLAG_YES_NO.some((each) => each === option);
   if (!option || yesNo) {
-    if (!target.account || !target.threadId || !act.fix) return { ok: false, display: "Not answered", result: `${id} cannot take words here (no mail thread or no Mail Copilot): answer with one of its options (${(ask.options ?? []).join(" | ")}). Nothing answered.` };
+    if (!target.account || !target.threadId || !act.fix) return { ok: false, refused: true, display: "Not answered", result: `${id} cannot take words here (no mail thread or no Mail Copilot): answer with one of its options (${(ask.options ?? []).join(" | ")}). Nothing answered.` };
     // Slice 25 (17/12 12:03Z): words for a closed Mail Copilot have no one to do them; the card stays open and its options are the next call.
     try { await act.fix(card.paneId!, { account: target.account, threadId: target.threadId, note: option ? mailFlagFixNote(ask.question, option) : answer }); } catch (error) {
       if (holdCodeOf(error) !== "PANE_CLOSED") throw error;

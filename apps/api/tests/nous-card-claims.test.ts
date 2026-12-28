@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { SpaceNotification } from "@space/contracts";
-import { correctCardClaims } from "../src/nous/card-claims.js";
+import { correctCardClaims as correct } from "../src/nous/card-claims.js";
+import { kindRead } from "./support/text-read-fake.js";
+
+const correctCardClaims = (text: string, getCard: Parameters<typeof correct>[1]) => correct(text, getCard, kindRead("WAITING", "is already open", "still waits", "is open", "waits."));
 
 const card = (id: string, status: SpaceNotification["status"], payload: Record<string, unknown> = {}): SpaceNotification => ({
   id, ownerUserId: "user:operator", roomId: "room:bruno01", paneId: "pane:iris0001", source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
@@ -28,6 +31,9 @@ describe("correctCardClaims (nous_msg:4035f0c5: 'the card is already open in Nee
     expect(await correctCardClaims(text, get)).toEqual({ text, corrected: [] });
     const shut = await correctCardClaims("- notification:shut000001 still waits for you.", get);
     expect(shut.text).toBe("- Card notification:shut000001 is no longer in Needs you: it was closed at 2026-12-08 16:00 UTC: its page is no longer open.");
+    // With no model answer the message stays as written, every character of it.
+    const odd = "...\n\n- notification:shut000001 still waits for you?!  \n";
+    expect(await correct(odd, get)).toEqual({ text: odd, corrected: [] });
     // A lookup that fails never drops or changes the message.
     expect((await correctCardClaims("notification:open000001 is open.", async () => { throw new Error("db down"); })).text).toBe("notification:open000001 is open.");
   });

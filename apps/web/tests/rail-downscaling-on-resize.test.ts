@@ -37,13 +37,17 @@ describe("Rail icon dynamic scaling based on required icon space", () => {
     expect(css).toContain("width: 50px;");
   });
 
+  it("shrinks the room toolbar with the window height for a mouse, never for touch", () => {
+    const css = readFileSync(resolve(__dirname, "../src/features/ui-theme/workspace-chrome.css"), "utf8");
+    expect(css).toMatch(/@media \(pointer: fine\) \{\s*\.space-shell\[data-shell-mode\] \.workspace \.board > \.board-toolbar \{\s*--toolbar-control-size: clamp\(26px, 4dvh, 34px\);/);
+  });
+
   describe("calculateRailScale", () => {
     it("returns MAX_RAIL_SCALE (1.0) when window has plenty of room for all icons", () => {
       // Large enlarged window (e.g. 1034px as in user's request) with 6 health items + 6 toolbar buttons
       const scale = calculateRailScale({
         viewportHeight: 1034,
         toolbarButtonCount: 6,
-        isHealthExpanded: true,
         healthItemCount: 6,
         hasLiveOrb: true,
       });
@@ -56,7 +60,6 @@ describe("Rail icon dynamic scaling based on required icon space", () => {
       const scale = calculateRailScale({
         viewportHeight: 800,
         toolbarButtonCount: 6,
-        isHealthExpanded: false,
         healthItemCount: 0,
         hasLiveOrb: true,
       });
@@ -72,7 +75,6 @@ describe("Rail icon dynamic scaling based on required icon space", () => {
       const scale600 = calculateRailScale({
         viewportHeight: 600,
         toolbarButtonCount: 8,
-        isHealthExpanded: true,
         healthItemCount: 6,
         hasLiveOrb: true,
       });
@@ -85,7 +87,6 @@ describe("Rail icon dynamic scaling based on required icon space", () => {
       const scale650 = calculateRailScale({
         viewportHeight: 650,
         toolbarButtonCount: 8,
-        isHealthExpanded: true,
         healthItemCount: 6,
         hasLiveOrb: true,
       });
@@ -98,7 +99,6 @@ describe("Rail icon dynamic scaling based on required icon space", () => {
       const scaleTiny = calculateRailScale({
         viewportHeight: 400,
         toolbarButtonCount: 8,
-        isHealthExpanded: true,
         healthItemCount: 6,
         hasLiveOrb: true,
       });
@@ -110,7 +110,6 @@ describe("Rail icon dynamic scaling based on required icon space", () => {
       const scale = calculateRailScale({
         viewportHeight: 800,
         toolbarButtonCount: 0,
-        isHealthExpanded: false,
         healthItemCount: 0,
         hasHealthRail: false,
       });
@@ -304,7 +303,8 @@ describe("Rail icon dynamic scaling based on required icon space", () => {
       expect(css).toContain(".space-shell[data-rail-downscaled=\"true\"] .health-indicator-rail");
       expect(css).toContain("width: var(--rail-width, 36px) !important;");
 
-      // Expander must remain hidden by default on desktop outside media queries
+      // Expander must remain hidden by default on desktop outside media queries: the sizing group's display would outrank the rule
+      expect(css).not.toMatch(/\.health-rail-expander,[^{}]*\{[^}]*display:/);
       expect(css).toContain(".space-shell .health-rail-expander { display: none; }");
       expect(css).not.toContain(".space-shell .health-indicator-rail:not(.is-expanded) .health-rail-expander");
 

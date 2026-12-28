@@ -159,6 +159,12 @@ function parseSystemctlStarts(raw: string): Map<string, Pick<SystemServiceUnit, 
   return starts;
 }
 
+/** A Docker install has no systemd, so no units; any other failure stays an error. */
+function noUnitsWithoutSystemd(error: NodeJS.ErrnoException) {
+  if (error.code === "ENOENT") return { stdout: "[]" };
+  throw error;
+}
+
 export async function runSystemServicesCollector(): Promise<SystemServicesResponse> {
   const sampledAt = new Date();
   const [unitsRaw, timersRaw, showRaw] = await Promise.all([
@@ -168,13 +174,13 @@ export async function runSystemServicesCollector(): Promise<SystemServicesRespon
       "--all",
       "--type=service,timer",
       "--output=json"
-    ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }),
+    ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }).catch(noUnitsWithoutSystemd),
     execFileAsync(SYSTEM_SERVICES_COMMAND.command, [
       ...SYSTEM_SERVICES_COMMAND.args,
       "list-timers",
       "--all",
       "--output=json"
-    ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }),
+    ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }).catch(noUnitsWithoutSystemd),
     execFileAsync(SYSTEM_SERVICES_COMMAND.command, [
       ...SYSTEM_SERVICES_COMMAND.args,
       "list-unit-files",

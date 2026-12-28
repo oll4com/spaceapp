@@ -2057,6 +2057,10 @@ describe("Space API", () => {
     const member = { id: "user:member", email: "member@example.com", role: "USER" } as const;
     store.upsertUser(member);
     const app = await createApp({ store, auth: { sessionSecret, devLogin: false, secureCookies: false } });
+    // Ιδιωτικό πεδίο επίτηδες: το listUsersWithRoomCounts προσθέτει συνθετική γραμμή με νέα ώρα.
+    const users = () => structuredClone([...store["users"].values()]);
+    const before = users();
+    expect(before).toContainEqual(member);
     for (const [session, ownerId] of [
       [{ id: "user:other", email: "Member@example.com", role: "ADMIN" }, "user:member"], // another id and role
       [{ id: "user:member", email: "new@example.com", role: "USER" }, "user:member"], // another e-mail
@@ -2065,7 +2069,7 @@ describe("Space API", () => {
       const token = signSessionWithTtl(session, sessionSecret, 600);
       const owner = await app.inject({ method: "GET", url: "/api/auth/owner", headers: { cookie: `space_session=${token}` } });
       expect(owner.json()).toEqual({ ownerId });
-      expect(["user:member", "user:other", "user:unknown"].map((id) => store.getControlActor(id))).toEqual([member, null, null]);
+      expect(users()).toEqual(before);
     }
   });
 
@@ -4840,6 +4844,10 @@ describe("Space API", () => {
       enabled: false,
       statusReason: expect.stringContaining("SPACE_BROWSER_SESSIONS_ENABLED")
     });
+    vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "x".repeat(32));
+    const desktop = await app.inject({ method: "GET", url: "/api/browser/status", headers: { cookie } });
+    vi.unstubAllEnvs();
+    expect(desktop.json()).toMatchObject({ enabled: false, statusReason: expect.stringContaining("Install one") });
 
     const denied = await app.inject({
       method: "POST",
@@ -5178,6 +5186,9 @@ describe("Space API", () => {
         token: "browser-frame-ticket-test-value"
       }
     });
+    const session = async (query: string) => (await app.inject({ method: "GET", url: `/api/panes/${encodeURIComponent(browserPane.id)}/browser/session${query}`, headers: { cookie } })).json();
+    expect((await session("")).frame).not.toBeNull();
+    expect(await session("?frame=0")).toMatchObject({ session: { paneId: browserPane.id }, frame: null });
 
     const viewport = await app.inject({
       method: "POST",
@@ -5651,7 +5662,7 @@ describe("Space API", () => {
       store.createBrowserControlLease({ leaseId: "browser_lease:test", sessionId, paneId: pane.id, roomId: room.id, holderType: "OPERATOR",
         holderId: "user:dev-operator", reason: "Direct browser interaction", ttlSeconds: 300 });
       const handoff = store.createBrowserHandoffRequest({ sessionId, paneId: pane.id, roomId: room.id, requestedByType: "AGENT", requestedById: `cli:t3code:${agent.id}`,
-        reason: "Sign in to NBG: enter the SMS code", ttlSeconds: 1800 });
+        reason: "LOGIN: Sign in to NBG: enter the SMS code", ttlSeconds: 1800 });
       const acquired = await app.inject({ method: "POST", url: `/api/panes/${encodeURIComponent(pane.id)}/browser/control/acquire`, headers,
         payload: { holderType: "OPERATOR", holderId: "space-user", ttlSeconds: 60 } });
       const leaseId = acquired.json().lease.leaseId as string;
@@ -5825,20 +5836,16 @@ describe("Space API", () => {
     expect(first.statusCode).toBe(200);
     expect(first.json()).toMatchObject({status:"TRY_STORED_SIGNIN",signin:{method:"GOOGLE",mailbox:"inbox@example.com"}});
     expect(store.listBrowserHandoffRequests(room.id)).toHaveLength(0);
-    // Operator 12/12 (stage 6): a handoff says which job waits on it, in `purpose` or as a clause of its reason; without either nothing is raised.
-    const bare=await ask(true);
+    // Operator 12/12 (stage 6): a handoff says which job waits on it, in `purpose`; without it nothing is raised, whatever its reason says.
+    const bare=await ask(true,{reason:"challenge so that I can submit the synthetic tax return"});
     expect(bare.statusCode).toBe(200);
-    expect(bare.json()).toMatchObject({status:"PURPOSE_MISSING",message:expect.stringMatching(/`purpose`.*so that I can/)});
+    expect(bare.json()).toMatchObject({status:"PURPOSE_MISSING",message:expect.stringContaining("`purpose`")});
     expect(store.listBrowserHandoffRequests(room.id)).toHaveLength(0);
     const second=await ask(true,{purpose:"submit the synthetic tax return"});
     expect(second.statusCode).toBe(200);
-    expect(second.json().handoff.reason).toContain("LOGIN: [site:example.com] challenge so the agent can submit the synthetic tax return.");
+    expect(second.json().handoff.reason).toContain("LOGIN: [site:example.com] challenge\nFor: submit the synthetic tax return\nSpace:");
     expect(second.json().handoff.reason).toContain("Stored method GOOGLE");
     expect(store.listBrowserHandoffRequests(room.id)).toHaveLength(1);
-    // A session whose tool was loaded before the field says it in its reason.
-    await app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"CANCEL_HANDOFF"}}});
-    const clause=await ask(true,{reason:"challenge so that I can submit the synthetic tax return"});
-    expect(clause.json().handoff.reason).toContain("challenge so that I can submit the synthetic tax return\nSpace:");
   });
 
   it("refuses a LOGIN handoff for a login the Vault holds until it was filled and read back, triedStored or not (7/11 Oracle)", async () => {
@@ -5872,12 +5879,7 @@ describe("Space API", () => {
     await app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"CANCEL_HANDOFF"}}});
     markSignin(owner,"https://signon.oracle.example/","tried");
     expect((await ask("LOGIN","Invalid username or password")).json()).toMatchObject({status:"READ_BACK_FIRST",message:expect.stringContaining("never read")});
-    // A bot check stays the operator's, once its own solver ran on the tab (nous_msg:2b5890bf: a Cloudflare run says nothing about an hCaptcha).
-    const attempt = (solver:string) => store.recordAuditEvent({actorUserId:null,traceId:"req:solver-first",action:"browser.challenge.attempt",targetType:"pane",targetId:browser.id,
-      metadata:{solver,status:"UNSUPPORTED_CHALLENGE",pageId:null,url:"https://signon.oracle.example/"}});
-    attempt("Cloudflare");
-    expect((await ask("CAPTCHA","Solve the hCaptcha")).json()).toMatchObject({status:"RUN_SOLVER_FIRST",tool:"space_browser_hcaptcha"});
-    attempt("hCaptcha");
+    // A bot check stays the operator's; this fixture's tab has no Chrome to read, so no solver could run on it (a read page: cli-browser-cdp.test.ts).
     expect((await ask("CAPTCHA","Solve the hCaptcha")).json().handoff).toBeDefined();
     expect(store.listBrowserHandoffRequests(room.id)).toHaveLength(2);
     await app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"CANCEL_HANDOFF"}}});

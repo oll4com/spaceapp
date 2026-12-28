@@ -12,6 +12,9 @@ export const CODEX_IMAGE_OMITTED = "image content omitted because it could not b
 /** Text naming the context Codex itself opens a thread with. */
 export const codexBootstrapText = (text: string): boolean => /# AGENTS\.md instructions for\s|<environment_context(?:>|\s)/iu.test(text);
 
+/** The summary Codex opens a compacted thread with, written as a user message. */
+export const codexCompactionSummary = (text: string): boolean => /^\s*Another language model started to solve this problem and produced a summary\b/i.test(text);
+
 /** A user record that is only that context. */
 export const codexBootstrapEnvelope = (value: string): boolean =>
   value.startsWith("# AGENTS.md instructions for ") && value.includes("<environment_context>") && value.endsWith("</environment_context>");

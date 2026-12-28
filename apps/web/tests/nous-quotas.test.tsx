@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ codex: vi.fn(), agy: vi.fn(), claude: vi.fn(), apiProviders: vi.fn(), tokenUsage: vi.fn(), credits: vi.fn(), redeem: vi.fn(), load: vi.fn() }));
@@ -17,6 +17,7 @@ vi.mock("../src/api.js", () => ({
 }));
 
 import { cliAccountForecasts } from "../src/features/cli-accounts/cli-account-availability.js";
+import { computeApiProviderMetrics, configuredApiProviders } from "../src/features/desktop-widgets/quota-aggregates.js";
 import { providerQuotaAtReset } from "../src/features/desktop-widgets/quota-overview.js";
 import { NousTokenUsage } from "../src/features/nous/NousTokenUsage.js";
 import { NousQuotas } from "../src/features/nous/NousQuotas.js";
@@ -101,16 +102,20 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
     render(<NousQuotas active isAdmin />);
     const view = await screen.findByRole("region", { name: "Quotas" });
     expect(await within(view).findByText("alpha@example.test")).toBeTruthy();
-    // Operator 15/12 (nous_msg:f6b97aa9): the ADMIN view too leads with every provider's week left, per provider only.
-    await waitFor(() => expect([...view.querySelectorAll(":scope > .aiq > .aiq-provider strong")].map((node) => node.textContent)).toEqual(["Codex", "Antigravity", "Claude"]));
-    expect(view.querySelector(':scope > .aiq > [data-provider="codex"] .aiq-avg[title*="weekly"] b')?.textContent).toBe("65%");
+    // Operator 23/12: one card per provider, the APIs included; its week left (15/12, nous_msg:f6b97aa9) heads the card instead of a second copy on top.
+    await waitFor(() => expect([...view.querySelectorAll(".toolbar-metric-provider-section")].map((node) => node.getAttribute("data-provider"))).toEqual(["antigravity", "codex", "claude", "api"]));
+    expect(view.querySelectorAll('.aiq-provider[data-provider="codex"]')).toHaveLength(1);
+    expect(view.querySelector('.resources-provider-summary [data-provider="codex"] .aiq-avg[title*="weekly"] b')?.textContent).toBe("65%");
+    expect(within(view).getByText(/^Updated .+ · refreshes every minute$/)).toBeTruthy();
     // A reset more than a day away names its date and time.
     expect([...view.querySelectorAll(".account-quota-cell small")].some((node) => /^resets \w{3} \d{1,2} \w{3} \d{2}:\d{2}$/.test(node.textContent ?? ""))).toBe(true);
     fireEvent.click(await within(view).findByRole("button", { name: "Resets 2" }));
     await waitFor(() => expect(mocks.redeem).toHaveBeenCalledWith("codex-b", expect.any(String)));
     fireEvent.click(await within(view).findByRole("button", { name: "Resets 1" }));
     await waitFor(() => expect(mocks.redeem).toHaveBeenCalledWith(claudeId, expect.any(String)));
-    expect(within(view).getByRole("region", { name: "Token usage" })).toBeTruthy();
+    // Operator 23/12: every token figure is in Token costs.
+    expect(within(view).queryByText("Token usage")).toBeNull();
+    expect(mocks.tokenUsage).not.toHaveBeenCalled();
   });
 
   it("leaves out API providers with nothing left to spend and lists Space Gateway's key pools (operator 6/11 21:49 BKK, nous_msg:71a41c2e)", async () => {
@@ -151,6 +156,15 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
     expect(card("antigravity").querySelector(".quota-at-reset")!.textContent).toBe("At resetunknown (no weekly usage reported)");
   });
 
+  it("sums the credit of every Azure account, a paused one's too, and counts a shared reading once (operator 23/12)", () => {
+    const credit = (left: number, scope: string) => ({ left, granted: 5000, currency: "USD", readAt: sampledAt, scope, source: "Billing", stale: false });
+    const list = page([{ id: "azure", providerId: "azure", label: "Azure OpenAI", status: "CONNECTED", balance: "$4613.53", sampledAt, pooledAccounts: [
+      { label: "one", status: "PAUSED", credit: credit(2346.79, "a") }, { label: "two", status: "CONNECTED", credit: credit(4613.53, "b") }, { label: "three", status: "CONNECTED", credit: credit(4613.53, "b") },
+    ] }], "api") as never;
+    expect(configuredApiProviders(list)[0]).toMatchObject({ balance: "$6,960.32", limit: "$10,000.00", usage: "$3,039.68", remainingPercent: 69.6 });
+    expect(computeApiProviderMetrics(list).totalBalanceUsd).toBeCloseTo(6960.32);
+  });
+
   it("says why a provider has no figure at reset", () => {
     const clock = Date.now();
     const claude = (status: string, weeklyResetAt: string | null) => page([{ id: "a", label: "a", email: null, plan: null, status, fiveHourRemainingPercent: 50,
@@ -165,39 +179,49 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
   });
 
   // Operator 5/11 17:26 BKK (plan clipboard:qH5emwVaV6yO): who consumed the tokens, per process and provider (never per account, operator 6/11), day, week or month.
-  it("shows token usage by process and provider, no account bars, the change and the risers, per period", async () => {
-    render(<NousQuotas active />);
-    const usage = await screen.findByRole("region", { name: "Token usage" });
-    await waitFor(() => expect(within(usage).getByText("App Studio")).toBeTruthy());
-    expect(mocks.tokenUsage).toHaveBeenLastCalledWith("day");
-    expect(usage.querySelector(".nous-load-percent")!.textContent).toBe("60.2M");
-    expect(within(usage).getByText("▼ 50% against the same span before (120.3M)")).toBeTruthy();
-    expect(within(usage.querySelector<HTMLElement>('[aria-label="By process"]')!).getByText(/66\.6% · 200 req · 200k\/req · \$30\.00 · 1 pane/)).toBeTruthy();
-    expect(usage.querySelector('[aria-label="By account"]')).toBeNull();
-    expect(within(usage).getByText("5.0M → 20.1M")).toBeTruthy();
-    fireEvent.click(within(usage).getByRole("button", { name: "Week" }));
-    await waitFor(() => expect(mocks.tokenUsage).toHaveBeenLastCalledWith("week"));
-  });
-  it("counts only Nous activity in Token costs across all three periods", async () => {
+  // Operator 23/12: Token costs holds it all, the total split into Nous and everything else.
+  it("splits Token costs into Nous and everything else, with the total, providers and risers, across all three periods", async () => {
     // Plan clipboard:TSRt6U3FDZof step 14: work per token from the Load view, per period.
     const period = (wu: number, usd: number) => ({ days: 1, wu, usd, tokens: usd * 2e6, failed: 0, usdPerWu: usd / wu, mtokPerWu: usd * 2 / wu, failedPerWu: 0 });
     mocks.load.mockResolvedValue({ work: { today: { value: period(5, 20), previous: period(10, 20) }, yesterday: { value: period(1, 1), previous: period(1, 1) },
       week: { value: period(100, 300), previous: period(100, 400) }, month: { value: period(1, 1), previous: period(1, 1) }, days: [] } });
-    render(<NousTokenUsage active nousOnly />);
-    const view = screen.getByRole("region", { name: "Nous token costs" });
+    render(<NousTokenUsage active />);
+    const view = screen.getByRole("region", { name: "Token costs" });
     for (const [label, period] of [["Today", "day"], ["7 days", "week"], ["30 days", "month"]] as const) {
       fireEvent.click(within(view).getByRole("button", { name: label }));
-      await within(view).findByText("$10.00 recorded cost · 100 requests");
+      await within(view).findByText("$40.00 recorded cost · 300 requests");
       expect(mocks.tokenUsage).toHaveBeenLastCalledWith(period);
-      expect(view.querySelector(".nous-load-percent")?.textContent).toBe("20.1M");
-      expect(within(view).queryByText("App Studio")).toBeNull();
+      expect(view.querySelector(".nous-load-percent")?.textContent).toBe("60.2M");
     }
+    const split = within(view).getByLabelText("Nous and everything else");
+    expect([...split.children].map((tile) => tile.textContent)).toEqual(["Nous20.1M33.4%$10.00 · 100 requests", "Everything else40.1M66.6%$30.00 · 200 requests"]);
+    const list = (name: string) => within(view).getByRole("list", { name });
+    expect(within(list("Nous")).getByText("Nous · inbox turns")).toBeTruthy();
+    expect(within(list("Nous")).queryByText("App Studio")).toBeNull();
+    expect(within(list("Everything else")).getByText(/66\.6% · 200 req · 200k\/req · \$30\.00 · 1 pane/)).toBeTruthy();
+    expect(within(list("By provider")).getByText("CLAUDE")).toBeTruthy();
+    expect(within(view).getByText("▼ 50% against the same span before (120.3M)")).toBeTruthy();
+    expect(within(view).getByText("5.0M → 20.1M")).toBeTruthy();
+    expect(view.querySelector('[aria-label="By account"]')).toBeNull();
     expect(within(within(view).getByLabelText("Work per token")).getByText("$1.00/WU")).toBeTruthy(); // 30 days, the last period clicked
     fireEvent.click(within(view).getByRole("button", { name: "7 days" }));
     expect(await within(view).findByLabelText("better, 25% less a unit than the 7 days before")).toBeTruthy();
     // Plan clipboard:TSRt6U3FDZof step 10: the background turn figures, in English.
-    const efficiency = within(view).getByRole("list", { name: "Efficiency" });
+    const efficiency = within(view).getByRole("list", { name: "Nous efficiency" });
     expect(within(efficiency).getByText("Inbox turns")).toBeTruthy();
     expect(within(efficiency).getByText("40 turns · $0.25 a turn · 10% started under 60 s after the last turn · 9.0 tool calls a turn · 9 over 10")).toBeTruthy();
+    // Operator 23/12: work per token sits above the bars, what grew starts closed, and coming back shows the last read at once.
+    expect(within(view).getByLabelText("Work per token").compareDocumentPosition(list("Nous")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(view).getByText("Grew most against the span before").closest("details")!.open).toBe(false);
+    cleanup();
+    mocks.tokenUsage.mockReturnValue(new Promise(() => undefined));
+    render(<NousTokenUsage active />);
+    expect(screen.getByText("$40.00 recorded cost · 300 requests")).toBeTruthy();
+    // Operator 24/12: and after a page reload, when only this device's storage holds it.
+    cleanup();
+    vi.resetModules();
+    const reloaded = await import("../src/features/nous/NousTokenUsage.js");
+    render(<reloaded.NousTokenUsage active />);
+    expect(screen.getByText("$40.00 recorded cost · 300 requests")).toBeTruthy();
   });
 });

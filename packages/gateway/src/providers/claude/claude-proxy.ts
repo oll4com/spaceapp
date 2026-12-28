@@ -111,6 +111,10 @@ export function withStaleThinkingDropped(body: Record<string, unknown>): Record<
   return { ...body, thinking: { ...thinking, block_binding: { prefix_mismatch_behavior: "drop_block" } } };
 }
 
+/** Whether the request's history carries thinking blocks, the only ones Anthropic checks against their conversation. */
+const replaysThinking = (body: Record<string, unknown>) => Array.isArray(body.messages) && (body.messages as Array<{ content?: unknown } | null>)
+  .some((message) => Array.isArray(message?.content) && (message.content as Array<{ type?: unknown } | null>).some((block) => block?.type === "thinking" || block?.type === "redacted_thinking"));
+
 /** Claude Code sends a session id header; older clients carry the session in `metadata.user_id`. */
 function stickySource(request: FastifyRequest, body: Record<string, unknown>): { source: string; raw: string } | null {
   const session = header(request, "x-claude-code-session-id");
@@ -390,8 +394,9 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
           await options.pool.markQuotaExceeded(account, { ...failure.error, resetsAt: claudeAccessReturnsAt(failure.message) ?? failure.error.resetsAt });
         }
         // A client that edits its history (Qoder) would fail every later turn the same way: once more on the same
-        // account, with the stale thinking blocks dropped as the error itself suggests.
-        const dropped = extraBetas.length === 0 && failure.status === 400 && failure.message.includes("bound to a different conversation")
+        // account, with the stale thinking blocks dropped. Anthropic gives that refusal no code of its own, so any 400 of a
+        // request that replays thinking is tried once so; refused again, it goes to the client.
+        const dropped = extraBetas.length === 0 && failure.status === 400 && replaysThinking(outgoing)
           ? withStaleThinkingDropped(outgoing) : null;
         if (dropped) {
           upstreamBody = JSON.stringify(dropped);

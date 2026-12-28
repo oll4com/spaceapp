@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { GatewayRequestLog, NousTurnFacts } from "@space/contracts";
+import type { Effect } from "../effects.js";
 import { NOUS_STEP_LOG_DAYS } from "./step-log.js";
+import { NOUS_TOOL_EFFECTS } from "./tool-effects.js";
 
 /**
  * Plan clipboard:coWUp-NOwDb6 step 4: one turn's steps from the step log (step-log.ts), for the dock's Turn trace (ADMIN only, nous/routes.ts).
@@ -20,8 +22,9 @@ export interface NousTurnTrace {
   totals: { tools: number; failed: number; ms: number | null; costUsd: number | null; llmCostUsd: number | null };
 }
 
-/** Tools whose effect leaves Space (mail, posts, payments, bookings); wide on purpose: a false match only adds a confirm. */
-const EXTERNAL_TOOL = /mail|publish|post|send|social|campaign|pay|purchase|book|tweet|reply/i;
+/** Tools whose declared effects leave Space (sends, payments); one that declares none here counts too: it only adds a confirm. */
+const EXTERNAL_EFFECTS: ReadonlySet<Effect> = new Set(["EXTERNAL_SEND", "PAYMENT", "PURCHASE"]);
+const actsOutside = (name: string) => (NOUS_TOOL_EFFECTS as Record<string, readonly Effect[]>)[name]?.some((effect) => EXTERNAL_EFFECTS.has(effect)) ?? true;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** Clock skew between the API's turn facts and the gateway's request times. */
 const CALL_WINDOW_MARGIN_MS = 60_000;
@@ -65,7 +68,7 @@ export function createNousTurnTrace(deps: { root: string; facts(owner: string, s
       const tools = steps.filter((line) => line.step === "tool");
       const end = steps.find((line) => line.step === "turn.end");
       return { turnId, turn, steps, text: texts.length ? texts.join("\n\n") : null,
-        external: [...new Set(tools.filter((line) => line.status === "DONE" && EXTERNAL_TOOL.test(String(line.name))).map((line) => String(line.name)))],
+        external: [...new Set(tools.filter((line) => line.status === "DONE" && actsOutside(String(line.name))).map((line) => String(line.name)))],
         totals: { tools: tools.length, failed: tools.filter((line) => line.status === "FAILED").length,
           ms: typeof end?.ms === "number" ? end.ms : null, costUsd: turn?.costUsd ?? (typeof end?.costUsd === "number" ? end.costUsd : null),
           llmCostUsd: rows.length ? rows.reduce((sum, row) => sum + (row.costUsd ?? 0), 0) : null } };

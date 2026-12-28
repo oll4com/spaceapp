@@ -142,7 +142,7 @@ describe("Nous Live's realtime voice (nous_msg:7f739948)", () => {
     const openai = options.providers.find((provider) => provider.id === "openai")!;
     expect(openai).toMatchObject({ ready: false, free: false, state: expect.stringMatching(/No balance/) });
     expect(options.providers.filter((provider) => provider.ready).map((provider) => provider.id)).toEqual(["device", "google"]);
-    expect(options.providers.some((provider) => ["fish", "cartesia", "murf", "livekit", "assemblyai"].includes(provider.id))).toBe(false);
+    expect(options.providers.some((provider) => ["fish", "cartesia", "murf", "livekit", "assemblyai", "deepgram"].includes(provider.id))).toBe(false);
 
     const limited = setup([], { gatewayAccounts: async () => [{ ...google, status: "RATE_LIMITED", primaryWindow: { ...google.primaryWindow, resetAt: "2026-11-17T00:00:00.000Z" } }] as never });
     expect((await limited.live.voiceOptions("user:1")).providers.find((provider) => provider.id === "google")).toMatchObject({ ready: false, state: "Free quota used up; back 2026-11-17 00:00 UTC. Picked, Live starts the next voice with room." });

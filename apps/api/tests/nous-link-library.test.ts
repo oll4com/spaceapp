@@ -153,6 +153,34 @@ describe("the link library", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it("waits for a spent Codex pool, however long, without failing the link or the question", async () => {
+    const keyFile = join(await mkdtemp(join(tmpdir(), "nous-link-")), "key");
+    await writeFile(keyFile, "test-key");
+    let room = false;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => room ? Response.json({ choices: [{ message: { content: analysis() }, finish_reason: "stop" }] }) : new Response("{}", { status: 429 })));
+    try {
+      const { library, read, later } = setup({ chat: gatewayLinkChat({ gatewayUrl: "http://gateway.test", keyFile }) });
+      const { link } = await library.save(owner, { url: "https://example.com/a", notify: false });
+      await library.idle();
+      for (let half = 0; half < 12; half += 1) {
+        expect((await library.view(owner, link.id)).status).toBe("PENDING");
+        await later(30 * 60_000);
+      }
+      room = true;
+      await later(30 * 60_000);
+      expect((await library.view(owner, link.id)).status).toBe("READY");
+      expect(read).toHaveBeenCalledTimes(1);
+      room = false;
+      await library.say(owner, link.id, { clientId: "client-01", content: "Τι λέει;" });
+      await library.idle();
+      for (let half = 0; half < 12; half += 1) await later(30 * 60_000);
+      expect(await library.view(owner, link.id)).toMatchObject({ status: "READY", messages: [{ role: "USER" }] });
+      room = true;
+      await later(30 * 60_000);
+      expect((await library.view(owner, link.id)).messages.at(-1)).toMatchObject({ role: "NOUS", content: analysis() });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("hands work a shutdown cuts off to the next start at once", async () => {
     const repository = new InMemoryNousLinkLibraryRepository();
     const { library } = setup({ repository, read: () => new Promise(() => undefined) });

@@ -6,7 +6,7 @@ import { saveUserSettingDebounced } from "../user-settings/user-settings-manager
 export const LOWER_RAIL_HIDDEN_KEY = "space:room-rail-hidden:v1";
 export const UPPER_RAIL_HIDDEN_KEY = "space:upper-rail-hidden:v1";
 
-export const LOWER_RAIL_NON_HIDEABLE = new Set(["expand"]);
+export const LOWER_RAIL_NON_HIDEABLE = new Set<string>();
 export const UPPER_RAIL_NON_HIDEABLE = new Set<string>();
 
 export const LOWER_RAIL_LABELS: Record<string, string> = {
@@ -27,7 +27,6 @@ export const LOWER_RAIL_LABELS: Record<string, string> = {
   docks: "Docks",
   tools: "Tools",
   fullscreen: "Full screen",
-  expand: "Show room toolbar",
   more: "More",
   "minimized-bar": "Minimized panes",
 };

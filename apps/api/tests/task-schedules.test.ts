@@ -212,10 +212,10 @@ describe("scheduled tasks", () => {
     const due = Date.parse("2026-10-15T10:00:10.000Z");
     const nousOff = ["room:mine", "room:off"];
     const caps = { "room:mine": 16, "room:off": 16, "room:spare": 16 };
-    // The operator's conversation: the task waits in its own pane, though an idle pane sits beside it.
+    // The operator's own task waits in its own pane, though an idle pane sits beside it.
     const held = fixture(emptyPrompt, { openPane: true, nousOff, caps });
     held.panes["pane:kept"] = { ...cliPane, id: "pane:kept" } as Pane;
-    const a = held.add("Run the A/B.", every2h, "pane:kept");
+    const a = held.store.upsertTaskItem({ ownerUserId: owner, title: "A/B", objective: "Run the A/B.", status: "OPEN", source: "MANUAL", paneId: "pane:kept", schedule: every2h });
     noteOperatorPromoteLine("pane:kept", "a later line of theirs", "pane-prompt", due - 60_000);
     vi.setSystemTime(due);
     expect(await held.runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
@@ -237,10 +237,26 @@ describe("scheduled tasks", () => {
     const pool = (key: string, nowLeft: number) => ({ key, name: key, provider: null, accounts: 1, nowLeft, atReset: null, pace: null }) as unknown as NousProviderRoom;
     const noRoom = fixture(emptyPrompt, { openPane: true, nousOff, caps, providerRooms: async () => [pool("gemini", 0), pool("claude", 60)] });
     noRoom.panes["pane:gemini"] = { ...cliPane, id: "pane:gemini", terminalRuntimeId: "cli:gemini" } as Pane;
-    noRoom.add("Read the news.", every2h, "pane:gemini");
+    noRoom.store.upsertTaskItem({ ownerUserId: owner, title: "News", objective: "Read the news.", status: "OPEN", source: "MANUAL", paneId: "pane:gemini", schedule: every2h });
     vi.setSystemTime(due);
     expect(await noRoom.runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
     expect(noRoom.openPane).not.toHaveBeenCalled();
+  });
+
+  it.each([["open", false], ["closed", true]])("never runs an agent's task in its own %s pane of a Keep Nous out room: it moves to another room (operator 23/12 Alex/Nik)", async (_state, isClosed) => {
+    const notice = vi.fn(async () => undefined);
+    const { runner, answer, reopen, openPane, add, get, panes } = fixture(emptyPrompt, { openPane: true, reopen: true, notice, nousOff: ["room:mine"], caps: { "room:mine": 16, "room:spare": 16 } });
+    panes["pane:nik"] = { ...cliPane, id: "pane:nik", isClosed } as Pane;
+    const task = add("Measure the refusals.", { recurrence: { kind: "ONCE", at: new Date(start + 30_000).toISOString() }, timeZone: "UTC" }, "pane:nik");
+    vi.setSystemTime(start + 60_000);
+    expect(await runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
+    expect(openPane).toHaveBeenCalledExactlyOnceWith("room:spare", owner);
+    expect(get(task.id)).toMatchObject({ roomId: "room:spare", paneId: "pane:new" });
+    expect(notice).toHaveBeenCalledWith(owner, `task-moved:${task.id}`, expect.stringContaining("Keep Nous out"));
+    vi.setSystemTime(start + 90_000);
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    expect(answer).toHaveBeenCalledExactlyOnceWith(panes["pane:new"], expect.objectContaining({ answer: expect.stringContaining("Measure the refusals.") }), expect.stringMatching(/^task_run:/));
+    expect(reopen).not.toHaveBeenCalled();
   });
 
   it("sends /clear first when Claude Code's idle hint names 150k+ tokens, then types the task at the cleared prompt (plan clipboard:ctqx7SPqkWR2 step 1)", async () => {
@@ -280,6 +296,25 @@ describe("scheduled tasks", () => {
     vi.setSystemTime(Date.parse("2026-10-15T14:00:30.000Z"));
     expect(await runner.tick()).toMatchObject({ RAN: 1 });
     expect(answer).toHaveBeenCalledTimes(4);
+  });
+
+  it("sends /clear first from 60k once the pane's 1 h cache is gone, never in the operator's own conversation (goal 5acd171d, 23/12)", async () => {
+    const firstTyped = async (tokens: number, completedAt: string, operator = false) => {
+      vi.setSystemTime(start);
+      const { runner, answer, add } = fixture({ ...emptyPrompt, tasks: [{ timing: { completedAt } }] }, { contextTokens: async () => tokens });
+      noteSpacePrompt(cliPane.id, Date.parse("2026-10-15T06:00:00.000Z"));
+      if (operator) noteOperatorPaneInput(cliPane.id, "fix the build\r", Date.parse("2026-10-15T07:50:00.000Z")); // over 2 h old: still theirs
+      add("Read the mail signals.", every2h);
+      vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+      await runner.tick();
+      return (answer.mock.calls[0] as unknown as [unknown, { answer: string }])[1].answer;
+    };
+    const cold = "2026-10-15T08:30:00.000Z";
+    expect(await firstTyped(100_000, cold)).toBe("/clear");
+    expect(await firstTyped(100_000, "2026-10-15T09:30:00.000Z")).toContain("Read the mail signals.");
+    expect(await firstTyped(40_000, cold)).toContain("Read the mail signals.");
+    expect(await firstTyped(100_000, cold, true)).toContain("Read the mail signals.");
+    noteSpacePrompt(cliPane.id, start); // later tests start with Space's prompt last
   });
 
   it("types tasks due together a minute apart (plan clipboard:ctqx7SPqkWR2 step 4: the 09:00 burst)", async () => {

@@ -5,7 +5,7 @@ import { AccountPool } from "../src/accounts/account-pool.js";
 import { apiKeyAccountActions, googleAiEntry, registerApiKeyAccountRoutes } from "../src/admin/api-key-accounts.js";
 import { generateGatewayApiKey } from "../src/api-keys.js";
 import { createCredentialCipher } from "../src/credential-cipher.js";
-import { googleRetrySeconds } from "../src/providers/google-ai/embeddings.js";
+import { classifyGoogleAiFailure, googleRetrySeconds } from "../src/providers/google-ai/embeddings.js";
 import { apiKeyRefresher, registerEmbeddingsRoute } from "../src/providers/openai-api/embeddings-proxy.js";
 import { RequestLogWriter } from "../src/request-log-writer.js";
 import { createGatewayServer } from "../src/server.js";
@@ -122,6 +122,8 @@ describe("Google AI keys and Gemini embeddings", () => {
       { retryDelay: "20s" }] } });
     // 2030-01-10 20:00 UTC is 12:00 in Los Angeles: twelve hours (and a minute) to the reset.
     expect(googleRetrySeconds(perDay, Date.parse("2030-01-10T20:00:00Z"))).toBe(12 * 3600 + 60);
+    expect(classifyGoogleAiFailure(400, JSON.stringify({ error: { code: 400, status: "FAILED_PRECONDITION" } }))).toBe("quota");
+    expect(classifyGoogleAiFailure(400, JSON.stringify({ error: { code: 400, status: "INVALID_ARGUMENT", message: "Check your billing." } }))).toBe("surface");
     expect(googleRetrySeconds("not json")).toBeNull();
     expect(googleRetrySeconds(JSON.stringify({ error: { code: 429 } }))).toBeNull();
   });

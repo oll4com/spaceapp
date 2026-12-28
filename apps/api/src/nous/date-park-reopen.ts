@@ -4,9 +4,37 @@
  */
 import type { ClipboardItem, Pane, Room, TaskItem } from "@space/contracts";
 import { openPlanStep } from "./stalled-plans.js";
+import { armedTrigger } from "./task-waits.js";
 import { nothingLeft } from "./done-left.js";
 import { parkedUntil, savedAskOf, workOpen } from "./save-request.js";
 import type { NousToolDeps, NousToolOutcome } from "./tool-deps.js";
+
+/** RoomCloseout.reopenAt of a pane its own trigger task brings back; no date, so `undatedPlan` holds the pane for any step that can run. */
+export const REOPENS_ON_TRIGGER = "when its trigger fires";
+/** Said to Nous beside EVENT_WAIT_ASK (save-request.ts): the report triggerParked takes. */
+export const DECLARE_TRIGGER = "it closes once its report names that task (space-progress waiting \"...\" --next <task:id>, the id alone)";
+const TRIGGER_WAITS = new Set(["WAITING", "BLOCKED"]);
+/**
+ * Operator 24/12 («Ναι σε ολα!!»: a pane with no step of its own that waits for an event closes and reopens on it): the CLI panes with an armed trigger task of
+ * their own or of their plan, no plan step that can run, no wait on the operator, and a waiting or blocked last own report whose `next` is that task's id
+ * (operator 24/12, «ναι σε ολα»: Leo closed on a trigger that watched something else). Without such a task, or not declared, the pane stays open.
+ */
+export async function triggerParked(panes: ReadonlyArray<{ pane: Pane; plan: ClipboardItem | null }>, tasks: readonly TaskItem[], plans: readonly ClipboardItem[],
+  lastReport: (paneId: string) => Promise<{ status: string; next?: string | null } | null>): Promise<Set<string>> {
+  const armed = tasks.filter(armedTrigger);
+  return new Set((await Promise.all(panes.map(async ({ pane, plan }) => {
+    const own = pane.mode === "TERMINAL" ? armed.filter((task) => task.paneId === pane.id || (plan && task.planId === plan.id)) : [];
+    if (!own.length || plan?.waitsOn?.kind === "OPERATOR" || undatedPlan(plans, pane.id, REOPENS_ON_TRIGGER)) return [];
+    const last = await lastReport(pane.id).catch(() => null);
+    return last && TRIGGER_WAITS.has(last.status) && own.some((task) => task.id === last.next) ? [pane.id] : [];
+  }))).flat());
+}
+
+export interface TriggerWaits { now: number; /** triggerParked's panes. */ triggered?: ReadonlySet<string> }
+/** What a waiting CLI pane reopens on: its date, or its trigger task; null when nothing brings it back. */
+export const reopensOn = (input: Parameters<typeof parkedUntil>[0] & { pane: Pane }, ctx: TriggerWaits): string | null => parkedUntil(input, ctx.now) ?? (ctx.triggered?.has(input.pane.id) ? REOPENS_ON_TRIGGER : null);
+/** Nous's own mark of an undated wait holds nothing once a trigger brings the pane back. */
+export const triggerEndsMark = (verdict: string, pane: Pane, ctx: TriggerWaits): boolean => (verdict === "WAITING_OTHER" || verdict === "BLOCKED") && ctx.triggered?.has(pane.id) === true;
 
 /**
  * Pane id → the date it waits for (RoomCloseout.reopenAt). space_send_to_pane skips the save's second reading for these (the reading names the
@@ -27,6 +55,7 @@ export async function withReopenTasks(closed: NousToolOutcome, deps: Pick<NousTo
   const waiting: Pane[] = [], lines: string[] = [];
   for (const pane of panes) {
     const at = reopenAt.get(pane.id), setAt = waitSetAt.get(pane.id);
+    if (at === REOPENS_ON_TRIGGER) { lines.push(`${pane.title}: its trigger task goes on with the work when it fires; no reopen task added.`); continue; }
     const last = at ? await deps.paneLastWorkReport?.(owner, pane.id).catch(() => null) : null;
     const carrier = at && last?.planId ? await ownPlanTask(deps, owner, pane.id, last.planId, at).catch(() => null) : null;
     if (carrier) {

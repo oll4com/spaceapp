@@ -29,8 +29,11 @@ describe("Space Gateway request id from Space callers", () => {
     process.env.SPACE_GATEWAY_KEY_FILE = path.join(dir, "key");
     await writeFile(process.env.SPACE_GATEWAY_KEY_FILE, "sk-sgw-test\n");
     const sent: Array<{ url: string; headers: Record<string, string> }> = [];
+    const searchModels: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/codex/models")) return Response.json({ models: [{ slug: "gpt-9-hidden", visibility: "hide" }, { slug: "gpt-9-astra" }, { slug: "gpt-6-astra" }] });
       sent.push({ url, headers: init.headers as Record<string, string> });
+      if (url.endsWith("/v1/responses")) searchModels.push((JSON.parse(String(init.body)) as { model: string }).model);
       if (url.endsWith("/chat/completions")) return Response.json({ choices: [{ message: { content: "ok" } }] });
       const done = { type: "response.completed", response: { output: [{ type: "message", content: [{ type: "output_text", text: "{\"findings\":[]}" }] }] } };
       return new Response(`data: ${JSON.stringify(done)}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
@@ -45,6 +48,8 @@ describe("Space Gateway request id from Space callers", () => {
     expect(sent.map((call) => [call.url.split("/").slice(-2).join("/"), call.headers["x-request-id"]])).toEqual([
       ["chat/completions", runId], ["chat/completions", undefined], ["v1/responses", runId], ["v1/responses", runId]]);
     expect(sent.every((call) => call.headers.Authorization === "Bearer sk-sgw-test")).toBe(true);
+    // The search runs on the live catalog's strongest GPT.
+    expect(searchModels).toEqual(["gpt-9-astra", "gpt-9-astra"]);
 
     sent.length = 0;
     const { createChessMoveRequester } = await import("../src/chess/chess-players.js");

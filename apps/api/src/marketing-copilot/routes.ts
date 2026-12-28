@@ -69,7 +69,7 @@ export function registerMarketingCopilotRoutes(app: FastifyInstance, service: Ma
   // ---- runs, briefs, activity and questions (the rail) -------------------------------------------
   app.get("/api/panes/:id/marketing-copilot/run", routeOptions, async (request) => {
     const pane = await paneOf(request);
-    return service.runView(await deps.authenticatedOwner(request), pane);
+    return service.runView(await deps.authenticatedOwner(request), pane, true);
   });
   app.post("/api/panes/:id/marketing-copilot/run/start", routeOptions, async (request) => {
     const pane = await paneOf(request);
@@ -83,7 +83,7 @@ export function registerMarketingCopilotRoutes(app: FastifyInstance, service: Ma
       kickoffSent = true;
     }
     await deps.audit(request, "marketing_copilot.run.start", pane.id, { runId: started.run.id, kickoffSent, draftBriefId: draftBrief?.id ?? null });
-    return { ...(await service.runView(owner, pane)), kickoffSent };
+    return { ...(await service.runView(owner, pane, true)), kickoffSent };
   });
   for (const action of ["pause", "stop"] as const) {
     app.post(`/api/panes/:id/marketing-copilot/run/${action}`, routeOptions, async (request) => {
@@ -91,7 +91,7 @@ export function registerMarketingCopilotRoutes(app: FastifyInstance, service: Ma
       const owner = await deps.authenticatedOwner(request);
       const run = action === "pause" ? await service.pauseRun(owner, pane.id) : await service.stopRun(owner, pane.id);
       await deps.audit(request, `marketing_copilot.run.${action}`, pane.id, { runId: run.id });
-      return service.runView(owner, pane);
+      return service.runView(owner, pane, true);
     });
   }
   app.post("/api/panes/:id/marketing-copilot/briefs", routeOptions, async (request) => {
@@ -113,7 +113,7 @@ export function registerMarketingCopilotRoutes(app: FastifyInstance, service: Ma
   // ---- posts and reviews ---------------------------------------------------------------------------
   app.get("/api/marketing-copilot/posts", routeOptions, async (request) => {
     const owner = await deps.authenticatedOwner(request);
-    // No limit = every post (No Arbitrary Limits 31/10): marketing-read and Nous see all; the web pane asks its own limit.
+    // No limit = every post (No Arbitrary Limits 31/10): marketing-read, Nous and the web pane see all.
     const raw = parseQuery(z.object({ status: z.string().max(200).optional(), channel: marketingChannelSchema.optional(), campaignId: marketingCampaignIdSchema.optional(), limit: z.coerce.number().int().min(1).optional() }).strict(), request.query ?? {});
     return { posts: await service.listPosts(owner, { status: list(raw.status)?.map((entry) => marketingPostStatusSchema.parse(entry)), channel: raw.channel, campaignId: raw.campaignId, limit: raw.limit }) };
   });

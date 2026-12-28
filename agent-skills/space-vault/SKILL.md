@@ -137,7 +137,7 @@ only: never type, read or ask for card details yourself.
    including a cross-site payment frame such as Stripe's or Adyen's. It never presses Pay. You get `FILLED` with `fields
    {filled, disabled}` and an `auditId`. Afterwards the page is fenced, as after a login fill.
 3. Check the total again (`space_browser_page_readout`). Then press Pay or Place order yourself, once.
-4. 3-D Secure / "approve in your banking app": raise ONE needs-you with focus, for example
+4. 3-D Secure / "approve in your banking app": raise ONE needs-you with focus and `--hands DEVICE_APPROVAL`, for example
    `space-progress needs-you "Approve in the Revolut app: <merchant>, <amount>. Nothing to type." --checked "card fields filled
    from the Vault on the final checkout page, Pay pressed | total <amount> and package <package> verified on the page"`. The
    checkout gate needs those two `checked` facts (form reached, amount verified). Then read the page back for the result.

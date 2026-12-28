@@ -90,3 +90,14 @@ test('the 1.2.7 macOS exception (engevt:zOXuCZlEnrQ0) covers only a named, untes
  assert.ok(validateEvidence(windows,v127).length>=6);
  for(const version of ['1.2.6','1.2.8']){const e=noMac(version);e.knownExceptions=named();assert.equal(validateEvidence(e,{...v127,version,runtime:version}).length,6,version);}
 });
+test('the 1.3.2 Windows profiles exception (nous-20261225-report-107409) covers only the named Windows profiles of 1.3.2',()=>{
+ const v132={digest:'source',version:'1.3.2',runtime:'1.3.2',now};
+ const without=(version='1.3.2',platform='windows',scenario='profiles')=>{const e=complete();e.launcherVersion=e.runtimeVersion=version;e.checks=e.checks.filter(x=>!(x.platform===platform&&x.scenario===scenario));return e;};
+ const named=(platform='windows',decision='nous-20261225-report-107409')=>[{platform,scenario:'profiles',decision,reason:'medium and large not tested'}];
+ assert.deepEqual(validateEvidence({...without(),knownExceptions:named()},v132),[]);
+ assert.deepEqual(validateEvidence(without(),v132),['windows/profiles: missing real successful proof']);
+ assert.equal(validateEvidence({...without(),knownExceptions:named('windows','other')},v132).length,1);
+ assert.equal(validateEvidence({...without('1.3.2','linux'),knownExceptions:named('linux')},v132).length,1);
+ assert.equal(validateEvidence({...without('1.3.2','windows','upgrade'),knownExceptions:named()},v132).length,1);
+ assert.equal(validateEvidence({...without('1.3.3'),knownExceptions:named()},{...v132,version:'1.3.3',runtime:'1.3.3'}).length,1);
+});

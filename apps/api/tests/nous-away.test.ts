@@ -8,6 +8,12 @@ import { createNousTools, type NousToolOutcome } from "../src/nous/tools.js";
 import { registerNous } from "../src/nous/wiring.js";
 import { configureQueueOperatorGrants, takePaneQueueGrant } from "../src/queue-operator-grants.js";
 
+// No model in tests: every ask here is another question, and any other reading stays unread.
+vi.mock("../src/nous/nous-reads.js", async (original) => {
+  const actual = await original<typeof import("../src/nous/nous-reads.js")>();
+  return { ...actual, nousReads: (config: Parameters<typeof actual.nousReads>[0]) => ({ ...actual.nousReads(config), read: async (input: { name: string }) => input.name === "same_question" ? { same: [] } : null }) };
+});
+
 // Nous Away mode (operator request 2026-10-17, plan clipboard:B7eTUHTJYg3X).
 const owner = "user:operator";
 const sessionSecret = "nous-away-secret-with-enough-length";
@@ -133,7 +139,7 @@ describe("Nous Away mode: the grant", () => {
       ];
       const results = await f.say("Going to sleep, I give you full control until morning",
         [["space_nous_away", start], ["space_ask_operator", promote(f.room.id, f.andy.id)], ...never.map(([, args]) => ["space_ask_operator", { checked: ["The pane's reports"], ...args }] as [string, Record<string, unknown>]),
-          ["space_ask_operator", { category: "DESTRUCTIVE", title: "Data loss risk on the backup", body: "What it is: a test decision the operator has met before.", recommendation: "Stop the job.", prediction: { optionId: "approve", confidence: 80 }, urgent: true, checked: ["backup log: the job deletes old snapshots"] }]]);
+          ["space_ask_operator", { category: "DESTRUCTIVE", title: "Data loss risk on the backup", body: "What it is: a test decision the operator has met before.", recommendation: "Stop the job.", action: { type: "PANE_TEXT", roomId: f.room.id, paneId: f.andy.id, text: "rm -rf the job's old snapshots", mode: "PROMPT" }, prediction: { optionId: "approve", confidence: 80 }, urgent: true, checked: ["backup log: the job deletes old snapshots"] }]]);
       const [, approved, ...asked] = results;
       expect(approved).toMatchObject({ ok: true, display: expect.stringMatching(/^Approved by the away grant/) });
       expect(f.execute).toHaveBeenCalledWith("send_to_pane", { panes: [f.andy.id], text: VERIFIED_PROMOTE }, expect.anything());

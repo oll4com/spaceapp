@@ -133,9 +133,29 @@ describe("Nous lanes: the slot", () => {
     expect((await f.repository.listMessages(owner, 30)).filter((entry) => entry.kind === "ANSWER").map((entry) => entry.content)).toEqual(["Inbox done."]);
   });
 
-  it("takes no turn at CRITICAL spend or an OVERLOADED server; its line waits and runs on the tick after; a lane turned off hands its lines to Nous", async () => {
-    const f = fixture({ on: ["pane-steward"], mode: "CRITICAL" });
+  it("operator 24/12: the Pane Steward runs on an OVERLOADED server to save, close and answer; it opens no pane and starts no work there", async () => {
+    const calls: Record<string, boolean | undefined> = {};
+    const f = fixture({ on: ["pane-steward"], load: "OVERLOADED", runner: async (input) => {
+      const call = async (label: string, name: string, args: Record<string, unknown>) => { calls[label] = (await f.service.callTool(owner, input.turnId!, name, args, label)).refused; };
+      await call("save", "space_send_to_pane", { panes: ["Andy"], text: "save to memory" });
+      await call("close", "space_close_pane", { panes: ["Andy"] });
+      await call("work", "space_send_to_pane", { panes: ["Bob"], text: "Go on with step 3" });
+      await call("urgent", "space_send_to_pane", { panes: ["Bob"], text: "Go on with step 3", when: "calm", priority: "urgent" });
+      await call("calm", "space_send_to_pane", { panes: ["Bob"], text: "Go on with step 4", when: "calm" });
+      await call("open", "space_open_panes", { room: "Main", panes: [] });
+      f.state.load = "CALM";
+      await call("workCalm", "space_send_to_pane", { panes: ["Bob"], text: "Go on with step 5" });
+      return { text: "Closed Andy. NOTHING_NEW", isError: false };
+    } });
     await f.service.notice(owner, "finished:pane:a1", FINISHED);
+    await vi.waitFor(() => expect(Object.keys(calls)).toHaveLength(7));
+    expect(calls).toEqual({ save: undefined, close: undefined, work: true, urgent: true, calm: undefined, open: true, workCalm: undefined });
+    await f.service.idle(owner);
+  });
+
+  it("takes no turn at CRITICAL spend or an OVERLOADED server; its line waits and runs on the tick after; a lane turned off hands its lines to Nous", async () => {
+    const f = fixture({ on: ["copilot-desk"], mode: "CRITICAL" });
+    await f.service.notice(owner, "copilot-round:mail", FINISHED);
     f.state.mode = "NORMAL"; f.state.load = "OVERLOADED";
     await f.service.lanesTick(owner);
     expect(f.requests).toEqual([]);
@@ -144,8 +164,8 @@ describe("Nous lanes: the slot", () => {
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]));
     await f.service.idle(owner);
 
-    const g = fixture({ on: ["pane-steward"], load: "OVERLOADED" });
-    await g.service.notice(owner, "finished:pane:a1", FINISHED);
+    const g = fixture({ on: ["copilot-desk"], load: "OVERLOADED" });
+    await g.service.notice(owner, "copilot-round:mail", FINISHED);
     g.state.on.clear();
     await g.service.lanesTick(owner);
     await vi.waitFor(() => expect(g.requests.map((request) => request.reason)).toEqual(["INBOX"]), { timeout: 3_000 });
@@ -333,14 +353,14 @@ describe("Nous lanes: settings and the Lanes tab (step 8)", () => {
 
   it("shows each lane's state, why it waits and the lines it holds, and picks the lane's model for its turn", async () => {
     const selectModel = vi.fn(async () => ({ model: "claude-sonnet-5-5", effort: "high" as const, fallbackModel: null }));
-    const f = fixture({ on: ["pane-steward"], load: "OVERLOADED", selectModel });
+    const f = fixture({ on: ["pane-steward"], mode: "CRITICAL", selectModel });
     await f.service.notice(owner, "finished:pane:a1", FINISHED);
     const view = await f.service.lanesView(owner);
     expect(view.map(({ id, enabled, held, running, last, holding }) => ({ id, enabled, held, running, last, holding }))).toEqual([
-      { id: "pane-steward", enabled: true, held: "the server is OVERLOADED", running: null, last: null, holding: [FINISHED] },
+      { id: "pane-steward", enabled: true, held: "low-spend mode is CRITICAL", running: null, last: null, holding: [FINISHED] },
       { id: "copilot-desk", enabled: false, held: null, running: null, last: null, holding: [] },
       { id: "custom", enabled: false, held: null, running: null, last: null, holding: [] }]);
-    f.state.load = "CALM";
+    f.state.mode = "NORMAL";
     await f.service.lanesTick(owner);
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]));
     await f.service.idle(owner);

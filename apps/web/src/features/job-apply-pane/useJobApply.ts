@@ -83,6 +83,21 @@ function same<T>(next: T): (current: T) => T {
 /** The browser pane starts its own session on mount; the copilot restarts it only once it has stopped. */
 const BROWSER_RESTART_DELAY_MS = 6_000;
 const LIVE_REFRESH_DEBOUNCE_MS = 400;
+
+interface Tracker { rows: JobApplication[]; version?: string }
+
+/** The tracker now, the same object while nothing changed. Only what was written since is sent: every application is ~870 KB. */
+async function readTracker(held: Tracker): Promise<Tracker> {
+  const { applications: written, version, total } = await api.jobApplications(undefined, held.version, held.version && held.rows[0]?.updatedAt);
+  if (!written) return held;
+  if (total === undefined) return { rows: written, version };
+  const ids = new Set(written.map((row) => row.id));
+  // Newest first, as the server sorts: every held row as new as the oldest written one is in `written` too.
+  const rows = [...written, ...held.rows.filter((row) => !ids.has(row.id))];
+  // Another count: one was removed from the queue, so every application is read again.
+  return rows.length === total ? { rows, version } : readTracker({ rows: [] });
+}
+
 /** Profile, tracker, pane settings, browser session, handoff, CLI runtimes, run state and activity, refreshed while the pane is visible and on live events. */
 export function useJobApplyData(pane: Pane, enabled: boolean): JobApplyData {
   const [profile, setProfile] = useState<JobApplyProfile | null>(null);
@@ -99,7 +114,7 @@ export function useJobApplyData(pane: Pane, enabled: boolean): JobApplyData {
   const mountedAt = useRef(Date.now());
   const browserStartRef = useRef<Promise<unknown> | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
-  const trackerVersion = useRef<string | undefined>(undefined);
+  const tracker = useRef<Tracker>({ rows: [] });
 
   const ensureBrowser = useCallback(async (session: PaneBrowserSession | null) => {
     const stopped = !session || session.status === "CLOSED" || session.status === "ERROR";
@@ -121,20 +136,19 @@ export function useJobApplyData(pane: Pane, enabled: boolean): JobApplyData {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
       try {
-        const [profileResponse, applicationsResponse, settingsResponse, handoffResponse, browserResponse, runResponse, eventsResponse, statsResponse] = await withRefreshTimeout(Promise.all([
+        const [profileResponse, trackerNow, settingsResponse, handoffResponse, browserResponse, runResponse, eventsResponse, statsResponse] = await withRefreshTimeout(Promise.all([
           api.jobApplyProfile(),
-          api.jobApplications(undefined, trackerVersion.current),
+          readTracker(tracker.current),
           api.jobApplySettings(pane.id),
           api.browserHandoff(pane.id).catch(() => null),
-          api.browserSession(pane.id).catch(() => null),
+          api.browserSession(pane.id, false).catch(() => null),
           api.jobApplyRun(pane.id).catch(() => null),
           api.jobApplyEvents({ paneId: pane.id, limit: 150 }).catch(() => null),
           api.jobApplyStats(Intl.DateTimeFormat().resolvedOptions().timeZone).catch(() => null)
         ]), "Job Copilot");
         setProfile(same<JobApplyProfile | null>(profileResponse.profile));
-        // null: the tracker is the one this pane holds (thousands of rows are not sent again every 8 s).
-        if (applicationsResponse.applications) { setApplicationsState(applicationsResponse.applications); keepTracker(applicationsResponse.applications); }
-        trackerVersion.current = applicationsResponse.version;
+        if (trackerNow !== tracker.current) { setApplicationsState(trackerNow.rows); keepTracker(trackerNow.rows); }
+        tracker.current = trackerNow;
         setSettings(same<JobApplyPaneMetadata | null>(settingsResponse.metadata));
         setHandoff(same(handoffResponse?.handoff ?? null));
         setBrowser(same(browserResponse?.session ?? null));

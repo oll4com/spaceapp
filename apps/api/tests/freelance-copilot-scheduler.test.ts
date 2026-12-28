@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { defaultFreelanceCopilotPaneMetadata, type FreelanceEvent, type Pane, type Room } from "@space/contracts";
 import { InMemoryFreelanceCopilotRepository } from "@space/db";
 import { SpaceNotFoundError } from "@space/runtime";
+import { isOnlyOpenPane } from "../src/copilot-only-pane.js";
 import { createFreelanceCopilotScheduler } from "../src/freelance-copilot/scheduler.js";
 import { createFreelanceCopilotService } from "../src/freelance-copilot/service.js";
 import { freelanceNotificationFor } from "../src/freelance-copilot/wiring.js";
@@ -112,8 +113,11 @@ describe("freelance copilot scheduler", () => {
     const clock = () => new Date(at).toISOString();
     const repository = new InMemoryFreelanceCopilotRepository(clock);
     const notice = vi.fn();
-    const service = createFreelanceCopilotService({ repository, crypto, mailboxes: { open: async () => { throw new Error("no mailbox"); } }, now: clock, notice });
+    const service = createFreelanceCopilotService({ repository, crypto, mailboxes: { open: async () => { throw new Error("no mailbox"); } }, now: clock, notice,
+      onlyAgent: (forOwner, target) => isOnlyOpenPane({ listRooms: () => [room, { id: "room:gone0001", ownerUserId: owner } as Room, { id: "room:other0001", ownerUserId: "user:other" } as Room],
+        listPanes: (roomId) => { if (roomId === "room:gone0001") throw new SpaceNotFoundError("deleted"); return roomId === room.id ? open : [pane("pane:flother01")]; } }, forOwner, target) });
     const dana = pane("pane:flblock01");
+    let open = [dana, { ...pane("pane:mktopen01"), mode: "MARKETING_COPILOT" } as Pane];
     const hunt = async (outcome: "done" | "skipped" | "empty") => {
       at += 21 * 60_000;
       if (!(await service.queueHunt(owner, dana))) return false;
@@ -133,6 +137,24 @@ describe("freelance copilot scheduler", () => {
     expect(await hunt("skipped")).toBe(false);
     expect(notice).toHaveBeenCalledTimes(1);
     expect(notice.mock.calls[0]![2]).toContain("Connects 0");
+    // The header's next start: the held hunt, or a follow-up due before it; nothing while paused.
+    const last = (await repository.listEvents(owner, { paneId: dana.id, types: ["BRIEF"] }))[0]!;
+    expect((await service.runView(owner, dana, true)).next).toEqual({ reason: "JOB_HUNT", at: new Date(Date.parse(last.createdAt) + 3 * 60 * 60_000).toISOString() });
+    const followUpAt = new Date(at + 60_000).toISOString();
+    const { lead } = await service.addLead(owner, dana, { channel: "UPWORK", url: null, externalId: "follow-up", title: "API work", budget: null, status: "QUALIFIED", facts: {}, client: null, description: null, score: 80, notes: null }, "USER");
+    await repository.updateLead(owner, lead.id, { status: "PROPOSED", nextActionAt: followUpAt });
+    expect((await service.runView(owner, dana, true)).next).toEqual({ reason: "FOLLOW_UP", at: followUpAt });
+    expect((await service.runView(owner, pane(dana.id, true), true)).next).toBeNull();
+    // Follow-ups are owner-wide: with a second Freelance pane open, either may take it.
+    open = [dana, pane("pane:flsecond1")];
+    expect((await service.runView(owner, dana, true)).next).toBeNull();
+    open = [dana];
+    // A hunt still taken holds the next one: only the follow-up is a real start.
+    await repository.setEventStatus(owner, last.id, "TAKEN");
+    expect((await service.runView(owner, dana, true)).next).toEqual({ reason: "FOLLOW_UP", at: followUpAt });
+    await repository.updateLead(owner, lead.id, { nextActionAt: null });
+    expect((await service.runView(owner, dana, true)).next).toBeNull();
+    await repository.setEventStatus(owner, last.id, "DONE");
     // A new job-alert mail lets the next hunt run; it is skipped again and the block is not told twice.
     await repository.createEvent({ ownerUserId: owner, paneId: dana.id, runId: null, leadId: null, messageId: null, type: "MAIL", status: "DONE", message: "Mail from Upwork: New job alert", payload: { channel: "upwork" } });
     expect(await hunt("skipped")).toBe(true);
@@ -157,6 +179,66 @@ describe("freelance copilot scheduler", () => {
     expect(await hunt("empty")).toBe(false);
     at += 3 * 60 * 60_000;
     expect(await hunt("empty")).toBe(true);
+  });
+
+  it.each([6, 7, 8])("shows the time queueHunt starts the next hunt after %i jobless ones, from the newest hunts only", async (jobless) => {
+    let at = Date.parse("2026-12-01T07:00:00.000Z");
+    const clock = () => new Date(at).toISOString();
+    const repository = new InMemoryFreelanceCopilotRepository(clock);
+    const service = createFreelanceCopilotService({ repository, crypto, mailboxes: { open: async () => { throw new Error("no mailbox"); } }, now: clock, onlyAgent: async () => true });
+    const target = pane("pane:flheader1");
+    const event = (type: FreelanceEvent["type"], payload: Record<string, unknown>) => repository.createEvent({ ownerUserId: owner, paneId: target.id, runId: null, leadId: null, messageId: null, type, status: type === "BRIEF" ? "DONE" : null, message: type, payload });
+    // The oldest hunt found a job, so the streak is exactly `jobless` long.
+    for (let index = 0; index <= jobless; index += 1) {
+      const hunt = await event("BRIEF", { hunt: true });
+      at += 60_000;
+      if (index === 0) await event("LEAD_ADDED", {});
+      await event("NOTE", { itemId: hunt.id, outcome: "done" });
+      at += 24 * 60 * 60_000;
+    }
+    at -= 24 * 60 * 60_000 - 60_000;
+    const listEvents = vi.spyOn(repository, "listEvents");
+    const next = (await service.runView(owner, target, true)).next!;
+    const reads = listEvents.mock.calls.map(([, filter]) => filter).filter((filter) => !filter.status && filter.types?.some((type) => ["BRIEF", "NOTE", "SENT", "MAIL"].includes(type)));
+    expect(reads).not.toHaveLength(0);
+    for (const filter of reads) expect(filter.limit ?? filter.since).toBeDefined();
+    expect(next.reason).toBe("JOB_HUNT");
+    at = Date.parse(next.at) - 1;
+    expect(await service.queueHunt(owner, target)).toBeNull();
+    at += 1;
+    expect(await service.queueHunt(owner, target)).not.toBeNull();
+  });
+
+  it("reads the messages of every taken follow-up at once; one written since its take is not due again", async () => {
+    let at = Date.parse("2026-12-01T07:00:00.000Z");
+    const clock = () => new Date(at).toISOString();
+    const repository = new InMemoryFreelanceCopilotRepository(clock);
+    const service = createFreelanceCopilotService({ repository, crypto, mailboxes: { open: async () => { throw new Error("no mailbox"); } }, now: clock });
+    const lead = (title: string, taken: boolean) => repository.createLead({ ownerUserId: owner, paneId: "pane:flfollow1", channel: "UPWORK", url: null, externalId: title, title, client: null, description: null, budget: null, score: null,
+      status: "PROPOSED", nextActionAt: clock(), contractValue: null, notes: null, payload: taken ? { followUpTakenAt: clock() } : {} });
+    const write = (leadId: string) => repository.createMessage({ ownerUserId: owner, paneId: "pane:flfollow1", leadId, channel: "UPWORK", direction: "OUT", kind: "FOLLOW_UP", body: "Checking in", bid: null, connects: null,
+      status: "IN_REVIEW", reviewNote: null, ruleId: null, sentUrl: null, sentAt: null, evidence: {} });
+    const written = await lead("written", true);
+    at += 60_000;
+    await write(written.id);
+    const older = await lead("untaken", false);
+    await write(older.id);
+    at += 60_000;
+    // Its only follow-up came before this take.
+    const again = await lead("again", false);
+    await write(again.id);
+    at += 60_000;
+    await repository.updateLead(owner, again.id, { payload: { followUpTakenAt: clock() } });
+    const listMessages = vi.spyOn(repository, "listMessages");
+    expect((await service.followUpsDue(owner, pane("pane:flfollow1"))).map((entry) => entry.title).sort()).toEqual(["again", "untaken"]);
+    expect(listMessages).toHaveBeenCalledTimes(1);
+    // An agent's text in place of the take time neither fails the read nor brings the written one back.
+    for (const text of ["none", ""]) {
+      const odd = await lead(`odd ${text}`, false);
+      await repository.updateLead(owner, odd.id, { payload: { followUpTakenAt: text } });
+    }
+    expect((await service.followUpsDue(owner, pane("pane:flfollow1"))).map((entry) => entry.title).sort()).toEqual(["again", "odd ", "odd none", "untaken"]);
+    expect(listMessages).toHaveBeenLastCalledWith(owner, {});
   });
 
   it("pairs every needs-you notification with the decision that resolves it, the client handoff first", () => {

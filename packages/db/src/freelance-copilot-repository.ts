@@ -20,12 +20,12 @@ export type FreelanceLeadPatch = Partial<Omit<FreelanceLead, "id" | "ownerUserId
 export interface FreelanceLeadFilter { status?: FreelanceLeadStatus[]; channel?: FreelanceChannel; dueBefore?: string; /** No limit: every match. */ limit?: number }
 export type FreelanceMessageCreateRecord = Omit<FreelanceMessage, "id" | "createdAt" | "updatedAt">;
 export type FreelanceMessagePatch = Partial<Omit<FreelanceMessage, "id" | "ownerUserId" | "leadId" | "channel" | "direction" | "kind" | "createdAt" | "updatedAt">>;
-export interface FreelanceMessageFilter { leadId?: string; status?: FreelanceMessageStatus[]; channel?: FreelanceChannel; /** No limit: every match. */ limit?: number }
+export interface FreelanceMessageFilter { leadId?: string; status?: FreelanceMessageStatus[]; channel?: FreelanceChannel; /** No limit: every match. */ limit?: number; /** Only messages created at this ISO time or later. */ since?: string }
 export type FreelanceAccountPatch = Partial<Pick<FreelanceAccount, "status" | "email" | "profileUrl" | "notes">>;
 export type FreelanceMemoryCreateRecord = Omit<FreelanceMemory, "id" | "uses" | "lastUsedAt" | "createdAt" | "updatedAt">;
 export type FreelanceMemoryPatch = Partial<Pick<FreelanceMemory, "text" | "pinned">>;
 export type FreelanceEventCreateRecord = Omit<FreelanceEvent, "id" | "createdAt">;
-export interface FreelanceEventFilter { paneId?: string | null; leadId?: string | null; types?: string[]; status?: string[]; /** No limit: every matching event (a brief watch must see every waiting brief, operator 31/10). */ limit?: number; /** Only events created before this ISO time (paging back). */ before?: string }
+export interface FreelanceEventFilter { paneId?: string | null; leadId?: string | null; types?: string[]; status?: string[]; /** No limit: every matching event (a brief watch must see every waiting brief, operator 31/10). */ limit?: number; /** Only events created before this ISO time (paging back). */ before?: string; /** Only events created at this ISO time or later. */ since?: string; /** Only job-hunt briefs. */ hunt?: true }
 export type FreelanceRunPatch = Partial<Pick<FreelanceRun, "status" | "counters" | "kickoffSentAt" | "stoppedAt" | "lastActivityAt">>;
 export type FreelanceRuleCreateRecord = Omit<FreelanceRule, "id" | "appliedCount" | "lastAppliedAt" | "decidedAt" | "createdAt" | "updatedAt">;
 export type FreelanceRulePatch = Partial<Pick<FreelanceRule, "status" | "decidedAt" | "appliedCount" | "lastAppliedAt">>;
@@ -127,7 +127,8 @@ export class InMemoryFreelanceCopilotRepository implements FreelanceCopilotRepos
   }
   async listMessages(owner: string, filter: FreelanceMessageFilter) {
     return [...this.messages.values()].filter((row) => row.ownerUserId === owner && (!filter.leadId || row.leadId === filter.leadId)
-      && (!filter.status?.length || filter.status.includes(row.status)) && (!filter.channel || row.channel === filter.channel))
+      && (!filter.status?.length || filter.status.includes(row.status)) && (!filter.channel || row.channel === filter.channel)
+      && (!filter.since || Date.parse(row.createdAt) >= Date.parse(filter.since)))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(0, filter.limit ?? undefined).map((row) => ({ ...row }));
   }
   async getMessage(owner: string, id: string) { const row = this.owned(this.messages, owner, id); return row ? { ...row } : null; }
@@ -223,7 +224,8 @@ export class InMemoryFreelanceCopilotRepository implements FreelanceCopilotRepos
   async listEvents(owner: string, filter: FreelanceEventFilter) {
     return this.events.filter((row) => row.ownerUserId === owner && (!filter.paneId || row.paneId === filter.paneId) && (!filter.leadId || row.leadId === filter.leadId)
       && (!filter.types?.length || filter.types.includes(row.type)) && (!filter.status?.length || (row.status !== null && filter.status.includes(row.status)))
-      && (!filter.before || Date.parse(row.createdAt) < Date.parse(filter.before)))
+      && (!filter.before || Date.parse(row.createdAt) < Date.parse(filter.before)) && (!filter.since || Date.parse(row.createdAt) >= Date.parse(filter.since))
+      && (!filter.hunt || row.payload.hunt === true))
       .sort(byNewest).slice(0, filter.limit ?? undefined).map((row) => ({ ...row }));
   }
   async takeNextWorkItem(owner: string, paneId: string, staleMs: number) {
@@ -388,8 +390,8 @@ export class PostgresFreelanceCopilotRepository implements FreelanceCopilotRepos
   }
   async listMessages(owner: string, filter: FreelanceMessageFilter) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(messageTable)} FROM freelance_copilot_messages WHERE owner_user_id=$1 AND ($2::text IS NULL OR lead_id=$2)
-      AND ($3::text[] IS NULL OR status = ANY($3)) AND ($4::text IS NULL OR channel=$4) ORDER BY created_at DESC, id DESC LIMIT $5`,
-      [owner, filter.leadId ?? null, filter.status?.length ? filter.status : null, filter.channel ?? null, filter.limit ?? null])).rows.map(messageTable.row);
+      AND ($3::text[] IS NULL OR status = ANY($3)) AND ($4::text IS NULL OR channel=$4) AND ($6::timestamptz IS NULL OR created_at >= $6::timestamptz) ORDER BY created_at DESC, id DESC LIMIT $5`,
+      [owner, filter.leadId ?? null, filter.status?.length ? filter.status : null, filter.channel ?? null, filter.limit ?? null, filter.since ?? null])).rows.map(messageTable.row);
   }
   getMessage(owner: string, id: string) { return this.one(messageTable, owner, id); }
   createMessage(input: FreelanceMessageCreateRecord) { return this.insert(messageTable, { ...input, id: newId("flmsg") }); }
@@ -479,8 +481,9 @@ export class PostgresFreelanceCopilotRepository implements FreelanceCopilotRepos
   async listEvents(owner: string, filter: FreelanceEventFilter) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(eventTable)} FROM freelance_copilot_events WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
         AND ($3::text IS NULL OR lead_id=$3) AND ($4::text[] IS NULL OR type = ANY($4::text[])) AND ($5::text[] IS NULL OR status = ANY($5::text[])) AND ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
+        AND ($8::timestamptz IS NULL OR created_at >= $8::timestamptz) AND ($9::boolean IS NULL OR payload @> '{"hunt":true}'::jsonb)
       ORDER BY created_at DESC, id DESC LIMIT $6`,
-      [owner, filter.paneId ?? null, filter.leadId ?? null, filter.types?.length ? filter.types : null, filter.status?.length ? filter.status : null, filter.limit ?? null, filter.before ?? null])).rows.map(eventTable.row);
+      [owner, filter.paneId ?? null, filter.leadId ?? null, filter.types?.length ? filter.types : null, filter.status?.length ? filter.status : null, filter.limit ?? null, filter.before ?? null, filter.since ?? null, filter.hunt ?? null])).rows.map(eventTable.row);
   }
   async takeNextWorkItem(owner: string, paneId: string, staleMs: number) {
     const row = (await this.pool.query<Record<string, unknown>>(`UPDATE freelance_copilot_events SET status='TAKEN',

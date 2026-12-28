@@ -92,6 +92,21 @@ export async function gmailMessageById(gmail: GmailClient, messageId: string) {
   return message ? { labels: message.labelIds ?? [], headers: message.payload?.headers ?? [] } : null;
 }
 
+const STOP_WAIT_MS = 5_000;
+/** SIGTERM (a deploy, a restart) lets the mail being sent finish, so its row is not left SENDING; then the process ends by the same signal. */
+export function finishSendOnSigterm(stopSending: () => Promise<void> | null): () => void {
+  const onSigterm = () => {
+    // `once` has removed this listener, so the signal has its default effect again.
+    const end = () => { process.kill(process.pid, "SIGTERM"); };
+    const current = stopSending();
+    if (!current) { end(); return; }
+    setTimeout(end, STOP_WAIT_MS);
+    void current.then(end);
+  };
+  process.once("SIGTERM", onSigterm);
+  return () => { process.off("SIGTERM", onSigterm); };
+}
+
 export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsWiring): MailCampaignsService {
   const repository = deps.repository ?? (deps.databaseUrl ? PostgresMailCampaignsRepository.fromConnectionString(deps.databaseUrl) : new InMemoryMailCampaignsRepository());
   app.addHook("onClose", () => repository.dispose());
@@ -162,7 +177,8 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
       void service.tick().catch((error) => deps.log.warn({ err: error }, "Mail campaign sender pass failed.")).finally(() => { running = false; });
     }, SENDER_TICK_MS);
     timer.unref?.();
-    app.addHook("onClose", async () => clearInterval(timer));
+    const offSigterm = finishSendOnSigterm(() => service.stopSending());
+    app.addHook("onClose", async () => { clearInterval(timer); offSigterm(); });
   }
   if (deps.healthJob) {
     let running = false;

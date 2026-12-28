@@ -8,6 +8,7 @@ import { api } from "../../api.js";
 import { dispatchBrowserPaneActionEvent } from "../browser-pane/events.js";
 import { AgentAccountField, useCopilotAccounts } from "../copilot-kit/AgentAccountField.js";
 import { copilotAgentLabel, loadPaneAccountProfileId, type CopilotRuntimeOption } from "../copilot-kit/copilot-runtimes.js";
+import { CopilotStarters } from "../copilot-kit/CopilotCommandBar.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -220,6 +221,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
           <p className="jc-muted">{t(AUTONOMY_TEXT[settings.settings.autonomy].detail)}</p>
           <p className="jc-muted">{t("Upwork and Fiverr do not allow tools that send proposals or messages without a person pressing Send; under Full the risk to those accounts is yours. Lower a platform to Assist in Platforms at any time.")}</p>
           <SpaceToggle label={t("Paused")} detail={t("The copilot opens no new work item and sends nothing while paused; the browser keeps working.")} checked={settings.settings.paused} disabled={busy} onChange={(checked) => patch("Paused", { paused: checked })} />
+          <CopilotStarters copilot="FREELANCE" />
           <div className="jc-form-grid">
             <label className="jc-field"><span>{t("Connects a day (0: no limit)")}</span>
               <input type="number" min={0} max={1000} value={connectsBudget.perDay} disabled={busy} onChange={(event) => patch("Connects budget", { connectsBudget: { ...connectsBudget, perDay: clamp(event.target.value, 0, 1000, 0) } })} /></label>

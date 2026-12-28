@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
@@ -167,7 +168,10 @@ export function resolveSpaceAppHome({
     return resolve(env.SPACEAPP_HOME);
   }
   if (platform === "win32") {
-    return resolve(env.APPDATA || join(home, "AppData", "Roaming"), "SpaceApp");
+    const roaming = env.APPDATA || join(home, "AppData", "Roaming");
+    // The desktop client keeps its own data in this folder; an installation already there stays, because its Compose project and volumes are named after the path.
+    const shared = resolve(roaming, "SpaceApp");
+    return ["config.json", "secrets"].some((name) => existsSync(join(shared, name))) ? shared : resolve(roaming, "SpaceApp-Server");
   }
   if (platform === "darwin") {
     return resolve(home, "Library", "Application Support", "SpaceApp");
@@ -1015,14 +1019,17 @@ export function composeProjectName(root) {
   return `spaceapp-${createHash("sha256").update(resolve(root)).digest("hex").slice(0, 12)}`;
 }
 
-export async function selectLatestBackupId(root) {
+// Marks the backup "restore" makes of the data it replaces.
+export const PRE_RESTORE_MARKER = "pre-restore";
+
+export async function selectLatestBackupId(root, { skipPreRestore = false } = {}) {
   validateHome(root);
   const entries = await readdir(join(root, "backups"), { withFileTypes: true });
-  const backupId = entries
+  const ids = entries
     .filter((entry) => entry.isDirectory() && BACKUP_ID_PATTERN.test(entry.name))
     .map((entry) => entry.name)
-    .sort()
-    .at(-1);
+    .sort();
+  const backupId = (skipPreRestore && ids.findLast((id) => !existsSync(join(root, "backups", id, PRE_RESTORE_MARKER)))) || ids.at(-1);
   if (!backupId) {
     throw new Error(
       `No portable backup exists. Run "${UNIVERSAL_COMMAND} backup" before restore.`

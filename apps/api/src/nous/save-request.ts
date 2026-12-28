@@ -93,6 +93,9 @@ export const noRoomCloses = (entry: { state: string; closable: boolean; skip: Cl
 export const neverUsed = (pane: { createdAt?: string }, report: unknown, promptedAt: number, now: number): boolean =>
   !report && promptedAt === -Infinity && now - Date.parse(pane.createdAt ?? "") < 14 * 86_400_000;
 export const NOUS_SAVE_YOURSELF = "save its state yourself (space_memory_save naming its pane id or \"Room/Pane\"), then close it";
+/** Operator 24/12: how a pane that waits for an event gets to close and come back on it (date-park-reopen.ts `triggerParked`). */
+export const EVENT_WAIT_ASK = "a command can check the event: have the pane add its own task (space-task add without --plan, then space-task trigger <task:id> --check \"<command>\"), "
+  + "mark its waiting steps BLOCKED and report waiting; it then saves and closes until the trigger fires. No command can: it stays open";
 /**
  * Plan clipboard:CTVaL1V3kAFM step 9 (a refusal read "kept open (plan-open)" and named no way on): what each reason asks of Nous next, the act
  * that frees the pane or what it waits for. One table for the save and close refusals (tools.ts) and the tick's lines; the type makes a new reason name its step.
@@ -114,7 +117,7 @@ export const CLOSEOUT_NEXT: Record<CloseoutSkip, string> = {
   task: "a task bound to it runs now, is due within the hour (a recurring one within 6 h), or ran and is not marked done; wait for the turn of its run, or mark it done, remove its schedule or bind it to another pane (space_task_update)",
   managed: "a managed plan execution runs in it; wait for the turn of its step: the pane is free once the execution ends",
   "pending-deliverables": "its worktree holds uncommitted changes or unmerged commits, or git did not answer; have the pane commit and deliver them (space_send_to_pane)",
-  "plan-open": "its work is not finished: its linked plan has a step not done, or its last own report is not DONE (operator 15/12); never send it \"save to memory\" nor close it. Send the pane the plan's next runnable step or tell it to go on with its work (space_send_to_pane); a step that waits on a promote or a third party keeps the pane: record what it waits on (space_plan_update) and send the next step once it can run; one that waits on a date: space_pane_checked WAITING_DATE with nextCheckInMinutes to that date, then save and close it, space_close_pane adds the task that reopens it then (operator 18/12)",
+  "plan-open": `its work is not finished: its linked plan has a step not done, or its last own report is not DONE (operator 15/12); never send it "save to memory" nor close it. Send the pane the plan's next runnable step or tell it to go on with its work (space_send_to_pane); a step that waits on a promote or a third party keeps the pane: record what it waits on (space_plan_update) and send the next step once it can run, or free the pane: ${EVENT_WAIT_ASK}; one that waits on a date: space_pane_checked WAITING_DATE with nextCheckInMinutes to that date, then save and close it, space_close_pane adds the task that reopens it then (operator 18/12)`,
   "board-waits": "the board reads its last answer as a wait and it finished only now; read it (space_pane_reports) and wait for the turn's finished time to pass: its line then asks for your check",
   "board-check": "the board reads its last answer as a wait, with nothing open for the operator; read it (space_pane_reports): its task done, send it exactly \"save to memory\" (space_send_to_pane) and close it once the save is verified",
   fresh: "it finished only now; its work done, send it exactly \"save to memory\" (space_send_to_pane) and close it once the save is verified"

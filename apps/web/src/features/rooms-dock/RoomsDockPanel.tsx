@@ -15,6 +15,7 @@ import type { PaneFilterId, PaneFiltersByRoom } from "../pane-filters/pane-filte
 import { useRoomMatchCounts } from "../pane-filters/use-room-match-counts.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import { paneModeLabel } from "../pane-float/pane-mode-labels.js";
+import { hasOwnProject } from "../pane-visibility/server-modules.js";
 import type { AdminUsers } from "./useAdminUsers.js";
 import { ensureProjectFolder } from "./room-catalog.js";
 import { PublicFolderHint } from "./PublicFolderHint.js";
@@ -170,8 +171,9 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
     }
   };
   const { preparingRoomId, presentationPanes, presentationRoom, addRoomPanes, openSettingsSurface } = composer;
-  // A room not read yet stays listed.
-  const filteredRoomEntries = stoppedOnly ? entries.filter(({ room }) => stoppedCounts[room.id]?.split("/")[0] !== "0") : entries;
+  // A room not read yet stays hidden, so the list never shows every room and then shrinks; one whose read failed is listed.
+  const filteredRoomEntries = stoppedOnly ? entries.filter(({ room }) => (stoppedCounts[room.id] ?? "0").split("/")[0] !== "0") : entries;
+  const checkingRooms = stoppedOnly && entries.some(({ room }) => stoppedCounts[room.id] === undefined);
   const attentionRank = ({ activity }: RoomEntry) => activity.urgent ? 0 : activity.attention ? 1 : 2;
   const workspaceEntries = filteredRoomEntries.filter(({ room }) => !isTestRoom(room)).sort((a, b) => attentionFirst ? attentionRank(a) - attentionRank(b) : 0);
   const testEntries = filteredRoomEntries.filter(({ room }) => isTestRoom(room));
@@ -224,9 +226,9 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
     const livePanes = room.id === selectedRoomId ? panes : roomRuntimes[room.id]?.panes;
     const roomTypeIcons = roomPaneTypeIcons(roomCliRuntimeIds[room.id] ?? [], livePanes ? livePanes.filter((pane) => !pane.isClosed).map((pane) => pane.mode) : roomPaneModes[room.id] ?? []);
     const effectivePath = room.projectPath || DEFAULT_PROJECT_PATH;
-    const folderName = effectivePath.split("/").filter(Boolean).pop() || effectivePath;
+    const folderName = effectivePath.split(/[\\/]/).filter(Boolean).pop() || effectivePath;
     const isActive = room.id === selectedRoomId;
-    const matchCount = paneFiltersByRoom[room.id]?.length ? matchCounts[room.id] : undefined;
+    const matchCount = (paneFiltersByRoom[room.id]?.length && matchCounts[room.id]) || undefined;
     const [openCount, minimizedCount] = matchCount?.split("/") ?? [];
     const pathDraft = dockProjectPathDrafts[room.id] ?? effectivePath;
     const isPathChanged = pathDraft.trim() !== effectivePath && pathDraft.trim() !== (room.projectPath ?? "");
@@ -309,7 +311,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
               <span className="room-meta">
                 {room.nousExcluded ? <span className="room-flag" title="Nous off: Nous does not read or act in this room"><EyeOff aria-hidden="true" /></span> : null}
                 {room.copilotsOnly ? <span className="room-flag" title="Copilots only: Nous opens only copilot panes in this room"><Bot aria-hidden="true" /></span> : null}
-                {effectivePath === DEFAULT_PROJECT_PATH ? null : <span className="room-folder" title={`Project: ${effectivePath}`}>{folderName}</span>}
+                {effectivePath === DEFAULT_PROJECT_PATH || !hasOwnProject(effectivePath) ? null : <span className="room-folder" title={`Project: ${effectivePath}`}>{folderName}</span>}
                 {roomTypeIcons.length ? (
                   <span
                     className="room-cli-runtime-icons"
@@ -725,7 +727,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
           <button type="button" onClick={() => { setRoomSearch(""); if (isAdminMode) setAdminRoomFilterMode("mine"); }}>Clear filters</button></div> : null}
       </div>
       <div className={`room-list${draggedRoomId ? " is-room-dragging" : ""}`}>
-        {filteredRoomEntries.length === 0 ? <p className="rooms-empty" role="status">{rooms.length === 0 ? "Create a room to get started." : "No rooms match these filters."}</p> : null}
+        {filteredRoomEntries.length === 0 ? <p className="rooms-empty" role="status">{rooms.length === 0 ? "Create a room to get started." : checkingRooms ? "Checking…" : "No rooms match these filters."}</p> : null}
         {workspaceEntries.map(renderRoom)}
         {testEntries.length ? (
           <div className="room-group">

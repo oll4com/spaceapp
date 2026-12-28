@@ -59,3 +59,16 @@ it("does not use another Antigravity group's usage or a different pool's success
   expect(await probe("key", "OPENAI_API", since, null)).toBe(true);
   expect(repo.listRequestLogs).toHaveBeenCalledWith({ limit: 1, accountId: "key", filter: { from: since, providers: ["OPENAI_API"], statuses: ["SUCCESS"] } });
 });
+
+it("a full window past its reset holds nothing, and the return still needs a measurement made after that reset (23/12: Gemini's old 5-hour 100%)", async () => {
+  const resetAt = new Date(now).toISOString(), iso = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  const account = { ...make("free", "ANTIGRAVITY", "ACTIVE", "free"), quotaGroups: [{ key: "gemini", primaryWindow: { usedPercent: 100, resetAt }, secondaryWindow: { usedPercent: 41.6, resetAt: iso(9_999) } }] } as unknown as GatewayAccount;
+  const full = { quotaKey: "gemini", window: "PRIMARY", usedPercent: 100, resetAt, recordedAt: iso(-20) };
+  const week = (minutes: number) => ({ quotaKey: "gemini", window: "SECONDARY", usedPercent: 41.6, resetAt: iso(9_999), recordedAt: iso(minutes) });
+  let at = now - 30 * 60_000, samples = [full, week(-10)];
+  const signal = vi.fn(async () => {});
+  const observe = createProviderRecoveryWatch({ now: () => at, accounts: async () => [account], rooms: async () => [room], records: new InMemoryControlRepository(), signal,
+    confirmed: recoveryEvidence({ usageHistory: async () => samples as never, listRequestLogs: async () => [] }, () => at) });
+  await observe(); at = now + 60_000; await observe(); expect(signal).not.toHaveBeenCalled();
+  samples = [full, week(1)]; await observe(); expect(signal).toHaveBeenCalledTimes(1);
+});

@@ -1,5 +1,6 @@
-import { claudeTextRead } from "./claude-text-read.js";
-import { createTextClassifier } from "./text-classifier.js";
+import { claudeTextRead, rememberReads } from "./claude-text-read.js";
+import { join } from "node:path";
+import { classifierOf, createTextClassifier, createTextReader } from "./text-classifier.js";
 import { managedBox } from "./app-version.js";
 import { siteSigninFor } from "./site-signins.js";
 import { answeredMail, eventSchema, paneSchema, type AuthUser, type MailCopilotRun, type Pane } from "@space/contracts";
@@ -35,6 +36,7 @@ import { NOUS_SENDER_IDENTITIES_FILE } from "./nous/mail-tools.js";
 import { registerMarketingCopilot, type MarketingCopilotWiring } from "./marketing-copilot/wiring.js";
 import { registerMemoryMaintenanceFailureWatch } from "./memory-maintenance-watch.js";
 import { registerMonitoringCopilot, type MonitoringCopilotWiring } from "./monitoring-copilot/wiring.js";
+import type { QuotaHealthDeps } from "./monitoring-copilot/quota-health.js";
 import { registerEngineerCopilot } from "./engineer-copilot/wiring.js";
 import { createCouncilModelCaller } from "./council/wiring.js";
 import { reportsEndTakenStep, startBrowserHandoffNotifications } from "./notifications/browser-handoff.js";
@@ -43,6 +45,7 @@ import { ownerQuietNow } from "./owner-clock.js";
 import { registerNotificationRoutes } from "./notifications/routes.js";
 import type { NotificationService } from "./notifications/service.js";
 import { startPaneCli } from "./nous/copilot-control.js";
+import { appointmentRuleLine } from "./nous/appointment-triggers.js";
 import { createMailTriggers } from "./nous/mail-triggers.js";
 import type { NousWiring } from "./nous/wiring.js";
 import type { PaneBrowserAccountControl } from "./pane-browser-routes.js";
@@ -61,6 +64,7 @@ import { appointmentPrepFiles, appointmentPrepRequest } from "./appointment-prep
 import { registerAppointments } from "./appointments.js";
 import { registerAlarms } from "./alarms.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
+import type { BrowserControlActivity } from "./browser-control-activity.js";
 import { registerSignatures } from "./signatures.js";
 import { trackingRelay, trackingRelays, type MailTracker } from "./mail-campaigns/open-tracking.js";
 
@@ -71,7 +75,7 @@ type CopilotPaneRoutesDeps = {
     canonicalMemory?: unknown;
     mailCopilotGoogle?: MailCopilotGoogleAccess; mailCopilotGmailFetch?: typeof fetch; mailCopilotRepository?: MailCopilotRepository; mailCopilotClassify?: import("./text-classifier.js").TextClassify;
     mailCopilotKickoff?: (pane: Pane, run: MailCopilotRun) => Promise<void>; mailCopilotSync?: boolean;
-    marketingCopilotRepository?: MarketingCopilotWiring["repository"]; marketingCopilotKickoff?: MarketingCopilotWiring["kickoff"]; marketingCopilotScheduler?: boolean;
+    copilotWordingRead?: MarketingCopilotWiring["read"]; marketingCopilotRepository?: MarketingCopilotWiring["repository"]; marketingCopilotKickoff?: MarketingCopilotWiring["kickoff"]; marketingCopilotScheduler?: boolean;
     marketingCopilotMetrics?: boolean; freelanceCopilotRepository?: FreelanceCopilotWiring["repository"]; freelanceCopilotKickoff?: FreelanceCopilotWiring["kickoff"];
     freelanceCopilotScheduler?: boolean; freelanceCopilotMailboxes?: FreelanceCopilotWiring["mailboxes"];
     agentToolsOptions?: AgentToolsOptions;
@@ -91,9 +95,10 @@ type CopilotPaneRoutesDeps = {
   roomPaneController: Pick<ReturnType<typeof createRoomPaneCliController>, "inspect" | "start">; cliTerminalManager: CliTerminalManager;
   assertRoomAccess: (roomId: string, user: AuthUser | null | undefined) => Promise<unknown>; nousRef: { current: NousWiring | null };
   railCli: Omit<Parameters<typeof startPaneCli>[0], "invoke" | "store">; controlInvoke: (owner: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: unknown) => Promise<unknown>;
-  toolbarUsageProvider: Parameters<typeof registerCodexQuotaResetWatch>[1]["usage"]; claudeUsageProvider: Parameters<typeof createCouncilModelCaller>[0]["claudeUsageProvider"]; gatewayAccounts: Parameters<typeof createCouncilModelCaller>[0]["gatewayAccounts"]; reopenClosedPane: ReturnType<typeof registerUserToolRoutes>["reopenClosedPane"]; closePaneWork?: ClosePaneWorkRef; taskBrief: ReturnType<typeof registerUserToolRoutes>["taskBrief"];
+  toolbarUsageProvider: Parameters<typeof registerCodexQuotaResetWatch>[1]["usage"]; claudeUsageProvider: Parameters<typeof createCouncilModelCaller>[0]["claudeUsageProvider"] & QuotaHealthDeps["claude"]; gatewayAccounts: Parameters<typeof createCouncilModelCaller>[0]["gatewayAccounts"]; apiProviderAccountsProvider: QuotaHealthDeps["api"]; antigravityUsageProvider: QuotaHealthDeps["antigravity"]; cliRuntimeVisibility: { isEnabled: QuotaHealthDeps["enabled"] }; reopenClosedPane: ReturnType<typeof registerUserToolRoutes>["reopenClosedPane"]; closePaneWork?: ClosePaneWorkRef; taskBrief: ReturnType<typeof registerUserToolRoutes>["taskBrief"];
   // Registered after these routes; Mail Campaigns reads its repository per kept-key send, long after start.
   vault: Pick<VaultModule, "repository">;
+  browserControlActivity: Pick<BrowserControlActivity, "agentFor">;
 };
 
 /** The notification and copilot pane routes (moved verbatim from app.ts, ARCH-001 step 77): the notification store's close and the browser
@@ -103,7 +108,7 @@ type CopilotPaneRoutesDeps = {
 export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPaneRoutesDeps) {
   const { store, config, auth, eventBus, options, defaultRouteRateLimitOptions, connectorCrypto, connectorServiceRef, notificationsRepository, notificationService,
     notificationPrune, stopMorningBatches, stopNotificationProducers, roomOwner, telegramIntegrationManager, roomPaneController, cliTerminalManager, assertRoomAccess,
-    nousRef, closePaneWork, railCli, controlInvoke, toolbarUsageProvider, claudeUsageProvider, gatewayAccounts, reopenClosedPane, taskBrief, vault } = deps;
+    nousRef, closePaneWork, railCli, controlInvoke, toolbarUsageProvider, claudeUsageProvider, gatewayAccounts, apiProviderAccountsProvider, antigravityUsageProvider, cliRuntimeVisibility, reopenClosedPane, taskBrief, vault, browserControlActivity } = deps;
   app.addHook("onClose", () => notificationsRepository.dispose());
   app.addHook("onClose", () => { clearInterval(notificationPrune); stopMorningBatches(); stopNotificationProducers(); });
   app.addHook("onClose", startBrowserHandoffNotifications({ store, notifications: notificationService, eventBus, roomOwner, log: app.log, closePaneWork,
@@ -111,12 +116,13 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
       // Called on a pane close, after setup: mailCopilotService is created below.
       reviews: async (owner, paneId) => (await mailCopilotService.pendingItems(owner, null)).filter((item) => item.kind === "REVIEW" && item.payload.askerPaneId === paneId).map((item) => item.id) }),
     reportedDone: async (owner, paneId, since, returnedAt) => reportsEndTakenStep((await nousRef.current?.paneReports.list(owner, paneId)) ?? [], since, returnedAt), wake: {
+    lastDriver: (browserPaneId) => browserControlActivity.agentFor(browserPaneId),
     quiet: async (owner) => (await ownerQuietNow(await store.getUserSettings(owner), owner)).quiet,
     tell: async (cliSessionId, text) => {
       const paneId = (await store.getPaneCliSession(cliSessionId))?.paneId;
       const session = paneId ? await store.getActivePaneCliSession(paneId) : null;
       // Only into a free prompt; a working CLI is told at a later pass. No CLI left: nobody to tell.
-      if (session) await submitCliPrompt(cliTerminalManager, session.sessionId, text, `trace:night-handoff:${session.paneId}`, `night-handoff:${session.paneId}:${Date.now()}`, { onlyWhenReady: true, paneId: session.paneId });
+      if (session) await submitCliPrompt(cliTerminalManager, session.sessionId, text, `trace:browser-handoff:${session.paneId}`, `browser-handoff:${session.paneId}:${Date.now()}`, { onlyWhenReady: true, paneId: session.paneId });
     } } }));
   // Alarms the Nous app rings on the phone (operator 29/11, plan clipboard:oqnxOPjB5ppG); like the reminders, a dev copy of the database never rings.
   registerAlarms(app, { store, databaseUrl: config.databaseUrl, notifications: notificationService, routeOptions: defaultRouteRateLimitOptions,
@@ -125,6 +131,14 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   registerAppointments(app, { store, databaseUrl: config.databaseUrl, notifications: notificationService, routeOptions: defaultRouteRateLimitOptions,
     reminders: config.instanceJobs["appointment-reminders"], log: app.log,
     prep: appointmentPrepFiles({ store, artifactRoot: config.browserEvidenceArtifactRoot, publish: (event) => eventBus.publish(event as Parameters<typeof eventBus.publish>[0]) }),
+    // Plan clipboard:wRch_ZXi5o9t Ε1: on a Nous Cloud box each reminder also meets the person's appointment rules; what Nous prepared wakes the phone.
+    ...(managedBox(config) ? { onReminder: async (owner, item, later) => {
+      const due = appointmentRuleLine(item, later, await nousRef.current?.notes(owner) ?? [], Date.now());
+      if (due) await nousRef.current?.service.notice(owner, due.key, due.line, async (answer) => {
+        if (answer) await notificationService.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "NOUS", kind: "APPOINTMENT_RULE", severity: "ATTENTION",
+          title: item.title, body: answer, link: { surface: "nous" }, dedupeKey: due.key, payload: {}, telegram: null });
+      });
+    } } : {}),
     writePrep: async (owner, item) => { await nousRef.current?.service.notice(owner, `appointment-prep:${item.id}`, appointmentPrepRequest(item)); },
     annotate: async (owner, text, hint) => await nousRef.current?.fileMentions.annotate(owner, text, hint) ?? text, onDone: async (owner, item) => {
       // The Job Copilot is registered below; DONE only comes once the app serves requests.
@@ -146,8 +160,12 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   // Job Copilot pane: per-owner candidate profile, sealed mailbox credential, tracker, memory, fields, events and runs.
   // Plan clipboard:7L5KyWp3kQsP step 3: Job and Freelance questions meet the operator's pinned Space Memory first (a test app's canonical memory has no file).
   const operatorMemory = options.canonicalMemory ? undefined : (question: string) => pinnedMemoryFor(config.spaceMemoryMonthlyPath, question);
-  const { jobApplyRepository, jobApplyService } = registerJobApply(app, { store, config, options, auth, eventBus, defaultRouteRateLimitOptions, connectorCrypto, connectorServiceRef,
-    notificationService, roomOwner, telegramIntegrationManager, roomPaneController, cliTerminalManager, assertRoomAccess, operatorMemory });
+  // One reader for the copilots' wording and rule memories: its answers are kept, so a rule is read once, also after a restart.
+  const copilotRead = options.copilotWordingRead ?? rememberReads(createTextReader({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: claudeTextRead(config) }),
+    join(config.browserEvidenceArtifactRoot, "copilot-reads.jsonl"));
+  const mailCardRead = options.mailCopilotClassify ?? classifierOf(copilotRead);
+  const { jobApplyRepository, jobApplyService, onNewMail } = registerJobApply(app, { store, config, options, auth, eventBus, defaultRouteRateLimitOptions, connectorCrypto, connectorServiceRef,
+    notificationService, roomOwner, telegramIntegrationManager, roomPaneController, cliTerminalManager, assertRoomAccess, operatorMemory, ruleRead: copilotRead });
   // Mail Copilot pane: settings and the operator's view live on the pane; the mailbox is the owner's Google accounts;
   // memory, activity (the agent's work queue) and runs are per owner. Events reach the room stream and, when the
   // copilot needs the operator, the notification system.
@@ -166,14 +184,15 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   const mailCopilotService = createMailCopilotService({ crypto: connectorCrypto,
     track: (owner, input) => mailTracker.current?.(owner, input) ?? null,
     campaignSenders: async (owner) => (await mailCampaignsService?.senders(owner) ?? []).map((sender) => sender.address),
-    kickoff: mailCopilotKickoff, operatorMessages, classify: options.mailCopilotClassify ?? createTextClassifier({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: claudeTextRead(config) }), siteSignin: (owner, domain) => siteSigninFor(store, owner, `https://${domain}/`), programs: async (owner) => (await nousRef.current?.programs.list(owner)) ?? [], notice: (owner, key, line, urgent) => nousRef.current?.service.notice(owner, key, line, undefined, urgent ? { soonMs: 5_000 } : {}),
+    kickoff: mailCopilotKickoff, operatorMessages, read: copilotRead, classify: options.mailCopilotClassify ?? createTextClassifier({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: claudeTextRead(config) }), siteSignin: (owner, domain) => siteSigninFor(store, owner, `https://${domain}/`), programs: async (owner) => (await nousRef.current?.programs.list(owner)) ?? [], notice: (owner, key, line, urgent) => nousRef.current?.service.notice(owner, key, line, undefined, urgent ? { soonMs: 5_000 } : {}),
     // The catalog records the real mailboxes' history; an injected (test) Gmail is another mailbox.
     senderHistory: options.mailCopilotGmailFetch ? undefined : async () => JSON.parse(await readFile(NOUS_SENDER_IDENTITIES_FILE, "utf8")),
     google: () => options.mailCopilotGoogle ?? connectorServiceRef.current,
     gmailFetch: options.mailCopilotGmailFetch,
     repository: mailCopilotRepository, resolveNotice: (owner, key, reason) => notificationService.resolve(owner, key, reason),
-    reaskNeedsUser: async (owner, pane, kept) => pane.roomId ? reaskLostNeedsUser(kept, { roomId: pane.roomId, pane, owner, notifications: notificationService }) : 0,
+    reaskNeedsUser: async (owner, pane, kept) => pane.roomId ? reaskLostNeedsUser(kept, { roomId: pane.roomId, pane, owner, notifications: notificationService, classify: mailCardRead }) : 0,
     onEvent: (event) => {
+      if (event.type === "MAIL_RECEIVED") onNewMail(event.ownerUserId);
       void (async () => {
         if (!event.paneId) return;
         let roomId = mailCopilotPaneRooms.get(event.paneId) ?? null;
@@ -191,7 +210,7 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
         if (!mailCopilotEventNotifies(event)) return;
         pane ??= await Promise.resolve(store.getPane(event.paneId)).catch(() => null);
         const owner = pane?.mode === "MAIL_COPILOT" ? await roomOwner(roomId) : null;
-        if (pane && owner) await notifyMailCopilotEvent(event, { roomId, pane, owner, notifications: notificationService });
+        if (pane && owner) await notifyMailCopilotEvent(event, { roomId, pane, owner, notifications: notificationService, classify: mailCardRead });
       })().catch((error: unknown) => app.log.warn({ err: error }, "Mail Copilot event listener failed"));
     }
   });
@@ -217,8 +236,9 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   });
   // New mail: Gmail history polling for every open Mail Copilot pane (stable only, like Job Copilot's mail triage).
   const mailCopilotSync = createMailCopilotSync({ service: mailCopilotService, store, log: app.log });
+  const mailSyncs = config.instanceJobs["mail-copilot-sync"] && options.mailCopilotSync !== false && config.optionalModules.has("mail-copilot");
   app.addHook("onReady", async () => {
-    if (config.instanceJobs["mail-copilot-sync"] && options.mailCopilotSync !== false && config.optionalModules.has("mail-copilot")) mailCopilotSync.start();
+    if (mailSyncs) mailCopilotSync.start();
   });
   app.addHook("onClose", async () => mailCopilotSync.stop());
   // Plan clipboard:lIJvTm_bz0ck step Ε11: on a Nous Cloud box, new inbox mail meets the person's mail rules (nous/mail-triggers.ts).
@@ -239,6 +259,8 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
     store,
     routeOptions: defaultRouteRateLimitOptions,
     kickoff: mailCopilotKickoff.send,
+    // The sync skips Agent Proof rooms (mail-copilot/sync.ts).
+    dailySorts: async (pane) => mailSyncs && (await store.getRoom(pane.roomId)).kind !== "AGENT_PROOF",
     authenticatedOwner: async (request) => {
       if (!request.user || !verifySession(request.cookies[cookieName], auth.sessionSecret)) {
         throw new GitControlError("UNAUTHENTICATED", "Sign in to use Mail Copilot.", 401);
@@ -259,8 +281,8 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   const socialConnections = wireSocialConnections(app, { databaseUrl: config.databaseUrl ?? null, gatewayUrl: config.nousCloudGatewayUrl, gatewayKeyFile: config.nousCloudGatewayKeyFile, crypto: connectorCrypto,
     routeOptions: defaultRouteRateLimitOptions, authenticatedOwner: paneModuleAuth("social_connection", "Connections").authenticatedOwner,
     audit: async (request, action, metadata) => { if (request) await recordAudit(store, request, { action, targetType: "social_connection", targetId: String(metadata.connectionId ?? ""), metadata }); } });
-  const marketingCopilotService = !config.optionalModules.has("marketing-copilot") ? undefined : registerMarketingCopilot(app, { store, social: socialConnections, operatorMessages, eventBus, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), paneBrowserAccounts, artifactRoot: config.browserEvidenceArtifactRoot, terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.marketingCopilotRepository, kickoff: options.marketingCopilotKickoff, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, notifications: notificationService, roomOwner, scheduler: config.instanceJobs["marketing-copilot-scheduler"] && options.marketingCopilotScheduler !== false, metrics: config.instanceJobs["marketing-copilot-metrics"] && options.marketingCopilotMetrics !== false, notice: (owner, key, line, items) => nousRef.current?.service.notice(owner, key, line, undefined, items ? { items } : {}), reopen: reopenClosedPane, ...paneModuleAuth("marketing_copilot", "Marketing Copilot") });
-  const freelanceCopilotService = !config.optionalModules.has("freelance-copilot") ? undefined : registerFreelanceCopilot(app, { store, operatorMessages, eventBus, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.freelanceCopilotRepository, kickoff: options.freelanceCopilotKickoff, crypto: connectorCrypto, mailboxes: options.freelanceCopilotMailboxes ?? createImapMailboxFactory(), routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, notifications: notificationService, roomOwner, scheduler: config.instanceJobs["freelance-copilot-scheduler"] && options.freelanceCopilotScheduler !== false, reopen: reopenClosedPane, notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line), ...paneModuleAuth("freelance_copilot", "Freelance Copilot"),
+  const marketingCopilotService = !config.optionalModules.has("marketing-copilot") ? undefined : registerMarketingCopilot(app, { store, read: copilotRead, social: socialConnections, operatorMessages, eventBus, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), paneBrowserAccounts, artifactRoot: config.browserEvidenceArtifactRoot, terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.marketingCopilotRepository, kickoff: options.marketingCopilotKickoff, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, notifications: notificationService, roomOwner, scheduler: config.instanceJobs["marketing-copilot-scheduler"] && options.marketingCopilotScheduler !== false, metrics: config.instanceJobs["marketing-copilot-metrics"] && options.marketingCopilotMetrics !== false, notice: (owner, key, line, items) => nousRef.current?.service.notice(owner, key, line, undefined, items ? { items } : {}), reopen: reopenClosedPane, ...paneModuleAuth("marketing_copilot", "Marketing Copilot") });
+  const freelanceCopilotService = !config.optionalModules.has("freelance-copilot") ? undefined : registerFreelanceCopilot(app, { store, read: copilotRead, operatorMessages, eventBus, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.freelanceCopilotRepository, kickoff: options.freelanceCopilotKickoff, crypto: connectorCrypto, mailboxes: options.freelanceCopilotMailboxes ?? createImapMailboxFactory(), routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, notifications: notificationService, roomOwner, scheduler: config.instanceJobs["freelance-copilot-scheduler"] && options.freelanceCopilotScheduler !== false, reopen: reopenClosedPane, notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line), ...paneModuleAuth("freelance_copilot", "Freelance Copilot"),
     operatorMemory });
 
   const designService = !config.optionalModules.has("design") ? undefined : registerDesign(app, { store, eventBus, terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.designRepository,
@@ -277,7 +299,7 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
       return { runtimes: catalog.writableRuntimeIds, skills: catalog.entries.filter((e) => e.kind === "SKILL").map((e) => e.name), tools: catalog.entries.filter((e) => e.kind === "MCP").map((e) => e.name) }; },
     ...paneModuleAuth("custom_agent", "custom agents") });
   const appStudioService = !config.optionalModules.has("app-studio") ? undefined : registerAppStudio(app, { store, eventBus, terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.appStudioRepository, kickoff: options.appStudioKickoff, notifications: notificationService, artifactRoot: config.browserEvidenceArtifactRoot, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line), ...paneModuleAuth("app_studio", "App Studio") });
-  const securityCopilotService = !config.optionalModules.has("security-copilot") ? undefined : registerSecurityCopilot(app, { store, eventBus, terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.securityCopilotRepository, feeds: options.securityCopilotFeeds, classify: createTextClassifier({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: claudeTextRead(config) }), kickoff: options.securityCopilotKickoff, notifications: notificationService, watch: config.instanceJobs["security-copilot-watch"] && options.securityCopilotWatch !== false, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), ...paneModuleAuth("security_copilot", "the Security Copilot") }); const monitoringCopilotService = !config.optionalModules.has("monitoring-copilot") ? undefined : registerMonitoringCopilot(app, { store, eventBus, terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.monitoringCopilotRepository, collector: options.monitoringCopilotCollector, collectorConfig: config.monitoringCollector, memoryHealth: config.instanceJobs["monitoring-copilot-watch"] && options.monitoringCopilotWatch !== false ? { indexPath: config.spaceMemoryIndexPath, writePath: config.spaceMemoryMonthlyPath, graphRoot: config.memoryGraphRoot } : undefined, artifactRoot: config.browserEvidenceArtifactRoot, kickoff: options.monitoringCopilotKickoff, notifications: notificationService, watch: config.instanceJobs["monitoring-copilot-watch"] && options.monitoringCopilotWatch !== false, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), reopen: reopenClosedPane, notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line), ...paneModuleAuth("monitoring_copilot", "the Monitoring Copilot") }); const engineerCopilotService = !config.optionalModules.has("engineer-copilot") ? undefined : registerEngineerCopilot(app, { store, notifications: notificationService, databaseUrl: config.databaseUrl, callModel: config.instance === "stable" ? createCouncilModelCaller({ config, claudeUsageProvider, gatewayAccounts }) : undefined, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, ...paneModuleAuth("engineer_copilot", "the Engineer Copilot"),
+  const securityCopilotService = !config.optionalModules.has("security-copilot") ? undefined : registerSecurityCopilot(app, { store, eventBus, terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.securityCopilotRepository, feeds: options.securityCopilotFeeds, classify: createTextClassifier({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: claudeTextRead(config) }), kickoff: options.securityCopilotKickoff, notifications: notificationService, watch: config.instanceJobs["security-copilot-watch"] && options.securityCopilotWatch !== false, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), ...paneModuleAuth("security_copilot", "the Security Copilot") }); const monitoringCopilotService = !config.optionalModules.has("monitoring-copilot") ? undefined : registerMonitoringCopilot(app, { store, eventBus, terminal: cliTerminalManager, databaseUrl: config.databaseUrl, repository: options.monitoringCopilotRepository, collector: options.monitoringCopilotCollector, collectorConfig: config.monitoringCollector, memoryHealth: config.instanceJobs["monitoring-copilot-watch"] && options.monitoringCopilotWatch !== false ? { indexPath: config.spaceMemoryIndexPath, writePath: config.spaceMemoryMonthlyPath, graphRoot: config.memoryGraphRoot } : undefined, quotaHealth: config.instanceJobs["monitoring-copilot-watch"] && options.monitoringCopilotWatch !== false ? { api: apiProviderAccountsProvider, codex: toolbarUsageProvider, claude: claudeUsageProvider, antigravity: antigravityUsageProvider, gatewayAccounts, enabled: (runtimeId) => cliRuntimeVisibility.isEnabled(runtimeId) } : undefined, artifactRoot: config.browserEvidenceArtifactRoot, kickoff: options.monitoringCopilotKickoff, notifications: notificationService, watch: config.instanceJobs["monitoring-copilot-watch"] && options.monitoringCopilotWatch !== false, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, log: app.log, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), reopen: reopenClosedPane, notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line), ...paneModuleAuth("monitoring_copilot", "the Monitoring Copilot") }); const engineerCopilotService = !config.optionalModules.has("engineer-copilot") ? undefined : registerEngineerCopilot(app, { store, notifications: notificationService, databaseUrl: config.databaseUrl, callModel: config.instance === "stable" ? createCouncilModelCaller({ config, claudeUsageProvider, gatewayAccounts }) : undefined, routeOptions: defaultRouteRateLimitOptions, parseBody, parseQuery, ...paneModuleAuth("engineer_copilot", "the Engineer Copilot"),
     pool: !config.instanceJobs["engineer-copilot-pool"] ? undefined : { terminal: cliTerminalManager, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), log: app.log,
       openTab: async (_owner, input) => store.createPane(input), reopenTab: async (owner, tab, model) => paneSchema.parse(await controlInvoke(owner, "PATCH", `/api/panes/${encodeURIComponent(tab.id)}`, { isClosed: false, ...model })),
       startCli: (owner, pane, restart) => startPaneCli({ invoke: controlInvoke, store, ...railCli }, owner, pane, restart),

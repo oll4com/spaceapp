@@ -33,12 +33,12 @@ const card = (source: NotificationRaiseInput["source"], kind: string, paneId: st
 /** One stored card per old shape, raised the way its producer did before stage 5. */
 const OLD: Record<string, NotificationRaiseInput> = {
   startNow: card("AGENT", "NEEDS_YOU", "pane:cli", "Andy needs you", `Test shop deploy to staging\n\n${QUESTION}`,
-    { dedupeKey: "agent:needs-you:pane:cli", payload: { ask: makeNeedsYouAsk(NEEDS_YOU_START_NOW, { kind: "PANE" }, ["Start now"]) } }),
+    { dedupeKey: "agent:needs-you:pane:cli", payload: { asker: "Andy", ask: makeNeedsYouAsk(NEEDS_YOU_START_NOW, { kind: "PANE" }, ["Start now"]) } }),
   handoff: card("BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED", "pane:browser", "The browser needs you", "LOGIN: The shop's admin asks for the password again. Open the tab and sign in.",
     { dedupeKey: "browser-handoff:pane:browser", link: { roomId: "room:1", paneId: "pane:browser", target: "tab:page-1" }, payload: { ask: makeNeedsYouAsk(`Sign in to shop.example.test (${ACCOUNT})`, { kind: "PANE" }) } }),
   spaceWait: card("AGENT", "NEEDS_YOU", "pane:wait", "Test room/Bea needs you",
     "The migration is ready\n\nIt asked at 09:00 UTC; Nous was told and did not answer it or record a wait, so Space brings it to you. Your answer goes to the pane as its next prompt.",
-    { dedupeKey: "agent:needs-you:pane:wait", payload: { releasedFromNous: true, spaceRaisedWait: "2026-12-12T09:00:00.000Z", ask: { question: "Run the migration now?", answer: { kind: "PANE" } } } }),
+    { dedupeKey: "agent:needs-you:pane:wait", payload: { asker: "Test room/Bea", releasedFromNous: true, spaceRaisedWait: "2026-12-12T09:00:00.000Z", ask: { question: "Run the migration now?", answer: { kind: "PANE" } } } }),
   roomAgent: card("ROOM_AGENT", "QUESTION", "pane:room", "A question from the room agent", "About: Renewing the shop domain\n\nShould it renew for one year?",
     { dedupeKey: "room-agent:q:1", payload: { ask: makeNeedsYouAsk("Should it renew for one year?", { kind: "PANE" }, ["Yes", "No"]) } }),
   job: card("JOB_COPILOT", "HANDOFF_REQUESTED", "pane:jobs", "Jobs needs you", "OTHER: The job board shows a consent page before the application form.",

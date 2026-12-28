@@ -17,6 +17,7 @@ export interface MailCommandBarProps {
   paused: boolean;
   runState: "IDLE" | "RUNNING" | "PAUSED" | "STOPPED";
   started?: CopilotRunStart | null;
+  next?: CopilotStatusProps["next"];
   now?: CopilotStatusProps["now"];
   counters: { taken: number; replied: number; drafted: number; archived: number; needsUser: number } | null;
   /** Reviews and questions waiting for the operator. */
@@ -36,7 +37,7 @@ export interface MailCommandBarProps {
 /** Agent chip with runtime picker, the autonomy level, the accounts in use and the compact toggles. */
 const RUN_LABEL = { IDLE: "Idle", RUNNING: "Running", PAUSED: "Paused", STOPPED: "Stopped" } as const;
 
-export function MailCommandBar({ pane, runtimeOptions, autonomy, started, now, accountCount, paused, runState, counters, needsYou, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: MailCommandBarProps) {
+export function MailCommandBar({ pane, runtimeOptions, autonomy, started, next, now, accountCount, paused, runState, counters, needsYou, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: MailCommandBarProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   return (
@@ -44,7 +45,7 @@ export function MailCommandBar({ pane, runtimeOptions, autonomy, started, now, a
       agent={<AgentChip kind={MAIL_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={switching} onSwitchRuntime={onSwitchRuntime} onSetDefault={onSetDefault} />}
       status={{ tone: runState === "RUNNING" ? "running" : runState === "PAUSED" ? "paused" : "idle", label: `${t(RUN_LABEL[runState])} · ${t(AUTONOMY_LABEL[autonomy])}`,
         details: <span className="jc-run-queue" title={t("Google accounts this pane works with")}>{t(accountCount.total === 1 ? "{used}/{total} account" : "{used}/{total} accounts", accountCount)}</span>,
-        needsYou, needsTitle: t("Reviews or questions waiting for you"), started, now }}
+        needsYou, needsTitle: t("Reviews or questions waiting for you"), started, next, now }}
       run={{ state: runState, busy: runBusy, startDisabled: accountCount.used === 0, onRun,
         titles: { start: t("Start working through new mail and the backlog") } }}
       counters={counters ? (

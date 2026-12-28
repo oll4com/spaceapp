@@ -1,6 +1,6 @@
 import type { GitFileChange, GitRemoteRepository, RepositoryProviderId } from "@space/contracts";
 
-/** The provider's own new-pull-request page for `branch` into the default branch; the operator reviews and submits it there, Space posts nothing. */
+/** The provider's own new-pull-request page for `branch` into the default branch; the user reviews and submits it there. */
 export function pullRequestDraftUrl(provider: RepositoryProviderId, repository: GitRemoteRepository, branch: string, title?: string | null, body?: string | null): string | null {
   const base = repository.defaultBranch;
   if (!branch || branch === base) return null;
@@ -19,6 +19,9 @@ export function pullRequestDraftUrl(provider: RepositoryProviderId, repository: 
     case "azure-devops": return `${root}/pullrequestcreate?${query({ sourceRef: branch, targetRef: base })}`;
   }
 }
+
+/** Providers whose adapter has createPullRequest; the others only open their own page. */
+export const createsPullRequests = (provider: RepositoryProviderId) => provider !== "bitbucket" && provider !== "azure-devops";
 
 const verbs: Record<string, string> = { A: "Add", D: "Remove", R: "Rename" };
 const verb = (file: GitFileChange) => verbs[file.status[0] ?? ""] ?? "Update";

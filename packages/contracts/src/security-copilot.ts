@@ -26,7 +26,7 @@ export const securityCopilotPaneSettingsSchema = z.object({
   paused: z.boolean().default(false),
   autonomy: securityAutonomySchema.default("FULL"),
   /** Hosts the copilot leaves alone (no inventory, no action). */
-  excludedHosts: z.array(securityHostIdSchema).max(100).default([]),
+  excludedHosts: z.array(securityHostIdSchema).default([]),
   /** Public IPv4 addresses Shodan's InternetDB is asked about, each with the host alias that serves it. */
   // format: id-prefix
   publicAddresses: z.array(z.object({ ip: z.string().regex(/^\d{1,3}(\.\d{1,3}){3}$/), alias: z.string().regex(/^(local|pve|qm:\d{2,6}|pct:\d{2,6}|[A-Za-z][A-Za-z0-9_.-]{0,62})$/) }).strict()).max(20).default([]),
@@ -82,15 +82,15 @@ export const securityInventorySchema = z.object({
   reach: securityHostReachSchema,
   os: z.object({ family: securityOsFamilySchema, version: z.string().regex(/^[A-Za-z0-9._-]{0,40}$/), kernel: z.string().regex(/^[A-Za-z0-9+._-]{0,80}$/) }).strict(),
   /** Distro packages: dpkg carries the source package (OSV's Debian names), rpm the source rpm name. */
-  packages: z.array(z.object({ name: packageName, version: packageVersion, source: packageName.optional(), sourceVersion: packageVersion.optional() }).strict()).max(20_000),
+  packages: z.array(z.object({ name: packageName, version: packageVersion, source: packageName.optional(), sourceVersion: packageVersion.optional() }).strict()),
   /** Software outside a distro's security metadata (Plesk PHP builds, /usr/local Node, CLIs, Chrome ...). */
-  products: z.array(z.object({ product: securityProductSchema, version: packageVersion, path: z.string().regex(/^\/[A-Za-z0-9._/+-]{0,199}$/).optional() }).strict()).max(200),
+  products: z.array(z.object({ product: securityProductSchema, version: packageVersion, path: z.string().regex(/^\/[A-Za-z0-9._/+-]{0,199}$/).optional() }).strict()),
   /** npm and PyPI packages of SpaceApp's own lockfiles and venvs. */
-  libraries: z.array(z.object({ ecosystem: z.enum(["npm", "PyPI"]), name: packageName, version: packageVersion, from: z.string().regex(/^\/[A-Za-z0-9._/+-]{0,199}$/) }).strict()).max(20_000),
+  libraries: z.array(z.object({ ecosystem: z.enum(["npm", "PyPI"]), name: packageName, version: packageVersion, from: z.string().regex(/^\/[A-Za-z0-9._/+-]{0,199}$/) }).strict()),
   /** Updates the host's own package manager marks as security fixes (apt security origin, dnf updateinfo --security --with-cve). */
   pendingSecurity: z.array(z.object({ package: packageName, version: packageVersion.optional(), advisory: advisoryRef.optional(),
-    cves: z.array(z.string().regex(/^CVE-\d{4}-\d{4,8}$/)).max(100).default([]), severity: z.enum(["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]).default("UNKNOWN") }).strict()).max(5000),
-  listening: z.array(z.number().int().min(1).max(65535)).max(500),
+    cves: z.array(z.string().regex(/^CVE-\d{4}-\d{4,8}$/)).default([]), severity: z.enum(["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]).default("UNKNOWN") }).strict()),
+  listening: z.array(z.number().int().min(1).max(65535)),
   rebootRequired: z.boolean().default(false),
   /**
    * Images of the host's running containers (absent: Docker could not be listed). `vulns` are Trivy's fixable findings from
@@ -98,14 +98,14 @@ export const securityInventorySchema = z.object({
    */
   images: z.array(z.object({
     ref: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,199}$/), id: securityImageIdSchema, scannedAt: isoDateTime.optional(),
-    vulns: z.array(securityImageVulnSchema).max(3000).optional()
-  }).strict()).max(200).optional()
+    vulns: z.array(securityImageVulnSchema).optional()
+  }).strict()).optional()
 }).strict();
 export type SecurityInventory = z.infer<typeof securityInventorySchema>;
 /** Image results the collector posts after `scan-images` (one host, up to a few images per call). */
 export const securityImageScanSchema = z.object({
   alias: securityHostAliasSchema,
-  images: z.array(z.object({ id: securityImageIdSchema, vulns: z.array(securityImageVulnSchema).max(3000) }).strict()).max(20),
+  images: z.array(z.object({ id: securityImageIdSchema, vulns: z.array(securityImageVulnSchema) }).strict()).max(20),
   /** Images the collector could not export or scan: tried again a day later. */
   failed: z.array(z.object({ id: securityImageIdSchema }).strict()).max(20).default([])
 }).strict().refine((input) => input.images.length + input.failed.length > 0, "Send at least one scanned or failed image.");
@@ -218,7 +218,7 @@ export const securityActionSchema = z.object({
   ownerUserId: z.string().min(1).max(200),
   paneId: idOf("pane"),
   hostId: securityHostIdSchema.nullable(),
-  findingIds: z.array(securityFindingIdSchema).max(50),
+  findingIds: z.array(securityFindingIdSchema),
   kind: securityActionKindSchema,
   summary: z.string().min(1).max(500),
   commands: z.string().min(1).max(SECURITY_TEXT_MAX),
@@ -237,7 +237,7 @@ export type SecurityAction = z.infer<typeof securityActionSchema>;
 
 export const securityActionBeginSchema = z.object({
   hostId: securityHostIdSchema.nullable(),
-  findingIds: z.array(securityFindingIdSchema).max(50).default([]),
+  findingIds: z.array(securityFindingIdSchema).default([]),
   kind: securityActionKindSchema,
   summary: text(500),
   commands: text(),

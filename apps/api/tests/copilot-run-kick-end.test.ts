@@ -33,6 +33,21 @@ describe("copilot run kick ends a run nobody works on (report audit 2026-12-09)"
     expect(await kick.tick()).toBe(0);
   });
 
+  it("skips a room deleted between the two reads and still handles the next room and afterTick", async () => {
+    const { store, pane } = storeWith(true);
+    const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository() });
+    await service.startRun("user:owner", pane.id);
+    const [room] = store.listRooms();
+    const finish = vi.fn(async () => undefined);
+    const afterTick = vi.fn(async () => undefined);
+    const kick = createCopilotRunKick({ mode: "MARKETING_COPILOT", log: { warn: () => undefined }, paused: () => false, finish, afterTick,
+      store: { listRooms: () => [{ ...room!, id: "room:deleted" }, room!], listPanes: (id: string, closed?: boolean) => store.listPanes(id, closed) },
+      inspect: async () => observation("IDLE"), runView: (owner, candidate) => service.runView(owner, candidate), kickoff: async () => undefined });
+    expect(await kick.tick()).toBe(1);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(afterTick).toHaveBeenCalledOnce();
+  });
+
   it("ends a RUNNING run with nothing to take once its CLI sat at an empty prompt for the delay", async () => {
     const { store, pane } = storeWith(false);
     const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository() });

@@ -99,7 +99,10 @@ describe("VaultDock", () => {
     mocks.vaultState.mockResolvedValue(state());
     mocks.recoverVault.mockImplementation(async () => mocks.unlockVault());
     render(<VaultDock />);
-    fireEvent.click(await screen.findByRole("button", { name: "Forgot it? Use the recovery key" }));
+    const forgot = await screen.findByRole("button", { name: "Forgot it? Use the recovery key" });
+    expect(screen.queryByText(/PIN/)).toBeNull(); // the PIN is set inside the open Vault only (operator 24/12)
+    fireEvent.click(forgot);
+    expect(screen.getByText("Lost the recovery key and the PIN too?")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Recovery key"), { target: { value: "SYNTHETIC-recovery-key" } });
     const [password, again] = screen.getAllByLabelText(/Master password|Repeat it/);
     fireEvent.change(password!, { target: { value: "a new synthetic master" } });
@@ -239,7 +242,8 @@ describe("VaultDock", () => {
     mocks.vaultState.mockResolvedValue(state({ agentAccess: true, delegatedItems: 2 }));
     mocks.vaultRevoke.mockResolvedValue({ generation: 1, epoch: 2 });
     render(<VaultDock />);
-    expect(await screen.findByText(/Locked · Agents and Nous: on \(2 logins\)/)).toBeTruthy();
+    expect(await screen.findByText("Locked")).toBeTruthy();
+    expect(screen.getByText("Agents and Nous: on (2 logins)")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Master password"), { target: { value: "a synthetic master" } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
     const pendingRow = (await screen.findByText("New shop account")).closest("li")!;
@@ -268,7 +272,8 @@ describe("VaultDock", () => {
     await waitFor(() => expect(mocks.delegateVaultItems).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ vaultId: "vault:AAAAAAAAAAAAAAAAAAAAAA" }),
       { records: [changed], delegationGeneration: 0, epoch: 1, inbox: expect.objectContaining({ privateKey: expect.any(Uint8Array) }) }));
     expect(screen.queryByRole("region", { name: "Agent requests" })).toBeNull();
-    expect(await screen.findByText(/Unlocked · Agents and Nous: on \(2 logins\)/)).toBeTruthy();
+    expect(await screen.findByText("Unlocked")).toBeTruthy();
+    expect(screen.getByText("Agents and Nous: on (2 logins)")).toBeTruthy();
     expect(screen.queryByText(/that agents saved or changed/)).toBeNull();
   });
 

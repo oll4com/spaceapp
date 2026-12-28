@@ -89,10 +89,39 @@ export function registerSourceControlRoutes(app: FastifyInstance, options: Sourc
     const query = z.object({ bindingId: z.string().min(1).max(160), path: z.string().min(1).max(4096), staged: z.enum(["true", "false"]).default("false"), comparison: z.enum(["local", "remote"]).default("local") }).parse(request.query);
     return service.diff(await authorizedBinding(request, query.bindingId), query.bindingId, query.path, query.staged === "true", query.comparison === "remote");
   }));
+  // eslint-disable-next-line no-control-regex -- rejects control characters on purpose
+  const pullRequestBranch = z.object({ bindingId: z.string().min(1).max(160), branch: z.string().min(1).max(255).regex(/^[^\x00-\x1f\x7f]+$/) });
   app.get("/api/source-control/pull-request", rateLimitOptions, handler(async request => {
-    // eslint-disable-next-line no-control-regex -- rejects control characters on purpose
-    const query = z.object({ bindingId: z.string().min(1).max(160), branch: z.string().min(1).max(255).regex(/^[^\x00-\x1f\x7f]+$/) }).parse(request.query);
+    const query = pullRequestBranch.parse(request.query);
     return { pullRequest: await service.pullRequest(await authorizedBinding(request, query.bindingId), query.bindingId, query.branch) };
+  }));
+  app.post("/api/source-control/pull-request", rateLimitOptions, handler(async request => {
+    // GitHub's own maximums: 256 characters for a title, 65536 for a body.
+    const { bindingId, ...input } = pullRequestBranch.extend({ title: z.string().trim().min(1).max(256), body: z.string().max(65_536) }).strict().parse(request.body);
+    return { pullRequest: await service.createPullRequest(await authorizedBinding(request, bindingId), bindingId, input) };
+  }));
+  app.get("/api/source-control/pull-requests", rateLimitOptions, handler(async request => {
+    const { bindingId } = z.object({ bindingId: z.string().min(1).max(160) }).parse(request.query);
+    return { pullRequests: await service.openPullRequests(await authorizedBinding(request, bindingId), bindingId) };
+  }));
+  const pullRequestNumber = z.object({ bindingId: z.string().min(1).max(160), number: z.number().int().positive() });
+  const headSha = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
+  app.get("/api/source-control/pull-request-detail", rateLimitOptions, handler(async request => {
+    const { bindingId, number } = pullRequestNumber.extend({ number: z.coerce.number().int().positive() }).parse(request.query);
+    return { pullRequest: await service.pullRequestDetail(await authorizedBinding(request, bindingId), bindingId, number) };
+  }));
+  app.post("/api/source-control/pull-request-review", rateLimitOptions, handler(async request => {
+    const { bindingId, number, ...input } = pullRequestNumber.extend({ sha: headSha, event: z.enum(["COMMENT", "APPROVE", "REQUEST_CHANGES"]), body: z.string().trim().max(65_536) }).strict()
+      .refine(review => review.event === "APPROVE" || review.body, "Write the review first.").parse(request.body);
+    return { pullRequest: await service.reviewPullRequest(await authorizedBinding(request, bindingId), bindingId, number, input) };
+  }));
+  app.post("/api/source-control/pull-request-rerun", rateLimitOptions, handler(async request => {
+    const { bindingId, jobId } = z.object({ bindingId: z.string().min(1).max(160), jobId: z.number().int().positive() }).strict().parse(request.body);
+    return service.rerunJob(await authorizedBinding(request, bindingId), bindingId, jobId);
+  }));
+  app.post("/api/source-control/pull-request-merge", rateLimitOptions, handler(async request => {
+    const { bindingId, number, ...input } = pullRequestNumber.extend({ sha: headSha, method: z.enum(["merge", "squash", "rebase"]) }).strict().parse(request.body);
+    return { pullRequest: await service.mergePullRequest(await authorizedBinding(request, bindingId), bindingId, number, input) };
   }));
   app.get("/api/source-control/pull-request-commits", rateLimitOptions, handler(async request => {
     const { bindingId } = z.object({ bindingId: z.string().min(1).max(160) }).parse(request.query);

@@ -20,11 +20,11 @@ vi.mock("../src/chess/chess-cli.js", async (original) => ({ ...await original<ob
 vi.mock("../src/text-classifier.js", () => ({ createTextClassifier: () => async () => null, createTextReader: ({ model }: { model?: string }) => Object.assign(async () => null, { model }) }));
 vi.mock("../src/job-apply/posting-precheck.js", () => ({ createPostingPrecheck: (read: unknown) => read }));
 vi.mock("../src/job-apply/service.js", () => ({
-  createJobApplyService: (options: Record<string, unknown>) => { captured.service = options; return { kind: "service", triageMailForAllOwners: vi.fn(), targetPace: async () => ({ target: 10, applied: 4, due: 6 }) }; },
+  createJobApplyService: (options: Record<string, unknown>) => { captured.service = options; return { kind: "service", triageNewMail: vi.fn(), targetPace: async () => ({ target: 10, applied: 4, due: 6 }) }; },
   jobApplyNeedsYouAsk: () => ({ ask: { question: "q" } })
 }));
 vi.mock("../src/job-apply/routes.js", () => ({ registerJobApplyRoutes: (_app: unknown, _service: unknown, deps: RouteDeps) => { captured.routes.push(deps); } }));
-vi.mock("../src/job-apply/mail-triage-timer.js", () => ({ scheduleJobApplyMailTriage: (_app: unknown, input: { enabled: boolean }) => { captured.triage.push(input); } }));
+vi.mock("../src/job-apply/mail-triage-trigger.js", () => ({ createMailTriageTrigger: (_app: unknown, input: { enabled: boolean }) => { captured.triage.push(input); return () => undefined; } }));
 vi.mock("../src/cli-prompt-submit.js", () => ({ submitCliPrompt: async (...args: unknown[]) => { captured.prompts.push(args); }, clearIdleClaudeSession: async (...args: unknown[]) => { captured.clears.push(args); return true; } }));
 
 const { registerJobApply } = await import("../src/job-apply-wiring.js");
@@ -108,7 +108,7 @@ describe("Job Copilot wiring", () => {
   });
 
   it("keeps an injected service and creates none", () => {
-    const service = { triageMailForAllOwners: vi.fn() };
+    const service = { triageNewMail: vi.fn() };
     const { result } = wire({ options: { jobApplyService: service } });
     expect(result.jobApplyService).toBe(service);
     expect(captured.service).toBeUndefined();
@@ -165,7 +165,7 @@ describe("Job Copilot wiring", () => {
     onEvent!(event("MAIL", { category: "ACTION_NEEDED" }));
     await flush(); await flush();
     expect(raise.mock.calls.map(([n]) => n)).toEqual([
-      expect.objectContaining({ kind: "MAIL", severity: "ATTENTION", title: "Jobs needs you", dedupeKey: "job-apply:mail:me@gmail.com:m-scalewiser", payload: { eventId: "jobev:mail", ask: { question: "q" } }, telegram: false }),
+      expect.objectContaining({ kind: "MAIL", severity: "ATTENTION", title: "Jobs needs you", dedupeKey: "job-apply:mail:me@gmail.com:m-scalewiser", payload: { eventId: "jobev:mail", asker: "Jobs", ask: { question: "q" } }, telegram: false }),
       expect.objectContaining({ kind: "RUN_FINISHED", severity: "INFO", title: "Jobs: run finished", dedupeKey: "job-apply:RUN_FINISHED:pane:job00001", link: { roomId: "room:aaaa0001", paneId: "pane:job00001", target: "job-apply-event:jobev:run_finished" } }),
       expect.objectContaining({ kind: "MAIL", dedupeKey: "job-apply:MAIL:jobev:mail" })
     ]);

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import { describe, expect, it } from "vitest";
-import { ASSEMBLYAI_STREAM_URL, bridgeGrantVoice, grantVoice, MURF_STREAM_URL } from "../src/grant-voice-bridge.js";
+import { describe, expect, it, vi } from "vitest";
+import { ASSEMBLYAI_STREAM_URL, bridgeGrantVoice, DEEPGRAM_FLUX_URL, grantVoice, MURF_STREAM_URL } from "../src/grant-voice-bridge.js";
 import { grantVoicePlan, liveKitInferenceToken, parseLiveKitEnv, type GrantKeys, type GrantVoicePlan } from "../src/voice-grants.js";
 
 class FakeSocket extends EventEmitter {
@@ -19,7 +19,7 @@ class FakeSocket extends EventEmitter {
 const livekit = { url: "wss://x.livekit.cloud", apiKey: "APIkey", apiSecret: "secret" };
 const keys: GrantKeys = { livekit, murf: "murf-key", assemblyai: "aai-key" };
 
-function setup(plan: GrantVoicePlan, fetchImpl?: typeof fetch, meter?: (use: unknown) => void) {
+function setup(plan: GrantVoicePlan, fetchImpl?: typeof fetch, meter?: (use: unknown) => void, meterAssemblyAi?: (seconds: number) => void) {
   const client = new FakeSocket();
   client.readyState = 1;
   const upstreams: Array<{ url: string; headers: Record<string, string>; socket: FakeSocket }> = [];
@@ -29,6 +29,7 @@ function setup(plan: GrantVoicePlan, fetchImpl?: typeof fetch, meter?: (use: unk
     connect: (url, headers) => { const socket = new FakeSocket(); upstreams.push({ url, headers, socket }); return socket as unknown as WebSocket; },
     fetch: fetchImpl,
     meter,
+    meterAssemblyAi,
     onClose: ({ reason }) => closes.push(reason)
   });
   const json = () => client.sent.filter((item) => typeof item.data === "string").map((item) => JSON.parse(item.data as string));
@@ -82,6 +83,31 @@ describe("startup voice grants", () => {
     expect(grantVoice({ engine: "livekit", model: "cartesia/sonic-3", voice: "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc" }, "luna")).toBe("9626c31c-bec5-4cca-baa8-f8ba9e84c8bc");
   });
 
+  it("hears with Deepgram Flux on its own key, with a language hint only when one is chosen", () => {
+    expect(grantVoicePlan("deepgram", undefined, { ...keys, deepgram: "billing" }).missing).toMatch(/Deepgram/);
+    const withKey = { ...keys, deepgramVoice: "dg-key" };
+    const auto = new URL(setup(grantVoicePlan("deepgram", undefined, withKey, "auto").plan!).upstreams[0]!.url);
+    expect(auto.searchParams.has("language_hint")).toBe(false);
+    const { client, upstreams, closes, json } = setup(grantVoicePlan("deepgram", undefined, withKey, "el").plan!);
+    const stt = upstreams[0]!;
+    expect(stt.url.startsWith(`${DEEPGRAM_FLUX_URL}?`)).toBe(true);
+    expect(new URL(stt.url).searchParams.get("model")).toBe("flux-general-multi-v1.5");
+    expect(new URL(stt.url).searchParams.get("language_hint")).toBe("el");
+    expect(stt.headers).toEqual({ Authorization: "Token dg-key" });
+    stt.socket.open();
+    stt.socket.receive({ type: "Connected" });
+    client.emit("message", Buffer.from([7, 8]), true);
+    expect(stt.socket.sent[0]!.data).toEqual(Buffer.from([7, 8]));
+    stt.socket.receive({ type: "TurnInfo", event: "Update", transcript: "" });
+    stt.socket.receive({ type: "TurnInfo", event: "StartOfTurn", transcript: "Γεια" });
+    stt.socket.receive({ type: "TurnInfo", event: "Update", transcript: "Γεια σου" });
+    stt.socket.receive({ type: "TurnInfo", event: "EndOfTurn", transcript: "Γεια σου." });
+    expect(json()).toEqual([{ type: "session_started" }, { type: "user_turn_taken" }, { type: "committed", text: "Γεια σου.", user_turn: true }]);
+    stt.socket.receive({ type: "Error", code: "INTERNAL", description: "provider text" });
+    expect(closes).toEqual(["deepgram_error"]);
+    expect(stt.socket.sent.at(-1)!.data).toBe(JSON.stringify({ type: "CloseStream" }));
+  });
+
   it("relays AssemblyAI turns and speaks with LiveKit Inference, stopping on barge-in", () => {
     const plan = grantVoicePlan("assemblyai", "assemblyai/universal-streaming-sonic", keys, "el-GR").plan!;
     const { client, upstreams, json, say } = setup(plan);
@@ -132,6 +158,22 @@ describe("startup voice grants", () => {
     say("Hello there");
     client.emit("close");
     expect(uses).toEqual([{ kind: "tts", model: "cartesia/sonic-3.6", characters: 11 }, { kind: "stt", model: "deepgram/nova-3", seconds: 0.5 }]);
+  });
+
+  it("meters an AssemblyAI session once, by the time it was open", () => {
+    vi.useFakeTimers();
+    try {
+      const seconds: number[] = [];
+      const { client, upstreams } = setup(grantVoicePlan("murf", undefined, keys).plan!, undefined, undefined, (value) => seconds.push(value));
+      upstreams[0]!.socket.open();
+      upstreams[0]!.socket.receive({ type: "Begin" });
+      vi.advanceTimersByTime(90_000);
+      client.emit("close");
+      expect(seconds).toEqual([]);
+      upstreams[0]!.socket.emit("close");
+      upstreams[0]!.socket.emit("close");
+      expect(seconds).toEqual([90]);
+    } finally { vi.useRealTimers(); }
   });
 
   it("ends the session with AssemblyAI's error code, never its text", () => {

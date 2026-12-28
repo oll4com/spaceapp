@@ -1,5 +1,7 @@
-/** Every route refused, or answered nothing usable. */
-export class GatewayNoRoomError extends Error {}
+/** Every route refused, or answered nothing usable. `codexRestsUntil` (ms): Codex is not asked before then; in the past when it does not rest. */
+export class GatewayNoRoomError extends Error {
+  constructor(message: string, readonly codexRestsUntil = 0) { super(message); }
+}
 /** One route on Space Gateway's chat completions: `/v1` is the Codex pool, `/pools/<provider>/v1` a key pool. */
 /** `timeoutMs` overrides the caller's for this route (a reasoning model asked last needs longer than the free pools before it). */
 export type GatewayRoute = { path: string; model: string; body?: Record<string, unknown>; timeoutMs?: number };
@@ -65,6 +67,6 @@ export function createGatewayFallback(fetchImpl?: typeof fetch) {
       refused.push(`${route.model} ${response ? (response.ok ? "empty" : response.status) : "unreachable"}`);
     }
     if (cut) return cut;
-    throw new GatewayNoRoomError(`Space Gateway found no route with room: ${refused.join(", ")}.`);
+    throw new GatewayNoRoomError(`Space Gateway found no route with room: ${refused.join(", ")}.`, codexRestsUntil);
   };
 }

@@ -6,7 +6,7 @@ import { linkedLoadRow, type LinkedLoadInput } from "../src/instance-link/linked
 
 // A SpaceApp on 0.2.5 as connectInstanceLink gives it: /api/nous/load is not in its link's routes (403), its SYSTEM_HEALTH inspect is.
 const sent = vi.hoisted(() => [] as Array<{ m: string; p: string; body: unknown; rid?: string }>);
-const dial = vi.hoisted(() => ({ down: false, count: 0 }));
+const dial = vi.hoisted(() => ({ down: false, count: 0, hang: null as Promise<void> | null }));
 vi.mock("../src/instance-link/client.js", async (actual) => ({
   ...(await actual<typeof import("../src/instance-link/client.js")>()),
   connectInstanceLink: async () => {
@@ -16,6 +16,7 @@ vi.mock("../src/instance-link/client.js", async (actual) => ({
     scopes: ["read", "act"], rotated: null, closed: () => null, close: () => undefined,
     async request(m: string, p: string, body: unknown, rid?: string) {
       sent.push({ m, p, body, rid });
+      await dial.hang;
       if (p.startsWith("/api/nous/load")) return { status: 403, body: { error: { code: "MOBILE_SCOPE_DENIED", message: "Not for this device." } } };
       if (p === "/api/control/v1/inspect") return { status: 200, body: { section: "SYSTEM_HEALTH", metrics: [{ id: "cpu", value: 21 }, { id: "memory", value: 64 }] } };
       return { status: 200, body: { overview: { live: { agents: { running: 2, total: 3 } } } } };
@@ -101,6 +102,40 @@ describe("GET /api/instance-links/load against a link that does not connect", ()
     expect((await read())).toMatchObject({ error: null, row: { answering: true } });
     expect(dial.count).toBe(2);
     vi.useRealTimers();
+    await app.close();
+  });
+});
+
+describe("GET /api/instance-links/load against a link that is open but does not answer", () => {
+  it("answers in 5 s, keeps the one request open and serves its late answer to the next read", async () => {
+    const owner = "user:loader3", id = "link:slowLoadLink1";
+    const store = { recordAuditEvent: async () => undefined, upsertUser: async () => ({ id: owner }), listAuditEventsSince: async () => [] };
+    const crypto = createConnectorCrypto({ key: randomBytes(32).toString("base64"), legacySecrets: [] });
+    const app = Fastify();
+    app.addHook("onRequest", async (request) => { request.user = { id: owner } as never; });
+    const { repository } = registerInstanceLinks(app, { store: store as never, crypto, databaseUrl: null, routeOptions: {}, assertPerson: () => undefined, version: "1.0.0" });
+    await repository.create({ id, ownerUserId: owner, label: "Slow", origins: ["https://slow.example.test"], noisePublic: b64.encode(randomBytes(32)),
+      identityPublic: b64.encode(randomBytes(32)), deviceId: "appdev:z", scopes: ["read", "act"], accessKeys: null,
+      sealedDevicePrivate: crypto.seal(b64.encode(noiseKeyPair().privateKey), connectorSealContext("instance-link", owner, id)) });
+    let answer = () => {};
+    dial.hang = new Promise((resolve) => { answer = resolve; });
+    sent.length = 0;
+    const loads = () => sent.filter((frame) => frame.p.startsWith("/api/nous/load")).length;
+    const read = async () => (await app.inject({ method: "GET", url: "/api/instance-links/load" })).json().instances[0];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (let poll = 0; poll < 2; poll += 1) {
+        const waiting = read();
+        await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(loads()).toBe(1));
+        vi.advanceTimersByTime(5_000);
+        expect(await waiting).toMatchObject({ error: "It did not answer within 5 s.", row: { answering: false } });
+      }
+      answer();
+      dial.hang = null;
+      expect(await read()).toMatchObject({ error: null, row: { answering: true } });
+      expect(loads()).toBe(1);
+    } finally { vi.useRealTimers(); }
     await app.close();
   });
 });

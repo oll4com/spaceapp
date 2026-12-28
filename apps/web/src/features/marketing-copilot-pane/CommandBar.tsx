@@ -10,7 +10,7 @@ import { AUTONOMY_TEXT } from "./SetupTab.js";
 const RUN_LABEL = { IDLE: "Idle", RUNNING: "Running", PAUSED: "Paused", STOPPED: "Stopped" } as const;
 
 /** Agent chip with runtime picker, run state and autonomy, the channels in use, run controls and the compact toggles. */
-export function MarketingCommandBar({ pane, runtimeOptions, autonomy, started, now, channels, paused, runState, counters, needsYou, backlog, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: {
+export function MarketingCommandBar({ pane, runtimeOptions, autonomy, started, next, now, channels, paused, runState, counters, needsYou, backlog, runBusy, onRun, railOpen, layout = "split", switching, onSwitchRuntime, onSetDefault, onTogglePaused, onToggleRail }: {
   pane: Pane;
   runtimeOptions: CopilotRuntimeOption[];
   autonomy: MarketingCopilotAutonomy;
@@ -19,6 +19,7 @@ export function MarketingCommandBar({ pane, runtimeOptions, autonomy, started, n
   paused: boolean;
   runState: MarketingRunView["status"];
   started?: CopilotRunStart | null;
+  next?: CopilotStatusProps["next"];
   now?: CopilotStatusProps["now"];
   counters: MarketingRunCounters | null;
   /** Reviews, questions and proposals waiting for the operator. */
@@ -44,7 +45,7 @@ export function MarketingCommandBar({ pane, runtimeOptions, autonomy, started, n
       status={{ tone: runState === "RUNNING" ? "running" : runState === "PAUSED" ? "paused" : "idle", label: `${t(RUN_LABEL[runState])} · ${t(AUTONOMY_TEXT[autonomy].label)}`,
         details: <><span className="jc-run-queue" title={t("Channels the copilot may use")}>{t("{enabled}/{total} channels", { enabled: channels.enabled, total: channels.total })}</span>
           {backlog ? <span className="jc-run-queue" title={t("Briefs and due posts waiting for the copilot")}>{t("{count} queued", { count: backlog })}</span> : null}</>,
-        needsYou, needsTitle: t("Reviews, questions or proposals waiting for you"), started, now }}
+        needsYou, needsTitle: t("Reviews, questions or proposals waiting for you"), started, next, now }}
       run={{ state: runState, busy: runBusy, onRun, titles: { start: t("Work through your briefs and publish approved posts that are due") } }}
       counters={counters ? (
         <div className="jc-counters" aria-label={t("Last 24 hours, every run")} title={t("Last 24 hours, every run")}>

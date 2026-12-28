@@ -9,9 +9,9 @@ export function formatWorkspaceClock(time: Date, is24Hour: boolean) {
   };
 }
 
-export function advanceWorkspaceCountdown(current: { remainingSeconds: number; isRunning: boolean }) {
+export function advanceWorkspaceCountdown(current: { remainingSeconds: number; isRunning: boolean }, elapsedSeconds = 1) {
   if (!current.isRunning) return { ...current, isCompleted: current.remainingSeconds === 0 };
-  const remainingSeconds = Math.max(0, current.remainingSeconds - 1);
+  const remainingSeconds = Math.max(0, current.remainingSeconds - elapsedSeconds);
   return { remainingSeconds, isRunning: remainingSeconds > 0, isCompleted: remainingSeconds === 0 };
 }
 

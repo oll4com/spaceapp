@@ -200,6 +200,7 @@ async function acquireLock(lockPath: string, timeoutMs: number): Promise<() => P
 }
 
 async function syncDirectory(path: string): Promise<void> {
+  if (process.platform === "win32") return; // Windows refuses to fsync a folder (EPERM).
   const handle = await open(path, "r");
   try {
     await handle.sync();

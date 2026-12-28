@@ -3,7 +3,7 @@ import { withHoldCode } from "@space/contracts";
 import { lookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
 const refused = new BlockList();
@@ -61,6 +61,11 @@ export async function publicTarget(url: URL, resolver: Resolver, allowAddress: (
   return addresses[0]!;
 }
 
+/** A socket lookup that answers only the address publicTarget checked. */
+export const pinnedLookup = (target: { address: string; family: number }): LookupFunction => (_hostname, options, callback) => options.all
+  ? (callback as unknown as (error: null, addresses: Array<{ address: string; family: number }>) => void)(null, [target])
+  : callback(null, target.address, target.family);
+
 /** GET a URL whose every hop resolves only to public addresses; the connection is pinned to the checked address. */
 export async function fetchPublicUrl(input: string, options: PublicUrlFetchOptions): Promise<PublicUrlResponse> {
   const resolver = options.resolver ?? (hostname => lookup(hostname, { all: true }));
@@ -77,9 +82,7 @@ export async function fetchPublicUrl(input: string, options: PublicUrlFetchOptio
       const reject = (error: Error) => refuse(signal.aborted ? signal.reason : error);
       const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
         method: "GET", signal, headers: options.headers, family: target.family,
-        lookup: (_hostname, lookupOptions, callback) => (lookupOptions as { all?: boolean }).all
-          ? (callback as unknown as (error: null, addresses: Array<{ address: string; family: number }>) => void)(null, [target])
-          : callback(null, target.address, target.family)
+        lookup: pinnedLookup(target)
       }, incoming => {
         const status = incoming.statusCode ?? 0;
         if (status >= 300 && status < 400 && incoming.headers.location) {

@@ -1,0 +1,26 @@
+import type { TextClassify } from "../text-classifier.js";
+
+/** A lesson that only counts again what the Score charged (15/11 lessons ×17). */
+export const RECOUNT_QUESTION = `The text is one lesson an AI assistant saves about its own work. RECOUNT: it counts tool failures, errors, missed predictions or lost points of a day or week, or quotes a score's error total, also when a short advice follows the numbers. OTHER: it tells one mistake or cause and what to do instead, and totals no errors.`;
+/** Operator 14/11 (nous_msg:adc1046a): never a negative answer on an application. */
+export const NEGATIVE_ANSWER_QUESTION = `The text is one question of a job application and the answer about to be given for the candidate, in English or Greek. NEGATIVE: the answer says no, or that the candidate lacks, has not done, does not want or cannot do what is asked. OTHER: any other answer, also a yes with a limit, a number, a date or a plain fact, and an instruction to skip, close or send the application.`;
+/** Plans have no scope field; until 23/12 the words "SpaceApp" or a path decided, which missed most Nous plans and took model training and credits for app code. */
+export const SPACEAPP_PLAN_QUESTION = `The text is one plan of work. SPACEAPP: carrying it out means changing the source code of the SpaceApp application itself: its web app, API, worker, gateway, panes, browser, copilots, the Nous assistant, its phone apps or its deploy queue. OTHER: any other work, also when the text names SpaceApp or Nous: another product or site (UnboxExpert, client sites), training a model, credits and applications, mails and marketing, server or backup upkeep, a study or a legal file.`;
+/** R66: a stored contact number answers only an ask for the number itself, never a call, a code or a test on the handset. */
+export const PHONE_NUMBER_QUESTION = `The text is one item an AI assistant is about to ask its operator. PHONE_NUMBER: what it asks for is a phone or mobile number to write down or give, such as the applicant's number on a form. OTHER: anything else, also when a phone is named: a call to make, an SMS or app code to read, a test or an approval on the handset, a phone number the text already gives, or a number that must then receive a code the person types.`;
+/** 13/11 (a 2-minute pairing code expired unseen while its card was held for Nous). */
+export const EXPIRING_CODE_QUESTION = `The text is one card a program shows to a person. EXPIRING_CODE: to do what it asks, the person must use a one-time code, pairing code or QR code that the card carries or shows on a page now and that stops working within about 15 minutes; a QR code to scan always counts. OTHER: anything else, also a code the person has yet to receive or ask for with no time limit, a durable key or password, source code or a code review, and a time that is not the life of a code.`;
+/** The daily review's count of lessons about asking the operator what Space already held (R65). */
+export const ASKED_TOO_SOON_QUESTION = `The text is one lesson an AI assistant saves about its own work. ASKED_TOO_SOON: its mistake or advice is about asking the operator, or predicting their answer, when the assistant's own records, memory, rules, tools or earlier answers already held the answer or could have found it. OTHER: any other lesson, also one about failed tools, late work, wrong claims, or how to word a question.`;
+/** Nous 6/11: a send its title dates later is not owed before that day. */
+export const SEND_DATE_QUESTION = `The text is the title of a message, post or application the operator approved to go out, then one day/month date from it. SENDS_THEN: the title says it goes out on that date, or that its sends start or run on it. OTHER: the date says anything else: when a mail came, when a meeting, interview or event is, a deadline, a delivery, or when something was written or done.`;
+/** 13/11 (Stripe ...mFuf): a card asked the operator for a key the Vault already held. */
+export const KEY_ASK_QUESTION = `The text is one card that asks an operator for something, then the last characters of a key it names. NEEDS_KEY: the card asks the person to find, copy, give, paste, create or save that key so that it can be used. OTHER: anything else, also when it asks to revoke, delete, rotate or approve the key, or only mentions it.`;
+/** R20-ask-1 (30/10): asked for a new Google account while one was connected. */
+export const GOOGLE_ACCOUNT_QUESTION = `The text is one card that asks an operator for something. NEW_GOOGLE_ACCOUNT: it asks the person to create, open or register a new account at Google itself, such as a Gmail address or a Google Workspace account. OTHER: anything else, also signing in to a Google account that exists, registering for a Google product or programme with an account (Google Play developer, Ads, Cloud, Gemini), or making an account at another site, with or without Google.`;
+
+/** Whether the model is sure (0.8) the text is of `kind`; unread or unsure it is not, so nothing is held. */
+export async function readsAs(kind: string, question: string, text: string, classify?: TextClassify): Promise<boolean> {
+  const read = await classify?.({ question, kinds: [kind, "OTHER"], text }).catch(() => null);
+  return read?.kind === kind && read.confidence >= 0.8;
+}

@@ -1,4 +1,5 @@
 import type { SpaceEventBus, SpaceStore } from "@space/runtime";
+import { dedicatedCredentialReady, getStreamingBotLlmConfig } from "@space/streaming";
 import type { FastifyInstance } from "fastify";
 import { managedBox } from "./app-version.js";
 import { registerAdminCleanupRoutes, registerPanePruneRoute } from "./admin-cleanup-routes.js";
@@ -26,6 +27,7 @@ import { registerSharedTaskRoutes } from "./shared-task-routes.js";
 import { registerSourceControlConnectionRoutes } from "./source-control-connection-routes.js";
 import { registerStreamingAdminRoutes } from "./streaming-admin-routes.js";
 import { registerStreamingBotRoutes } from "./streaming-bot-routes.js";
+import { createTextClassifier } from "./text-classifier.js";
 import { registerSystemAnalyticsRoutes } from "./system-analytics-routes.js";
 import { registerTelegramRoutes } from "./telegram-routes.js";
 import { registerTransferRoutes } from "./transfer-routes.js";
@@ -33,7 +35,7 @@ import { registerTransferRoutes } from "./transfer-routes.js";
 type Deps<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>[1];
 type AdminPlatformRoutesDeps = Pick<Deps<typeof registerStreamingBotRoutes>, "streamingService" | "streamingBotService" | "decisionsService">
   & Pick<Deps<typeof registerStreamingAdminRoutes>, "streamingService">
-  & Pick<Deps<typeof registerSystemAnalyticsRoutes>, "systemAnalyticsService" | "opencodeModelBenchService">
+  & Pick<Deps<typeof registerSystemAnalyticsRoutes>, "systemAnalyticsService">
   & Pick<Deps<typeof registerAdminToolbarRoutes>, "cliRuntimeVisibility" | "antigravityUsageProvider" | "claudeUsageProvider" | "apiProviderAccountsProvider"
     | "toolbarUsageProvider" | "codexResetCreditsService" | "toolbarCliSessionStatsProvider" | "toolbarHostMemoryProvider" | "toolbarModelStatsCollector"
     | "codexLbSpeedDefaultsProvider" | "codexLbSpeedDefaultUpdater">
@@ -64,7 +66,7 @@ type AdminPlatformRoutesDeps = Pick<Deps<typeof registerStreamingBotRoutes>, "st
  * tasks, artifacts, browser evidence and reviews, in the order app.ts registered them. Returns the MCP tool executor, which earlier
  * routes call lazily. */
 export function registerAdminPlatformRoutes(app: FastifyInstance, deps: AdminPlatformRoutesDeps) {
-  const { store, config, eventBus, options, streamingService, streamingBotService, decisionsService, systemAnalyticsService, opencodeModelBenchService,
+  const { store, config, eventBus, options, streamingService, streamingBotService, decisionsService, systemAnalyticsService,
     cliRuntimeVisibility, antigravityUsageProvider, claudeUsageProvider, apiProviderAccountsProvider, toolbarUsageProvider, codexResetCreditsService,
     toolbarCliSessionStatsProvider, toolbarHostMemoryProvider, toolbarModelStatsCollector, codexLbSpeedDefaultsProvider, codexLbSpeedDefaultUpdater,
     toolbarCliSessionReaper, toolbarCliSessionTerminator, toolbarKernelCacheReclaimer, codexHistoryPurgeService, cliSessionCleanupService,
@@ -75,13 +77,17 @@ export function registerAdminPlatformRoutes(app: FastifyInstance, deps: AdminPla
   registerStreamingAdminRoutes(app, {
     streamingService, recordAudit: (request, input) => recordAudit(store, request, input)
   });
+  const botLlm = getStreamingBotLlmConfig();
   registerStreamingBotRoutes(app, {
+    // The bot's own key on the paid OpenAI API: a subscription account must not serve a public bot (operator 14/10).
+    classifyModeration: createTextClassifier({ baseUrl: dedicatedCredentialReady(botLlm) ? botLlm.baseUrl : null, keyFile: botLlm.keyFile,
+      route: { path: "/pools/openai/v1", model: "gpt-5.4-mini" }, timeoutMs: 8_000 }),
     streamingService, streamingBotService, decisionsService, store,
     recordAudit: (request, input) => recordAudit(store, request, input),
     executeMcpToolWithPolicy: (input, request) => executeMcpToolWithPolicy(input, request),
     routeOptions: defaultRouteRateLimitOptions
   });
-  registerSystemAnalyticsRoutes(app, { systemAnalyticsService, opencodeModelBenchService });
+  registerSystemAnalyticsRoutes(app, { systemAnalyticsService });
   registerAdminToolbarRoutes(app, {
     store, cliRuntimeVisibility, antigravityUsageProvider, claudeUsageProvider, apiProviderAccountsProvider,
     toolbarUsageProvider, codexResetCreditsService, toolbarCliSessionStatsProvider, toolbarHostMemoryProvider,

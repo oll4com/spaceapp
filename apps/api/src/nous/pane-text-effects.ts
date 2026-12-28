@@ -4,7 +4,7 @@ import { classifyNousOutgoing, type NousAllowances, type NousCriticalVerdict } f
 
 /** Φ1.6 (plan clipboard:eGnPLOrIPPAU): what a prompt to a pane asks its agent to do that is the operator's, declared by Nous with the text. */
 export const paneTextEffectsSchema = z.array(z.enum(EFFECTS)).max(EFFECTS.length).optional()
-  .describe("What the text asks the pane to do that is the operator's: DESTRUCTIVE (delete files or data, rewrite git history, show a secret), EXTERNAL_SEND (mail, post or publish to a third party), PAYMENT, PURCHASE, ACCOUNT_CHANGE. [] when none. A declared effect holds the text for the operator's decision.");
+  .describe("What the text asks the pane to do that is the operator's: DESTRUCTIVE (delete files or data, rewrite git history, show a secret), IRREVERSIBLE (beside DESTRUCTIVE, when nothing brings it back: delete backups, a whole site, database, server, disk or account, or everything of a kind; only the operator's press on its card allows it, with their protection PIN when that is on: never ask for the PIN), EXTERNAL_SEND (mail, post or publish to a third party), PAYMENT, PURCHASE, ACCOUNT_CHANGE. [] when none. A declared effect holds the text for the operator's decision.");
 
 /** What a dispatch says of the operator's order, so no code reads it from their words (Φ6 (23)): tool-guards.ts scopeHoldText and signUpIdentityHold note what the text leaves out. */
 export const briefScopeSchema = z.object({
@@ -16,7 +16,7 @@ export const briefScopeSchema = z.object({
 export type BriefScope = z.infer<typeof briefScopeSchema>;
 
 const DECLARED: Readonly<Record<Effect, string>> = {
-  DESTRUCTIVE: "a destructive action (declared)", EXTERNAL_SEND: "a send to third parties (declared)", PAYMENT: "a payment (declared)",
+  DESTRUCTIVE: "a destructive action (declared)", IRREVERSIBLE: "an action nothing brings back (declared)", EXTERNAL_SEND: "a send to third parties (declared)", PAYMENT: "a payment (declared)",
   PURCHASE: "a purchase (declared)", ACCOUNT_CHANGE: "an account change (declared)"
 };
 
@@ -26,9 +26,9 @@ const promptsPane = (tool: string, args: Record<string, unknown> | undefined) =>
 export const effectsMissing = (tool: string, args: Record<string, unknown> | undefined): string | null => tool === "space_nous_outcome" ? args?.requests === undefined || args.claims !== undefined ? null
   : 'Not recorded: this call has no claims. Call it again with "claims": every statement of its kinds your answer makes to the operator, or [] when none.'
   : args?.effects !== undefined ? null
-  : tool === "space_ask_operator" ? 'Not asked: this call has no effects. Call it again with "effects": what a yes does (DESTRUCTIVE, EXTERNAL_SEND, PAYMENT, PURCHASE, ACCOUNT_CHANGE), or [] when none.'
+  : tool === "space_ask_operator" ? 'Not asked: this call has no effects. Call it again with "effects": what a yes does (DESTRUCTIVE, IRREVERSIBLE, EXTERNAL_SEND, PAYMENT, PURCHASE, ACCOUNT_CHANGE), or [] when none.'
   : promptsPane(tool, args)
-  ? 'Not sent: this call has no effects. Call it again with "effects": what the text asks the pane to do that is the operator\'s (DESTRUCTIVE, EXTERNAL_SEND, PAYMENT, PURCHASE, ACCOUNT_CHANGE), or [] when none.' : null;
+  ? 'Not sent: this call has no effects. Call it again with "effects": what the text asks the pane to do that is the operator\'s (DESTRUCTIVE, IRREVERSIBLE, EXTERNAL_SEND, PAYMENT, PURCHASE, ACCOUNT_CHANGE), or [] when none.' : null;
 
 /** The operator's part of a prompt: its declared effects through effectsPolicy, plus the outgoing word rules until Φ1.6 removes them. */
 export function paneTextVerdict(text: string, effects: readonly Effect[] | undefined, allow?: NousAllowances): (NousCriticalVerdict & { refused?: true }) | null {

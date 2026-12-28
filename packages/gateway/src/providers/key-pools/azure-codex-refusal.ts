@@ -1,9 +1,11 @@
 type AzureCapability = "tools" | "reasoning.effort" | "reasoning.context";
 type Refusal = { param: AzureCapability; detail: string; confirmOnResource: boolean };
 
+const CUSTOM_TOOL_REFUSALS = new Set(["invalid value: 'custom'", "invalid value: 'custom'."]);
+
 /** A few pre-output validation errors vary on the very same resource; arbitrary 400s must never replay a turn. */
 export function azureCodexRefusal(error: { code?: unknown; param?: unknown; message?: unknown } | null | undefined): Refusal | null {
-  if (error?.param === "tools" && error.code === "unknown_parameter" && typeof error.message === "string" && /^Invalid value: 'custom'\.?$/i.test(error.message)) {
+  if (error?.param === "tools" && error.code === "unknown_parameter" && typeof error.message === "string" && CUSTOM_TOOL_REFUSALS.has(error.message.toLowerCase())) {
     return { param: "tools", detail: "Azure rejected the custom tool format (tools).", confirmOnResource: true };
   }
   if (error?.param === "reasoning.effort" && (error.code === "unsupported_parameter" || error.code === "unsupported_value")) {

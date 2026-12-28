@@ -1,7 +1,7 @@
 import { type BrowserHandoffRequest, NEEDS_YOU_GO_NOW, needsYouBackOwed, type NeedsYouEvidence, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import { OPERATOR_ORDER_ID } from "../signin-readback.js";
-import { CHALLENGE_FENCED, type ChallengeAttempt } from "../browser-challenge-attempt.js";
-import { neededSolvers } from "../browser-solver-first.js";
+import { type ChallengeAttempt } from "../browser-challenge-attempt.js";
+import { declaredHands } from "./operator-hands.js";
 export { CHALLENGE_ATTEMPT_ACTION, pageAddress, type ChallengeAttempt } from "../browser-challenge-attempt.js";
 import { askRefusal, BOT_CHECK_ASK, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, DATA_ASK, documentAskMissing, FOCUS_REFUSED, ORDER_ITEM } from "./tools.js";
 
@@ -23,6 +23,8 @@ export interface FocusNeedDeps {
   captchaHandoff?(paneId: string): Promise<boolean>;
   /** How many payment cards the owner's Vault lets agents fill; null when it cannot be told (no Vault, agent access off). */
   vaultCards?(owner: string): Promise<number | null>;
+  /** Whether the pane tried to fill one of those cards since `since` (the Vault's own audit), filled or refused. */
+  vaultCardTried?(owner: string, paneId: string, since: number): Promise<boolean>;
   now?: () => number;
 }
 
@@ -36,9 +38,6 @@ const SOLVED = new Set(["CLEARED", "ALREADY_VERIFIED", "TOKEN_ISSUED"]);
 const IN_LOOP = new Set(["IMAGE_CHALLENGE", "AUDIO_CHALLENGE", "TEXT_CHALLENGE", "STALE_CHALLENGE", "CHALLENGE_CHANGED", "IMAGE_NOT_READY", "SUBMITTED", "INVISIBLE_IDLE", "ACTION_REQUIRED"]);
 const SOLVERS = "space_browser_cloudflare, space_browser_hcaptcha, space_browser_recaptcha, space_browser_press_hold, space_browser_slider_captcha, space_browser_text_captcha or space_browser_audio_captcha";
 const SOURCES: Array<[string, NeedsYouEvidence]> = [["the Vault", "VAULT"], ["mail", "MAIL"], ["Space Memory", "MEMORY"]];
-const BANK_APPROVAL = /3-?d ?secure|\b3ds\b|bank(?:ing)?(?: |')?app|in the \S+ app\b|τράπεζ|τραπεζ/i;
-/** The agent filled the Vault card (or the fill was refused, which it names). */
-const VAULT_CARD_TRIED = /card[- _]?fill|fill\S*[^.\n|]*\bvault|vault[^.\n|]*\bfill|CARD_NEEDS_HOST_RESTART|CARD_NEEDS_HTTPS|NOT_DELEGATED|ORIGIN_MISMATCH/i;
 
 /** The agent's open CAPTCHA handoff on this pane. shortcut: matched by browser pane, not tab (a handoff records no tab); a card on the CLI pane relies on the FENCED run record. */
 export const openCaptchaHandoff = (handoffs: BrowserHandoffRequest[], paneId: string, now = Date.now()) => handoffs.some((handoff) => handoff.paneId === paneId
@@ -60,8 +59,9 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
   // (b) A card number or CVC is data no agent holds, handed over at the card field only.
   const card = CHECKOUT_PAYMENT_ASK.test(text);
   // ...unless the Vault holds a card: the agent fills it and pays; the operator only approves 3-D Secure (13/11 nous_msg:40c57252, nous_msg:ce2b295632).
-  if (card && !BANK_APPROVAL.test(text) && !checked.some((line) => VAULT_CARD_TRIED.test(line)) && (await deps.vaultCards?.(input.ownerUserId) ?? 0) > 0) {
-    return REFUSED("the Vault holds the operator's card. Bring the page to the card form, fill it with space_vault_card_fill, check the total and press Pay yourself; raise a card only for the 3-D Secure approval in the bank app (\"card fields filled from the Vault…\" in `checked`), or name the fill's refusal in `checked`");
+  if (card && !declaredHands(input.payload ?? {}).includes("DEVICE_APPROVAL") && (await deps.vaultCards?.(input.ownerUserId) ?? 0) > 0
+    && !(input.paneId && await deps.vaultCardTried?.(input.ownerUserId, input.paneId, now - ANSWER_HOLDS_MS))) {
+    return REFUSED("the Vault holds the operator's card. Bring the page to the card form, fill it with space_vault_card_fill, check the total and press Pay yourself; raise a card only for the 3-D Secure approval in the bank app (hands DEVICE_APPROVAL; a pane: --hands DEVICE_APPROVAL), or once Space's Vault log shows this pane's fill was refused");
   }
   if (card && !checked.some((line) => CHECKOUT_CARD_FORM_READY.test(line))) {
     return REFUSED("a card is asked at its field. Bring the page to the card form yourself (sign-in, plan, amount, every other field), then raise it and say so in `checked` (\"at the card form: …\")");
@@ -84,10 +84,10 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
       && (!target?.startsWith("url:") || hostOf(target.slice(4)) === hostOf(attempt.url))
       && (!target?.startsWith("tab:") || target.slice(4) === attempt.pageId);
     if (input.paneId && !samePage) return REFUSED(`no internal solver ran on this page in the last 30 minutes. Run ${SOLVERS} on it first; raise the card only if it cannot pass`);
-    // nous_msg:2b5890bf: the check's own solver (hCaptcha, reCAPTCHA, Cloudflare, Yidun), not any. shortcut: only the newest run is read; a later other solver hides it.
-    const own = neededSolvers([], text);
-    // FENCED: the fence refused every solver on this tab, the check's own one too.
-    if (input.paneId && own.length && attempt?.status !== CHALLENGE_FENCED && !own.some((solver) => solver.label === attempt?.solver)) return REFUSED(`run ${own[0]!.tool} on this page first; raise the card only if it cannot pass`);
+    // nous_msg:2b5890bf: the check's own solver, not any: a solver that found no check of its kind tried nothing. shortcut: only the newest run is read; another solver's failed run on that page passes.
+    if (attempt && samePage && attempt.status === "NO_CHALLENGE" && !evidence.includes("SOLVER_FAILED")) {
+      return REFUSED(`${attempt.solver} found no check of its kind on this page. Run the solver of the check it shows (${SOLVERS}); if none fits, give evidence SOLVER_FAILED (a pane: --evidence SOLVER_FAILED)`);
+    }
     if (attempt && samePage && SOLVED.has(attempt.status)) return REFUSED(`the solver answered ${attempt.status} on this page. Look at the page and go on`);
     if (attempt && samePage && IN_LOOP.has(attempt.status) && !evidence.includes("SOLVER_FAILED")) {
       return REFUSED(`the solver answered ${attempt.status}: its next step is yours (choose the tiles, read the text, inspect again). Finish its loop; if it still cannot pass, give evidence SOLVER_FAILED (a pane: --evidence SOLVER_FAILED)`);

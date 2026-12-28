@@ -50,7 +50,7 @@ export const toolDefinitions = [
     findingId: id("secfind"), status: { type: "string", enum: ["TRIAGING", "FIXING", "MITIGATED", "NOT_AFFECTED", "ACCEPTED", "FIXED"] }, note: text(2000), engineer: engineerFlag, questionId: id("secevt")
   }, ["findingId", "status", "note"]),
   tool("exclude_hosts", "Add or remove hosts (sechost ids) in Settings → excludedHosts, only on the operator's order: an excluded host gets no inventory and no action. Returns the excluded list.", {
-    add: { type: "array", items: id("sechost"), maxItems: 100 }, remove: { type: "array", items: id("sechost"), maxItems: 100 }
+    add: { type: "array", items: id("sechost") }, remove: { type: "array", items: id("sechost") }
   }),
   tool("confirm", "Confirm a news lead: the server reads the vendor's advisory page (the same exact pages as space_security_read_advisory) and needs the advisory id on it. Until then a lead's fix waits for the operator.", {
     findingId: id("secfind"), url: { type: "string", minLength: 8, maxLength: 500 }
@@ -59,7 +59,7 @@ export const toolDefinitions = [
     url: { type: "string", minLength: 8, maxLength: 500 }, offset: { type: "integer", minimum: 0 }
   }, ["url"]),
   tool("action_begin", "Before ANY change on a host or in SpaceApp's code: name it. GO means make it now; ASK means a person must approve first (wait with space_security_wait, then space_security_next brings the decision). Kinds: PACKAGE_UPGRADE, SERVICE_RESTART, CONFIG_CHANGE, WAF_RULE, CONTAINER_UPDATE, CODE_FIX (worktree + merge queue to dev), HOST_REBOOT, SESSION_ENDING_RESTART, DATA_DELETE, OTHER. backup (snapshot, backup file or the old package version) and rollback are required.", {
-    hostId: { anyOf: [id("sechost"), { type: "null" }] }, findingIds: { type: "array", items: id("secfind"), maxItems: 50 },
+    hostId: { anyOf: [id("sechost"), { type: "null" }] }, findingIds: { type: "array", items: id("secfind") },
     kind: { type: "string", enum: ["PACKAGE_UPGRADE", "SERVICE_RESTART", "CONFIG_CHANGE", "WAF_RULE", "CONTAINER_UPDATE", "CODE_FIX", "HOST_REBOOT", "SESSION_ENDING_RESTART", "DATA_DELETE", "OTHER"] },
     summary: text(500), commands: text(4000), backup: { type: "string", maxLength: 1000 }, rollback: { type: "string", maxLength: 2000 }
   }, ["hostId", "kind", "summary", "commands"]),
@@ -74,7 +74,7 @@ export const toolDefinitions = [
   tool("brief_done", "Close a brief with a few lines on what you did (the operator and Nous read it); failed=true with the reason when it cannot be done.", {
     briefId: id("secevt"), summary: text(2000), failed: { type: "boolean" }
   }, ["briefId", "summary"]),
-  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them. To accept a P0/P1 finding's risk pass findingId: its answers are fixed (Accept the risk / Keep it open) and only Accept the risk lets space_security_finding_update take ACCEPTED with this questionId." + STATED, { ...stated, question: text(2000), options: { type: "array", items: text(200), maxItems: 6 }, findingId: id("secfind") }, ["question"]),
+  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them. To accept a P0/P1 finding's risk pass findingId: its answers are fixed (Accept the risk / Keep it open) and only Accept the risk lets space_security_finding_update take ACCEPTED with this questionId." + STATED, { ...stated, question: text(2000), options: { type: "array", items: text(200), maxItems: 6 }, findingId: id("secfind") }, ["question", "hands"]),
   tool("wait", "Wait (up to waitMs, at most 50 s; call again to keep waiting) until a question is answered or a review decided.", { eventId: id("secevt"), waitMs: { type: "integer", minimum: 0, maximum: 50000 } }, ["eventId"]),
   tool("note", "Add a line to the pane's activity (a milestone the operator should see).", { message: text(2000) }, ["message"]),
   tool("memory_recall", "Recall the copilot's own memory (host facts, the operator's rules, accepted exceptions, lessons, playbooks): do this for a host before you change anything on it.", {

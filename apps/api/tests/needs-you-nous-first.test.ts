@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 // 2/11 (operator 10:16 BKK «κλεισε οτι μπορεις να κανεις εσυ -- και αφησε μονο οτι πραγματικα θες απο εμας!! και φτιαξε/αναβαθμησε τον κωδικα σου
 // ωστε να μην ξανασυμβει αυτο!!»: ~32 Needs you cards, about 15 his): every card Nous can handle goes to Nous first, the same topic is one card,
 // a Mail flag the operator always handles himself is never raised, and the daily review counts what reached him.
@@ -14,9 +17,11 @@ import { heldCardLine, heldForNousNote, heldQuestionItem, sweepCopilotQuestions 
 import { createNousPaneNotices } from "../src/nous/pane-notices.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { itemActed } from "../src/nous/turn-items.js";
+import { nousReads } from "../src/nous/nous-reads.js";
 import { needsYouLines } from "../src/nous/daily-review.js";
 import { heldNeedsHands } from "../src/nous/hands-only.js";
 import { parseBody, parseQuery } from "../src/route-parsing.js";
+import { kindRead } from "./support/text-read-fake.js";
 
 const owner = "user:operator";
 const room = { id: "room:alpha0001", name: "Alpha" } as Room;
@@ -29,6 +34,7 @@ function fixture(ledger: Array<{ source: string; kind: string; answer: string }>
   const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
     recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
     nous: { held: async () => false, raised: (item) => { raised.push(item); }, holdsCopilotQuestions: async () => true, needsHands: heldNeedsHands,
+      expiringCode: async (card) => { const read = await kindRead("EXPIRING_CODE", "482913", "771 204", "Scan the QR")({ question: "", kinds: ["EXPIRING_CODE", "OTHER"], text: `${card.title}\n${card.body}` }); return read?.kind !== "OTHER"; },
       autoAnswer: async (record) => (await late.answers!.autoAnswer(record))?.notification ?? null, recommend: async (card) => baseRateRecommendation(ledger, card) } });
   late.answers = registerNousPaneBoardRoutes(Fastify(), { routeOptions: {}, owner: async () => owner, parseBody, parseQuery, rememberAlways: async () => {}, alwaysKinds: async () => [],
     assertPerson: () => {}, inbox: async (_owner: string, key: string, line: string) => { inbox.push({ key, line }); }, board: { board: vi.fn(), tick: vi.fn() } as never, notifications, pane: async () => ({ room, pane }),
@@ -107,6 +113,18 @@ describe("Needs you keeps only what needs the operator (2/11)", () => {
     const refreshed = await f.notifications.raise(ask("Type the 120 s pairing code 482913 now.", "pane:third0001"), { realert: true });
     expect(refreshed.payload.heldForNous).toBeFalsy();
     expect((await f.waiting()).map((item) => item.id)).toContain(refreshed.id);
+  });
+
+  it("a card's code reads as expiring when the model says so or gives no answer, and as Nous's first only when it says OTHER", async () => {
+    const root = mkdtempSync(join(tmpdir(), "nous-reads-"));
+    writeFileSync(join(root, "key"), "test-key");
+    const reads = (over: Record<string, unknown> = {}) => nousReads({ instance: "dev", publicDistribution: false, browserEvidenceArtifactRoot: root, codexLbBaseUrl: "http://gateway.test/v1", codexLbKeyFile: join(root, "key"), ...over } as never);
+    vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: { body: string }) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ kind: init.body.includes("482913") ? "EXPIRING_CODE" : "OTHER", confidence: 0.9 }) } }] }), { status: 200, headers: { "content-type": "application/json" } })));
+    try {
+      expect(await reads().expiringCode({ title: "Iris needs you", body: "Type 482913 within 60 seconds." })).toBe(true);
+      expect(await reads().expiringCode({ title: "Iris needs you", body: "Which plan should the link use?" })).toBe(false);
+      expect(await reads({ codexLbBaseUrl: null }).expiringCode({ title: "Iris needs you", body: "Which plan next?" })).toBe(true);
+    } finally { vi.unstubAllGlobals(); rmSync(root, { recursive: true, force: true }); }
   });
 
   // Operator 5/12 (nous_msg:d8ba6f30): cards 72025/72208 asked him to type a PR text and press Create pull request on a browser pane; 72025 skipped Nous

@@ -25,10 +25,10 @@ class FakeSocket {
   close() { this.readyState = 3; for (const listener of this.listeners.get("close") ?? []) listener({}); }
 }
 
-function chatNotification(id: string, text: string, at: Date) {
+function chatNotification(id: string, text: string, at: Date, userId = "viewer-1", badges: Array<{ set_id: string }> = []) {
   return {
     metadata: { message_type: "notification", message_timestamp: at.toISOString() },
-    payload: { event: { message_id: id, chatter_user_name: "viewer", chatter_user_id: "viewer-1", message: { text }, badges: [] } }
+    payload: { event: { message_id: id, chatter_user_name: "viewer", chatter_user_id: userId, message: { text }, badges } }
   };
 }
 
@@ -88,6 +88,7 @@ describe("streaming bot runtime", () => {
     const calls: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       calls.push(String(url));
+      if (String(url).includes("/moderation-triage")) return jsonResponse({ available: true, verdict: "ABUSE" });
       if (String(url).includes("/helix/streams")) return jsonResponse({ data: [{ type: "live" }] });
       if (String(url).includes("/helix/chat/messages")) return jsonResponse({ data: [{ message_id: "warning-1", is_sent: true }] });
       return new Response(null, { status: 202 });
@@ -98,17 +99,43 @@ describe("streaming bot runtime", () => {
       platforms: { YOUTUBE: { enabled: false, accountId: null }, TWITCH: { enabled: false, accountId: "account-moderation" } }
     });
 
+    options.internalApiToken = "internal";
+
     await runStreamingBotCycle(options);
-    FakeSocket.last!.emit(chatNotification("message-1", "You're an idiot", new Date()));
+    // No word of the message decides: the verdict does, and a moderator is never judged.
+    FakeSocket.last!.emit(chatNotification("message-1", "plain words", new Date()));
+    FakeSocket.last!.emit(chatNotification("message-mod", "plain words", new Date(), "moderator-1", [{ set_id: "moderator" }]));
     await runStreamingBotCycle(options);
 
     expect(await botRepository.listModerationActions(10)).toMatchObject([{ decision: "WARN", result: "SUCCEEDED", userId: "viewer-1" }]);
+    expect(calls.filter(url => url.includes("/moderation-triage"))).toHaveLength(1);
     expect(calls.filter(url => url.includes("/helix/chat/messages"))).toHaveLength(1);
-    expect(await botRepository.listActivity(10)).toMatchObject([{ direction: "IN", author: "viewer", status: "SKIPPED", messageId: "message-1" }]);
+    expect((await botRepository.listActivity(10)).map(item => item.messageId).sort()).toEqual(["message-1", "message-mod"]);
     expect(await botRepository.listChatStates()).toMatchObject([{ platform: "TWITCH", chatId: "broadcaster-1" }]);
   });
 
-  it("logs chat that is not a question and saves the chat state", async () => {
+  it("judges nothing and says so when no classifier answers", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("/moderation-triage")) return jsonResponse({ available: false, verdict: null });
+      return String(url).includes("/helix/streams") ? jsonResponse({ data: [{ type: "live" }] }) : new Response(null, { status: 202 });
+    }));
+    const { botRepository, options, log } = await setup("TWITCH", "account-unjudged", {
+      enabled: false,
+      moderationEnabled: true,
+      platforms: { YOUTUBE: { enabled: false, accountId: null }, TWITCH: { enabled: false, accountId: "account-unjudged" } }
+    });
+    options.internalApiToken = "internal";
+
+    await runStreamingBotCycle(options);
+    FakeSocket.last!.emit(chatNotification("message-3", "I will kill you", new Date()));
+    await runStreamingBotCycle(options);
+
+    expect(await botRepository.listModerationActions(10)).toEqual([]);
+    expect(log).toHaveBeenCalledWith({ status: "MODERATION_UNAVAILABLE", platform: "TWITCH" });
+  });
+
+  it("logs chat the bot did not answer and saves the chat state", async () => {
     vi.stubGlobal("WebSocket", FakeSocket);
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
       String(url).includes("/helix/streams") ? jsonResponse({ data: [{ type: "live" }] }) : new Response(null, { status: 202 })));

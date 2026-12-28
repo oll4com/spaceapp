@@ -116,13 +116,13 @@ export function createLiveCoordinator(deps: {
     const version = generation;
     try {
       const watches = await deps.notifications.list();
-      const notices: Array<{ id: string; roomId: string; roomName?: string; text: string; ack: () => unknown; silent?: boolean }> = watches.slice(0, 20).map(watch => ({
+      const notices: Array<{ id: string; roomId: string; roomName?: string; text: string; ack: () => unknown; silent?: boolean }> = watches.map(watch => ({
         id: `watch:${watch.id}`, roomId: watch.roomId, ack: () => deps.notifications!.ack(watch.roomId, watch.id),
         silent: isSilentWatch(watch),
         text: `${watch.paneDetails?.title ?? watch.paneId}: ${watch.status === "VERIFIED" ? "Task completed" : watch.status.toLowerCase()}. ${watch.reason ?? ""} (Room: ${watch.roomId})` }));
       if (deps.announcements) {
         const announcements = await deps.announcements.list().catch(() => []);
-        notices.push(...announcements.slice(0, 10).map(notice => ({ id: `room-agent:${notice.id}`, roomId: notice.roomId, roomName: notice.roomName, text: notice.text, ack: () => deps.announcements!.ack(notice.id) })));
+        notices.push(...announcements.map(notice => ({ id: `room-agent:${notice.id}`, roomId: notice.roomId, roomName: notice.roomName, text: notice.text, ack: () => deps.announcements!.ack(notice.id) })));
       }
       for (const notice of notices) {
         if (disposed || generation !== version || !deps.notifications.visible() || inputActive || Date.now() - lastInputAt < 1500 || !state.handle || !["active", "listening"].includes(state.status)) break;

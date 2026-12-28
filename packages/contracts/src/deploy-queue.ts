@@ -26,8 +26,8 @@ export const deployQueueTicketSchema = z.object({
   updatedAt: z.string().max(40),
   note: z.string().max(1000).nullable(),
   deployedCommit: z.string().max(40).nullable(),
-  conflictFiles: z.array(z.string().max(300)).max(50),
-  autoResolvedFiles: z.array(z.string().max(300)).max(50),
+  conflictFiles: z.array(z.string().max(300)),
+  autoResolvedFiles: z.array(z.string().max(300)),
   remotes: z.enum(["ok", "failed"]).nullable(),
   /** When the ticket entered its current status. */
   statusSince: z.string().max(40).nullable().optional(),
@@ -37,7 +37,7 @@ export const deployQueueTicketSchema = z.object({
 export const deployQueueBatchSchema = z.object({
   batchId: z.string().max(80),
   phase: z.string().max(20),
-  ticketIds: z.array(z.string().max(80)).max(20),
+  ticketIds: z.array(z.string().max(80)),
   /** When the batch was created (integration start). */
   batchStartedAt: z.string().max(40).nullable().optional(),
   /** When the batch entered its current phase. */

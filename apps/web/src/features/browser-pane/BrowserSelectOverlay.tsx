@@ -151,7 +151,9 @@ export function BrowserSelectList({ state, viewport, onChoose, onDismiss }: {
           </div>
         );
       })}
-      {state.truncated ? <div className="browser-select-overlay-more">{t("More options not shown: close this list and use the arrow keys.")}</div> : null}
+      {state.truncated ? <div className="browser-select-overlay-more">{state.omitted
+        ? t("Options not shown: {count}. Close this list and use the arrow keys.", { count: state.omitted })
+        : t("More options not shown: close this list and use the arrow keys.")}</div> : null}
     </div>
   );
 }

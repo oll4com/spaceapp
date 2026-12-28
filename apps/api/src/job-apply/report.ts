@@ -1,9 +1,8 @@
 import { JOB_APPLY_IMPORTED_URL_PREFIX, type Appointment, type NousJobApplicationRow, type NousJobCompany, type NousJobMail, type NousJobReport, type TaskItem } from "@space/contracts";
 import type { JobApplicationRecord, JobApplyEventRecord } from "@space/db";
 import { companyKey } from "./gmail-mailbox.js";
-import { JOB_REJECTION_FROM, taskDeadline, taskThread } from "./interview-tasks.js";
+import { taskDeadline, taskThread } from "./interview-tasks.js";
 import { APPLICATION_SENDER_DOMAINS, ASSESSMENT_SENDER_DOMAINS, senderDomain } from "./mail-triage.js";
-import { JOB_ACTION_NEEDED, JOB_NOTICE_TASK } from "../space-lines.js";
 
 /**
  * The Nous "Job applications" page (operator 3/11 22:33 BKK, nous_msg:e734994004dd): every application and what the companies answered,
@@ -12,7 +11,6 @@ import { JOB_ACTION_NEEDED, JOB_NOTICE_TASK } from "../space-lines.js";
  * the company its sender's domain, its sender's name or its subject names as a whole word, among the companies we sent an application to;
  * it belongs to none otherwise. Stages are not recorded as such: stage n is the n-th distinct test or interview record of the company (derived).
  */
-const REJECTION_SENDER = new RegExp(`^${JOB_REJECTION_FROM}(.+?): `);
 const SENT = new Set(["SUBMITTED", "VERIFIED"]);
 // Mail from these comes for many companies; their domains name none of them.
 const SHARED_SENDER_DOMAINS = [...APPLICATION_SENDER_DOMAINS, ...ASSESSMENT_SENDER_DOMAINS, "linkedin.com", "workablemail.com", "gmail.com", "google.com"];
@@ -20,11 +18,7 @@ const PLATFORM_KEYS = new Set(SHARED_SENDER_DOMAINS.map((domain) => companyKey(d
 const PLATFORMS: Record<string, string> = { greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", workday: "Workday", linkedin: "LinkedIn", workable: "Workable",
   smartrecruiters: "SmartRecruiters", wellfound: "Wellfound", turing: "Turing", mercor: "Mercor", personio: "Personio", bamboohr: "BambooHR", recruitee: "Recruitee",
   breezy: "Breezy HR", teamtailor: "Teamtailor", zohorecruit: "Zoho Recruit", rippling: "Rippling", dover: "Dover", himalayas: "Himalayas" };
-// "Offer letter", "Your offer from X": never "offer you an interview".
-const OFFER = /\boffer letter\b|\bjob offer\b|\boffer of employment\b|\bemployment offer\b|\byour offer\b/i;
-// A "company" a board import filled with the job title ("Software Engineer") is found only by its sender's domain; "Remote" too
-// (stable 3/11: "FINN Frontend Engineer - React Assessment - Remote at Ewa Services" made the company Remote "invited").
-const ROLE_WORDS = /\b(engineer|developer|manager|designer|analyst|scientist|architect|intern|specialist|consultant|remote)\b/i;
+// format: mail-header (what mail and calendar programs put before a Subject)
 const STAGE_PREFIX = /^\s*(?:re|fwd?|reminder|invitation|updated invitation)\s*:\s*/i;
 
 /** The ATS the row names, else the hiring platform its address shows, else the company's own site. */
@@ -37,12 +31,14 @@ export function platformOf(ats: string, url: string): string {
   return known ? PLATFORMS[known]! : "Company site";
 }
 
-// `first` and `role` are read once per company, not once per company and mail (the report held the API's main thread up to 3.2 s on stable 4/11);
+// `first` is read once per company, not once per company and mail (the report held the API's main thread up to 3.2 s on stable 4/11);
 // a name is looked for only in a text that holds its first word (one unicode RegExp per application held it 1.5 s).
-interface Company { name: string; key: string; lower: string; first: string; role: boolean }
+// `titleWord`: other companies' role titles hold the name more often than it was applied to, so in a mail's words it reads as part of a title and
+// only its sender's domain names it (stable 3/11: "FINN Frontend Engineer - React Assessment - Remote at Ewa Services" made the company Remote "invited").
+interface Company { name: string; key: string; lower: string; first: string; titleWord: boolean }
 function companyOf(name: string): Company {
   const trimmed = name.trim();
-  return { name: trimmed, key: companyKey(trimmed) || trimmed.toLowerCase(), lower: trimmed.toLowerCase(), first: trimmed.toLowerCase().split(/\s+/)[0]!, role: ROLE_WORDS.test(trimmed) };
+  return { name: trimmed, key: companyKey(trimmed) || trimmed.toLowerCase(), lower: trimmed.toLowerCase(), first: trimmed.toLowerCase().split(/\s+/)[0]!, titleWord: false };
 }
 // A name is a whole word of a text when neither neighbour is a letter or a digit; both sides in lower case, each run of whitespace one space.
 // No RegExp per company: its two unicode classes cost 0.4 ms at the first test, and 1,500 of them held the API's main thread 0.6-1.3 s at the
@@ -97,7 +93,7 @@ export function namedCompany(companies: readonly Company[], byKey: ReadonlyMap<s
   for (const [text, minimum] of [[display?.trim() ?? "", 2], [mail.subject, 4]] as const) {
     if (!text) continue;
     const lower = spaced(text);
-    const named = (company: Company) => company.key.length >= minimum && !company.role;
+    const named = (company: Company) => company.key.length >= minimum && !company.titleWord;
     const hits = [...candidatesIn(companies, lower).filter((company) => named(company) && holdsWord(lower, spaced(company.name))),
       ...joinedKeys(text.split(/[^\p{L}\p{N}]+/u).filter(Boolean)).map((key) => byKey.get(key)).filter((hit): hit is Company => Boolean(hit) && named(hit!))];
     // A test or ATS platform named beside another company is the tool, not the employer (stable 5/11: "Agoda · …: HackerRank Coding Interview" went to HackerRank).
@@ -152,6 +148,13 @@ export function buildJobReport(input: JobReportInput): NousJobReport {
     if (counts.get(company.name)! > (counts.get(entry.name) ?? 0)) entry.name = company.name;
   }
   const companies = [...spellings.values()];
+  const titles = new Map<string, number>();
+  for (const row of sent) {
+    const role = spaced(row.role), own = companyOf(row.company).key;
+    const named = new Set(candidatesIn(companies, role).filter((company) => company.key !== own && holdsWord(role, spaced(company.name))).map((company) => company.key));
+    for (const key of named) titles.set(key, (titles.get(key) ?? 0) + 1);
+  }
+  for (const company of companies) company.titleWord = (titles.get(company.key) ?? 0) > entries.get(company.key)!.applicationIds.length;
   const unmatched: NousJobMail[] = [];
   const place = (mail: NousJobMail, company: Company | null, list: "stages" | "rejections" | "offers" | "otherMails") => {
     if (company) entries.get(company.key)![list].push(mail);
@@ -164,17 +167,14 @@ export function buildJobReport(input: JobReportInput): NousJobReport {
   const threadAt = new Map<string, string>();
   for (const event of [...input.events].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const payload = event.payload, category = text(payload.category), messageId = text(payload.messageId);
-    if (event.type !== "MAIL" || !messageId || seen.has(messageId) || (category !== "REJECTION" && category !== "ACTION_NEEDED")) continue;
+    if (event.type !== "MAIL" || !messageId || seen.has(messageId) || (category !== "REJECTION" && category !== "ACTION_NEEDED" && category !== "OFFER")) continue;
     seen.add(messageId);
     const subject = text(payload.subject);
-    // The sender's name is only in the message: "Rejection email from <sender>: <subject>", "Action needed: <subject> from <sender>[. Task: …]".
-    const asked = `${JOB_ACTION_NEEDED}${subject || "(no subject)"} from `;
-    const display = category === "REJECTION" ? REJECTION_SENDER.exec(event.message)?.[1] ?? null
-      : event.message.startsWith(asked) ? event.message.slice(asked.length).split(JOB_NOTICE_TASK)[0]! : null;
+    const display = text(payload.sender) || null;
     const from = text(payload.from) || (display?.includes("@") ? display : null);
     const company = namedCompany(companies, index, { from, display: display?.includes("@") ? null : display, subject });
     const threadId = text(payload.threadId) || null;
-    const mail: NousJobMail = { id: event.id, kind: category === "REJECTION" ? "REJECTION" : OFFER.test(subject) ? "OFFER" : "ACTION_NEEDED", at: text(payload.receivedAt) || event.createdAt,
+    const mail: NousJobMail = { id: event.id, kind: category, at: text(payload.receivedAt) || event.createdAt,
       subject, from: display ?? from, threadId, account: text(payload.account) || null, applicationId: event.applicationId };
     if (threadId && company) threadCompany.set(threadId, company);
     if (threadId && !threadAt.has(threadId)) threadAt.set(threadId, mail.at);
@@ -192,10 +192,10 @@ export function buildJobReport(input: JobReportInput): NousJobReport {
     const from = line(task.objective, /^From: (.+)$/m);
     const deadline = taskDeadline(task) ?? null;
     if (deadline) taskStarts.add(Math.floor(Date.parse(deadline) / 60_000));
-    const mail: NousJobMail = { id: task.id, kind: OFFER.test(subject) ? "OFFER" : kind === "Test" ? "TEST" : "INTERVIEW", at: threadAt.get(threadId) ?? task.createdAt, subject, from,
+    const mail: NousJobMail = { id: task.id, kind: kind === "Test" ? "TEST" : "INTERVIEW", at: threadAt.get(threadId) ?? task.createdAt, subject, from,
       threadId, account, deadline, open: task.status === "OPEN" || task.status === "RUNNING" };
     stageThreads.add(threadId);
-    place(mail, namedCompany(companies, index, { from, subject }) ?? threadCompany.get(threadId) ?? null, mail.kind === "OFFER" ? "offers" : "stages");
+    place(mail, namedCompany(companies, index, { from, subject }) ?? threadCompany.get(threadId) ?? null, "stages");
   }
   for (const appointment of input.appointments) {
     // A test put in Appointments is a DEADLINE of format TEST (stable 5/11: Agoda's SHL assessment of 31/8 counted no stage; Φ3 (17): its typed format, not its title's words).

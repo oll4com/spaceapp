@@ -6,6 +6,7 @@ import { localArtifactFilePath } from "../artifact-storage.js";
 import { submitCliPrompt } from "../cli-prompt-submit.js";
 import { copilotKickWaitReason, copilotRunEndReason, createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
+import { startOnNewBrief } from "../pane-work-trigger.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
 import { isClaudeDirectParityRuntime } from "../cli-parity.js";
@@ -50,6 +51,7 @@ export interface MarketingCopilotWiring extends Omit<MarketingCopilotRouteDepend
   /** The pane's CLI as the Room Agent sees it: a stalled RUNNING run is kicked only at an empty prompt. */
   inspect?(pane: Pane): Promise<RoomPaneObservation>;
   operatorMessages?: MarketingCopilotServiceOptions["operatorMessages"];
+  read?: MarketingCopilotServiceOptions["read"];
 }
 
 const KICKOFF = (runId: string) => `Marketing Copilot run ${runId} started in this pane. Read the space-marketing-copilot skill (SKILL.md and references/channels.md), then loop: call space_marketingcopilot space_marketing_next until it returns done=true (without MCP tools in this session, call them on demand: JSON {"serverId","toolName","arguments"} on stdin to space-capability call --compact); ground every claim in space_marketing_facts, recall memory before drafting, ask for a review under Assist and on capped channels, publish only after space_marketing_publish_begin succeeds, and report the published URL with space_marketing_publish_done. For a post's graphic ask the Design pane with space_design space_design_request (callback {kind:"MARKETING_POST", postId}): the delivery attaches it to the post.`;
@@ -124,7 +126,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
       : event.type === "REVIEW_REQUESTED" ? decide("REVIEW", event.postId) : event.type === "RULE_PROPOSED" ? decide("RULE", event.payload.ruleId) : event.type === "CAMPAIGN_PROPOSED" ? decide("CAMPAIGN", event.campaignId) : null;
     await notifications.raise(withStated({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MARKETING_COPILOT", kind: event.type, severity: plan.action === "published" ? "INFO" : "ATTENTION",
       title: plan.action === "published" ? `Published by Marketing Copilot (${pane.title})` : `Marketing Copilot needs you (${pane.title})`, body: event.message,
-      link: { roomId: pane.roomId, paneId: pane.id, target: event.postId ? `post:${event.postId}` : `event:${event.id}` }, dedupeKey, payload: { eventId: event.id, ...(ask ? { ask } : {}),
+      link: { roomId: pane.roomId, paneId: pane.id, target: event.postId ? `post:${event.postId}` : `event:${event.id}` }, dedupeKey, payload: { eventId: event.id, ...(plan.action === "published" ? {} : { asker: pane.title }), ...(ask ? { ask } : {}),
         // R24-2: a review goes to Nous first, and its inbox line carries the post's text; a reply names its person, so a connection note and DM share one Thread.
         ...(event.type === "REVIEW_REQUESTED" && event.postId ? await repository.getPost(owner, event.postId).then((post) => post ? { review: { id: post.id, channel: post.channel, text: post.body,
           ...(post.kind === "REPLY" && post.target ? { target: post.target } : {}) } } : {}, () => ({})) : {}) },
@@ -133,7 +135,15 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
 
   const paneRooms = new Map<string, string>();
   const service = createMarketingCopilotService({
-    repository, operatorMessages: deps.operatorMessages, ...(deps.notice ? { notice: deps.notice } : {}), social: deps.social ?? null,
+    repository, read: deps.read, operatorMessages: deps.operatorMessages, ...(deps.notice ? { notice: deps.notice } : {}), social: deps.social ?? null,
+    onlyAgent: async (owner, pane) => {
+      // Without the scheduler (dev, unless opted in) nothing starts the pane.
+      if (!deps.scheduler || !await hasAgent(pane)) return false;
+      const rooms = (await store.listRooms(owner)).filter((room) => room.ownerUserId === owner);
+      // listPanes leaves closed panes out.
+      const open = (await Promise.all(rooms.map((room) => store.listPanes(room.id)))).flat().filter((entry) => entry.mode === "MARKETING_COPILOT");
+      return open.length === 1 && open[0]!.id === pane.id;
+    },
     openInBrowser: async (owner, pane, bookmark, traceId, actor) => {
       // Tabs in another Google account are ADMIN-only, like the browser's account menu and the CLI bridge's SELECT_ACCOUNT.
       if (bookmark.profileId !== null && (await store.getControlActor(owner))?.role !== "ADMIN") throw new GitControlError("ADMIN_REQUIRED", "Google account selection requires a room owned by an ADMIN.", 403);
@@ -173,6 +183,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     const session = await store.getActivePaneCliSession(pane.id);
     return session && session.purpose === "NORMAL" && session.isActive && session.status !== "EXITED" && session.status !== "ERROR" ? session : null;
   };
+  const hasAgent = async (pane: Pane) => deps.kickoff !== undefined || Boolean(await activeSession(pane));
   const kickoff = deps.kickoff ?? (async (pane: Pane, run: MarketingRun) => {
     const session = await activeSession(pane);
     if (!session) throw new SpaceConflictError("Open the copilot's terminal first: the pane has no running CLI session to receive the run.");
@@ -193,7 +204,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     const scheduler = createMarketingCopilotScheduler({
       service, store, log: deps.log, version: apiPackageVersion,
       ...(deps.reopen ? { reopen: { reopen: (owner: string, pane: Pane) => deps.reopen!(pane, owner), ...(deps.notice ? { notice: deps.notice } : {}) } } : {}),
-      hasAgent: async (pane) => deps.kickoff !== undefined || Boolean(await activeSession(pane)),
+      hasAgent,
       hasActiveRun: async (pane) => Boolean(await service.activeRun(pane.id)),
       ...(deps.inspect ? { ready: async (pane: Pane) => atEmptyPrompt(await deps.inspect!(pane)) } : {}),
       startRun: async (owner, pane) => {
@@ -210,6 +221,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
       }
     });
     scheduler.start();
+    startOnNewBrief(app, { eventBus, updated: "MARKETING_COPILOT_UPDATED", run: scheduler.tick, warn: (error) => deps.log.warn({ err: error }, "Marketing Copilot could not start its new brief") });
     app.addHook("onClose", async () => scheduler.stop());
     if (deps.inspect) {
       const kick = createCopilotRunKick({ mode: "MARKETING_COPILOT", store, log: deps.log, inspect: deps.inspect, paused: (pane) => service.settingsOf(pane).paused,
@@ -227,7 +239,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     }
   }
   if (deps.metrics) {
-    const metrics = createMarketingCopilotMetrics({ service, store, log: deps.log, githubTrafficToken: process.env.SPACE_GITHUB_TRAFFIC_TOKEN || undefined, notice: deps.notice });
+    const metrics = createMarketingCopilotMetrics({ service, store, log: deps.log, read: deps.read, githubTrafficToken: process.env.SPACE_GITHUB_TRAFFIC_TOKEN || undefined, notice: deps.notice });
     metrics.start();
     app.addHook("onClose", async () => metrics.stop());
     // The Nous Marketing page's numbers (plan clipboard:netzt-nNvtBL): public post stats, GA4 and the day's score snapshot every 3 hours.

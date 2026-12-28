@@ -113,6 +113,22 @@ describe("Needs you: a read never closes a card; a folded card passes on (7/12)"
     expect((await notifications.get(owner, nous.id))?.payload.folded).toEqual([expect.objectContaining({ id: mail.id })]);
   });
 
+  it("23/12: a folded card the operator visited (Go now) comes back unanswered; the original keeps its answer", async () => {
+    const { notifications, card } = fixture();
+    const agent = await notifications.raise(card({ source: "AGENT", kind: "NEEDS_YOU", dedupeKey: "agent:needs-you:pane:emma00001" }));
+    const nous = await notifications.raise(card({ source: "NOUS", kind: "NEEDS_HANDS", dedupeKey: "nous:pane:pane:emma00001" }));
+    const answer = { text: "Go now", at: "2026-12-23T10:43:00.000Z", routed: "PANE" };
+    await notifications.setStatus(owner, agent.id, "READ", { answer });
+    await notifications.setStatus(owner, agent.id, "RESOLVED", { resolvedReason: `Duplicate of ${nous.id}` });
+    await notifications.setStatus(owner, nous.id, "RESOLVED");
+
+    const again = (await notifications.list(owner, { status: "WAITING", limit: 50 })).filter((item) => item.dedupeKey === agent.dedupeKey);
+    expect(again).toHaveLength(1);
+    expect(again[0]!.payload).toMatchObject({ unfoldedFrom: nous.id });
+    expect(again[0]!.payload).not.toHaveProperty("answer");
+    expect((await notifications.get(owner, agent.id))?.payload.answer).toEqual(answer);
+  });
+
   it("a duplicate of a card that is no longer waiting just closes", async () => {
     const { notifications, card } = fixture();
     const handoff = await notifications.raise(card({}));

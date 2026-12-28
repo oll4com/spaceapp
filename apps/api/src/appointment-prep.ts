@@ -16,7 +16,8 @@ export interface AppointmentPrep {
 }
 
 // Operator 18/12 (nous_msg:6738e850): one PREP FILE line per appointment; the line is replaced, never appended below the old ones.
-const isPrepLine = (line: string) => /^\s*(?:PREP\s+FILE|ΑΡΧΕΙΟ\s+ΠΡΟΕΤΟΙΜΑΣΙΑΣ)\s*:/iu.test(line.normalize("NFD").replace(/\p{M}/gu, ""));
+const PREP_LABELS: ReadonlySet<string> = new Set(["PREP FILE", "ΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ"]);
+const isPrepLine = (line: string) => line.includes(":") && PREP_LABELS.has(line.split(":")[0]!.normalize("NFD").replace(/\p{M}/gu, "").trim().replace(/\s+/g, " ").toUpperCase());
 /** The notes without any PREP FILE line. */
 export const notesWithoutPrepFile = (notes: string | null | undefined) => (notes ?? "").split("\n").filter((line) => !isPrepLine(line)).join("\n").trimEnd();
 /** The notes with `line` as their one PREP FILE line, last. */
@@ -62,7 +63,7 @@ export function appointmentPrepMarkdown(item: AppointmentPrepSource, ownerZone: 
     `**${w.when}:** ${when}${item.timing === "FLEXIBLE" && item.deadlineAt ? ` · ${w.until} ${clock(item.deadlineAt, item.timeZone, locale, true)}` : ""}`,
     `**${w.kind}:** ${[item.kind, item.format, item.timing].filter(Boolean).join(" · ")}`, "",
     ...block(w.what, text("what")),
-    ...block(w.join, [item.location, text("join")].filter(Boolean).join("\n\n")),
+    ...block(w.join, [item.location, text("join"), text("account")].filter(Boolean).join("\n\n")),
     ...block(w.time, text("time"), true),
     ...block(w.topic, text("topic"), true),
     ...block(w.why, text("why")),

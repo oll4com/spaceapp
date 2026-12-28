@@ -1,6 +1,6 @@
 import { promises as dns } from "node:dns";
 import type { JobApplyMailboxConfig } from "@space/contracts";
-import { decodeHtmlEntities } from "../mail-html-text.js";
+import { stripHtml } from "../mail-html-text.js";
 import { maskPasswordResetLinks } from "../password-reset-mask.js";
 
 // The agent never sees the mailbox credential: the API opens IMAP, searches the mailbox for the messages that match, and hands
@@ -57,11 +57,7 @@ export function decodeBase64Parts(source: string): string {
 }
 
 export function sourceToText(source: string): string {
-  const decoded = decodeQuotedPrintable(decodeBase64Parts(source));
-  return decodeHtmlEntities(decoded
-    .replace(/<style[\s\S]*?<\/style>/gi, " ") // format: html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ") // format: html
-    .replace(/<[^>]+>/g, " "))
+  return stripHtml(decodeQuotedPrintable(decodeBase64Parts(source)))
     .replace(/[ \t]+/g, " ")
     .replace(/\s*\n\s*/g, "\n")
     .trim();

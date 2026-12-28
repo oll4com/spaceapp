@@ -28,8 +28,8 @@ const NOUS_AGENT_TURN_MS = 21 * 60_000;
 /** A string cut inside an emoji leaves a lone surrogate; the wrapper's jq rejects its escape and failed every Nous turn (stable 19/12 12:38-14:42, 154 turns). */
 export const wellFormed = (_key: string, value: unknown): unknown => typeof value === "string" ? value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD") : value;
 export const BOX_NO_FREE_MODEL = "A Nous Cloud box never runs OpenCode's free model.";
-// How long a credential-status probe asks again while the CLI container's agent answers 'busy' (its credential pool is full).
-const CREDENTIAL_STATUS_BUSY_WAIT_MS = 20_000;
+// How long a credential action asks again while the CLI container's agent answers 'busy' (its credential pool is full).
+const CREDENTIAL_BUSY_WAIT_MS = 20_000;
 
 /** One Nous turn for the CLI container's Claude Code (deploy/docker/claude-agent.mjs checks it again). */
 export interface NousAgentRequest {
@@ -161,6 +161,19 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
   const run = (commandPath: string, action: CredentialAction, input?: string, options?: CredentialRequestOptions) =>
     credentialAgentRequest(socketPath, { command: basename(commandPath), action, ...(input === undefined ? {} : { input }),
       ...(options?.argument === undefined ? {} : { argument: options.argument }) }, options);
+  // A discovery probes every CLI at once and the agent runs 4 actions, answering the rest 'busy' (exit 75). Read as signed
+  // out, that kept a signed-in Codex on "sign-in is required" for 10 minutes (c13 lab 9/11) and a setup check on "Credential
+  // changed" (1.3.2 lab 24/12), so a busy answer is asked again.
+  // Bound: CREDENTIAL_BUSY_WAIT_MS, so nothing waits long on an agent busy with long smokes; past it the caller gets the busy
+  // answer: a status stays unknown (null) and the registry's next refresh asks again.
+  const runWhenFree = async (commandPath: string, action: CredentialAction, options?: CredentialRequestOptions) => {
+    const deadline = Date.now() + CREDENTIAL_BUSY_WAIT_MS;
+    for (;;) {
+      const answer = await run(commandPath, action, undefined, options);
+      if (answer.exitCode !== 75 || Date.now() >= deadline) return answer;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  };
   const agentTurn = async (command: string, action: CredentialAction, request: { stream: boolean }, signal: AbortSignal, onEvent?: (event: NousTurnEvent) => void) => {
     const reader = createNousTurnReader(request.stream, onEvent);
     const end = await credentialAgentStream(socketPath, { command, action, input: JSON.stringify(request, wellFormed) }, { timeoutMs: NOUS_AGENT_TURN_MS + 30_000, signal }, (chunk) => reader.push(chunk));
@@ -170,29 +183,20 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
     run,
     // The agent unlinks and listens on its socket at every start, so a new inode and ctime name a new agent.
     generation: () => {
+      // A Windows pipe cannot be stat-ed (EBUSY failed every CLI runtime read); its name is new at every launch.
+      if (process.platform === "win32") return socketPath;
       const socket = statSync(socketPath, { throwIfNoEntry: false });
       return socket ? `${socket.ino}:${socket.ctimeMs}` : "";
     },
     status: async (commandPath) => {
-      // A discovery probes every CLI at once and the agent runs 4 actions, answering the rest 'busy' (exit 75). Read as signed
-      // out, that kept a signed-in Codex on "sign-in is required" for 10 minutes (c13 lab 9/11), so a busy answer is asked again.
-      // Bound: CREDENTIAL_STATUS_BUSY_WAIT_MS, so a discovery never waits on an agent busy with long smokes; past it the status
-      // stays unknown (null) as before and the registry's next refresh asks again.
-      const deadline = Date.now() + CREDENTIAL_STATUS_BUSY_WAIT_MS;
-      for (;;) {
-        const answer = await run(commandPath, "credential-status").catch(() => null);
-        if (answer?.exitCode === 75 && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          continue;
-        }
-        return answer?.exitCode === 0 ? parseCredentialStatus(answer.stdout) : null;
-      }
+      const answer = await runWhenFree(commandPath, "credential-status").catch(() => null);
+      return answer?.exitCode === 0 ? parseCredentialStatus(answer.stdout) : null;
     },
     execute: async (commandPath, args, options) => {
       const action = args.length === 1 && (args[0] === "credential-smoke" || args[0] === "credential-observation") ? args[0] : null;
       if (!action) throw new Error("Only credential-smoke and credential-observation run through the CLI credential agent.");
       // The agent's own limit stops the wrapper; ours only has to outlast it.
-      const answer = await run(commandPath, action, undefined, { timeoutMs: options.timeout + 10_000 });
+      const answer = await runWhenFree(commandPath, action, { timeoutMs: options.timeout + 10_000 });
       if (answer.exitCode !== 0) throw Object.assign(new Error(`${action} failed in the CLI container.`), { code: answer.exitCode });
       return { stdout: answer.stdout.slice(0, options.maxBuffer) };
     },
