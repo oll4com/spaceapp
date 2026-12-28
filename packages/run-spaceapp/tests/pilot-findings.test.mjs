@@ -113,7 +113,7 @@ test("a failed pause or Ctrl+C during a backup still resumes the writers (review
       calls.push(...["pause", "unpause"].filter((action) => spec.args?.includes(action)));
       if (stop === "pause" && spec.args?.includes("pause")) return 1;
       if (spec.args?.includes("scripts/portable-backup.mjs")) {
-        process.kill(process.pid, "SIGINT");
+        process.emit("SIGINT", "SIGINT"); // process.kill ends the process on Windows
         await new Promise((resolve) => setTimeout(resolve, 50));
         return 130;
       }
