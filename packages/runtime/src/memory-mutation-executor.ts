@@ -61,7 +61,7 @@ interface ValidatedSource {
 
 const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
 const LOCK_RETRY_MS = 10;
-const MAX_CANONICAL_SOURCE_BYTES = 4_000_000;
+const MAX_CANONICAL_SOURCE_BYTES = 64_000_000; // a month was 11.4 MB in November; at 4 MB no change set could touch it
 const MAX_JOURNAL_BYTES = 32_000;
 
 function assertAbsolutePath(path: string, label: string): void {
@@ -200,6 +200,7 @@ async function acquireLock(lockPath: string, timeoutMs: number): Promise<() => P
 }
 
 async function syncDirectory(path: string): Promise<void> {
+  if (process.platform === "win32") return; // Windows refuses to fsync a folder (EPERM).
   const handle = await open(path, "r");
   try {
     await handle.sync();

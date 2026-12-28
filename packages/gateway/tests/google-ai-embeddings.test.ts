@@ -5,7 +5,7 @@ import { AccountPool } from "../src/accounts/account-pool.js";
 import { apiKeyAccountActions, googleAiEntry, registerApiKeyAccountRoutes } from "../src/admin/api-key-accounts.js";
 import { generateGatewayApiKey } from "../src/api-keys.js";
 import { createCredentialCipher } from "../src/credential-cipher.js";
-import { googleRetrySeconds } from "../src/providers/google-ai/embeddings.js";
+import { classifyGoogleAiFailure, googleRetrySeconds } from "../src/providers/google-ai/embeddings.js";
 import { apiKeyRefresher, registerEmbeddingsRoute } from "../src/providers/openai-api/embeddings-proxy.js";
 import { RequestLogWriter } from "../src/request-log-writer.js";
 import { createGatewayServer } from "../src/server.js";
@@ -52,7 +52,7 @@ const batch = (body: Record<string, unknown> | null, dims = 1536) =>
 
 describe("Google AI keys and Gemini embeddings", () => {
   it("adds a Google AI key after a free model listing, sealed and never echoed or put in a URL", async () => {
-    const { repository, add, calls } = await setup((key, url) => (url.includes("/models?pageSize=1") && key === googleA ? json({ models: [] }) : json({ error: { code: 400, message: "API key not valid." } }, 400)));
+    const { repository, add, calls } = await setup((key, url) => (url.includes("/models?pageSize=1") && key === googleA ? json({ models: [] }) : json({ error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT", details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" }] } }, 400)));
     expect((await add("GOOGLE_AI", "AIza-too-short")).json()).toMatchObject({ error: { code: "invalid_api_key" } });
     expect((await add("GOOGLE_AI", googleB)).json()).toMatchObject({ error: { code: "api_key_rejected" } });
     const added = await add("GOOGLE_AI", googleA);
@@ -122,6 +122,8 @@ describe("Google AI keys and Gemini embeddings", () => {
       { retryDelay: "20s" }] } });
     // 2030-01-10 20:00 UTC is 12:00 in Los Angeles: twelve hours (and a minute) to the reset.
     expect(googleRetrySeconds(perDay, Date.parse("2030-01-10T20:00:00Z"))).toBe(12 * 3600 + 60);
+    expect(classifyGoogleAiFailure(400, JSON.stringify({ error: { code: 400, status: "FAILED_PRECONDITION" } }))).toBe("quota");
+    expect(classifyGoogleAiFailure(400, JSON.stringify({ error: { code: 400, status: "INVALID_ARGUMENT", message: "Check your billing." } }))).toBe("surface");
     expect(googleRetrySeconds("not json")).toBeNull();
     expect(googleRetrySeconds(JSON.stringify({ error: { code: 429 } }))).toBeNull();
   });

@@ -157,6 +157,7 @@ export const OPERATOR_ORDER_ID = /^nous_msg:[A-Za-z0-9_-]{6,80}$/;
 /** A reset, recovery or forgot-password ask, in a reason, a card or a message (English or Greek). */
 export const RESET_ASK = /\bforgot\b|\breset\b|\brecover(?:y|ing)?\b|new password|change (?:the |my |your )?password|password (?:change|reset)|unlock (?:the |my )?account|ξ[εέ]χασ|επαναφορ|ανάκτησ|ανακτησ|αλλαγ\S* κωδικ/i;
 /** A reset or forgot-password page, by its address. */
+// format: url
 export const RESET_URL = /forgot|reset[-_]?password|password[-_/]?reset|\/recover|account[-_]?recovery|lost[-_]?password|\/reset\b/i;
 
 /** The refusal when the stored sign-in works (a SUCCESS in WORKING_SIGNIN_MS with no later failure, or a method without a password), else null. */

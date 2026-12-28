@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { SystemServicesResponse } from "@space/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ServicesOverview } from "../src/features/service-control/ServicesOverview.js";
 import {
   SystemServicesDialog,
   type SystemServicesClient
@@ -16,6 +17,8 @@ const mockSnapshot: SystemServicesResponse = {
       activeState: "active",
       subState: "running",
       unitFileState: "enabled",
+      lastStartedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+      automaticRestarts: 3,
       timerActivates: null,
       timerNextElapse: null,
       timerLastTrigger: null
@@ -69,6 +72,24 @@ const mockSnapshot: SystemServicesResponse = {
   },
   sampledAt: "2026-09-24T09:27:56.000Z"
 };
+
+describe("ServicesOverview", () => {
+  afterEach(cleanup);
+
+  it("shows when each main service last restarted and opens the full list", async () => {
+    const onOpenAll = vi.fn();
+    const listSystemServices = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(mockSnapshot);
+    render(<ServicesOverview client={{ listSystemServices }} onOpenAll={onOpenAll} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be read");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh last restarts" }));
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toContain("Running");
+    expect(within(rows[0]!).getByText("2h ago")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See all 3 services" }));
+    expect(onOpenAll).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("SystemServicesDialog", () => {
   afterEach(() => {
@@ -225,5 +246,11 @@ describe("SystemServicesDialog", () => {
 
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("shows the last restart of a service and how often it restarted by itself", async () => {
+    render(<SystemServicesDialog client={{ listSystemServices: vi.fn(async () => mockSnapshot) }} onClose={vi.fn()} />);
+    expect((await screen.findAllByRole("columnheader", { name: "Last restart" })).length).toBeGreaterThan(0);
+    expect(screen.getByText("2h ago")).toBeTruthy();
   });
 });

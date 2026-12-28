@@ -25,10 +25,3 @@ export function isCliChatTurnProviderId(
 ): boolean {
   return Boolean(providerId && cliChatTurnRuntimeIdsFromEnv(env).has(providerId));
 }
-
-const cliChatQuotaErrorPattern =
-  /insufficient|pre-consumed quota|quota (?:exhausted|exceeded|failed)|exceeded your (?:current )?quota|credit balance|usage limit|no available tokens\/quota/i;
-
-export function isCliChatQuotaError(message: string): boolean {
-  return cliChatQuotaErrorPattern.test(message);
-}

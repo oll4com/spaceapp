@@ -48,6 +48,8 @@ export interface CreateSetupConnectionsServiceOptions {
   observeCredential?: (runtime: AgentRuntime) => Promise<string | null>;
   smokeCredential?: (runtime: AgentRuntime) => Promise<boolean>;
   checkCredential?: (runtime: AgentRuntime) => Promise<CliCredentialCheckResult>;
+  /** CLIs that reach their provider through Space Gateway and so keep no login of their own. */
+  gatewayRuntimeIds?: readonly string[];
   now?: () => string;
 }
 
@@ -62,6 +64,11 @@ function isRuntimeAvailable(runtime: AgentRuntime | null): runtime is AgentRunti
     runtime.adapterStatus === "ENABLED" &&
     runtime.detectedCommandPath
   );
+}
+
+/** Signed in, but the provider's plan has no access: signing in again will not help. */
+function planBlocksRuntime(runtime: AgentRuntime): boolean {
+  return runtime.authState === "UNAVAILABLE" && runtime.authMode !== "MANAGED" && runtime.authMode !== "NONE";
 }
 
 export function summarizeSetupConnections(
@@ -98,6 +105,14 @@ export function createSetupConnectionsService(
     return found;
   }
 
+  /** Ready to launch although Space holds no login for it: the CLI signs in itself, needs none, or goes through the gateway. */
+  function signsInElsewhere(runtime: AgentRuntime): boolean {
+    return runtime.authState === "READY" && (
+      runtime.authMode === "NONE" || runtime.authMode === "MANAGED" ||
+      Boolean(options.gatewayRuntimeIds?.includes(runtime.id))
+    );
+  }
+
   function render(
     connectionId: string,
     functionalState: SetupConnection["functionalState"],
@@ -111,7 +126,9 @@ export function createSetupConnectionsService(
       : functionalState === "UNAVAILABLE"
         ? "UNAVAILABLE"
         : "NEEDS_SETUP";
-    const actions: SetupConnection["actions"] = functionalState === "FUNCTIONAL"
+    const actions: SetupConnection["actions"] = reasonCode === "READY_WITHOUT_LIVE_CHECK"
+      ? []
+      : functionalState === "FUNCTIONAL" || reasonCode === "PLAN_REQUIRED"
       ? ["VERIFY"]
       : functionalState === "UNAVAILABLE"
         ? ["RUN_HOST_LAUNCHER"]
@@ -160,8 +177,12 @@ export function createSetupConnectionsService(
       return render(connectionId, "UNAVAILABLE", "NOT_CHECKED", "CLI_RUNTIME_UNAVAILABLE", null);
     }
     const fingerprint = await observeCredential(runtime);
-    if (!fingerprint) {
+    if (!fingerprint && !signsInElsewhere(runtime)) {
       return render(connectionId, "NEEDS_SETUP", "NOT_CHECKED", "CREDENTIAL_REQUIRED", null);
+    }
+    if (planBlocksRuntime(runtime)) return render(connectionId, "NEEDS_SETUP", "NOT_CHECKED", "PLAN_REQUIRED", null);
+    if (!fingerprint && !descriptor(connectionId).credentialSmokeMarker) {
+      return render(connectionId, "FUNCTIONAL", "NOT_CHECKED", "READY_WITHOUT_LIVE_CHECK", null);
     }
     if (saved?.state === "CONNECTED" && saved.fingerprintHash === fingerprint && saved.verifiedAt) {
       const expiry = staleAt(saved.verifiedAt);
@@ -204,17 +225,23 @@ export function createSetupConnectionsService(
     }
     await emitStage("Checking saved credential");
     const before = await observeCredential(runtime);
-    if (!before) {
+    const missing = !before && !signsInElsewhere(runtime);
+    if (missing || planBlocksRuntime(runtime)) {
+      const reasonCode = missing ? "CREDENTIAL_REQUIRED" : "PLAN_REQUIRED";
       await emitStage("Saving result");
-      await persist(connectionId, "NEEDS_SETUP", "CREDENTIAL_REQUIRED", null, null);
+      await persist(connectionId, "NEEDS_SETUP", reasonCode, before, null);
       await emitStage("Needs setup");
-      return render(connectionId, "NEEDS_SETUP", "NOT_CHECKED", "CREDENTIAL_REQUIRED", null);
+      return render(connectionId, "NEEDS_SETUP", "NOT_CHECKED", reasonCode, null);
+    }
+    if (!before && !descriptor(connectionId).credentialSmokeMarker) {
+      await emitStage("Ready");
+      return render(connectionId, "FUNCTIONAL", "NOT_CHECKED", "READY_WITHOUT_LIVE_CHECK", null);
     }
     await emitStage("Sending live provider challenge");
     const check = await checkCredential(runtime);
     await emitStage("Confirming credential identity");
     const after = await observeCredential(runtime);
-    if (!after || after !== before) {
+    if (after !== before) {
       await emitStage("Saving result");
       await persist(connectionId, "CONNECTED", "CREDENTIAL_CHANGED_DURING_VERIFICATION", after, null);
       await emitStage("Credential changed");

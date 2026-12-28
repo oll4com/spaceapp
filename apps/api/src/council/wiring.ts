@@ -1,38 +1,39 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
-import { councilModelIdSchema, jobApplyCandidateSchema, listMemoryQuerySchema, planStepSchema, type AuthUser, type ClipboardItem, type UpsertClipboardItemInput, type CouncilModel, type CouncilRun } from "@space/contracts";
+import { providerNoticeKind } from "../cli-adapters/notices.js";
+import { antigravityModelRequiresPaidPlan, councilModelIdSchema, isGatewayFreePlan, jobApplyCandidateSchema, listMemoryQuerySchema, planStepSchema, type AuthUser, type ClipboardItem, type GatewayAccount, type UpsertClipboardItemInput, type CouncilModel, type CouncilRun } from "@space/contracts";
 import { InMemoryCouncilRepository, PostgresCouncilRepository, PostgresSpaceStore, type CouncilRepository, type JobApplyRepository } from "@space/db";
+import { quotaGroupForModel } from "@space/gateway";
 import type { CanonicalMemoryBridge } from "@space/runtime";
-import { JEV_MODEL_ID, ProviderFailure, providerForModel, providerNoticeKind, requestModelText, runWithProviderSlot } from "../asteroids-arena/providers.js";
+import { CODEX_LB_BASE_URL, JEV_MODEL_ID, ProviderFailure, providerForModel, requestModelText, runWithProviderSlot } from "../asteroids-arena/providers.js";
 import { cookieName, verifySession } from "../auth.js";
 import { loadArenaModelCatalog } from "../benchmark-routes.js";
 import { createWorkerCliMoveRunner, type CliMoveRunner } from "../chess/chess-cli.js";
 import { pickClaudeProfile } from "../chess/chess-players.js";
+import { gatewayHealthy } from "../gateway/gateway-down-watch.js";
 import type { JobApplyService } from "../job-apply/service.js";
+import { within } from "../nous/lessons.js";
+import { codexPoolQuotaReason, poolBackAt } from "../nous/tokens.js";
 import type { NotificationService } from "../notifications/service.js";
 import { buildCouncilPersonalData, type CouncilPersonalSources } from "./personal-data.js";
 import { clip } from "./ranking.js";
 import { registerCouncilRoutes } from "./routes.js";
 import { createCouncilService, type CouncilService, type CouncilServiceDeps } from "./service.js";
-import { searchWebThroughGateway } from "./web-search.js";
+import { searchWebThroughGateway, searchWebThroughPool } from "./web-search.js";
 
 const COUNCIL_PROVIDERS = new Set(["codex", "claude", "antigravity", "opencode", "openrouter"]);
-// shortcut: the gateway's /v1/models follows whichever account answers and sometimes omits the GPT-6 models every
-// account runs (2026-10-14); drop this list once the listing is stable.
-const KNOWN_GATEWAY_MODELS = [
-  { id: "codex/gpt-6-astra", displayName: "GPT-6 Astra" }, { id: "codex/gpt-6.1-sol", displayName: "GPT-6.1 Sol" },
-  { id: "codex/gpt-6-sol", displayName: "GPT-6 Sol" }, { id: "codex/gpt-6-luna", displayName: "GPT-6 Luna" }
-];
 const CALL_TIMEOUT_MS = 180_000;
+const GATEWAY_ACCOUNTS_TIMEOUT_MS = 5_000;
 
 export interface CouncilWiringOptions {
-  config: { databaseUrl?: string | null; instance: string };
+  config: { databaseUrl?: string | null; instance: string; publicDistribution?: boolean };
   auth: { sessionSecret: string };
   store: { upsertUser(user: AuthUser): Promise<AuthUser> | AuthUser; upsertClipboardItem(input: UpsertClipboardItemInput): Promise<ClipboardItem> | ClipboardItem };
   routeOptions: Record<string, unknown>;
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   claudeUsageProvider(): Promise<{ data: Parameters<typeof pickClaudeProfile>[0] }>;
+  gatewayAccounts(): Promise<GatewayAccount[]>;
   jobApplyRepository: Pick<JobApplyRepository, "getProfile">;
   jobApplyService: Pick<JobApplyService, "listMemory">;
   livePersonalMemory: { read(owner: string): Promise<{ items: Array<{ key: string; value: string; category?: string }> }> };
@@ -64,7 +65,7 @@ function personalSources(options: CouncilWiringOptions): CouncilPersonalSources 
     cvText: async (owner) => (await options.jobApplyRepository.getProfile(owner))?.cvText ?? null,
     personalMemory: async (owner) => (await options.livePersonalMemory.read(owner)).items,
     jobMemory: async (owner, query) =>
-      (await options.jobApplyService.listMemory(owner, { query: query ?? undefined, kinds: ["FACT", "PREFERENCE"], limit: 15 })).map((memory) => memory.text),
+      (await options.jobApplyService.listMemory(owner, { query: query ?? undefined, kinds: ["FACT", "PREFERENCE"] })).map((memory) => memory.text),
     spaceMemory: async (query) => (await options.canonicalMemory.list(listMemoryQuerySchema.parse({ q: query.slice(0, 200), pageSize: 4 })))
       .slice(0, 4).map((entry) => ({ title: entry.title, body: entry.body }))
   };
@@ -98,25 +99,47 @@ export async function notifyCouncilStatus(notifications: Pick<NotificationServic
   }
 }
 
+/** When Space Gateway's Antigravity pool can serve the model again; null while some account has room (as pool-access.ts hasRoom). */
+function antigravityBackAt(accounts: GatewayAccount[], model: string): number | null {
+  const paidOnly = antigravityModelRequiresPaidPlan(model);
+  return poolBackAt(accounts.filter((account) => !paidOnly || !isGatewayFreePlan(account.planType))
+    .map((account) => ({ ...account, ...account.quotaGroups?.find((group) => group.key === quotaGroupForModel(model)) })), "ANTIGRAVITY", Date.now());
+}
+
+/** Why a provider's models cannot run here now, or null. `codexSpent`: codex/ models reach only the gateway's Codex pool, never Azure. Claude and Gemini are CLI turns in stable's worker, which dev must not use and a public install lacks. */
+export function councilModelNote(config: Pick<CouncilWiringOptions["config"], "instance" | "publicDistribution">, providerId: string, gatewayUp: boolean, codexSpent: string | null = null): string | null {
+  if (providerId !== "claude" && providerId !== "antigravity") return !gatewayUp ? "Needs Space Gateway, which is not running on this installation." : providerId === "codex" ? codexSpent : null;
+  if (config.publicDistribution) return "Not available on this installation.";
+  return config.instance === "stable" ? null : "Runs only on the stable instance.";
+}
+
 /** How the council (and the Engineer Copilot's review panel) reaches a model: Claude and Gemini as CLI turns in stable's worker, the rest through the gateway. */
-export function createCouncilModelCaller(options: Pick<CouncilWiringOptions, "config" | "claudeUsageProvider" | "runCliMove">): CouncilServiceDeps["callModel"] {
-  // Claude and Gemini run as CLI turns in stable's worker; the dev instance must never use stable's worker socket.
-  const cliModels = options.config.instance === "stable";
+export function createCouncilModelCaller(options: Pick<CouncilWiringOptions, "config" | "claudeUsageProvider" | "gatewayAccounts" | "runCliMove">): CouncilServiceDeps["callModel"] {
+  const cliNote = councilModelNote(options.config, "claude", true);
   const runCliMove = options.runCliMove ?? createWorkerCliMoveRunner();
   return async ({ modelId, prompt, role, signal, runId }) => {
     const provider = providerForModel(modelId);
     if (provider === "claude" || provider === "antigravity") {
-      if (!cliModels) throw new ProviderFailure("error", "Claude and Gemini models run only on the stable instance.");
-      const claudeProfile = provider === "claude" ? await options.claudeUsageProvider().then((usage) => pickClaudeProfile(usage.data)).catch(() => null) : null;
+      if (cliNote) throw new ProviderFailure("error", `Claude and Gemini models: ${cliNote}`);
+      const claudeProfile = provider === "claude" ? await options.claudeUsageProvider().then((usage) => pickClaudeProfile(usage.data, { gateway: true })).catch(() => null) : null;
       return answerText(await runWithProviderSlot(provider, () => runCliMove({
         runtimeId: provider === "claude" ? "cli:claude" : "cli:gemini",
         model: modelId.slice(modelId.indexOf("/") + 1),
         effort: provider === "claude" ? "medium" : null,
         claudeProfile,
         prompt,
+        scope: "review",
         signal,
         traceId: runId
-      }), signal));
+      }), signal).catch(async (error: unknown) => {
+        // The move runner names quota (rate limits included, cli-adapters/notices.ts) and the worker its 180 s deadline with a typed code
+        // (chess-cli-move.ts CliMoveFailure); Claude and Gemini both take this path, and the panel/council signals (20/30 min) outlast 180 s.
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code === "QUOTA" || code === "TIMEOUT") throw new ProviderFailure(code === "QUOTA" ? "quota" : "timeout", (error as Error).message);
+        // With every account spent the gateway hides the model (pool-access.ts hasRoom), so agy calls it unknown (22/12).
+        const back = provider === "antigravity" && !signal.aborted ? antigravityBackAt(await within(options.gatewayAccounts().catch(() => []), GATEWAY_ACCOUNTS_TIMEOUT_MS) ?? [], modelId.slice("antigravity/".length)) : null;
+        throw back ? new ProviderFailure("quota", `Antigravity has no quota for this model until ${new Date(back).toISOString()} (agy: ${(error as Error).message})`) : error;
+      }));
     }
     const reply = await requestModelText({
       modelId, system: "Follow the instructions in the user message exactly.", user: prompt,
@@ -131,25 +154,25 @@ export function createCouncilModelCaller(options: Pick<CouncilWiringOptions, "co
 export function registerCouncil(app: FastifyInstance, options: CouncilWiringOptions): CouncilService {
   const databaseUrl = options.store instanceof PostgresSpaceStore && options.config.databaseUrl ? options.config.databaseUrl : null;
   const repository = options.repository ?? (databaseUrl ? PostgresCouncilRepository.fromConnectionString(databaseUrl) : new InMemoryCouncilRepository());
-  const cliModels = options.config.instance === "stable";
   const sources = personalSources(options);
   const service = createCouncilService({
     repository,
-    coordinatorDefault: "claude/claude-opus-5-5",
     webSearchAvailable: true,
     async catalog(): Promise<CouncilModel[]> {
-      const listed = (await loadArenaModelCatalog()).models
-        .map((model) => ({ ...model, displayName: KNOWN_GATEWAY_MODELS.find((known) => known.id === model.id)?.displayName ?? model.displayName }));
-      const models = [...KNOWN_GATEWAY_MODELS.filter((known) => !listed.some((model) => model.id === known.id)).map((known) => ({ ...known, providerId: "codex", status: "VERIFIED" })), ...listed];
+      const { models } = await loadArenaModelCatalog();
+      const gatewayUp = !options.config.publicDistribution || await gatewayHealthy(CODEX_LB_BASE_URL).catch(() => false);
+      const codexSpent = codexPoolQuotaReason(await within(options.gatewayAccounts().catch(() => []), GATEWAY_ACCOUNTS_TIMEOUT_MS) ?? [], Date.now());
       return models.filter((model) => COUNCIL_PROVIDERS.has(model.providerId) && model.id !== JEV_MODEL_ID && councilModelIdSchema.safeParse(model.id).success)
         .map((model) => {
-          const cli = model.providerId === "claude" || model.providerId === "antigravity";
-          return { id: model.id, displayName: clip(model.displayName, 200), providerId: model.providerId, available: !cli || cliModels,
-            note: cli && !cliModels ? "Runs only on the stable instance." : null };
+          const note = councilModelNote(options.config, model.providerId, gatewayUp, codexSpent);
+          return { id: model.id, displayName: clip(model.displayName, 200), providerId: model.providerId, available: note === null, note };
         });
     },
     callModel: createCouncilModelCaller(options),
-    searchWeb: searchWebThroughGateway,
+    searchWeb: (query, question, signal, runId) => searchWebThroughGateway(query, question, signal, runId).catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      return searchWebThroughPool(query, question, signal, runId);
+    }),
     personalData: (owner, question, memoryQueries) => buildCouncilPersonalData(sources, owner, question, memoryQueries),
     async savePlan(owner, plan) {
       const item = await options.store.upsertClipboardItem({

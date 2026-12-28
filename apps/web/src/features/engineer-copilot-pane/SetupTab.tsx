@@ -4,7 +4,7 @@ import { api } from "../../api.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
-/** Setup: how many projects run at once (no upper cap), Paused, and whether small items skip the lead's triage. */
+/** Setup: how many projects run at once (no upper cap) and Paused. */
 export function SetupTab({ paneId, metadata, onChange }: { paneId: string; metadata: EngineerCopilotPaneMetadata; onChange(metadata: EngineerCopilotPaneMetadata): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
@@ -35,12 +35,10 @@ export function SetupTab({ paneId, metadata, onChange }: { paneId: string; metad
       <form className="jc-form" onSubmit={(event) => { event.preventDefault(); if (limitOk && parsed !== settings.parallelLimit) void save(t("Parallel projects"), { parallelLimit: parsed }); }}>
         <label className="jc-field"><span>{t("Parallel projects")}</span>
           <input type="number" min={1} step={1} inputMode="numeric" value={limit} aria-invalid={!limitOk} onChange={(event) => setLimit(event.target.value)} />
-          <small className="jc-muted">{t("How many worker panes run projects at once. Each Engineer room holds 15 workers; more open in the next Engineer room.")}</small>
+          <small className="jc-muted">{t("How many CLI tabs run at once inside this pane. A tab that waits for an answer counts while its CLI is awake.")}</small>
         </label>
         <button type="submit" className="jc-button primary" disabled={busy || !limitOk || parsed === settings.parallelLimit}>{t("Save")}</button>
         <SpaceToggle label={t("Paused")} detail={t("No new worker opens and the lead is not asked to triage while paused; running projects go on.")} checked={settings.paused} disabled={busy} onChange={(checked) => void save(t("Paused"), { paused: checked })} />
-        <SpaceToggle label={t("Small items skip triage")} detail={t("A small item whose source already names its file areas goes straight to a worker.")} checked={settings.autoTriageSmall} disabled={busy}
-          onChange={(checked) => void save(t("Triage"), { autoTriageSmall: checked })} />
       </form>
       {message ? <p className="jc-message" role="status">{message}</p> : null}
     </div>

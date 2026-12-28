@@ -152,14 +152,14 @@ describe("ClipboardDock", () => {
       page: 1,
       pageSize: 100,
       source: "MANUAL_NOTE"
-    }));
+    }, false));
     expect(mocks.clipboardItems).toHaveBeenCalledWith({
       q: "fallback",
       includeCompleted: false,
       page: 1,
       pageSize: 100,
       source: "AGENT_NOTE"
-    });
+    }, false);
   });
 
   it("routes copy through the runtime clipboard instead of the native clipboard", async () => {
@@ -286,7 +286,7 @@ describe("ClipboardDock", () => {
       includeCompleted: false,
       page: 1,
       pageSize: 100
-    }));
+    }, true));
     expect(await screen.findByText("Rollout plan")).toBeTruthy();
     expect(screen.getByRole("listitem").className).toContain("is-plan");
     expect(screen.getByText("Plan", { selector: ".dock-kit-badge" })).toBeTruthy();
@@ -372,7 +372,7 @@ describe("ClipboardDock", () => {
       includeCompleted: false,
       page: 1,
       pageSize: 100
-    }));
+    }, true));
     expect(await screen.findByText("Rollout plan")).toBeTruthy();
   });
 
@@ -386,14 +386,14 @@ describe("ClipboardDock", () => {
     render(<ClipboardDock canInsert activePaneLabel="Model Task" onInsert={vi.fn()} />);
     await waitFor(() => expect(mocks.clipboardItems).toHaveBeenLastCalledWith(expect.objectContaining({
       includeCompleted: false
-    })));
+    }), true));
     expect(screen.queryByText("Rollout plan")).toBeNull();
     expect(screen.getByRole("switch", { name: "Show completed plans" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("switch", { name: "Show completed plans" }));
     expect(await screen.findByText("Rollout plan")).toBeTruthy();
     expect(screen.getByText("Completed", { selector: ".clipboard-status-completed" })).toBeTruthy();
-    expect(mocks.clipboardItems).toHaveBeenLastCalledWith(expect.objectContaining({ includeCompleted: true }));
+    expect(mocks.clipboardItems).toHaveBeenLastCalledWith(expect.objectContaining({ includeCompleted: true }), true);
 
     fireEvent.click(screen.getByRole("button", { name: "Mark plan not completed" }));
     await waitFor(() => expect(mocks.setClipboardItemCompleted).toHaveBeenCalledWith(planItem.id, false));

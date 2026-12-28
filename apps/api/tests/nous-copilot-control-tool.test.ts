@@ -79,7 +79,8 @@ describe("space_copilot_control through the API", () => {
       const bob = store.createPane({ roomId: room.id, title: "Bob", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
       expect((await app.inject({ method: "POST", url: "/api/nous/messages", headers, payload: { content: "Pause Bob, then run it." } })).statusCode).toBe(202);
       await vi.waitFor(() => expect(results).toHaveLength(actions.length), { timeout: 10_000 });
-      expect(results.map((result) => result.text)).toEqual(["Paused Andy.", "Andy is already paused.", "Resumed Andy.", "Andy's run is RUNNING; its agent got the kickoff.", "Stopped Andy's run."]);
+      // On a loaded host the turn passes 7 s and each answer also carries the "operator has waited" note: the tool's own answer is its first paragraph.
+      expect(results.map((result) => result.text.split("\n\n")[0])).toEqual(["Paused Andy.", "Andy is already paused.", "Resumed Andy.", "Andy's run is RUNNING; its agent got the kickoff.", "Stopped Andy's run."]);
       expect(results.every((result) => !result.isError)).toBe(true);
       expect(kickoffs).toHaveLength(1);
       const settings = await app.inject({ method: "GET", url: `/api/panes/${encodeURIComponent(bob.id)}/mail-copilot/settings`, headers });

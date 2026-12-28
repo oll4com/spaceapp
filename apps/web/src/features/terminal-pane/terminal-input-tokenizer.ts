@@ -24,7 +24,7 @@ const CSI_CURSOR_REPLY_PATTERN = /^\u001b\[\??\d{1,4};\d{1,4}R/;
 const CSI_DEVICE_REPLY_PATTERN = /^\u001b\[[?>][0-9;]{0,32}c/;
 const CSI_KITTY_REPLY_PATTERN = /^\u001b\[\?[0-9;]{0,32}u/;
 const CSI_FOCUS_EVENT_PATTERN = /^\u001b\[[IO]/;
-const CSI_PRIVATE_MODE_STATUS_PATTERN = /^\u001b\[\?[0-9;]{1,32}\$y/;
+const CSI_PRIVATE_MODE_STATUS_PATTERN = /^\u001b\[\??[0-9;]{1,32}\$y/;
 
 function appendSegment(
   segments: TerminalInputSegment[],

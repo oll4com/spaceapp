@@ -148,6 +148,9 @@ describe("Space API config", () => {
     expect(defaults.memoryMutationsEnabled).toBe(false);
     expect(defaults.memoryGraphRoot).toBe("/opt/spaceapp/var/memory-graph");
     expect(defaults.spaceMemoryLockPath).toBe(`${defaults.spaceMemoryMonthlyPath}.lock`);
+    // vitest.config.ts: no API test reads this server's Space Memory, even with an env of its own.
+    expect(defaults.spaceMemoryIndexPath).toContain("space-test-docs-");
+    expect(defaults.spaceMemoryMonthlyPath).toContain("space-test-docs-");
 
     const configured = getApiConfig({
       SPACE_MEMORY_GRAPH_ENABLED: "true",

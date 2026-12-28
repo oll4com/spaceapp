@@ -1,5 +1,5 @@
 // Daily Nous errors 8/12 (engproj:tlGIKxlGtRw_): how a plan id Nous wrote finds its plan, and what an id that is no plan is.
-import type { ClipboardItem } from "@space/contracts";
+import { planStepClosed, type ClipboardItem } from "@space/contracts";
 import { editDistance } from "./tool-guards.js";
 import { clipText } from "./tool-definitions.js";
 import { closestId } from "./closest-id.js";
@@ -18,6 +18,7 @@ export async function planByRef(id: string, openPlans: () => Promise<ClipboardIt
 // Slice 25 (17/12 09:22Z ×3): space_plan_read holds an id this names (the answer names the tool that reads it); an id it does not name still fails.
 export function idKindNote(id: string, cards: Array<{ id: string; title: string }>, tasks: Array<{ id: string; title: string }>,
   projects: Array<{ id: string; title: string; status: string; planId?: string | null }> = []): string {
+  // format: id-prefix
   const bare = id.replace(/^(?:clipboard|engproj):/i, "");
   if (bare.length < 6) return "";
   const card = cards.find((item) => item.id.replace(/^notification:/, "").startsWith(bare));
@@ -39,7 +40,7 @@ export const noPlanNote = (id: string, kind: string, near?: ClipboardItem | null
 
 /** Step log 3-6/12: {plan, note} was refused "Nothing to update" 5 times; a note without a step goes on the step under way (IN_PROGRESS, else the first open one). */
 export function planNoteStep(steps: Array<{ order: number; status: string }>, notes: string): { step: number; notes: string } | undefined {
-  const open = [...steps].sort((left, right) => left.order - right.order).filter((step) => step.status !== "COMPLETED" && step.status !== "FAILED");
+  const open = [...steps].sort((left, right) => left.order - right.order).filter((step) => !planStepClosed(step));
   const at = open.find((step) => step.status === "IN_PROGRESS") ?? open[0];
   return at ? { step: at.order, notes } : undefined;
 }

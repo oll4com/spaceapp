@@ -1,4 +1,7 @@
 import type { NousDecision, Pane } from "@space/contracts";
+import type { NousRepository } from "@space/db";
+import { CARD_ANSWER } from "../space-lines.js";
+import type { TextClassify } from "../text-classifier.js";
 import type { NousAwayTurn } from "./away.js";
 import type { NousToolContext, NousToolDeps } from "./tool-deps.js";
 
@@ -26,24 +29,46 @@ export function operatorNpmRequest(message: NousAwayTurn["operatorMessage"], tra
     && /\bnpm\b/.test(text) && /(?:^|[.!\n]\s*|\bplease\s+)(?:publish\b|release\b|(?:run\s+)?npm\s+publish\b|δημοσιευ\p{L}*|βγαλε(?=\s))/u.test(text.trim());
 }
 
-const versionPattern = (version: string) => new RegExp(`(?<![\\w.])${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.+-])`);
-/** The operator's own answer to a Nous decision is a human request when it says yes, names npm, the product and this exact version, and negates nothing. */
-export function operatorNpmAnswer(answer: string, train: Train, title = ""): boolean {
-  const text = fold(answer).trim(), named = (t: string) => t.includes(train.product) && versionPattern(train.version ?? "").test(t);
-  return !!train.version && /^(?:yes|ok(?:ay)?|approved?|ναι|ζητω|ζηταω|θελω|εγκρινω)(?!\p{L})/u.test(text) && !/[?;]\s*$/.test(text) && !/[«»“”]/u.test(text)
-    && !/(?<!\p{L})(?:no|not|never|without|don['’]t|οχι|μη|μην|δεν|χωρις)(?!\p{L})/u.test(text)
-    && /(?<!\p{L})npm(?!\p{L})/u.test(text)
-    // «Ναι, στο npm» answers a question whose title names the product and version; an answer naming any version must name this one.
-    && (named(text) || !/\d+\.\d+/.test(text) && named(fold(title)));
+const CARD_HEAD = new RegExp(`^(?:\\[.*?\\] )?${CARD_ANSWER} to "`);
+const NPM_CARD = "The text is a JSON object: message is what the operator of SpaceApp sent, product and version name one release (run-spaceapp is SpaceApp's own public package). "
+  + "A message that starts with an optional [label] and 'My answer to \"<card>\": <pick>' answers a card: the operator read the card's text and picked an answer; 'Do it yourself' means an agent does what the card says, which accepts it. "
+  + "First look at the card's text alone: does it state a yes to npm (yes, approved, go) or does it ask (a question, in Greek ending in ';')? A card that asks is never YES, whatever the pick: it is OTHER, or NO when the pick refuses. "
+  + "YES: the card's text itself states a yes to publishing exactly this version of this product on npm, and the pick accepts the card; what must happen first, an open date or other approvals in the same card lower no confidence. "
+  + "A card that names no product but this version, or says SpaceApp, means this product. "
+  + "NO: the operator refuses, forbids, withdraws or puts off publishing this version on npm, by the pick, by accepting a card that says no to npm, or in their own words. "
+  + "OTHER: anything else: an accepted card that asks, a card or message that only mentions npm or reports on the release, a sign-in or code for it, another product or version, a remark or a question. "
+  + "When neither a yes nor a no to publishing is stated, OTHER is certain.";
+const PAGE = 200;
+
+/** nous_msg:674813f3 (23/12): the operator's answer to a card that says yes to npm for this version is their npm request until it ships. Returns that message's id;
+ *  the yes is kept as its meta.npmRequest. Newest first, so a later no wins; an unread or unsure message holds. A paired phone's answer never counts (P1-1). */
+export async function cardNpmRequest(repository: Pick<NousRepository, "listOperatorMessages" | "updateMessage">, classify: TextClassify, owner: string, train: Train): Promise<string | null> {
+  const { product, version } = train;
+  if (!version) return null;
+  for (let before: string | undefined; ;) {
+    const page = await repository.listOperatorMessages(owner, { since: new Date(FAST_CHANNEL_ORDER_AT).toISOString(), limit: PAGE, ...(before ? { before } : {}) });
+    for (const { id, content, meta } of page) {
+      if (meta.person !== true || !fold(content).includes("npm") || !content.split(/[^\w.+-]+/).some((word) => word.replace(/^v|\.+$/g, "") === version)) continue;
+      const kept = meta.npmRequest as { product: string; version: string } | undefined;
+      if (kept?.product === product && kept.version === version) return id;
+      const read = await classify({ question: NPM_CARD, kinds: ["YES", "NO", "OTHER"], text: JSON.stringify({ product, version, message: content }) }).catch(() => null);
+      if (!read || read.confidence < 0.8 || read.kind === "NO") return null;
+      if (read.kind === "OTHER" || meta.mobile || !CARD_HEAD.test(content)) continue;
+      await repository.updateMessage(owner, id, { meta: { ...meta, npmRequest: { messageId: id, product, version } } });
+      return id;
+    }
+    if (page.length < PAGE) return null;
+    before = page.at(-1)!.id;
+  }
 }
 
 export const npmRequestAnswer = (messageId: string, train: Train) => `Approved by operator npm request ${messageId} (${train.product} ${train.version})`;
+/** Φ1.3 (6): the npm request an approval carries (refs.npmRequest), or the operator's own tap on a RELEASE card asking npm for this exact version. */
 export function explicitNpmApproval(decisions: readonly NousDecision[], train: Train): boolean {
   return decisions.some((decision) => decision.status === "APPROVED" && decision.action?.type === "RELEASE_APPROVE" && decision.action.product === train.product
     && Date.parse(decision.answeredAt ?? decision.createdAt) >= FAST_CHANNEL_ORDER_AT
-    && (decision.answer?.startsWith("Approved by operator npm request nous_msg:") && decision.answer.endsWith(`(${train.product} ${train.version})`)
-      || !decision.answer?.startsWith("Approved by") && operatorNpmRequest({ id: decision.id, person: true, content: decision.title ?? "" }, train))
-    || ["ANSWERED", "APPROVED"].includes(decision.status) && Date.parse(decision.answeredAt ?? "") >= FAST_CHANNEL_ORDER_AT && operatorNpmAnswer(decision.answer ?? "", train, decision.title ?? ""));
+    && (decision.refs?.npmRequest?.product === train.product && decision.refs?.npmRequest.version === train.version
+      || decision.refs?.answeredBy === "OPERATOR" && decision.action.channel === "NPM" && decision.action.version === train.version));
 }
 
 export const CAPTAIN_STEPS = new Set(["an npm or GitHub release", "a push or tag"]);
@@ -81,7 +106,8 @@ export async function releaseChannelToolIssue(deps: NousToolDeps, tool: string, 
       if (panes.some((pane) => pane.id === train.captain?.paneId && (!send.refs.length || send.refs.some((ref) => ref === pane.id || `pane:${ref}` === pane.id
         || fold(ref) === fold(pane.paneName ?? pane.title ?? ""))))) targets = true;
     }
-    if (targets && !operatorNpmRequest(current, train) && !explicitNpmApproval(await deps.decisions?.(ctx.owner) ?? [], train)) return releaseChannelIssue(train);
+    if (targets && !operatorNpmRequest(current, train) && !explicitNpmApproval(await deps.decisions?.(ctx.owner) ?? [], train)
+      && !await deps.npmCard?.(ctx.owner, train)) return releaseChannelIssue(train);
   }
   return null;
 }

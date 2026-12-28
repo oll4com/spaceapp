@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { NousCryptoReport, NousCryptoRow, NousCryptoVerdict } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
 import { ChevronDown, ChevronRight, TrendingUp } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Crypto (operator 3/11 22:33 WIB, nous_msg:e734994004dd): every method the crypto team tested, from its final table (the draft until
@@ -25,7 +27,7 @@ export const daysRun = (hours: number | null) => (hours === null ? null : hours 
 export function NousCrypto({ active }: { active: boolean }) {
   const language = useUiLanguage();
   const t: T = (text, vars) => uiText(language, text, vars);
-  const [report, setReport] = useState<NousCryptoReport | null>(null);
+  const [report, setReport] = useKeptState<NousCryptoReport>("crypto");
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [reason, setReason] = useState<string | null>(null);
@@ -33,12 +35,11 @@ export function NousCrypto({ active }: { active: boolean }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const load = useCallback(async () => {
     try { setReport((await api.nousCryptoReport()).report); setError(null); } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : "The crypto table could not be loaded."); }
-  }, []);
+  }, [setReport]);
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
 
   if (error && !report) return <div className="nous-decisions nous-programs"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;

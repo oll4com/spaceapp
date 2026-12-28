@@ -28,6 +28,7 @@ import { bridgeFishVoice } from "./fish-voice-bridge.js";
 import { bridgeSenseVoice } from "./sensevoice-voice-bridge.js";
 import { bridgeGrantVoice } from "./grant-voice-bridge.js";
 import { liveKitMeter } from "./livekit-meter.js";
+import { recordAssemblyAi } from "./assemblyai-meter.js";
 import { isGrantLiveProvider, type GrantVoicePlan } from "./voice-grants.js";
 import { relayVoiceSockets, voiceProxyLimits, VoiceProxyTickets } from "./voice-ws-proxy.js";
 
@@ -147,7 +148,8 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
           token: result.token,
           subprotocols: provider === "vercel" && result.token ? ["ai-gateway-realtime.v1", `ai-gateway-auth.${result.token}`] : undefined,
           provider: senseVoice ? "local-sensevoice" : provider,
-          model: result.model
+          model: result.model,
+          language: input.language
         });
         result.websocketUrl = `/api/voice/ws-proxy/${proxySessionId}`;
         // These credentials are only needed by the server-side relay.
@@ -180,7 +182,7 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
   });
   const classifyLiveRequest = async (ownerId: string, input: { query: string; roomId?: string; explicitModel?: string }, room: Room | null, shortcut = false, signal?: AbortSignal) => {
     const context = room ? { id: room.id, name: room.name, description: room.description,
-      panes: (await store.listPanes(room.id)).filter(pane => !pane.isClosed).slice(0, 16)
+      panes: (await store.listPanes(room.id)).filter(pane => !pane.isClosed)
         .map(pane => ({ id: pane.id, title: pane.title, runtimeId: pane.terminalRuntimeId, status: pane.status,
           configuredModelId: pane.modelId, reasoningEffort: pane.reasoningEffort })) } : null;
     const request = { ownerId, roomId: room?.id ?? "", query: input.query, explicitModel: input.explicitModel,
@@ -267,7 +269,7 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
       return;
     }
     if (session.provider === "fish") {
-      const stop = bridgeFishVoice(clientSocket, { apiKey: session.token ?? "", model: session.model, onClose: (metadata) => {
+      const stop = bridgeFishVoice(clientSocket, { apiKey: session.token ?? "", model: session.model, language: session.language, onClose: (metadata) => {
         activeVoiceProxies.delete(stop);
         request.log.info({ sessionId, provider: session.provider, ...metadata, event: "voice_ws_proxy_closed" }, "Voice relay closed");
       } });
@@ -289,6 +291,7 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
     if (session.provider && isGrantLiveProvider(session.provider)) {
       const stop = bridgeGrantVoice(clientSocket, { plan: JSON.parse(session.token ?? "{}") as GrantVoicePlan,
         meter: (use) => void liveKitMeter.record({ source: "live", ...use }).catch((error) => request.log.warn({ err: error }, "LiveKit Inference use not metered")),
+        meterAssemblyAi: (seconds) => void recordAssemblyAi(seconds).catch((error) => request.log.warn({ err: error }, "AssemblyAI use not metered")),
         onClose: (metadata) => {
         activeVoiceProxies.delete(stop);
         request.log.info({ sessionId, provider: session.provider, ...metadata, event: "voice_ws_proxy_closed" }, "Voice relay closed");

@@ -97,6 +97,36 @@ describe("stalled plans", () => {
     expect(renderStandingPlansPrompt(items)).toContain(`next: 3. Step 3 (PENDING) · pane Andy idle since 2026-10-17 08:00 UTC · STALLED: unchanged 8 h · its plan ${hold}: that wait covers only the steps it names`);
   });
 
+  it("asks no pane for a plan parked until a date still ahead; a passed date, another open condition or a resumed park hides nothing (22/12)", async () => {
+    const steps = [{ id: "step-1", order: 1, title: "Judge", status: "PENDING", progress: 0 }];
+    const date = (time: string, state = "OPEN") => ({ id: "c1", who: "DATE", what: "data", check: { kind: "DATE", at: time }, state });
+    const manual = { id: "c2", who: "NOUS", what: "decide", check: { kind: "MANUAL" }, state: "OPEN" };
+    const parked = (id: string, conditions: unknown[], resumedAt: string | null = null) =>
+      plan(`clipboard:${id}`, id, 40, null, at("02:00"), { steps, parked: { reason: "waits", since: at("02:00"), conditions, resumedAt } } as never);
+    const items = await nousPlanActivity({ owner: "user:operator", now: new Date(at("10:00")), marks: new InMemoryNousPlanMarksRepository(), samples: [{ sample: sample([]) }], plans: [
+      parked("ahead", [date(at("08:00"), "MET"), date(at("12:00"))]), parked("passed", [date(at("09:00"))]), parked("mixed", [date(at("12:00")), manual]), parked("resumed", [date(at("12:00"))], at("09:00"))] });
+    expect(items.map((item) => [item.title, item.stalled])).toEqual([["ahead", false], ["passed", true], ["mixed", true], ["resumed", true]]);
+  });
+
+  // Plan y53qIzTT8fWv step 3 (stable 22/12: 55 of 163 held plan items were parked until a date ahead, on a done pane; 7 on a ticket, 22 on the server).
+  it("asks nothing for a park that a date, a ticket, a promote or the server ends, idle pane or none; it asks again once that is met or over (22/12)", async () => {
+    const steps = [{ id: "step-1", order: 1, title: "Judge", status: "PENDING", progress: 0 }];
+    const condition = (who: string, check: unknown, state = "OPEN") => ({ id: "c1", who, what: "w", check, state });
+    const date = condition("DATE", { kind: "DATE", at: at("12:00") }), manual = (who: string) => condition(who, { kind: "MANUAL" });
+    const ticket = (state?: string) => condition("PROMOTE", { kind: "TICKET", ticket: "q-20261222-012303-2ebd", on: "stable" }, state);
+    const server = (until: string | null) => ({ waitsOn: { kind: "SERVER", what: "the deploy", until } });
+    const parked = (id: string, conditions: unknown[], extra: object = {}, paneId: string | null = "pane:andy0001") =>
+      plan(`clipboard:${id}`, id, 40, paneId, at("02:00"), { steps, parked: { reason: "waits", since: at("02:00"), conditions, resumedAt: null }, ...extra } as never);
+    const items = await nousPlanActivity({ owner: "user:operator", now: new Date(at("10:00")), marks: new InMemoryNousPlanMarksRepository(),
+      samples: [{ sample: sample([[pane("pane:andy0001", "Andy"), "done", at("08:00")]]) }], plans: [
+        parked("date", [date]), parked("ticket", [ticket()], {}, null), parked("promote", [manual("PROMOTE"), date]),
+        parked("server", [manual("NOUS")], server(null)), parked("server-until", [manual("NOUS")], server(at("12:00"))),
+        parked("met", [ticket("MET")]), parked("server-over", [manual("NOUS")], server(at("09:00"))), parked("nous", [date, manual("NOUS")]),
+        parked("agent", [manual("AGENT")], server(null)), parked("third-party", [date, manual("THIRD_PARTY")])] });
+    expect(items.filter((item) => !item.stalled && !item.ready).map((item) => item.title)).toEqual(["date", "ticket", "promote", "server", "server-until"]);
+    expect(items.filter((item) => item.stalled && item.ready).map((item) => item.title)).toEqual(["met", "server-over", "nous", "agent", "third-party"]);
+  });
+
   it("never calls a plan stalled when its room could not be read", async () => {
     const items = await nousPlanActivity({ owner: "user:operator", now: new Date(at("10:00")), marks: new InMemoryNousPlanMarksRepository(),
       samples: [{ sample: null }], plans: [plan("clipboard:a", "Alpha", 40, "pane:andy0001")] });

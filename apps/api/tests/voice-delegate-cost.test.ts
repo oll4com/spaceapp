@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getApiConfig } from "../src/config.js";
 import { createVoiceDelegateResponse } from "../src/voice-transcription.js";
@@ -62,5 +63,21 @@ describe("Voice delegate cost evidence", () => {
     const { config } = fixture({ input_tokens: 0, output_tokens: 0 });
     const result = await createVoiceDelegateResponse(config, { query: "Fixture" });
     expect(result.telemetry?.estimatedCostUsd).toBe(0);
+  });
+
+  it("asks Space Gateway's pools first, then the voice keys, and asks for speakable text", async () => {
+    vi.mocked(readFile).mockImplementation(async (path) => { if (path === "/fixture/gateway.key") return "fixture-gateway-key"; throw new Error("No fixture credential file"); });
+    const config = getApiConfig({ AI_GATEWAY_API_KEY: "fixture-only-key", SPACE_VERCEL_VOICE_BASE_URL: "https://gateway.example.invalid",
+      SPACE_GATEWAY_BASE_URL: "http://127.0.0.1:4920/v1", SPACE_GATEWAY_KEY_FILE: "/fixture/gateway.key" });
+    let refuse = false;
+    const request = vi.fn(async (url: string, init: { body: string }) => refuse && url.includes("/pools/") && init.body
+      ? new Response("{}", { status: 402 }) : new Response(JSON.stringify({ choices: [{ message: { content: "Fixture reply" } }] }), { status: 200 }));
+    vi.stubGlobal("fetch", request);
+    expect((await createVoiceDelegateResponse(config, { query: "Fixture" })).telemetry).toMatchObject({ provider: "gateway", attempt: 1 });
+    expect(request.mock.calls[0]![0]).toBe("http://127.0.0.1:4920/pools/adaption/v1/chat/completions");
+    expect(request.mock.calls[0]![1].body).toContain("read aloud");
+    expect(JSON.parse(request.mock.calls[0]![1].body)).toMatchObject({ reasoning_effort: "low" });
+    refuse = true;
+    expect((await createVoiceDelegateResponse(config, { query: "Fixture" })).telemetry).toMatchObject({ provider: "vercel", attempt: 6 });
   });
 });

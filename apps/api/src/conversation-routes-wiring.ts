@@ -10,6 +10,10 @@ import { cliAgentFilesApiBaseUrl } from "./cli-agent-files.js";
 import type { createAgentRuntimeRegistryCache } from "./cli-runtimes.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
+import { registerNousModelsRoute } from "./nous/models-catalog.js";
+import { createAutoRouteFactsLoader } from "./auto-route-facts.js";
+import { nousOwner } from "./nous/wiring.js";
+import { getLiveAudioProvidersStatus } from "./voice-transcription.js";
 import { registerCouncil } from "./council/wiring.js";
 import { registerEventRoutes } from "./event-routes.js";
 import { registerLiveRoutes } from "./live-routes.js";
@@ -32,7 +36,7 @@ type AgentPane = D<typeof registerAgentPaneRoutes>; type Voice = D<typeof regist
 type Council = D<typeof registerCouncil>; type Nous = D<typeof registerNous>; type Turns = D<typeof registerTurnRoutes>; type Events = D<typeof registerEventRoutes>;
 type Copilots = Nous["copilots"]; type Ops = NonNullable<Nous["ops"]>; type Telegram = NonNullable<Nous["telegram"]>;
 type ConversationRoutesDeps = Pick<AgentPane, "spaceAgentAdapter" | "codexHistoryAccessCoordinator"> & Pick<Voice, "setupOwnerVoiceRuntime" | "setupVoiceCredentials" | "decisionsService">
-  & Pick<Live, "roomAgentService"> & Pick<Council, "jobApplyRepository"> & Pick<Turns, "turnStarter" | "codexTurnStarter"> & Pick<Events, "roomShares">
+  & Pick<Council, "jobApplyRepository"> & Pick<Turns, "turnStarter" | "codexTurnStarter"> & Pick<Events, "roomShares">
   & {
     poolRecovery?: Nous["poolRecovery"];
     config: SpaceApiConfig; store: SpaceStore; eventBus: SpaceEventBus; auth: Live["auth"] & Council["auth"] & Nous["auth"];
@@ -62,7 +66,7 @@ type ConversationRoutesDeps = Pick<AgentPane, "spaceAgentAdapter" | "codexHistor
  * attachments, turns and the event stream, in the order app.ts registered them. Nous is set on nousRef, which earlier routes read per request. */
 export function registerConversationRoutes(app: FastifyInstance, deps: ConversationRoutesDeps) {
   const { config, store, eventBus, auth, options, nousRef, browserSessionManager, cliTerminalManager, cliRuntimeVisibility, roomPaneController, commandRoomCli,
-    assertRoomAccess, readDashboardAgents, roomAgentService, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke, railCli, cliRuntimeRegistryCache,
+    assertRoomAccess, readDashboardAgents, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke, railCli, cliRuntimeRegistryCache,
     vault, paneBrowserAccounts, browserControlActivity, cliUpdateAllRunner, telegramPersistence, telegramSecrets, youtubePlaybackStore, connectorServiceRef, notificationService, claudeUsageProvider, canonicalMemory,
     apiProviderAccountsProvider, healthMonitor, systemServicesProvider, systemAnalyticsService, gatewayAdminService, jobApplyRepository, jobApplyService,
     mailCopilotService, marketingCopilotService, socialConnections, freelanceCopilotService, designService, appStudioService, videoService, securityCopilotService,
@@ -79,8 +83,8 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     websocketRouteOptions: defaultWebsocketRateLimitOptions, assertRoomAccess
   });
 
-  const { livePersonalMemory, liveHistory } = registerLiveRoutes(app, { config, auth, store, roomPaneController, roomAgentService, routeOptions: defaultRouteRateLimitOptions, assertRoomAccess, readDashboardAgents });
-  const councilService = registerCouncil(app, { config, auth, store, parseBody, parseQuery, routeOptions: defaultRouteRateLimitOptions, claudeUsageProvider, jobApplyRepository, jobApplyService, livePersonalMemory, canonicalMemory, notifications: notificationService });
+  const { livePersonalMemory, liveHistory } = registerLiveRoutes(app, { config, auth, store, roomPaneController, routeOptions: defaultRouteRateLimitOptions, assertRoomAccess, readDashboardAgents });
+  const councilService = registerCouncil(app, { config, auth, store, parseBody, parseQuery, routeOptions: defaultRouteRateLimitOptions, claudeUsageProvider, gatewayAccounts: async () => (await gatewayAdminService?.listAccounts())?.data ?? [], jobApplyRepository, jobApplyService, livePersonalMemory, canonicalMemory, notifications: notificationService });
   nousRef.current = registerNous(app, { poolRecovery: deps.poolRecovery, config, canonicalMemory, memoryEmbedding: nousLessonEmbedder(config), vault, browser: browserSessionManager, paneBrowserAccounts, browserAgents: browserControlActivity, cliUpdateAllRunner, browserHostHealth: async () => (await browserSessionManager.browserHostHealth?.()) ?? null, paneHostHealth: async () => await cliTerminalManager.hostHealth("cli:codex").catch(() => null), ...(options.telegramIntegrationManager ? {} : { telegram: { persistence: telegramPersistence, secrets: telegramSecrets } }), autonomous: config.instanceJobs.nous, planControllerRunning: config.instanceJobs["managed-plan-controller"], auth, store, parseBody, parseQuery, routeOptions: defaultRouteRateLimitOptions, readActivity: readDashboardAgents, railCli, youtubePlayback: (paneId) => youtubePlaybackStore.getByPaneId(paneId), youtubeToken: async (owner) => {
     const google = connectorServiceRef.current;
     const account = (await google?.googleAccounts(owner))?.find((entry) => entry.capabilities.includes("YOUTUBE"));
@@ -90,6 +94,9 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     answerCli: (pane, input, traceId) => commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: input.sessionId, answer: input.answer, submit: true, ...(input.fingerprint ? { expectedPromptFingerprint: input.fingerprint } : {}), when: "NOW" }, traceId), pressKeys: (sessionId, keys, traceId) => cliTerminalManager.runSerializedTerminalMutation(sessionId, () => cliTerminalManager.sendInput(sessionId, keys, traceId, null, `${traceId}:keys:${randomUUID()}`)), activeSessionPids: (sessions) => cliTerminalManager.activeSessionPids(sessions), ops: { health: healthMonitor, services: systemServicesProvider, tokenUsage: (range) => systemAnalyticsService.models(range, "all"), gateway: () => gatewayAdminService!.status(), nousCloud: (days) => readNousCloud(days), ...(gatewayAdminService ? { gatewayAdmin: gatewayAdminService } : {}) },
     copilots: { mail: mailCopilotService, marketing: marketingCopilotService, freelance: freelanceCopilotService, job: jobApplyService, design: designService, appStudio: appStudioService, video: videoService, security: securityCopilotService, monitoring: monitoringCopilotService, mailCampaigns: mailCampaignsService, engineer: engineerCopilotService, social: socialConnections }, invoke: controlInvoke, eventBus, health: healthMonitor, controlRepository, sessionPids: (sessions) => cliTerminalManager.activeSessionPids(sessions), apiBaseUrl: cliAgentFilesApiBaseUrl(config), claudeUsageProvider, apiProviderAccountsProvider, checkGeminiQuota, paneBoardJob: config.instanceJobs["nous-pane-board"], priorityPanesJob: config.instanceJobs["gateway-priority-panes"], paneBoardRunner: options.paneBoardRunner, council: councilService, liveHistory,
     liveVoice: { runtime: setupOwnerVoiceRuntime, websocketRouteOptions: defaultWebsocketRateLimitOptions } });
+  registerNousModelsRoute(app, { routeOptions: defaultRouteRateLimitOptions, owner: (request) => nousOwner({ auth, store }, request), models: async () => store.listModels(), voice: () => getLiveAudioProvidersStatus(config),
+    council: async () => (await councilService.models()).models, ...(gatewayAdminService ? { pools: async () => (await gatewayAdminService.poolModels()).data } : {}),
+    ...(config.codexAppServerHome ? { modalities: (load => async () => (await load()).capabilities)(createAutoRouteFactsLoader({ codexHome: config.codexAppServerHome, priceCatalogPath: null })) } : {}) });
   // Compare gap #5: an issue newly labeled space-agent on a bound GitHub repository becomes a Nous inbox line, where Nous runs.
   if (config.instanceJobs.nous) {
     const stop = startIssueLabelWatch({ owners: async () => [...new Set((await store.listRooms()).map((room) => room.ownerUserId ?? "user:operator"))],

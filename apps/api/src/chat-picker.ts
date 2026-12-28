@@ -19,10 +19,7 @@ export function createChatPicker(input: {
     if (!runtime || runtime.adapterStatus !== "ENABLED" || !runtime.detectedCommandPath) {
       return { enabled: false, reason: runtime?.statusReason ?? `${runtimeId} is not available.` };
     }
-    const quotaExhausted = runtime.authState === "READY" && /quota|billing[- ]cycle|tokens/i.test(runtime.statusReason ?? "");
-    if (quotaExhausted) {
-      return { enabled: false, reason: runtime.statusReason ?? `${runtimeId} has no available tokens/quota.` };
-    }
+    if (runtime.quotaExhausted) return { enabled: false, reason: runtime.statusReason };
     return { enabled: true, reason: null };
   };
   const scheduledPicker = config.instance === "stable" && !config.publicDistribution;

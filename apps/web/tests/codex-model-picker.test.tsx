@@ -271,6 +271,42 @@ function quickSettings(): PaneCliModelSettings {
 }
 
 describe("CLI quick model picker", () => {
+  it("closes direct OpenCode selection during a running turn and enables it again when idle", async () => {
+    const idle = { ...quickSettings(), controlMode: "OPENCODE" as const };
+    const running = { ...idle, isTurnActive: true };
+    const onSwitch = vi.fn();
+    const picker = (settings: PaneCliModelSettings, scope?: string) => <CodexModelPicker compact settings={settings} selectionScope={scope} onSwitch={onSwitch} />;
+    const { rerender } = render(picker(idle));
+    const chip = screen.getByRole("button", { name: /change model/i });
+    fireEvent.click(chip);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    rerender(picker(running));
+    expect(chip).toHaveProperty("disabled", true);
+    expect(chip.title).toContain("current turn finishes");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    rerender(picker(idle));
+    expect(chip).toHaveProperty("disabled", false);
+    rerender(picker(running, "managed-stage"));
+    expect(chip).toHaveProperty("disabled", false);
+    expect(onSwitch).not.toHaveBeenCalled();
+  });
+
+  it("restores the confirmed OpenCode provider and model if a switch loses a race with a turn", async () => {
+    const settings = baseSettings();
+    settings.controlMode = "OPENCODE";
+    settings.models = [...settings.models, { ...settings.models[0]!, id: "other/next", displayName: "Next" }];
+    const onSwitch = vi.fn().mockRejectedValue(new Error("Wait for the running turn."));
+    render(<CodexModelPicker compact groupNativeProviders settings={settings} onSwitch={onSwitch} />);
+    fireEvent.click(screen.getByRole("button", { name: /change model/i }));
+    const providers = screen.getByRole("combobox", { name: "Provider" });
+    const models = screen.getByRole("combobox", { name: "Model" });
+    fireEvent.change(providers, { target: { value: ":other" } });
+    fireEvent.change(models, { target: { value: "other/next" } });
+    expect((await screen.findByRole("alert")).textContent).toContain("Wait for the running turn.");
+    expect(providers).toHaveProperty("value", ":kimi-code");
+    expect(models).toHaveProperty("value", "kimi-code/k3");
+  });
+
   it("allows a native CLI model selection before its current model is detected, without inventing effort controls", async () => {
     const onSwitch = vi.fn(async (modelId: string, reasoningEffort: string) => ({ current: { modelId, reasoningEffort }, message: null }));
     const settings: PaneCliModelSettings = { ...baseSettings(), current: null, controlMode: "NATIVE",

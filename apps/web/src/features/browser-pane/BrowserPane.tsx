@@ -9,6 +9,8 @@ import { roomPaneLimit } from "../../pane-runtime-availability.js";
 import { accountEntryForProfile, accountNeedsSignIn, effectiveAccountId, googleSignInTarget as accountSignInTarget, privatePaneProfileId, type YouTubeAccounts as GoogleAccounts } from "./youtube-accounts.js";
 import { avatarHue, GoogleAccountMenuItems, selectedAccountSummary } from "./GoogleAccountMenuItems.js";
 import {
+  ArrowLeft,
+  ArrowRight,
   Bookmark,
   BookmarkPlus,
   Bug,
@@ -34,6 +36,7 @@ import {
   RotateCcw,
   RotateCw,
   Route,
+  DockExpand,
   Send,
   Smartphone,
   Square,
@@ -55,6 +58,7 @@ import {
 } from "react";
 import {
   browserStreamWebSocketServerMessageSchema,
+  panesTowardCap,
   type Artifact,
   type BrowserFrame,
   type BrowserSessionViewport,
@@ -99,17 +103,17 @@ import {
 import type { BrowserPaneKeyboardInput } from "./events.js";
 import { BrowserLiveStatus } from "./BrowserLiveStatus.js";
 import { BookmarksTab } from "../marketing-copilot-pane/BookmarksTab.js";
+import { serverModuleOn } from "../pane-visibility/server-modules.js";
 import { BrowserRouteMenu } from "./BrowserRouteMenu.js";
 import { relativeTime } from "../job-apply-pane/QueueTab.js";
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { BrowserPasskeyBridge } from "./BrowserPasskeyBridge.js";
 
-// shortcut: widths measured with the widest Live badge and a 13rem account email so the address keeps the 160px the
-// browser proofs require (public-host F6); measure the toolbar's overflow instead if labels grow.
-const NARROW_TOOLBAR_WIDTH = 560; // below: no Live badge or globe, Paste moves to the menu, the account name is a short chip
-const LABELLED_TOOLBAR_WIDTH = 1340; // from 1000px to here the inline controls show icons only and the email 6.5rem
-import { loadSharedBrowserStatus } from "./browser-status.js";
+// shortcut: widths measured with a 6.5rem account email so the address keeps the 160px the browser proofs require
+// (public-host F6); measure the toolbar's overflow instead if icons are added.
+const NARROW_TOOLBAR_WIDTH = 780; // below: no globe; Back/Forward/Reload, the bookmark star, route, Paste, device and focus move to the menu, the account name is a short chip
+import { isUnavailableV2Feature, loadSharedBrowserStatus } from "./browser-status.js";
 
 export {
   BROWSER_PANE_ACTION_EVENT,
@@ -166,19 +170,11 @@ function metadataText(metadata: Record<string, unknown>, key: string, fallback =
   return typeof value === "string" || typeof value === "number" ? String(value) : fallback;
 }
 
-function isUnavailableV2Feature(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "status" in error) {
-    const status = (error as { status?: unknown }).status;
-    if (status === 404 || status === 405 || status === 501) return true;
-  }
-  return error instanceof Error && error.message.toLowerCase().includes("legacy browser host");
-}
-
-const viewportOptions: Array<{ id: BrowserSessionViewport; label: string; title: string; Icon: typeof Monitor }> = [
-  { id: "desktop", label: "PC", title: "PC view", Icon: Monitor },
-  { id: "tablet", label: "Tablet", title: "Tablet view", Icon: Tablet },
-  { id: "mobile", label: "Mobile", title: "Mobile view", Icon: Smartphone },
-  { id: "wide", label: "Wide", title: "Widescreen view", Icon: RectangleHorizontal }
+const viewportOptions: Array<{ id: BrowserSessionViewport; Icon: typeof Monitor }> = [
+  { id: "desktop", Icon: Monitor },
+  { id: "tablet", Icon: Tablet },
+  { id: "mobile", Icon: Smartphone },
+  { id: "wide", Icon: RectangleHorizontal }
 ];
 
 const viewportSizes: Record<BrowserSessionViewport, { width: number; height: number }> = {
@@ -327,6 +323,19 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   const [pickNotice, setPickNotice] = useState<string | null>(null);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [routeOpen, setRouteOpen] = useState(false);
+  const [viewportMenuOpen, setViewportMenuOpen] = useState(false);
+  const [bookmarkUrls, setBookmarkUrls] = useState<ReadonlySet<string>>(() => new Set());
+  // The bookmark routes come with the Marketing Copilot module; without it every bookmark control could only fail.
+  const bookmarksOn = serverModuleOn("marketing-copilot");
+  // Reloaded when the Bookmarks list closes too: a bookmark deleted there frees the page's star.
+  useEffect(() => {
+    if (observerOnly || bookmarksOpen || !bookmarksOn) return;
+    let live = true;
+    const load = () => void api.marketingBookmarks().then(({ bookmarks }) => { if (live) setBookmarkUrls(new Set(bookmarks.map((bookmark) => bookmark.url))); }).catch(() => undefined);
+    load();
+    window.addEventListener(MARKETING_BOOKMARKS_CHANGED_EVENT, load);
+    return () => { live = false; window.removeEventListener(MARKETING_BOOKMARKS_CHANGED_EVENT, load); };
+  }, [observerOnly, bookmarksOpen, bookmarksOn]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useAutoDismiss(error, setError);
@@ -354,6 +363,8 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   const browserStreamAttemptedSessionsRef = useRef(new Set<string>());
   const browserInputSequenceRef = useRef(0);
   const pendingBrowserInputAcksRef = useRef(new Map<string, PendingBrowserInputAck>());
+  // The click-to-Live switch reconnects the stream, so it waits for the click's acks (a reconnect dropped them, stable 21/12).
+  const liveAfterAcksRef = useRef<(() => void) | null>(null);
   const coalescedBrowserInputRef = useRef<BrowserInputPayload | null>(null);
   const coalescedBrowserInputFrameRef = useRef<number | null>(null);
   const httpBrowserInputRef = useRef<{ busy: boolean; queue: BrowserInputPayload[] }>({ busy: false, queue: [] });
@@ -377,7 +388,6 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   }, []);
   const compactToolbar = toolbarWidth < 1000;
   const narrowToolbar = toolbarWidth < NARROW_TOOLBAR_WIDTH;
-  const tightToolbar = !compactToolbar && toolbarWidth < LABELLED_TOOLBAR_WIDTH;
   const session = (response?.session as BrowserSessionV2 | undefined) ?? null;
   const sessionStatusRef = useRef(session?.status);
   sessionStatusRef.current = session?.status;
@@ -389,9 +399,11 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     return mobile || (width > 0 && width < NARROW_START_WIDTH) ? "mobile" : defaultViewport;
   };
   const viewport = session?.viewport ?? startViewport();
+  const viewBeforePhoneRef = useRef<{ viewport: BrowserSessionViewport; dimensions?: { width: number; height: number } } | null>(null);
   const activeFrame = frame ?? response?.frame ?? null;
   const statusText = session?.statusReason ?? status?.statusReason ?? t("Browser session");
   const canUseSession = Boolean(session && status?.enabled);
+  const stopped = !session || session.status === "CLOSED" || session.status === "ERROR";
   const pasteDisabled = observerOnly || !session || session.status === "CLOSED" || pending;
   const activeRecordingJob = captureJobs.find(
     (job) => job.options.kind === "RECORDING" && (job.status === "QUEUED" || job.status === "RUNNING")
@@ -452,12 +464,22 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     if (lastAck) element.dataset.browserInputLastAck = lastAck;
   }
 
+  function runLiveAfterAcks() {
+    const live = liveAfterAcksRef.current;
+    if (!live || pendingBrowserInputAcksRef.current.size > 0) return;
+    liveAfterAcksRef.current = null;
+    live();
+  }
+
   function clearPendingBrowserInputAcks(lastAck?: "timeout") {
     for (const pendingAck of pendingBrowserInputAcksRef.current.values()) {
       window.clearTimeout(pendingAck.timeoutId);
     }
     pendingBrowserInputAcksRef.current.clear();
     updateBrowserInputTelemetry(lastAck);
+    // A closed socket switches now; a stopped or unmounted browser drops the switch.
+    if (lastAck) runLiveAfterAcks();
+    else liveAfterAcksRef.current = null;
   }
 
   function sendBrowserInputNow(input: BrowserInputPayload): boolean {
@@ -472,6 +494,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
       pendingBrowserInputAcksRef.current.delete(requestId);
       updateBrowserInputTelemetry("timeout");
       if (pendingAck.motion) flushCoalescedBrowserInput();
+      runLiveAfterAcks();
     }, browserInputAckTimeoutMs);
     pendingBrowserInputAcksRef.current.set(requestId, { sentAt, timeoutId, motion: (input.type === "POINTER" && (input.eventType === "mouseMoved" || input.eventType === "mouseWheel")) || (input.type === "TOUCH" && input.eventType === "touchMove") });
     updateBrowserInputTelemetry();
@@ -716,7 +739,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     setError(null);
     try {
       // shortcut: checks the 16-pane maximum, not a lower room paneCap; read the room when lower caps are used.
-      if ((await api.panes(pane.roomId)).data.length >= roomPaneLimit(null)) throw new Error(t("This room already has the maximum of {count} panes.", { count: roomPaneLimit(null) }));
+      if (panesTowardCap((await api.panes(pane.roomId)).data) >= roomPaneLimit(null)) throw new Error(t("This room already has the maximum of {count} panes.", { count: roomPaneLimit(null) }));
       const title = `Browser · ${accountEntryForProfile(googleAccounts, profileId)?.title ?? "account"}`.slice(0, 120);
       const created = await api.createPane(pane.roomId, title, "BROWSER", { split: { parentId: pane.id, direction: "horizontal", size: 50 } });
       accountTabMoves.set(created.id, { profileId, url: activePage.url && activePage.url !== "about:blank" ? activePage.url : null });
@@ -789,7 +812,10 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     try {
       const nextStatus = await loadSharedBrowserStatus();
       setStatus(nextStatus);
-      const homeUrl = "about:blank";
+      const startNew = () => {
+        if (mobile) viewBeforePhoneRef.current = { viewport: defaultViewport };
+        return api.startBrowserSession(pane.id, { viewport: startViewport(), targetUrl: "about:blank", ownerAgentId: `agent:${agentNumber}` });
+      };
       if (!nextStatus.enabled) {
         setResponse(null);
         setFrame(null);
@@ -800,12 +826,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         // A closed browser (its last tab, Stop, the 30-minute reaper) stays closed on reload, as the API's session route says:
         // +, an address or Start browser starts it (F6, 13/11). Its viewport waits too: the viewport route 404s on it.
         if (!observerOnly && nextResponse.session.status === "ERROR") {
-          nextResponse = await api.startBrowserSession(pane.id, {
-            viewport: startViewport(), targetUrl: homeUrl, ownerAgentId: `agent:${agentNumber}`
-          });
-        }
-        if (mobile && !observerOnly && nextResponse.session.status !== "CLOSED" && nextResponse.session.viewport !== "mobile") {
-          nextResponse = await api.setBrowserViewport(pane.id, "mobile");
+          nextResponse = await startNew();
         }
         applyResponse(nextResponse);
         recordLifecycleDebugEvent({
@@ -828,11 +849,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
           });
           return;
         }
-        const nextResponse = await api.startBrowserSession(pane.id, {
-          viewport: startViewport(),
-          targetUrl: homeUrl,
-          ownerAgentId: `agent:${agentNumber}`
-        });
+        const nextResponse = await startNew();
         applyResponse(nextResponse);
         recordLifecycleDebugEvent({
           type: "session_sync",
@@ -857,16 +874,6 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pane.id]);
 
-  useEffect(() => {
-    if (!mobile || observerOnly || !isVisible || !session || session.status === "CLOSED" || session.viewport === "mobile") return;
-    let cancelled = false;
-    void api.setBrowserViewport(pane.id, "mobile").then((next) => {
-      if (!cancelled) applyResponse(next);
-    }).catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : t("Browser viewport update failed")); });
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mobile, observerOnly, isVisible, pane.id, session?.sessionId, session?.viewport, session?.status]);
-
   // A hidden page (phone screen off, app in the background) needs no frames: the stream reconnects when it shows again.
   // Neither does a pane the operator does not see (another warm room, minimized): hidden panes decoded up to 35 frames a
   // second each (Windows 2/11). The canvas keeps its last frame. Warm change approved by the operator 2/11.
@@ -876,6 +883,30 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
   }, []);
+
+  // A phone borrows the page's view while it shows the pane and gives it back after: the desktop kept a phone-shaped page
+  // between black bars. Warm change approved by the operator 23/12.
+  // shortcut: a phone that loses its network first leaves the mobile view, keep the borrowed view on the server if that happens often.
+  const shownOnPhone = mobile && !observerOnly && isVisible && !pageHidden && !pane.isMinimized;
+  useEffect(() => {
+    if (!shownOnPhone || !session || session.status === "CLOSED" || session.viewport === "mobile") return;
+    viewBeforePhoneRef.current = { viewport: session.viewport, dimensions: response?.viewportDimensions };
+    let cancelled = false;
+    void api.setBrowserViewport(pane.id, "mobile").then((next) => {
+      if (!cancelled) applyResponse(next);
+    }).catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : t("Browser viewport update failed")); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownOnPhone, pane.id, session?.sessionId, session?.viewport, session?.status]);
+  useEffect(() => {
+    if (!shownOnPhone) return;
+    return () => {
+      const view = viewBeforePhoneRef.current;
+      viewBeforePhoneRef.current = null;
+      if (view) void api.setBrowserViewport(pane.id, view.viewport, view.dimensions).then(applyResponse, () => undefined);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownOnPhone, pane.id]);
   // Live only for the pane in front of the operator (operator 2/11: "Live only when it is focused on me"): out of their
   // view a pane an agent drives gets Preview (1 fps), any other pane no frames at all.
   const agentDriving = Boolean(browserAgent?.active);
@@ -992,6 +1023,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
                 if (pendingAck.motion) flushCoalescedBrowserInput();
                 if (paneRef.current) paneRef.current.dataset.browserInputRttAt = String(performance.now());
                 updateBrowserInputTelemetry(message.ok ? "ok" : "failed");
+                runLiveAfterAcks();
               }
               if (!message.ok) setError(message.error.message);
               return;
@@ -1581,11 +1613,11 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     }
   }
 
-  async function reloadPage() {
+  async function navigateHistory(action: "BACK" | "FORWARD" | "RELOAD") {
     if (!session) return;
     const lease = await acquireControlForInput();
     if (!lease) return;
-    const payload: BrowserInputPayload = { type: "NAVIGATION", action: "RELOAD", leaseId: lease.leaseId };
+    const payload: BrowserInputPayload = { type: "NAVIGATION", action, leaseId: lease.leaseId };
     if (sendRealtimeBrowserInput(payload)) return;
     try {
       appendFrame((await api.browserInput(pane.id, payload)).frame);
@@ -1768,7 +1800,13 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   function canvasInput(input: BrowserCanvasInput) {
     // Operator 13/12: a click or tap inside the browser switches it to Live (35 fps), its best frames; after the release so the click is not cut.
     if (!observerOnly && streamMode !== "REALTIME" && ((input.type === "POINTER" && input.eventType === "mouseReleased") || (input.type === "TOUCH" && input.eventType === "touchEnd"))) {
-      void setStream("REALTIME", true);
+      const live = () => void setStream("REALTIME", true);
+      // Without an open stream socket the release goes over HTTP with no ack to wait for.
+      if (browserStreamSocketRef.current?.readyState === WebSocket.OPEN) {
+        liveAfterAcksRef.current = live;
+        // A release that sends nothing (picking) leaves no ack to wait for.
+        window.setTimeout(runLiveAfterAcks, 0);
+      } else live();
     }
     const mode = pickRef.current;
     // Hover and scroll still reach the page while picking, so the operator can find the element.
@@ -2003,7 +2041,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
 
   const browserToolbarActions = useMemo<IconToolbarAction[]>(
     () => [
-      {
+      ...(bookmarksOn ? [{
         id: "bookmarks",
         label: t("Browser bookmarks"),
         title: session ? t("Browser bookmarks") : t("Start a browser session before using bookmarks."),
@@ -2013,18 +2051,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         disabled: !session || pending,
         ariaExpanded: bookmarksOpen,
         className: bookmarksOpen ? "selected" : ""
-      },
-      {
-        id: "route",
-        label: t("Network route"),
-        title: t("Network route: this server, or a VPN route such as Greece"),
-        ariaLabel: t("Network route {title}", { title: pane.title }),
-        icon: Route,
-        onClick: () => setRouteOpen((open) => !open),
-        disabled: !status?.enabled,
-        ariaExpanded: routeOpen,
-        className: routeOpen ? "selected" : ""
-      },
+      }] : []),
       {
         id: "refresh",
         label: t("Refresh browser frame"),
@@ -2035,20 +2062,11 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         disabled: !session || pending
       },
       {
-        id: "reload",
-        label: t("Reload page"),
-        title: t("Reload the page"),
-        ariaLabel: t("Reload page {title}", { title: pane.title }),
-        icon: RotateCcw,
-        onClick: () => void reloadPage(),
-        disabled: !session || pending
-      },
-      {
         id: "reconnect",
         label: t("Restart browser"),
         title: t("Restart this pane's browser on the same page and account (sign-ins stay)"),
         ariaLabel: t("Restart browser {title}", { title: pane.title }),
-        icon: RotateCw,
+        icon: RotateCcw,
         onClick: () => void restartBrowser(),
         disabled: !status?.enabled || pending
       },
@@ -2116,7 +2134,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         disabled: !session || pending
       }
     ],
-    [bookmarksOpen, debugOpen, language, observerOnly, pane.title, pending, picking, recording, recordingActionPending, recordingControlsOpen, routeOpen, session, status?.enabled, textInputOpen]
+    [bookmarksOn, bookmarksOpen, debugOpen, language, observerOnly, pane.title, pending, picking, recording, recordingActionPending, recordingControlsOpen, session, status?.enabled, textInputOpen]
   );
   const [browserToolbarStorageKeys] = useState(() => {
     const storageKeys = uiTheme !== "classic"
@@ -2153,8 +2171,10 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   useDismissibleToolbarLayer({ containerRef: tabMenuRef, active: Boolean(tabMenu), onDismiss: () => setTabMenu(null) });
   useDismissibleToolbarLayer({
     containerRef: browserToolbarRef,
-    active: bookmarksOpen || routeOpen || recordingControlsOpen || textInputOpen || browserToolbar.isOverflowOpen || Boolean(browserToolbar.actionMenu),
+    active: Boolean(picked) || bookmarksOpen || routeOpen || recordingControlsOpen || textInputOpen || viewportMenuOpen || browserToolbar.isOverflowOpen || Boolean(browserToolbar.actionMenu),
     onDismiss: () => {
+      setPicked(null);
+      setViewportMenuOpen(false);
       setBookmarksOpen(false);
       setRouteOpen(false);
       setRecordingControlsOpen(Boolean(activeRecordingJob));
@@ -2162,6 +2182,35 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
       browserToolbar.closeMenus();
     }
   });
+  const closeToolbarMenus = () => { setViewportMenuOpen(false); browserToolbar.closeMenus(); };
+  const navigationButtons = (inMenu: boolean) => ([
+    ["BACK", t("Back"), t("Go back {title}", { title: pane.title }), ArrowLeft],
+    ["FORWARD", t("Forward"), t("Go forward {title}", { title: pane.title }), ArrowRight],
+    ["RELOAD", t("Reload page"), t("Reload page {title}", { title: pane.title }), RotateCw]
+  ] as const).map(([action, label, ariaLabel, Icon]) => (
+    <button key={action} type="button" role={inMenu ? "menuitem" : undefined} title={label} aria-label={ariaLabel}
+      disabled={!session || pending || (action === "BACK" && activeTab?.canGoBack === false) || (action === "FORWARD" && activeTab?.canGoForward === false)}
+      onClick={() => { closeToolbarMenus(); void navigateHistory(action); }}>
+      <Icon aria-hidden="true" />{inMenu ? <span>{label}</span> : null}
+    </button>
+  ));
+  const pageSaved = Boolean(activeTab?.url && bookmarkUrls.has(activeTab.url));
+  // A saved page's star opens the list (to manage it) instead of saving a duplicate.
+  const bookmarkPage = () => { closeToolbarMenus(); if (pageSaved) setBookmarksOpen(true); else if (activeTab?.url) void saveTabToBookmarks(activeTab); };
+  const bookmarkLabel = pageSaved ? t("Saved in bookmarks {title}", { title: pane.title }) : t("Save page to bookmarks {title}", { title: pane.title });
+  const toggleRoute = () => { closeToolbarMenus(); setBookmarksOpen(false); setRouteOpen((open) => !open); };
+  const fitToPane = () => {
+    closeToolbarMenus();
+    if (fitPane) { setFitPane(false); return; }
+    void acquireControlForInput().then(() => setFitPane(true)).catch((error) => setError(error instanceof Error ? error.message : t("Browser control unavailable")));
+  };
+  const viewportMenuItems = <>
+    {viewportOptions.map(({ id, Icon }) => <button key={id} type="button" role="menuitem" aria-label={t("{action} {title}", { action: viewName(id), title: pane.title })} aria-pressed={viewport === id && !fitPane} disabled={!canUseSession || pending}
+      onClick={() => { closeToolbarMenus(); void setViewport(id); }}><Icon aria-hidden="true" /><span>{viewName(id)}</span></button>)}
+    <button type="button" role="menuitem" aria-label={t("Fit browser to pane {title}", { title: pane.title })} title={t("Resize the web page to fill this pane")} aria-pressed={fitPane} disabled={!canUseSession || pending}
+      onClick={fitToPane}><DockExpand aria-hidden="true" /><span>{t("Fit pane")}</span></button>
+  </>;
+  const ViewportIcon = fitPane ? DockExpand : viewportOptions.find((option) => option.id === viewport)?.Icon ?? Monitor;
   const filteredEvents = diagnostics.events.filter((entry) =>
     !diagnosticsFilter || `${entry.level} ${entry.message} ${JSON.stringify(entry.metadata)}`.toLowerCase().includes(diagnosticsFilter.toLowerCase())
   );
@@ -2188,7 +2237,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
             const selected = activePageId ? page.pageId === activePageId : page.isActive;
             return (
               <div key={page.pageId} data-browser-page-id={page.pageId} className={`browser-tab${selected ? " selected" : ""}`}
-                onContextMenu={!observerOnly && /^https?:\/\//i.test(page.url ?? "") ? (event) => {
+                onContextMenu={bookmarksOn && !observerOnly && /^https?:\/\//i.test(page.url ?? "") ? (event) => {
                   event.preventDefault();
                   setTabMenu({ page, x: event.clientX, y: event.clientY });
                 } : undefined}>
@@ -2232,7 +2281,8 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
           </div>
         ) : null}
       </div>
-      <div className={`browser-pane-toolbar${compactToolbar ? " browser-toolbar-compact" : ""}${narrowToolbar ? " browser-toolbar-narrow" : ""}${tightToolbar ? " browser-toolbar-tight" : ""}`} data-toolbar-width={toolbarWidth}>
+      <div className={`browser-pane-toolbar${compactToolbar ? " browser-toolbar-compact" : ""}${narrowToolbar ? " browser-toolbar-narrow" : ""}`} data-toolbar-width={toolbarWidth}>
+      {!narrowToolbar ? <div className="browser-nav" role="group" aria-label={t("Page navigation {title}", { title: pane.title })}>{navigationButtons(false)}</div> : null}
       {googleAccounts?.profiles.length ? <div ref={googleAccountPickerRef} className="browser-account-picker"
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setGoogleAccountMenuOpen(false); }}
         onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setGoogleAccountMenuOpen(false); googleAccountButtonRef.current?.focus(); } }}>
@@ -2254,88 +2304,48 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         <form onSubmit={navigate} className="browser-url-form">
           <Globe2 aria-hidden="true" />
           <input name="browser-url" value={url} onChange={(event) => { urlDraftRef.current = event.target.value; setUrl(event.target.value); }} aria-label={t("Browser URL {title}", { title: pane.title })} placeholder={t("Search or enter address")} autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={observerOnly} />
+          {!narrowToolbar && bookmarksOn ? <button type="button" className={`browser-bookmark-star${pageSaved ? " selected" : ""}`} title={bookmarkLabel} aria-label={bookmarkLabel}
+            aria-pressed={pageSaved} disabled={observerOnly || !activeTab?.url} onClick={bookmarkPage}><Bookmark aria-hidden="true" /></button> : null}
           <button type="submit" title={t("Navigate browser")} aria-label={t("Navigate browser {title}", { title: pane.title })} disabled={observerOnly || pending || !url.trim()}>
             <Send aria-hidden="true" />
           </button>
         </form>
         <div className="browser-compact-controls">
-          {!compactToolbar ? <>
-          <label className="browser-stream-select">
-            <span
-              className={`browser-runtime-indicator ${pending ? "working" : session?.status.toLowerCase() ?? (status?.enabled ? "ready" : "disabled")}`}
-              role="status"
-              aria-label={`${pending ? t("Working") : session?.status ? sessionStatusWord(session.status) : status?.enabled ? t("Ready") : t("Disabled")}: ${statusText}`}
-              title={statusText}
-            />
-            <select
-              name="browser-stream-mode"
-              value={streamMode}
-              onChange={(event) => void setStream(event.target.value as BrowserStreamMode)}
-              aria-label={t("Stream mode {title}", { title: pane.title })}
-              disabled={!session || pending}
-            >
-              {streamModeOptions.map((option) => (
-                <option key={option.id} value={option.id}>{t(option.label)}</option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className={`browser-devtools-toggle${debugOpen ? " selected" : ""}`}
-            aria-label={t("DevTools {title}", { title: pane.title })} title={t("DevTools: console, network and agent tools")}
-            aria-expanded={debugOpen} onClick={() => void toggleDebug()} disabled={!session}>
-            <Bug aria-hidden="true" /><span>{t("DevTools")}</span>
-          </button>
-          <button type="button" className="browser-fit-toggle" aria-label={t("Fit browser to pane {title}", { title: pane.title })}
-            title={t("Resize the web page to fill this pane")} aria-pressed={fitPane}
-            disabled={!canUseSession || pending}
-            onClick={() => {
-              if (fitPane) { setFitPane(false); return; }
-              void acquireControlForInput().then(() => setFitPane(true)).catch((error) => setError(error instanceof Error ? error.message : t("Browser control unavailable")));
-            }}><Maximize2 aria-hidden="true" /><span>{t("Fit pane")}</span></button>
-          {!compactToolbar ? <div className="browser-viewport-control" role="group" aria-label={t("Browser viewport {title}", { title: pane.title })}>
-            {viewportOptions.map(({ id, label, title, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                className={viewport === id ? "selected" : ""}
-                title={t(title)}
-                aria-label={t("{action} {title}", { action: viewName(id), title: pane.title })}
-                aria-pressed={viewport === id}
-                onClick={() => void setViewport(id)}
-                disabled={!canUseSession || pending}
-              >
-                <Icon aria-hidden="true" />
-                <span>{t(label)}</span>
-              </button>
-            ))}
-          </div> : null}
-          <button
-            type="button"
-            className={`browser-control-toggle${handoff ? " selected" : ""}`}
-            title={browserControlLabel}
-            aria-label={t("{action} {title}", { action: browserControlLabel, title: pane.title })}
-            aria-pressed={handoff}
-            onClick={() => void (handoff ? releaseControl() : joinSession())}
-            disabled={!session || pending}
-          >
-            {pending ? <Loader2 aria-hidden="true" /> : <UserCheck aria-hidden="true" />}
-          </button>
-          {!compactToolbar ? <button
-            type="button"
-            className={`browser-focus-toggle dock-fullscreen-toggle${focusMode ? " selected is-active" : ""}`}
-            title={focusMode ? t("Exit browser focus mode") : t("Expand browser view")}
-            aria-label={t("{action} {title}", { action: focusMode ? t("Exit browser focus mode") : t("Expand browser view"), title: pane.title })}
-            aria-pressed={focusMode}
-            onClick={() => void toggleFocusMode()}
-            disabled={!session}
-          >
-            {focusMode ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-          </button> : null}
-          </> : null}
           <div ref={browserToolbarRef} className="browser-pane-actions" aria-label={t("Browser toolbar actions {title}", { title: pane.title })}>
-            {!narrowToolbar ? <button type="button" title={t("Paste clipboard text into the page")} aria-label={t("Paste into browser {title}", { title: pane.title })}
-              onClick={() => void pasteClipboard()} disabled={pasteDisabled}>
-              <Clipboard aria-hidden="true" />
-            </button> : null}
+            {!narrowToolbar ? <>
+              <button type="button" className={routeOpen ? "selected" : ""} title={t("Network route: this server, or a VPN route such as Greece")}
+                aria-label={t("Network route {title}", { title: pane.title })} aria-expanded={routeOpen} disabled={!status?.enabled} onClick={toggleRoute}>
+                <Route aria-hidden="true" />
+              </button>
+              <button type="button" title={t("Paste clipboard text into the page")} aria-label={t("Paste into browser {title}", { title: pane.title })}
+                onClick={() => { closeToolbarMenus(); void pasteClipboard(); }} disabled={pasteDisabled}>
+                <Clipboard aria-hidden="true" />
+              </button>
+              <div className="pane-actions-overflow browser-viewport-menu">
+                <button type="button" className={viewportMenuOpen ? "selected" : ""}
+                  title={fitPane ? t("Fit pane") : viewName(viewport)}
+                  aria-label={t("Device view {title}", { title: pane.title })} aria-haspopup="menu" aria-expanded={viewportMenuOpen}
+                  disabled={!canUseSession || pending}
+                  onClick={() => { browserToolbar.closeMenus(); setBookmarksOpen(false); setRouteOpen(false); setViewportMenuOpen((open) => !open); }}>
+                  <ViewportIcon aria-hidden="true" />
+                </button>
+                {viewportMenuOpen ? <div className="icon-overflow-menu browser-tools-menu" role="menu" aria-label={t("Device view {title}", { title: pane.title })}>
+                  {viewportMenuItems}
+                </div> : null}
+              </div>
+              <button type="button" className={`browser-control-toggle${handoff ? " selected" : ""}`} title={browserControlLabel}
+                aria-label={t("{action} {title}", { action: browserControlLabel, title: pane.title })} aria-pressed={handoff}
+                onClick={() => { closeToolbarMenus(); void (handoff ? releaseControl() : joinSession()); }} disabled={!session || pending}>
+                {pending ? <Loader2 className="spin" aria-hidden="true" /> : <UserCheck aria-hidden="true" />}
+              </button>
+              <button type="button"
+                className={`browser-focus-toggle dock-fullscreen-toggle${focusMode ? " selected is-active" : ""}`}
+                title={focusMode ? t("Exit browser focus mode") : t("Expand browser view")}
+                aria-label={t("{action} {title}", { action: focusMode ? t("Exit browser focus mode") : t("Expand browser view"), title: pane.title })}
+                aria-pressed={focusMode} onClick={() => { closeToolbarMenus(); void toggleFocusMode(); }} disabled={!session}>
+                {focusMode ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+              </button>
+            </> : null}
             <div className="pane-actions-overflow browser-toolbar-overflow">
             <button
               type="button"
@@ -2345,6 +2355,8 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
               onClick={() => {
                 setGoogleAccountMenuOpen(false);
                 setBookmarksOpen(false);
+                setRouteOpen(false);
+                setViewportMenuOpen(false);
                 if (!activeRecordingJob) setRecordingControlsOpen(false);
                 setTextInputOpen(false);
                 browserToolbar.setActionMenu(null);
@@ -2356,24 +2368,32 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
             </button>
             {browserToolbar.isOverflowOpen ? (
               <div className="icon-overflow-menu browser-tools-menu" role="menu" aria-label={t("Browser actions {title}", { title: pane.title })}>
-                {compactToolbar ? <>
-                  {narrowToolbar ? <button type="button" role="menuitem" aria-label={t("Paste into browser {title}", { title: pane.title })} disabled={pasteDisabled}
-                    onClick={() => { browserToolbar.closeMenus(); void pasteClipboard(); }}><Clipboard aria-hidden="true" /><span>{t("Paste")}</span></button> : null}
-                  <label className="browser-menu-stream">{t("Stream mode")}
-                    <select name="browser-stream-mode" value={streamMode} aria-label={t("Stream mode {title}", { title: pane.title })} disabled={!session || pending}
-                      onChange={(event) => void setStream(event.target.value as BrowserStreamMode)}>
-                      {streamModeOptions.map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
-                    </select>
-                  </label>
-                  <button type="button" role="menuitem" aria-label={t("DevTools {title}", { title: pane.title })} aria-expanded={debugOpen} disabled={!session}
-                    onClick={() => { browserToolbar.closeMenus(); void toggleDebug(); }}><Bug aria-hidden="true" /><span>{t("DevTools")}</span></button>
-                  <button type="button" role="menuitem" aria-label={t("Fit browser to pane {title}", { title: pane.title })} aria-pressed={fitPane} disabled={!canUseSession || pending}
-                    onClick={() => { browserToolbar.closeMenus(); if (fitPane) { setFitPane(false); return; } void acquireControlForInput().then(() => setFitPane(true)).catch((error) => setError(error instanceof Error ? error.message : t("Browser control unavailable"))); }}><Maximize2 aria-hidden="true" /><span>{t("Fit pane")}</span></button>
-                  <button type="button" role="menuitem" aria-label={t("{action} {title}", { action: browserControlLabel, title: pane.title })} aria-pressed={handoff} disabled={!session || pending}
-                    onClick={() => { browserToolbar.closeMenus(); void (handoff ? releaseControl() : joinSession()); }}><UserCheck aria-hidden="true" /><span>{browserControlLabel}</span></button>
+                <BrowserLiveStatus compact paneRef={paneRef} sessionId={session?.status === "CLOSED" ? null : session?.sessionId ?? null} paused={selectedFrameIndex !== null} handoff={handoff} />
+                <label className="browser-menu-stream">
+                  <span
+                    className={`browser-runtime-indicator ${pending ? "working" : session?.status.toLowerCase() ?? (status?.enabled ? "ready" : "disabled")}`}
+                    role="status"
+                    aria-label={`${pending ? t("Working") : session?.status ? sessionStatusWord(session.status) : status?.enabled ? t("Ready") : t("Disabled")}: ${statusText}`}
+                    title={statusText}
+                  />
+                  {t("Stream mode")}
+                  <select name="browser-stream-mode" value={streamMode} aria-label={t("Stream mode {title}", { title: pane.title })} disabled={!session || pending}
+                    onChange={(event) => void setStream(event.target.value as BrowserStreamMode)}>
+                    {streamModeOptions.map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
+                  </select>
+                </label>
+                {narrowToolbar ? <>
+                  {navigationButtons(true)}
+                  {bookmarksOn ? <button type="button" role="menuitem" aria-label={bookmarkLabel} aria-pressed={pageSaved} disabled={observerOnly || !activeTab?.url}
+                    onClick={bookmarkPage}><Bookmark aria-hidden="true" /><span>{pageSaved ? t("Saved in bookmarks") : t("Save page to bookmarks")}</span></button> : null}
+                  <button type="button" role="menuitem" aria-label={t("Network route {title}", { title: pane.title })} aria-expanded={routeOpen} disabled={!status?.enabled}
+                    onClick={toggleRoute}><Route aria-hidden="true" /><span>{t("Network route")}</span></button>
+                  <button type="button" role="menuitem" aria-label={t("Paste into browser {title}", { title: pane.title })} disabled={pasteDisabled}
+                    onClick={() => { browserToolbar.closeMenus(); void pasteClipboard(); }}><Clipboard aria-hidden="true" /><span>{t("Paste")}</span></button>
                   <span className="browser-tools-menu-label" role="presentation">{t("Viewport")}</span>
-                  {viewportOptions.map(({ id, Icon }) => <button key={id} type="button" role="menuitem" aria-label={t("{action} {title}", { action: viewName(id), title: pane.title })} aria-pressed={viewport === id && !fitPane} disabled={!canUseSession || pending}
-                    onClick={() => { browserToolbar.closeMenus(); void setViewport(id); }}><Icon aria-hidden="true" /><span>{viewName(id)}</span></button>)}
+                  {viewportMenuItems}
+                  <button type="button" role="menuitem" aria-label={t("{action} {title}", { action: browserControlLabel, title: pane.title })} aria-pressed={handoff} disabled={!session || pending}
+                    onClick={() => { browserToolbar.closeMenus(); void (handoff ? releaseControl() : joinSession()); }}>{pending ? <Loader2 className="spin" aria-hidden="true" /> : <UserCheck aria-hidden="true" />}<span>{browserControlLabel}</span></button>
                   <button type="button" role="menuitem" aria-label={t("{action} {title}", { action: focusMode ? t("Exit browser focus mode") : t("Expand browser view"), title: pane.title })} disabled={!session}
                     onClick={() => { browserToolbar.closeMenus(); toggleFocusMode(); }}><Maximize2 aria-hidden="true" /><span>{focusMode ? t("Exit focus mode") : t("Expand browser view")}</span></button>
                 </> : null}
@@ -2406,7 +2426,6 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
                           y: event.clientY
                         });
                       }}
-                      {...browserToolbar.getDragHandleProps(action)}
                     >
                       <Icon aria-hidden="true" />
                       <span>{action.label}</span>
@@ -2569,7 +2588,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
                     disabled={recordingActionPending || pending}
                     onClick={() => void capture("RECORDING", recordingDurationMs)}
                   >
-                    {recordingActionPending ? <Loader2 aria-hidden="true" /> : <Play aria-hidden="true" />}
+                    {recordingActionPending ? <Loader2 className="spin" aria-hidden="true" /> : <Play aria-hidden="true" />}
                     <span>{t("Start recording")}</span>
                   </button>
                 )}
@@ -2590,13 +2609,10 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
           ) : null}
         </div>
       </div>
-      {toolbarWidth === 0 || !narrowToolbar
-        ? <BrowserLiveStatus compact paneRef={paneRef} sessionId={session?.status === "CLOSED" ? null : session?.sessionId ?? null} paused={selectedFrameIndex !== null} handoff={handoff} />
-        : null}
       </div>
 
       <div className={`browser-workspace${debugOpen ? " with-debugger" : ""}`}>
-        <div ref={frameShellRef} className="browser-frame-shell" data-empty={emptyBrowser || session?.status === "CLOSED" ? "true" : undefined}>
+        <div ref={frameShellRef} className="browser-frame-shell" data-empty={emptyBrowser || stopped ? "true" : undefined}>
           <BrowserCanvas
             key={session?.status === "CLOSED" ? "empty" : session?.sessionId ?? "empty"}
             ref={canvasRef}
@@ -2612,9 +2628,15 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
             onInput={canvasInput}
             overlay={browserSelect.render}
           />
-          {emptyBrowser || !activeFrame?.screenshotDataUrl ? (
+          {emptyBrowser || stopped || !activeFrame?.screenshotDataUrl ? (
             <div className="browser-frame-empty" role="status">
-              {pending ? <Loader2 aria-hidden="true" /> : emptyBrowser || session?.status === "CLOSED" ? <span>{t("No open tabs. Use + to open a new tab.")}</span> : <MousePointer2 aria-hidden="true" />}
+              {pending || (!status && !error) || (!stopped && !emptyBrowser) ? <><Loader2 className="spin" aria-hidden="true" /><span>{t("Loading browser...")}</span></> : (
+                <>
+                  <Globe2 aria-hidden="true" />
+                  <span>{status?.enabled === false ? status.statusReason : stopped ? t("Browser is stopped.") : t("No open tabs. Use + to open a new tab.")}</span>
+                  {stopped && !observerOnly && status?.enabled !== false ? <button type="button" onClick={() => void restartBrowser()} disabled={!status}><Play aria-hidden="true" />{t("Start browser")}</button> : null}
+                </>
+              )}
             </div>
           ) : null}
           {browserAgent && browserAgent.paneId !== pane.id && !handoff && !emptyBrowser && session?.status !== "CLOSED" ? (
@@ -2883,12 +2905,6 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
           <button type="button" className="browser-pane-notice-close" aria-label={t("Dismiss message")} onClick={() => setCaptureNotice(null)}>
             <X aria-hidden="true" />
           </button>
-        </div>
-      ) : null}
-      {session?.status === "CLOSED" ? (
-        <div className="browser-pane-notice" role="status">
-          <span>{t("Browser is stopped.")}</span>
-          {!observerOnly ? <button type="button" onClick={() => void restartBrowser()} disabled={pending}>{t("Start browser")}</button> : null}
         </div>
       ) : null}
       {handoff && controlLease?.status === "ACTIVE" ? <BrowserPasskeyBridge paneId={pane.id} t={t} /> : null}

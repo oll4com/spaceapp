@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { projectRoomTerminalRuns, projectRoomTerminalScreen, roomTerminalState, styledRunsFor } from "../src/room-terminal-screen.js";
+import { projectRoomTerminalRuns, projectRoomTerminalScreen, styledRunsFor } from "../src/room-terminal-screen.js";
+import { roomTerminalState } from "../src/cli-adapters/screen.js";
 
 describe("projectRoomTerminalRuns (SpaceApp Android R9)", () => {
   it("projects SGR and truecolor cells to merged runs beside the unchanged text", async () => {

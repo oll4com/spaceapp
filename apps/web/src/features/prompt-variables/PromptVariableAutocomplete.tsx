@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { PromptVariable } from "@space/contracts";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { Hash, Plus, Settings, X } from "../ui-theme/app-icons.js";
 import { filterPromptVariables, usePromptVariables } from "./prompt-variables-store.js";
 import "./prompt-variables.css";
@@ -23,6 +24,8 @@ export function PromptVariableAutocomplete({
 }: PromptVariableAutocompleteProps) {
   const { variables, settings } = usePromptVariables();
   const listRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  useDismissibleToolbarLayer({ containerRef: popupRef, active: settings.enabled, onDismiss: onClose });
 
   const filtered = filterPromptVariables(variables, query);
 
@@ -54,6 +57,7 @@ export function PromptVariableAutocomplete({
 
   return (
     <div
+      ref={popupRef}
       className="prompt-variable-autocomplete-popup"
       role="listbox"
       aria-label="Prompt variables suggestions"
@@ -74,7 +78,7 @@ export function PromptVariableAutocomplete({
             <button
               type="button"
               className="prompt-variable-header-manage-btn"
-              onClick={() => onOpenManager(query)}
+              onClick={() => { onOpenManager(query); onClose(); }}
               title="Manage Prompt Variables"
               aria-label="Manage Prompt Variables"
             >
@@ -125,7 +129,7 @@ export function PromptVariableAutocomplete({
               <button
                 type="button"
                 className="prompt-variable-quick-add-btn"
-                onClick={() => onOpenManager(query)}
+                onClick={() => { onOpenManager(query); onClose(); }}
               >
                 <Plus aria-hidden="true" />
                 <span>Create #{query || "variable"}</span>

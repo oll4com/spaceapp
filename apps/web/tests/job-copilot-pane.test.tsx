@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRuntime, JobApplication, JobApplyPaneMetadata, JobApplyProfile, Pane } from "@space/contracts";
 import { JobCopilotPane } from "../src/features/job-apply-pane/JobCopilotPane.js";
@@ -8,7 +8,7 @@ import { defaultJobCopilotRuntimeId, jobCopilotLaunchDecision, jobCopilotRuntime
 import { applicationWhen, postingsFromText, QUEUE_PAGE_ROWS, QueueTab } from "../src/features/job-apply-pane/QueueTab.js";
 import { profileCompleteness } from "../src/features/job-apply-pane/SetupWizard.js";
 import { StartOver } from "../src/features/job-apply-pane/StartOver.js";
-import { handoffPostingFor, todayCounts } from "../src/features/job-apply-pane/useJobApply.js";
+import { handoffPostingFor, todayCounts, useJobApplyData } from "../src/features/job-apply-pane/useJobApply.js";
 import { SpaceToggle } from "../src/features/ui-controls/SpaceToggle.js";
 import { resetNousReviewing } from "../src/features/copilot-kit/nous-reviewing.js";
 
@@ -282,7 +282,7 @@ describe("JobCopilotPane", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Agent/ }));
     const account = await screen.findByRole("combobox", { name: "Claude Code account" }) as HTMLSelectElement;
     await waitFor(() => expect(account.value).toBe("main"));
-    expect(screen.getByText(/New Job Copilot panes ask which agent to use. Change it in Settings → Job Copilot./)).toBeTruthy();
+    expect(screen.getByText(/New Job Copilot panes ask which agent to use. Change it in Settings → Copilots./)).toBeTruthy();
     await act(async () => { fireEvent.change(account, { target: { value: "work" } }); });
     await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledWith(pane.id, { runtimeId: "cli:claude", forceRestart: true, includeTranscript: false, accountProfileId: "work" }));
     expect(apiMock.updatePane).not.toHaveBeenCalled();
@@ -448,7 +448,7 @@ describe("JobCopilotPane", () => {
         payload: { category: "ARCHIVED" }, artifactId: null, createdAt: now }
     ] });
     renderPane();
-    const needed = await screen.findByText("Action needed: Interview with Acme from Acme");
+    const needed = await screen.findByText("Action needed: Interview with Acme from Acme", { selector: "li *" });
     expect(needed.closest("li")?.className).toContain("tone-warn");
     expect(screen.getByText("Archived 2 confirmations from me@gmail.com under Job Applications").closest("li")?.className).toContain("tone-muted");
   });
@@ -540,6 +540,23 @@ describe("JobCopilotPane", () => {
     await waitFor(() => expect(apiMock.jobApplyFields).toHaveBeenCalledWith("jobapp:a00002"));
     expect(screen.queryByText("Pick an application")).toBeNull();
     expect(screen.getByText("Globex")).toBeTruthy();
+  });
+
+  it("merges the applications written since into the tracker it holds, and reads it whole when one was removed", async () => {
+    const [first, ...rest] = applications;
+    apiMock.jobApplications.mockResolvedValueOnce({ applications, version: "v1" })
+      .mockResolvedValueOnce({ applications: [{ ...rest[0]!, company: "Renamed" }], version: "v2", total: applications.length })
+      .mockResolvedValueOnce({ applications: [], version: "v3", total: applications.length - 1 })
+      .mockResolvedValue({ applications: [first!], version: "v3" });
+    const { result } = renderHook(() => useJobApplyData(pane, true));
+    await waitFor(() => expect(result.current.applications).toHaveLength(applications.length));
+    await act(() => result.current.refresh());
+    expect(apiMock.jobApplications).toHaveBeenLastCalledWith(undefined, "v1", first!.updatedAt);
+    expect(result.current.applications.map((row) => row.company).sort()).toEqual([first!.company, "Renamed", ...rest.slice(1).map((row) => row.company)].sort());
+    await act(() => result.current.refresh());
+    expect(apiMock.jobApplications).toHaveBeenLastCalledWith(undefined, undefined, undefined);
+    expect(result.current.applications).toEqual([first]);
+    expect(apiMock.browserSession).toHaveBeenCalledWith(pane.id, false);
   });
 
   it("keeps imported tracker history out of the Queue counts until the operator asks for it", async () => {
@@ -641,7 +658,7 @@ describe("JobCopilotPane", () => {
   it("teaches the copilot a memory from the Memory tab", async () => {
     apiMock.rememberJobApplyMemory.mockResolvedValue({ memory: { id: "jobmem:m00002" } });
     renderPane();
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Memory" })).toBeTruthy());
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
     await waitFor(() => expect(screen.getByText("Nothing remembered yet")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: /Teach/ }));
@@ -770,7 +787,7 @@ describe("JobCopilotLaunchDialog", () => {
     expect(screen.getByRole("button", { name: "Open with OpenCode" })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /Claude Code CLI/ }));
     fireEvent.click(screen.getByRole("switch", { name: "Remember as my default" }));
-    expect(screen.getByText(/Change it in Settings → Job Copilot/)).toBeTruthy();
+    expect(screen.getByText(/Change it in Settings → Copilots/)).toBeTruthy();
     await waitFor(() => expect((screen.getByRole("button", { name: "Open with Claude Code" }) as HTMLButtonElement).disabled).toBe(false));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open with Claude Code" })); });
     expect(onCreate).toHaveBeenCalledWith({ terminalRuntimeId: "cli:claude", accountProfileId: "space-gateway" });

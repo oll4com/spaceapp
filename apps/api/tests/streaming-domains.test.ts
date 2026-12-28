@@ -1,8 +1,8 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import { InMemoryStreamingRepository, InMemoryStreamingBotRepository } from "@space/db";
@@ -13,13 +13,14 @@ import { StreamingBotService } from "../src/streaming-bot-service.js";
 import { StreamingCredentialStore } from "../src/streaming-credential-store.js";
 import { createMcpToolExecutor } from "../src/mcp-tool-executor.js";
 import { createDecisionsService } from "../src/decisions-service.js";
+import { createTextClassifier, type TextClassify } from "../src/text-classifier.js";
 import { recordAudit } from "../src/request-audit.js";
 import { getApiConfig } from "../src/config.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function fixture() {
+async function fixture(classifyModeration: TextClassify = async () => null) {
   const root = await mkdtemp(join(tmpdir(), "space-streaming-secrets-domain-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const store = new InMemorySpaceStore();
@@ -47,7 +48,7 @@ async function fixture() {
   registerStreamingAdminRoutes(app, { streamingService, recordAudit: audit });
   registerStreamingBotRoutes(app, {
     streamingService, streamingBotService, store, recordAudit: audit,
-    decisionsService: createDecisionsService({ enabled: false }),
+    decisionsService: createDecisionsService({ enabled: false }), classifyModeration,
     executeMcpToolWithPolicy: createMcpToolExecutor({
       store, config: getApiConfig({ SPACE_ARTIFACT_ROOT: root }), eventBus: new SpaceEventBus(), recordAudit: audit
     }),
@@ -115,6 +116,26 @@ it("keeps internal MCP execution fail-closed and optional moderation explicitly 
   });
   expect(moderation.statusCode).toBe(200);
   expect(moderation.json()).toEqual({ available: false, verdict: null });
+});
+
+it("asks the bot's own paid route when Jev gives no answer, and sends an unsure accusation to review", async () => {
+  const keyFile = join(await mkdtemp(join(tmpdir(), "space-moderation-key-")), "key");
+  await writeFile(keyFile, "bot-key");
+  cleanups.push(() => rm(dirname(keyFile), { recursive: true, force: true }));
+  const asked: string[] = [];
+  let answer = { kind: "ABUSE", confidence: 0.95 };
+  const { app } = await fixture(createTextClassifier({
+    baseUrl: "http://gateway.test/v1", keyFile, route: { path: "/pools/openai/v1", model: "gpt-5.4-mini" },
+    fetch: async (url, init) => {
+      asked.push(`${String(url)} ${JSON.parse(String(init?.body)).model}`);
+      return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+    }
+  }));
+  const triage = async () => (await app.inject({ method: "POST", url: "/api/internal/streaming/bot/moderation-triage", payload: { message: "plain words" } })).json();
+  expect(await triage()).toEqual({ available: true, verdict: "ABUSE" });
+  answer = { kind: "SEVERE", confidence: 0.4 };
+  expect(await triage()).toEqual({ available: true, verdict: "AMBIGUOUS" });
+  expect(asked).toEqual(Array(2).fill("http://gateway.test/pools/openai/v1/chat/completions gpt-5.4-mini"));
 });
 
 it("keeps cross-browser authorization state-gated after moving it into the domain", async () => {

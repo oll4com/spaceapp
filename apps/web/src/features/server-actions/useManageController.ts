@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import {
-  Activity,
   Boxes,
   Eraser,
   Gauge,
@@ -51,7 +50,6 @@ export interface ServerActionCommandsContext {
   anyCliEnabled: boolean;
   /** Opens the memory-reclaim panel anchored to the Manage trigger. */
   reclaimMemory: (anchor: HTMLButtonElement | null) => void;
-  openSystemAnalytics: () => void;
 }
 
 export interface ManageController {
@@ -237,7 +235,7 @@ export function useManageController({ role, onReadiness, onEnvironment }: Manage
     }
   }
 
-  function buildCommands({ isCodexEnabled, anyCliEnabled, reclaimMemory, openSystemAnalytics }: ServerActionCommandsContext): ServerActionCommand[] {
+  function buildCommands({ isCodexEnabled, anyCliEnabled, reclaimMemory }: ServerActionCommandsContext): ServerActionCommand[] {
     return role === "ADMIN"
       ? [
           {
@@ -281,7 +279,7 @@ export function useManageController({ role, onReadiness, onEnvironment }: Manage
           {
             id: "restart-all-cli-runtimes",
             label: "Restart all CLI runtimes",
-            description: "Sequentially restart sessions for all CLI types (codex, claude, gemini, opencode, kimi).",
+            description: "Sequentially restart sessions for every enabled CLI type.",
             icon: Terminal,
             disabled: cliRuntimeRestartAllPending,
             onSelect: openCliRuntimeRestartAllDialog
@@ -346,14 +344,6 @@ export function useManageController({ role, onReadiness, onEnvironment }: Manage
             description: "Free page cache and stop leftover CLIs of closed panes; CLIs of open panes keep running.",
             icon: RefreshCw,
             onSelect: () => reclaimMemory(serverActionsButtonRef.current)
-          },
-          {
-            id: "system-analytics",
-            categoryHeader: "Monitoring",
-            label: "System analytics",
-            description: "Live system telemetry, model performance, CPU & RAM, and CLI sessions.",
-            icon: Activity,
-            onSelect: openSystemAnalytics
           },
           {
             id: "system-services",

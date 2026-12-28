@@ -41,6 +41,31 @@ describe("the live view's own dropdown list", () => {
     expect(state!.labels.length).toBeLessThan(400);
   });
 
+  it.each([
+    ["under both limits", 4, 10, false],
+    ["over 500 options", 620, 10, true],
+    ["over the text's size", 400, 80, true],
+    ["over both", 620, 80, true]
+  ])("counts the options left out: %s", async (_, total, width, truncated) => {
+    // Runs the real page expression over a stand-in <select>, so the 500 cut is the host's own.
+    class Select {
+      multiple = false;
+      selectedIndex = 0;
+      options = Array.from({ length: total }, (_, index) => ({ label: String(index).padEnd(width, "x"), disabled: false }));
+      matches = () => true;
+      getBoundingClientRect = () => countries.box;
+    }
+    const page = fakePage(null);
+    const send: typeof page.send = async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => method === "Runtime.evaluate"
+      ? { result: { value: new Function("document", "HTMLSelectElement", "HTMLIFrameElement", "HTMLFrameElement", `return ${String(params?.expression)}`)(
+        { activeElement: new Select() }, Select, class {}, class {}) } } as T
+      : page.send<T>(method, params);
+    const state = await readOpenBrowserSelect(send);
+    expect(state!.truncated).toBe(truncated);
+    expect(state!.labels.length + state!.omitted!).toBe(total);
+    expect(JSON.stringify(state).length).toBeLessThanOrEqual(19_000);
+  });
+
   it("closes the popup and sets the option by its index with the page's events, never arrows counted from the selected one (R20-3)", async () => {
     // 30/10 09:37 WIB, Braintrust: arrows from the selected option moved from where Chrome's popup was scrolled and chose
     // "French Southern Territories" for Greece.

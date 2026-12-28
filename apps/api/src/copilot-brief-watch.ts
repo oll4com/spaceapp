@@ -1,4 +1,5 @@
 import type { Pane, Room } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { atEmptyPrompt } from "./room-agent-autopilot.js";
 import type { RoomPaneObservation } from "./room-pane-control.js";
 
@@ -21,7 +22,7 @@ export type BriefsWaiting = { count: number; since: string; ids: string[]; held:
 /** R22-1: Nous's newest space_pane_checked verdict on a pane (nous_pane_checks). */
 export type BriefWatchCheck = { verdict: string | null; nextCheckAt: string | null; note: string | null };
 /** R22-1 (1/11, Bruno/Iris recorded WAITING_DATE until 09:00 WIB got 3 lines 21:39-23:00 UTC): these verdicts hold the line until their next check. */
-const HOLDING_VERDICTS = new Set(["WAITING_DATE", "WAITING_OPERATOR", "KEEP_OPEN"]);
+const HOLDING_VERDICTS = new Set(["WAITING_DATE", "WAITING_OPERATOR", "KEEP_OPEN", "WAITING_OTHER"]);
 export interface BriefWatchSource {
   briefs(owner: string, pane: Pane): Promise<WaitingBrief[]>;
   /** The pause or stop (the operator's or Nous's) that keeps the kickoff from being typed, else null: named to Nous, never overridden. */
@@ -88,7 +89,11 @@ export function createCopilotBriefWatch(deps: {
       const seen = new Set<string>();
       for (const room of await deps.store.listRooms()) {
         if (!room.ownerUserId) continue;
-        for (const pane of await deps.store.listPanes(room.id)) {
+        let panes: Pane[];
+        try { panes = await deps.store.listPanes(room.id); }
+        // A temporary room may be deleted between the two reads.
+        catch (error) { if (error instanceof SpaceNotFoundError) continue; throw error; }
+        for (const pane of panes) {
           const source = deps.sources[pane.mode];
           if (!source || pane.isClosed) continue;
           seen.add(pane.id);

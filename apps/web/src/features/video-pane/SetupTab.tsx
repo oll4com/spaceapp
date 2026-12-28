@@ -180,7 +180,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
               {launch && !launch.askOnLaunch
                 ? t(launch.accountProfileId ? "New Video panes open with {agent} ({account} account) without asking." : "New Video panes open with {agent} without asking.",
                   { agent: copilotAgentLabel(launch.runtimeId, runtimeOptions.find((option) => option.runtime.id === launch.runtimeId)?.runtime), account: launch.accountProfileId ?? "" })
-                : t("New Video panes ask which editor to use.")} {t("Change it in Settings → Video.")}
+                : t("New Video panes ask which editor to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

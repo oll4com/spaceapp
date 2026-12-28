@@ -3,9 +3,14 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { REVIEW_PROMPT_MAX_BYTES } from "@space/contracts";
 import {
+  chessCliMoveCommand,
   chessCliMoveEnvironment,
+  cliExitFailure,
   cliFailureSummary,
+  CliMoveFailure,
+  MAX_BODY_BYTES,
   startChessMoveServer,
   validateChessCliMoveInput,
   type ChessCliMoveInput,
@@ -58,6 +63,19 @@ describe("chess CLI moves in the worker", () => {
     expect(() => validateChessCliMoveInput({ ...base, effort: "HIGH NOW" })).toThrow("Invalid reasoning effort.");
     expect(() => validateChessCliMoveInput({ ...base, claudeProfile: "../main" })).toThrow("Invalid Claude account profile.");
     expect(() => validateChessCliMoveInput({ ...base, prompt: "x".repeat(12_001) })).toThrow("Invalid chess prompt.");
+    expect(validateChessCliMoveInput({ ...base, scope: "review", prompt: "x".repeat(12_001) }).prompt).toHaveLength(12_001);
+    expect(() => validateChessCliMoveInput({ ...base, scope: "review", prompt: "α".repeat(60_001) })).toThrow("Invalid chess prompt.");
+    // The largest review prompt, all control characters, still fits the socket body after JSON escaping.
+    const worst = { ...base, scope: "review", prompt: "\u0001".repeat(REVIEW_PROMPT_MAX_BYTES) };
+    expect(validateChessCliMoveInput(worst).prompt).toHaveLength(REVIEW_PROMPT_MAX_BYTES);
+    expect(Buffer.byteLength(JSON.stringify(worst))).toBeLessThanOrEqual(MAX_BODY_BYTES);
+  });
+
+  it("runs only a review as the wrappers' agent-review, and never puts the prompt in the arguments", () => {
+    const command = (input: ChessCliMoveInput) => chessCliMoveCommand(input)[1].slice(-3);
+    expect(command(base)).toEqual(["exec", "cli:claude", "agent-chat"]);
+    expect(command({ ...base, scope: "review" })).toEqual(["exec", "cli:claude", "agent-review"]);
+    expect(JSON.stringify(chessCliMoveCommand(base))).not.toContain(base.prompt);
   });
 
   it("passes model, effort and the Claude account only where they apply", () => {
@@ -86,7 +104,7 @@ describe("chess CLI moves in the worker", () => {
         }, { once: true }));
         throw new Error("cancelled");
       }
-      if (input.prompt === "broken") throw new Error("Qwen Code has no available tokens/quota right now.");
+      if (input.prompt === "broken") throw new CliMoveFailure("EXIT", "Qwen Code has no available tokens/quota right now.", { stdout: "", stderr: "no quota" });
       return `{"move":"e2e4"} via ${input.runtimeId} ${input.model}`;
     });
     try {
@@ -96,12 +114,18 @@ describe("chess CLI moves in the worker", () => {
       const bad = await post(socketPath, { ...base, runtimeId: "nope" });
       expect(bad).toEqual({ status: 400, payload: { error: "Invalid CLI runtime." } });
       const failed = await post(socketPath, { ...base, prompt: "broken" });
-      expect(failed).toEqual({ status: 502, payload: { error: "Qwen Code has no available tokens/quota right now." } });
+      expect(failed).toEqual({ status: 502, payload: { error: "Qwen Code has no available tokens/quota right now.", code: "EXIT", stdout: "", stderr: "no quota" } });
       await post(socketPath, { ...base, prompt: "slow" }, { abortAfterMs: 50 }).catch(() => undefined);
       for (let wait = 0; wait < 100 && !aborted; wait += 1) await new Promise((resolve) => setTimeout(resolve, 10));
       expect(aborted).toBe(true);
     } finally {
       server.close();
     }
+  });
+
+  it("passes a non-zero exit on with what the CLI printed, for the API to read", () => {
+    expect(cliExitFailure("cli:claude", 0, "e2e4", "")).toBeNull();
+    expect(cliExitFailure("cli:claude", 1, "\x1b[31me2e4\x1b[0m", "warn")).toMatchObject({ code: "EXIT", message: "e2e4", output: { stdout: "e2e4", stderr: "warn" } });
+    expect(cliExitFailure("cli:claude", 2, "", "")?.message).toBe("cli:claude exited with code 2.");
   });
 });

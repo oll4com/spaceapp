@@ -194,6 +194,7 @@ export function isGoogleAuthenticationUrl(raw: string | null | undefined): boole
     const url = new URL(raw);
     if (url.protocol !== "https:") return false;
     if (url.hostname === "accounts.google.com") return url.pathname !== "/robots.txt";
+    // format: url
     return /(^|\.)(google|youtube)\.com$/.test(url.hostname) && /^\/logout(?:$|\/)/i.test(url.pathname);
   } catch { return false; }
 }

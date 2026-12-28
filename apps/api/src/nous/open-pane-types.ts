@@ -14,7 +14,7 @@ export async function openPaneTypes<T extends { panes: Array<{ type: string; cou
   for (const [type, count] of entries) results.push({ type, count, outcome: await run({ ...args, panes: [{ type, count }] }) });
   const ok = results.every(({ outcome }) => outcome.ok);
   const someOpened = results.some(({ outcome }) => outcome.ok);
-  const localGemini = results.some(({ type, outcome }) => type === "gemini" && !outcome.ok && /No Google account with available quota\/tokens/.test(outcome.result));
+  const localGemini = results.some(({ type, outcome }) => type === "gemini" && !outcome.ok && outcome.holdCode === "GEMINI_NO_QUOTA");
   return {
     ok,
     ...(!someOpened && results.every(({ outcome }) => outcome.refused) ? { refused: true } : {}),

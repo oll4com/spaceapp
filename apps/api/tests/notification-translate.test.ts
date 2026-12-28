@@ -49,7 +49,7 @@ describe("needs-you cards in the operator's language", () => {
   const card = (body = "The backup at /var/backups/vzdump-qemu-207.vma.zst is 40 GB.\n\nChecked first:\nDisk usage at 91 %") => ({
     ownerUserId: "user:1", roomId: "room:1", paneId: "pane:1", source: "MONITORING_COPILOT" as const, kind: "MONITORING_REVIEW", severity: "ATTENTION" as const,
     title: "Monitoring Copilot needs you", body, link: { roomId: "room:1", paneId: "pane:1" }, dedupeKey: "monitoring:review:1", telegram: false,
-    payload: { ask: { question: "Approve data delete on qm:207?", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION" as const, copilot: "MONITORING", item: "REVIEW" as const, itemId: "monrev:1" } } }
+    payload: { asker: "Monitoring 1", ask: { question: "Approve data delete on qm:207?", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION" as const, copilot: "MONITORING", item: "REVIEW" as const, itemId: "monrev:1" } } }
   });
   const setup = (language: UiLanguage | undefined) => {
     const repository = new InMemorySpaceNotificationsRepository();
@@ -234,7 +234,7 @@ describe("needs-you cards in the operator's language", () => {
     for (let route = 0; route < 8; route += 1) fetchImpl.mockImplementationOnce(reply("Sorry, here: ["));
     await expect(translate(["Open", "Close"], "el")).rejects.toThrow("not a JSON object");
     for (const status of [429, 503, 503, 429, 503, 503, 429, 503]) fetchImpl.mockImplementationOnce(async () => new Response("held", { status }));
-    await expect(translate(["Open", "Close"], "el")).rejects.toThrow("no route with room: deepseek-v4-flash 429, glm-4.7 503, gemini-3-flash-preview 503, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 503, @cf/openai/gpt-oss-120b 503, gemma-4-31b-it 429, gpt-5.6-luna 503");
+    await expect(translate(["Open", "Close"], "el")).rejects.toThrow("no route with room: deepseek-v4.1-flash-1017 429, glm-4.7 503, gemini-3-flash-preview 503, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 503, @cf/openai/gpt-oss-120b 503, gemma-4-31b-it 429, gpt-5.6-luna 503");
     // Texts translated before come from memory: a card made only of them asks nothing, a mixed one asks only its new text.
     fetchImpl.mockClear();
     expect(await translate(["Approve", "", "Decline"], "el")).toEqual(["EL Approve", "", "EL Decline"]);
@@ -298,6 +298,12 @@ describe("needs-you cards in the operator's language", () => {
     expect(translationFlaw("From: ExampleStore <info@examplestore.example> [SMTP]", "Από: ExampleStore <info@examplestore.example> [SMTP]")).toBeNull();
   });
 
+  it("22/12: the plan card's Why and Where labels read in Greek without the model", async () => {
+    const asked = vi.fn(async (texts: readonly string[]) => texts.map((text) => text && `EL:${text}`));
+    const record = { title: "Launch the shop", body: "Why: Λείπει η έγκριση\nWhere: Κατάστημα", payload: { ask: { question: "Να ξεκινήσει;", options: ["Go now"], answer: { kind: "NOUS" } } } };
+    expect((await translateCard(asked as never, record, "el"))?.body).toBe("Γιατί: Λείπει η έγκριση\nΠού: Κατάστημα");
+  });
+
   it("stage 8: Space's own whole-text phrases read in Greek from the table, title included, whatever the model wrote", async () => {
     const record = { title: "The browser needs you", body: "Sign at https://a.test", payload: { ask: { question: "Solve the check in the pane's browser", options: ["Go now"], answer: { kind: "PANE" } } } };
     expect(await translateCard(async (texts) => texts.map((text) => text && `EL:${text}`), record, "el")).toMatchObject({ title: "Ο browser σε χρειάζεται", question: "Λύσε τον έλεγχο στον browser του pane" });
@@ -334,7 +340,7 @@ describe("needs-you cards in the operator's language", () => {
     codex = 429;
     await expect(cards(["Pause"], "el")).rejects.toThrow("gpt-5.6-luna 429");
     fetchImpl.mockClear();
-    await expect(steps(["Resume"], "el")).rejects.toThrow("no route with room: deepseek-v4-flash 429, glm-4.7 429, gemini-3-flash-preview 429, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 429, @cf/openai/gpt-oss-120b 429, gemma-4-31b-it 429.");
+    await expect(steps(["Resume"], "el")).rejects.toThrow("no route with room: deepseek-v4.1-flash-1017 429, glm-4.7 429, gemini-3-flash-preview 429, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 429, @cf/openai/gpt-oss-120b 429, gemma-4-31b-it 429.");
     expect(fetchImpl.mock.calls.some(([called]) => !String(called).includes("/pools/"))).toBe(false);
     codex = 200;
     const now = Date.now();
@@ -418,5 +424,7 @@ describe("needs-you mail in a third language", () => {
     first.mockRejectedValueOnce(new Error("down"));
     expect(await complete("system", "card")).toContain("from the gateway");
     expect(await createCardCompleter({ baseUrl: null, keyFile, fetchImpl: fetchImpl as never })("system", "card")).toBeNull();
+    // Every route out of room: the reason reaches the caller's log.
+    await expect(createCardCompleter({ baseUrl: "http://127.0.0.1:4920/v1", keyFile, fetchImpl: (async () => new Response("{}", { status: 429 })) as never })("system", "card")).rejects.toThrow("no route with room");
   });
 });

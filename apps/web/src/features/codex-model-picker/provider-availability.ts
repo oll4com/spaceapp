@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { gatewayModelDisabled, gatewayPaneAvailabilitySchema, type GatewayPaneAvailability, type PaneCliModelSettings } from "@space/contracts";
 import { apiProviderAvailability, modelProviderAvailability } from "../cli-accounts/cli-account-availability.js";
 import { fetchSharedQuotaMetrics, peekSharedQuotaMetrics, subscribeSharedQuota, type SharedQuotaCache } from "../desktop-widgets/shared-quota-cache.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 export const CATALOG_REFRESH_MS = 60_000;
 const GATEWAY_REFRESH_MS = 15_000;
@@ -15,9 +16,9 @@ export function usePickerAvailability(open: boolean, hasGateway: boolean) {
     const unsubscribe = subscribeSharedQuota(setQuota);
     const refresh = () => void fetchSharedQuotaMetrics().catch(() => undefined);
     refresh();
-    const timer = window.setInterval(refresh, CATALOG_REFRESH_MS);
+    const stopPoll = startVisiblePoll(refresh, CATALOG_REFRESH_MS);
     return () => {
-      window.clearInterval(timer);
+      stopPoll();
       unsubscribe();
     };
   }, [open]);

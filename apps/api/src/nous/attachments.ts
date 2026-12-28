@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { NOUS_ATTACHMENTS_MARKER, type NousAttachment, type NousAttachmentKind } from "@space/contracts";
+import { NOUS_ATTACHMENTS_END, NOUS_ATTACHMENTS_MARKER, type NousAttachment, type NousAttachmentKind } from "@space/contracts";
 import type { NousAttachmentMeta, NousAttachmentRecord, NousAttachmentRepository, NousMediaQuery, NousMediaRecord } from "@space/db";
 import { SpaceNotFoundError } from "@space/runtime";
 import { safeCliFilename, safeStorageSegment } from "../artifact-storage.js";
 import { classifyAttachment, readAttachment } from "../attachment-readers.js";
 import { imageDimensions } from "../design/images.js";
 import { FilesystemError } from "../filesystem-error.js";
+import { scaleFilter, skiaJpeg } from "../image-thumbnail.js";
 import { withPersistedUpload, type StagedFile } from "../multipart-upload.js";
 import { execFile } from "../safe-child-process.js";
 import { sniffImageMime } from "../upload-media.js";
@@ -169,7 +170,7 @@ export function createNousAttachments(deps: {
     if (await stat(target).then(() => true, () => false)) return target;
     await mkdir(dirname(target), { recursive: true, mode: 0o750 });
     // JPEG wants full-range pixels; a video's limited-range frames are converted.
-    const scale = `scale='if(gt(iw,ih),min(${VIEW_EDGE},iw),-2)':'if(gt(iw,ih),-2,min(${VIEW_EDGE},ih))',format=yuvj420p`;
+    const scale = `${scaleFilter(VIEW_EDGE)},format=yuvj420p`;
     // A video's still is taken at one second (or halfway through a shorter one); an image's longer edge is scaled to at most 1,568 px.
     const at = String(Math.min(1, (record.durationSeconds ?? 0) / 2));
     const input = record.kind === "VIDEO" ? ["-ss", at, "-i", record.storagePath, "-frames:v", "1"] : ["-i", record.storagePath, "-frames:v", "1"];
@@ -178,23 +179,9 @@ export function createNousAttachments(deps: {
     } catch (error) {
       // A Nous Cloud box's core has no ffmpeg (29/11: photos showed grey and box Nous could not see them), so an image is scaled with Skia.
       if (record.kind !== "IMAGE") throw error;
-      await writeFile(target, await skiaView(record.storagePath).catch(() => { throw error; }));
+      await writeFile(target, await readFile(record.storagePath).then((bytes) => skiaJpeg(bytes, VIEW_EDGE)).catch(() => { throw error; }));
     }
     return target;
-  }
-
-  /** An image's view without ffmpeg: longer edge at most 1,568 px, on white (a PNG's transparency), as JPEG. */
-  async function skiaView(source: string): Promise<Buffer> {
-    // shortcut: @napi-rs/canvas comes as pdfjs-dist's optional dependency; declare it in apps/api if pdfjs-dist ever drops it.
-    const { createCanvas, loadImage } = await import("@napi-rs/canvas");
-    const image = await loadImage(await readFile(source));
-    const scale = Math.min(1, VIEW_EDGE / Math.max(image.width, image.height));
-    const canvas = createCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
-    const context = canvas.getContext("2d");
-    context.fillStyle = "#fff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.encode("jpeg", 85);
   }
 
   function line(record: NousAttachmentRecord, index: number): string {
@@ -339,7 +326,7 @@ export function createNousAttachments(deps: {
         lines.push(`<<<${record.id} text, ${excerpt.length < text.length ? `first ${excerpt.length} of ${text.length} characters; the rest with space_nous_attachment_read {"id":"${record.id}","offset":${excerpt.length}}` : "complete"}>>>`,
           neutral(excerpt), "<<<end of file text>>>");
       }
-      lines.push("[[End of attachments]]");
+      lines.push(NOUS_ATTACHMENTS_END);
       return { attachments: records.map(shown), block: lines.join("\n") };
     },
 

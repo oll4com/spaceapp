@@ -216,6 +216,13 @@ describe("Room Watchdog and Anti-Freeze Protection", () => {
     }
   });
 
+  it("passes on the work's own time-out as it is, never as a room lock timeout", async () => {
+    const c = lockFixture([2_000]);
+    const own = new Error("The CLI timed out before it took the prompt.");
+    await expect(c.service.withOperatorMutation(c.blocked, async () => { throw own; })).rejects.toBe(own);
+    expect(c.alerts).toHaveLength(0);
+  });
+
   it("names no pane when the blocked mutation has none", async () => {
     const c = lockFixture([2_000, 60, 60]);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

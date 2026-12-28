@@ -100,7 +100,8 @@ const legend = [
 
 // Sigma reads a null WebGL context when the browser has WebGL off (no GPU, or Chrome 159 with --disable-gpu).
 function renderErrorMessage(caught: unknown) {
-  if (caught instanceof TypeError && /blendFunc|getExtension|getParameter/.test(caught.message)) {
+  const canvas = document.createElement("canvas");
+  if (!canvas.getContext("webgl2") && !canvas.getContext("webgl")) {
     return "The memory map needs WebGL, which this browser has turned off. Turn on hardware acceleration and reload.";
   }
   return caught instanceof Error ? caught.message : "The graph renderer could not start.";

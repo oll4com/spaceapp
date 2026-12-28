@@ -3,6 +3,7 @@ import type { LucideIcon } from "./features/ui-theme/app-icons.js";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useState,
   type AriaAttributes,
@@ -222,25 +223,30 @@ export function useDismissibleToolbarLayer({
   active: boolean;
   onDismiss: () => void;
 }) {
+  // Stable subscription: another popup closing on the same press re-renders, and a re-added listener would miss that press.
+  const dismiss = useEffectEvent(onDismiss);
   useEffect(() => {
     if (!active) return;
     function handlePointerDown(event: PointerEvent) {
       if (event.button === 1 || shouldPreserveForSnipTool(event)) return;
       if (containerRef.current?.contains(event.target as Node)) return;
-      onDismiss();
+      // A portalled menu belongs to the layer that opened it.
+      if ((event.target as Element).closest?.("[data-toolbar-layer]")) return;
+      dismiss();
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        onDismiss();
+        dismiss();
       }
     }
-    document.addEventListener("pointerdown", handlePointerDown);
+    // Capture: drag handles and header buttons stop the press before it bubbles here.
+    document.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [active, containerRef, onDismiss]);
+  }, [active, containerRef]);
 }
 
 export function usePersistentIconToolbar({

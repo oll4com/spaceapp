@@ -2,6 +2,7 @@ import { Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, MetricsRegistry, SpaceNotFoundError } from "@space/runtime";
 import { parseTraceparent, traceLookupResponseSchema, type DummyTurnInput } from "@space/contracts";
+import { CodexAppServerError } from "@space/codex-app-server";
 import { createApp } from "../src/app.js";
 import { TemporalCodexAppServerTurnStarter } from "../src/turns.js";
 import type { TemporalClientFactory } from "../src/temporal-client.js";
@@ -99,9 +100,11 @@ function expectNoSecrets(label: string, text: string) {
 
 describe("observability fault injection", () => {
   it.each([
-    { fault: "missing executable", error: () => new Error(`spawn codex ENOENT ${secrets[2]}`), code: "CODEX_APP_SERVER_COMMAND_UNAVAILABLE", category: "TOOL_UNAVAILABLE" },
-    { fault: "executor timeout", error: () => new Error(`Codex turn timed out after 900000ms ${secrets[1]}`), code: "CODEX_APP_SERVER_TURN_TIMEOUT", category: "TIMEOUT" },
-    { fault: "protocol error", error: () => new Error("invalid JSON from app server"), code: "CODEX_APP_SERVER_PROTOCOL_ERROR", category: "PROTOCOL_ERROR" },
+    { fault: "missing executable", error: () => new CodexAppServerError(`Codex App Server process could not be started. ${secrets[2]}`, "COMMAND_UNAVAILABLE"), code: "CODEX_APP_SERVER_COMMAND_UNAVAILABLE", category: "TOOL_UNAVAILABLE" },
+    { fault: "executor timeout", error: () => new CodexAppServerError(`Codex turn timed out after 900000ms ${secrets[1]}`, "TURN_TIMEOUT"), code: "CODEX_APP_SERVER_TURN_TIMEOUT", category: "TIMEOUT" },
+    { fault: "protocol error", error: () => new CodexAppServerError("invalid JSON from app server", "PROTOCOL_ERROR"), code: "CODEX_APP_SERVER_PROTOCOL_ERROR", category: "PROTOCOL_ERROR" },
+    // Φ3 (38): the words of an untyped error decide nothing.
+    { fault: "an untyped error with a known fault's words", error: () => new Error("spawn ENOENT timed out: not found"), code: "CODEX_APP_SERVER_EXECUTOR_FAILED", category: "INTERNAL" },
     { fault: "missing execution state", error: () => new SpaceNotFoundError(`Pane ${secrets[2]} was not found.`), code: "SPACE_EXECUTION_STATE_UNAVAILABLE", category: "STATE_UNAVAILABLE" }
   ])("follows a $fault from the request id to its causal error", async ({ error, code, category }) => {
     // 1. API: the request id is the trace id; the inbound W3C trace is continued.
@@ -187,7 +190,7 @@ describe("observability fault injection", () => {
   }, 60_000);
 
   it("classifies a Temporal start failure in the response, the durable record and metrics", async () => {
-    startFailure = Object.assign(new Error(`14 UNAVAILABLE: connect ECONNREFUSED 10.9.8.7:7233 ${secrets[1]}`), { name: "ServiceError" });
+    startFailure = Object.assign(new Error(`14 UNAVAILABLE: connect ECONNREFUSED 10.9.8.7:7233 ${secrets[1]}`), { code: 14 });
     const response = await queueTurn();
     expect(response.statusCode).toBe(500);
     const traceId = response.headers["x-request-id"] as string;

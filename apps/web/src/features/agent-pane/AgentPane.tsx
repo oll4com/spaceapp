@@ -1,6 +1,6 @@
 import { ArrowUp, Crosshair, PanelRight, X } from "../ui-theme/app-icons.js";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent, type FormEvent } from "react";
-import { projectDotFeedRow, type AgentPaneGoal, type AgentPaneSession, type Artifact, type CodexEnvironment, type CodexThreadResponse, type CollaborationMode,
+import { dotFeedOrigin, projectDotFeedRow, type AgentPaneGoal, type AgentPaneSession, type Artifact, type CodexEnvironment, type CodexThreadResponse, type CollaborationMode,
   type DotFeedItem, type Pane, type PaneCliModelSettings, type PermissionMode, type DotProfile, type DotGoal } from "@space/contracts";
 import { api } from "../../api.js";
 import { dispatchArtifactsUpdated } from "../../artifact-events.js";
@@ -52,7 +52,7 @@ import { CLEAN_WORKTREE_PROMPT, PROMOTE_PROMPT } from "../osk-keyboard/cli-short
 import type { AgentPaneActionAvailability } from "./agent-action-availability.js";
 
 // Turns Space starts for the user (approvals, reminders, Goal steps, voice) arrive in the feed as events or tagged messages.
-const serverStartedTurn = /^(?:Approved: |Declined: |Scheduled task “|Goal step \d+ of |\(Voice\) |[^\n]{1,80} reports on the task you delegated )/;
+const typedByUser = new Set<ReturnType<typeof dotFeedOrigin>>(["USER", "CHANNEL"]);
 
 export { AGENT_PANE_ACTION_EVENT, AGENT_PANE_ATTACHMENTS_EVENT } from "./events.js";
 
@@ -103,12 +103,15 @@ type AgentPaneActionDetail =
 type AgentModelOption = AgentPaneSession["modelOptions"][number];
 type AgentPaneSessionWithModelCatalog = AgentPaneSession & { modelCatalog: PaneCliModelSettings["models"] };
 
+/** A name part, so "gemini-…" is no mini. */
+const isMini = (name: string | null | undefined) => (name ?? "").toLowerCase().split(/[^a-z0-9]+/).includes("mini");
+
 function pickQuickMemorySaveModelConfigId(modelOptions: AgentModelOption[], selectedModelConfigId: string | null | undefined): string | null {
   const exact = modelOptions.find((model) => model.model === "gpt-5-mini" || model.id === "gpt-5-mini");
   if (exact) return exact.id;
-  const providerMini = modelOptions.find((model) => /mini/i.test(model.model ?? "") || /mini/i.test(model.displayName ?? ""));
+  const providerMini = modelOptions.find((model) => isMini(model.model) || isMini(model.displayName));
   if (providerMini) return providerMini.id;
-  const genericMini = modelOptions.find((model) => /mini/i.test(model.id));
+  const genericMini = modelOptions.find((model) => isMini(model.id));
   return genericMini?.id ?? selectedModelConfigId ?? null;
 }
 
@@ -482,7 +485,7 @@ export function AgentPane({
     const stored = selectedDot ? session?.messages ?? []
       : visibleChatMessages(thread?.items ?? [], session?.messages ?? []).map((item) => ({ ...item, status: "COMPLETED" as const }));
     const live = session && (!selectedDot || session.dotId === selectedDot.dotId) ? stored.flatMap((message) => {
-      if (known.has(message.id) || (message.role === "user" && serverStartedTurn.test(message.content))) return [];
+      if (known.has(message.id) || (message.role === "user" && !typedByUser.has(dotFeedOrigin("clientRequestId" in message ? message.clientRequestId : null)))) return [];
       const createdAt = message.createdAt ?? new Date().toISOString();
       if (feed.status === "ready" && createdAt < newest) return [];
       const item = projectDotFeedRow({ id: message.id, role: message.role ?? "assistant", content: message.content, status: message.status, createdAt,
@@ -1529,7 +1532,8 @@ export function AgentPane({
               items={feedItems} status={selectedDot ? feed.status : loading ? "loading" : "ready"}
               hasOlder={olderInConversation} loadingOlder={feed.loadingOlder} onLoadOlder={() => void feed.loadOlder()} onRetry={() => void feed.refresh()}
               running={isRunning ? { status: session?.runStatus ?? "RUNNING", elapsedSeconds, progress: runProgress } : null}
-              latestRun={session?.latestRun ?? null} steps={codexSteps} />
+              latestRun={session?.latestRun ?? null} steps={codexSteps}
+              onStarter={isChatEnabled && !switchBlocked && !pending && actionCanSend ? (text) => void submitQuickMessage(text) : undefined} />
           </div>
         {showJumpToLatest ? <button type="button" className="chat-jump-latest" onClick={jumpToLatest}><ArrowUp aria-hidden="true" />{t("Jump to latest")}</button> : null}
         </div>

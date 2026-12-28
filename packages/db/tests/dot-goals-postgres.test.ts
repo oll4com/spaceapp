@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { createSpacePgPool } from "../src/space-store.js";
 import { loadMigrations } from "../src/migrations.js";
-import { disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
+import { disposablePostgresImage, disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
 
 const postgresUnavailable = disposablePostgresUnavailableReason();
 
@@ -23,7 +23,7 @@ it.skipIf(postgresUnavailable)("keeps one open Goal per conversation, guards tra
   let created = false;
   try {
     docker(["run", "--tmpfs", "/var/lib/postgresql/data", "--detach", "--rm", "--pull=never", "--name", name, "--label", "space.disposable-test=1", "--network", "none", "--mount", `type=bind,source=${socket},target=/var/run/postgresql`,
-      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "pgvector/pgvector:0.8.7-pg17-trixie", "-c", "listen_addresses="]);
+      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", disposablePostgresImage, "-c", "listen_addresses="]);
     created = true;
     let ready = false;
     for (let i = 0; i < 100; i++) {
@@ -57,6 +57,8 @@ it.skipIf(postgresUnavailable)("keeps one open Goal per conversation, guards tra
     const steerId = steered!.steering[0]!.id;
     await repo.markSteeringDelivered(goal.goalId, [steerId]);
     expect((await repo.get(goal.goalId))!.steering[0]!.deliveredAt).not.toBeNull();
+    for (let index = 0; index < 50; index += 1) await repo.addSteering(goal.goalId, `Note ${index}`);
+    expect((await repo.get(goal.goalId))!.steering).toHaveLength(51);
     expect((await repo.updateMilestone(goal.goalId, "m1", "DONE", "Drafted"))!.milestones[0]).toMatchObject({ status: "DONE", note: "Drafted" });
     expect(await repo.updateMilestone(goal.goalId, "m9", "DONE", null)).toBeNull();
 
@@ -103,8 +105,8 @@ it.skipIf(postgresUnavailable)("keeps one open Goal per conversation, guards tra
         ('goals:m1','goals:s1','user','Go','COMPLETED'),('goals:m2','goals:s1','assistant','','RUNNING');
       INSERT INTO space_agent_runs(run_id,session_id,pane_id,room_id,workflow_id,status,prompt_message_id,response_message_id,client_request_id,request_fingerprint)
         VALUES ('goals:r1','goals:s1','goals:pane','goals:room','wf:goals:r1','RUNNING','goals:m1','goals:m2','proactive-abc','${"0".repeat(64)}')`);
-    expect(await dots.listActiveRuns("goals:a", orbit!.dotId, 10)).toMatchObject([{ runId: "goals:r1", roomName: "Goals", status: "RUNNING", clientRequestId: "proactive-abc" }]);
-    expect(await dots.listActiveRuns("goals:b", orbit!.dotId, 10)).toEqual([]);
+    expect(await dots.listActiveRuns("goals:a", orbit!.dotId)).toMatchObject([{ runId: "goals:r1", roomName: "Goals", status: "RUNNING", clientRequestId: "proactive-abc" }]);
+    expect(await dots.listActiveRuns("goals:b", orbit!.dotId)).toEqual([]);
     await pool.query(`INSERT INTO panes(id,room_id,title,mode,status,pane_order) VALUES ('goals:browser','goals:room','Browser','BROWSER','IDLE',1),
       ('goals:chat2','goals:room','Chat 2','CHAT','IDLE',2)`);
     await expect(dots.recordDotBrowserPane("goals:a", orbit!.dotId, "goals:room", "goals:chat2")).rejects.toThrow(/does not match/);
@@ -269,7 +271,7 @@ it.skipIf(postgresUnavailable)("keeps one open Goal per conversation, guards tra
              ('goals:auto3','goals:s1','goals:pane','goals:room','wf:auto3','COMPLETED','m:5','m:6',$2::jsonb)`,
       [JSON.stringify({ traceId: "t", autoRoute }), JSON.stringify({ traceId: "t", autoRoute: { ...autoRoute, mode: "ACTIVE" } })]);
     const { PostgresAutoRouteShadowRepository } = await import("../src/auto-route-shadow-repository.js");
-    const shadow = await new PostgresAutoRouteShadowRepository(pool).recent(new Date(Date.now() - 86_400_000).toISOString(), 10);
+    const shadow = await new PostgresAutoRouteShadowRepository(pool).recent(new Date(Date.now() - 86_400_000).toISOString());
     expect(shadow).toEqual([{ autoRoute, status: "COMPLETED", runtimeModelAtStart: null, ledger: null }]);
 
     // Stage 7: evaluation cases and the receipts rebuilt from their conversations.

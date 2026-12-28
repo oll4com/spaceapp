@@ -629,7 +629,8 @@ export function hiddenEchoCandidates(data: string): string[] {
   for (const token of data.split(/\s+/)) {
     if (token.length >= 8) candidates.add(token);
   }
-  return [...candidates];
+  // A terminal reply (cursor position, focus) starts as every escape sequence does: hiding it cut the CLI's own output.
+  return [...candidates].filter((candidate) => !/\p{Cc}/u.test(candidate));
 }
 
 export function consumeHiddenEcho(

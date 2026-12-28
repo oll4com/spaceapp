@@ -31,6 +31,7 @@ export function userServerUrlFrom(pasted: string): string | null {
 export async function userServerRefusal(url: string, resolve: (host: string) => Promise<string[]> = defaultResolve): Promise<string | null> {
   let host: string;
   try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return "not a URL"; }
+  // format: url
   if (/^metadata(\.google\.internal)?$/i.test(host)) return `${host} is a cloud metadata address`;
   let addresses: string[];
   try { addresses = isIP(host) ? [host] : await resolve(host); } catch { return `${host} does not resolve`; }

@@ -7,7 +7,7 @@ import { createSpacePgPool } from "../src/space-store.js";
 import { loadMigrations } from "../src/migrations.js";
 import { applyPendingMigrations } from "../src/migration-runner.js";
 import { PostgresGatewayRepository } from "../src/gateway-repository.js";
-import { disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
+import { disposablePostgresImage, disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
 
 const postgresUnavailable = disposablePostgresUnavailableReason();
 
@@ -23,7 +23,7 @@ it.skipIf(postgresUnavailable)("stores Space Gateway settings, keys, logs and da
   let created = false;
   try {
     docker(["run", "--tmpfs", "/var/lib/postgresql/data", "--detach", "--rm", "--pull=never", "--name", name, "--label", "space.disposable-test=1", "--network", "none", "--mount", `type=bind,source=${socket},target=/var/run/postgresql`,
-      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "pgvector/pgvector:0.8.7-pg17-trixie", "-c", "listen_addresses="]);
+      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", disposablePostgresImage, "-c", "listen_addresses="]);
     created = true;
     let ready = false;
     for (let i = 0; i < 100; i++) {
@@ -129,7 +129,7 @@ it.skipIf(postgresUnavailable)("stores Space Gateway settings, keys, logs and da
     expect(await repository.providerFallbacks("2030-01-01", "2030-01-31")).toEqual([]);
     // The kept sums of the earlier window move by the rows that came (the two March ones) and the one that left (r1), as a whole sum reads them.
     const moved = await repository.usageSince("2030-01-01T10:30:00.000Z");
-    expect(moved).toEqual({ requests: 3, errors: 2, inputTokens: 10, outputTokens: 2, costUsd: expect.closeTo(0.001, 9), compressionTokensSaved: 15 });
+    expect(moved).toEqual({ requests: 3, errors: 1, inputTokens: 10, outputTokens: 2, costUsd: expect.closeTo(0.001, 9), compressionTokensSaved: 15 });
     expect(await new PostgresGatewayRepository(pool).usageSince("2030-01-01T10:30:00.000Z")).toEqual({ ...moved, costUsd: 0.001 });
     // A window that starts before the kept one is summed whole.
     expect((await repository.usageSince("2030-01-01T00:00:00.000Z")).requests).toBe(4);

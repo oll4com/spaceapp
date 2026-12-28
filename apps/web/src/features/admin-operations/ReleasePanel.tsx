@@ -4,6 +4,7 @@ import type {
   CreateReleaseRequest,
   ReleasePreview
 } from "@space/contracts";
+import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { GitBranch, Loader2, RefreshCw, Rocket, ShieldCheck } from "../ui-theme/app-icons.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -174,7 +175,7 @@ export function ReleasePanel({
           <header>
             <span>
               <strong>{showingPreview ? "Release preview ready" : "Partial release ready to retry"}</strong>
-              <small>{showingPreview && preview ? `Expires ${preview.expiresAt}` : "Durable idempotent retry"}</small>
+              <small>{showingPreview && preview ? `Expires ${formatAppDateTime(preview.expiresAt)}` : "Durable idempotent retry"}</small>
             </span>
             <span className="admin-release-tag">{target.tag}</span>
           </header>
@@ -232,7 +233,7 @@ export function ReleasePanel({
         <header>
           <span>
             <strong>Latest release run</strong>
-            <small>{latest ? latest.updatedAt : "No release run recorded yet."}</small>
+            <small>{latest ? formatAppDateTime(latest.updatedAt) : "No release run recorded yet."}</small>
           </span>
           <button
             type="button"

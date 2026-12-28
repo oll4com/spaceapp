@@ -2,6 +2,7 @@ import { api } from "../../api.js";
 import { isRecord } from "../../app-shell-utils.js";
 import { dispatchArtifactsUpdated } from "../../artifact-events.js";
 import { cliRuntimeLabel, cliRuntimePresentation } from "../../cli-runtime-presentation.js";
+import { cliPaneTitle } from "../../cli-adapters/terminal-screen.js";
 import { cliModeShortcutAvailable } from "../osk-keyboard/cli-shortcuts.js";
 import { CLI_VPN_ROUTING_STATUS_EVENT, harnessPaneVpnRoutingPresentation, loadCliVpnRoutingStatus, paneVpnRoutingPresentation } from "../../cli-vpn-routing.js";
 import { type IconToolbarAction, useDismissibleToolbarLayer, usePersistentIconToolbar } from "../../icon-toolbar.js";
@@ -211,7 +212,7 @@ export type AgentPaneDetailAction =
 export function displayPaneTitle(pane: Pick<Pane, "mode" | "title"> & { paneName?: string | null }): string {
   if (pane.paneName) return pane.paneName;
   if (pane.mode !== "TERMINAL") return pane.title;
-  return pane.title.replace(/^Terminal\b/i, "CLI");
+  return cliPaneTitle(pane.title);
 }
 
 export function appendUniqueTaskHistoryItems(current: TaskHistoryDialogItem[], incoming: TaskHistoryDialogItem[]): TaskHistoryDialogItem[] {
@@ -266,17 +267,17 @@ export function dispatchTerminalPaneAction(paneId: string, action: TerminalPaneA
 
 export function terminalPlanModeAction(runtimeId: string): TerminalPaneAction {
   if (runtimeId === "cli:claude") return { action: "ensure_plan_mode" };
-  if (runtimeId === "cli:gemini" || runtimeId === "cli:qwen" || runtimeId === "cli:omp") {
+  if (runtimeId === "cli:qwen") {
     return { action: "enter_native_plan_mode", runtimeId };
   }
-  // The per-runtime Plan shortcut (Codex /plan, OpenCode Tab, Kimi /plan, ...) guards drafts and running turns.
+  // Antigravity's /plan is a prompt that starts a turn, and Oh My Pi's toggles Plan off when it is on.
+  // The per-runtime Plan shortcut (Codex /plan, OpenCode Shift+Tab, Kimi /plan, ...) guards drafts and running turns.
   return { action: "enable_plan_mode" };
 }
 
 /** Native key hint for the pane menu Plan action; slash-command runtimes show none. */
 export function terminalPlanModeShortcut(runtimeId: string): string | undefined {
-  if (runtimeId === "cli:claude" || runtimeId === "cli:copilot" || runtimeId === "cli:droid") return "Shift+Tab";
-  if (runtimeId === "cli:opencode") return "Tab";
+  if (runtimeId === "cli:claude" || runtimeId === "cli:copilot" || runtimeId === "cli:droid" || runtimeId === "cli:gemini" || runtimeId === "cli:deepseek" || runtimeId === "cli:opencode") return "Shift+Tab";
   return undefined;
 }
 
@@ -450,7 +451,7 @@ export const PaneCard = memo(function PaneCard({
   onMove: (pane: Pane) => void;
   onPaneUpdated: (pane: Pane) => void;
   onOpenExistingPane: (pane: Pane) => Promise<void>;
-  onClose: (paneId: string) => void;
+  onClose: (paneId: string, isWorking?: boolean) => void;
   onMaximize: (pane: Pane) => void;
   onMinimize: (pane: Pane) => void;
   onGrowColumnSpan: (pane: Pane) => Promise<void>;
@@ -2667,7 +2668,7 @@ export const PaneCard = memo(function PaneCard({
             className="pane-close-button"
             title="Close pane"
             aria-label="Close pane"
-            onClick={() => onClose(pane.id)}
+            onClick={() => onClose(pane.id, effectiveIsWorking)}
           >
             <X aria-hidden="true" />
           </button>
@@ -3000,6 +3001,20 @@ export const PaneCard = memo(function PaneCard({
             <LazyEngineerCopilotPane
               pane={pane}
               isVisible={isVisibleInShell}
+              renderTab={(tab) => (
+                <TerminalPane
+                  pane={tab}
+                  terminalFontSize={terminalFontSize}
+                  hideFloatingControls={hideCliFloats}
+                  isTarget={isTarget}
+                  isVisible={isTerminalOutputVisible}
+                  cliDebugModeEnabled={cliDebugModeEnabled}
+                  observerOnly={terminalObserverOnly}
+                  maxImagePreviews={cliImagePreviewLimit}
+                  oskOpen={oskOpen}
+                  mobile={shellMode === "mobile" || isCoarsePointer}
+                />
+              )}
               terminal={(
                 <TerminalPane
                   pane={pane}

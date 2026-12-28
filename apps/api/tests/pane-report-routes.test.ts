@@ -45,7 +45,7 @@ describe("CLI progress bridge", () => {
       expect(created.statusCode).toBe(201);
       expect(created.json()).toMatchObject({ status: "NEEDS_DECISION", summary: "Deploy with Authorization: Bearer [REDACTED]?" });
       // needs-you (operator request 2026-10-24): the status every CLI calls the operator with.
-      const asked = await post(andy.headers, { status: "needs-you", summary: "Check the invoice before I send it", needs: "Approve or change", about: "The synthetic Acme invoice 114 for hosting", why: "Only the operator can do this synthetic step himself", checked: ["mail: Acme never disputed an invoice"] });
+      const asked = await post(andy.headers, { status: "needs-you", summary: "Check the invoice before I send it", needs: "Approve or change", hands: "OPERATOR_ORDER", about: "The synthetic Acme invoice 114 for hosting", why: "Only the operator can do this synthetic step himself", checked: ["mail: Acme never disputed an invoice"] });
       expect(asked.statusCode).toBe(201);
       expect(asked.json()).toMatchObject({ status: "NEEDS_YOU" });
       // The pane comes from the token: a body cannot name another pane, and caps and formats are enforced.
@@ -57,16 +57,19 @@ describe("CLI progress bridge", () => {
         { status: "done", summary: "x", plan: "plan-1" },
         { status: "done", summary: "x", ticket: "1234" },
         { status: "done", summary: "x", percent: 101 },
+        // Φ1.5 (operator 19/12): a done names what it leaves, [] for nothing; only a done does.
+        { status: "done", summary: "x" },
+        { status: "progress", summary: "x", left: [] },
         // Ask last (plan clipboard:7L5KyWp3kQsP step 4): an ask names what was checked first.
         { status: "needs-you", summary: "Check the invoice", needs: "Approve or change" }
       ]) expect((await post(andy.headers, payload)).statusCode, JSON.stringify(payload).slice(0, 80)).toBe(422);
       // No hourly count and no cap on the report body since 31/10 (until then 30 an hour, 8,000 characters).
       for (let index = 2; index < 40; index += 1) expect((await post(andy.headers, { status: "progress", summary: `step ${index}` })).statusCode).toBe(201);
-      expect((await post(andy.headers, { status: "done", summary: "x", report: "x".repeat(20_000) })).statusCode).toBe(201);
+      expect((await post(andy.headers, { status: "done", summary: "x", report: "x".repeat(20_000), left: [] })).statusCode).toBe(201);
       // A stopped CLI's token reports nothing.
       expect((await post(bob.headers, { status: "started", summary: "Bob starts" })).statusCode).toBe(201);
       store.updatePaneCliSession(bob.cliSession.sessionId, { status: "EXITED", isActive: false });
-      expect((await post(bob.headers, { status: "done", summary: "after exit" })).statusCode).toBe(409);
+      expect((await post(bob.headers, { status: "done", summary: "after exit", left: [] })).statusCode).toBe(409);
     } finally {
       await app.close();
     }
@@ -82,7 +85,7 @@ describe("a done or failed report releases the pane's own CLI browsers (plan cli
       reports: () => ({ report: async (_room: unknown, _pane: unknown, input: { status: string }) => ({ id: "r", at: "now", status: input.status, summary: "s" }) }) as never, workEnded });
     try {
       for (const status of ["started", "progress", "needs-you", "waiting", "done", "failed"]) {
-        const payload = status === "needs-you" ? { status, summary: "s", checked: ["memory: nothing"] } : { status, summary: "s" };
+        const payload = status === "needs-you" ? { status, summary: "s", checked: ["memory: nothing"] } : status === "done" ? { status, summary: "s", left: [] } : { status, summary: "s" };
         expect((await app.inject({ method: "POST", url: "/api/cli/progress", payload })).statusCode, status).toBe(201);
       }
       expect(workEnded.mock.calls).toEqual([["pane:kate"], ["pane:kate"]]);
@@ -119,10 +122,10 @@ describe("R27-1: a pane records a test VM, CT or snapshot it created", () => {
 describe("a pane's started, progress or done report binds the open plan it names to that pane (operator 1/12)", () => {
   it("rebinds an open plan from another pane, skips asks, closed and already bound plans", async () => {
     const app = Fastify();
-    const plans: Record<string, { id: string; source: string; isCompleted: boolean; executionStatus: string; paneId: string | null; progressPercentage?: number; steps?: Array<{ order: number }> }> = {
+    const plans: Record<string, { id: string; source: string; isCompleted: boolean; executionStatus: string; paneId: string | null; progressPercentage?: number; steps?: Array<{ order: number; status: string }> }> = {
       "clipboard:openPlan01": { id: "clipboard:openPlan01", source: "PLAN", isCompleted: false, executionStatus: "IN_PROGRESS", paneId: "pane:dana" },
       "clipboard:closedPlan1": { id: "clipboard:closedPlan1", source: "PLAN", isCompleted: true, executionStatus: "COMPLETED", paneId: "pane:dana" },
-      "clipboard:stepsPlan1": { id: "clipboard:stepsPlan1", source: "PLAN", isCompleted: false, executionStatus: "PLANNED", paneId: "pane:jack", progressPercentage: 0, steps: [{ order: 1 }, { order: 2 }, { order: 3 }] }
+      "clipboard:stepsPlan1": { id: "clipboard:stepsPlan1", source: "PLAN", isCompleted: false, executionStatus: "PLANNED", paneId: "pane:jack", progressPercentage: 0, steps: [{ order: 1, status: "COMPLETED" }, { order: 2, status: "PENDING" }, { order: 3, status: "PENDING" }] }
     };
     const updates: unknown[][] = [];
     const store = { getRoom: async () => ({ id: "room:a", ownerUserId: "user:o" }), getPane: async () => ({ id: "pane:jack", roomId: "room:a", paneName: "Jack", title: "t" }),
@@ -141,20 +144,45 @@ describe("a pane's started, progress or done report binds the open plan it names
       // Operator 15/12: the reported step and percent reach the plan too; a report never closes it (100 → 99).
       await post({ status: "progress", summary: "s", plan: "clipboard:openPlan01", step: 11, percent: 80 });
       await vi.waitFor(() => expect(updates.at(-1)).toEqual(["user:o", "clipboard:openPlan01", { progressPercentage: 80 }]));
-      await post({ status: "done", summary: "s", plan: "clipboard:openPlan01", percent: 100 });
+      await post({ status: "done", summary: "s", plan: "clipboard:openPlan01", percent: 100, left: [] });
       await vi.waitFor(() => expect(updates.at(-1)).toEqual(["user:o", "clipboard:openPlan01", { progressPercentage: 99 }]));
-      // A plan with steps: the step finished (or started), and a PLANNED plan goes IN_PROGRESS; an unknown step is left out.
-      await post({ status: "progress", summary: "s", plan: "clipboard:stepsPlan1", step: 2, percent: 40 });
-      await vi.waitFor(() => expect(updates.at(-1)).toEqual(["user:o", "clipboard:stepsPlan1", { stepUpdate: { stepIdOrOrder: 2, status: "COMPLETED" }, executionStatus: "IN_PROGRESS" }]));
+      // A plan with steps: only done or 100% closes the step (22/12), and a PLANNED plan goes IN_PROGRESS; an unknown step is left out.
+      const stepsPlan = plans["clipboard:stepsPlan1"]!, step2 = stepsPlan.steps![1]!;
+      for (const [report, from, to] of [
+        [{ status: "progress", percent: 40 }, "PENDING", "IN_PROGRESS"], [{ status: "progress" }, "PENDING", "IN_PROGRESS"], [{ status: "progress", percent: 99 }, "IN_PROGRESS", null],
+        [{ status: "progress", percent: 40 }, "COMPLETED", null], [{ status: "progress", percent: 100 }, "IN_PROGRESS", "COMPLETED"], [{ status: "done", left: [] }, "IN_PROGRESS", "COMPLETED"],
+        [{ status: "done", left: [], percent: 100 }, "IN_PROGRESS", "COMPLETED"], [{ status: "done", left: ["train"], percent: 40 }, "IN_PROGRESS", null], [{ status: "done", left: ["days 6-14"] }, "IN_PROGRESS", null], [{ status: "done", left: ["check on 24/12"], percent: 100 }, "IN_PROGRESS", null], [{ status: "done", left: [], percent: 40 }, "PENDING", "IN_PROGRESS"]
+      ] as const) {
+        const count = updates.length;
+        step2.status = from;
+        await post({ ...report, summary: "s", plan: "clipboard:stepsPlan1", step: 2 });
+        await vi.waitFor(() => expect(updates.slice(count)).toEqual([["user:o", "clipboard:stepsPlan1", { ...(to ? { stepUpdate: { stepIdOrOrder: 2, status: to } } : {}), executionStatus: "IN_PROGRESS" }]]));
+      }
       await post({ status: "started", summary: "s", plan: "clipboard:stepsPlan1", step: 3 });
       await vi.waitFor(() => expect(updates.at(-1)).toEqual(["user:o", "clipboard:stepsPlan1", { stepUpdate: { stepIdOrOrder: 3, status: "IN_PROGRESS" }, executionStatus: "IN_PROGRESS" }]));
       const count = updates.length;
-      plans["clipboard:stepsPlan1"]!.executionStatus = "IN_PROGRESS";
+      stepsPlan.executionStatus = "IN_PROGRESS";
       await post({ status: "progress", summary: "s", plan: "clipboard:stepsPlan1", step: 9 });
+      await post({ status: "progress", summary: "s", plan: "clipboard:stepsPlan1", step: 1, percent: 40 }); // a closed step never reopens
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(updates).toHaveLength(count);
     } finally {
       await app.close();
+    }
+  });
+});
+
+describe("a report from a Keep Nous out room (operator 22/12)", () => {
+  it("says Nous did not get it; any other room's answer carries no such line", async () => {
+    for (const nousExcluded of [true, false]) {
+      const app = Fastify();
+      registerPaneReportRoutes(app, { store: { getRoom: async () => ({ id: "room:a", name: "Luna", nousExcluded }), getPane: async () => ({ id: "pane:kate" }) } as never, routeOptions: {},
+        requireBridge: async () => ({ claims: { roomId: "room:a", paneId: "pane:kate", cliSessionId: "cli_session:k" } }) as never, parseBody: (schema, body) => schema.parse(body),
+        reports: () => ({ report: async () => ({ id: "r", at: "now", status: "NEEDS_DECISION", summary: "s" }) }) as never });
+      try {
+        const answer = (await app.inject({ method: "POST", url: "/api/cli/progress", payload: { status: "needs-decision", summary: "s", needs: "open the copilots" } })).json();
+        expect(Boolean(answer.notDelivered)).toBe(nousExcluded);
+      } finally { await app.close(); }
     }
   });
 });

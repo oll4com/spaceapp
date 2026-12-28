@@ -137,6 +137,7 @@ describe("MarketingCopilotPane", () => {
     window.addEventListener("space:browser-pane-action", tabs);
     const unregister = registerBrowserPaneEventTarget(pane.id);
     render(<MarketingCopilotPane pane={pane} isVisible terminal={<div />} browser={<div />} />);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("tab", { name: /Bookmarks/ }));
     // With no bookmarks yet the form is open at once.
     const account = await screen.findByRole("combobox", { name: "Google account" }) as HTMLSelectElement;
@@ -166,6 +167,7 @@ describe("MarketingCopilotPane", () => {
       { id: "mktbm:def456", ownerUserId: "user:operator", title: "GitHub", url: "https://github.com/oll4com/spaceapp", profileId: null, accountLabel: null, createdAt: "2026-10-16T10:01:00.000Z" }
     ] });
     render(<MarketingCopilotPane pane={pane} isVisible terminal={<div />} browser={<div />} />);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("tab", { name: /Bookmarks/ }));
     const card = await screen.findByRole("button", { name: "Open SpaceApp.dev on X: a long post title with space_mailbox_2@gmail.com" });
     expect(card.textContent).toBe("xSpaceApp.dev on X: a long post titlex.comSspace_mailbox_2@gmail.com");
@@ -187,14 +189,17 @@ describe("MarketingCopilotPane", () => {
     const post = { id: "mktpost:abc123", ownerUserId: "user:operator", paneId: pane.id, campaignId: null, channel: "X", kind: "POST", target: null, title: null,
       body: "SpaceApp runs your AI coding CLIs side by side.", assets: [], status: "IN_REVIEW", scheduledAt: null, reviewNote: null, ruleId: null, publishedUrl: null, publishedAt: null,
       evidence: {}, metrics: {}, createdAt: "2026-10-14T08:00:00.000Z", updatedAt: "2026-10-14T08:00:00.000Z" } as MarketingPost;
+    post.evidence = { wording: { of: "sha", claims: ["seamless"] } };
     apiMock.marketingPosts.mockResolvedValue({ posts: [post] });
     render(<MarketingCopilotPane pane={pane} isVisible terminal={<div />} browser={<div />} />);
     const review = await screen.findByRole("region", { name: "Needs your review" });
     expect(within(review).getByText("47/280")).toBeTruthy();
+    expect(within(review).getByRole("note").textContent).toContain("seamless");
     fireEvent.click(within(review).getByRole("button", { name: /^Approve$/ }));
     await waitFor(() => expect(apiMock.decideMarketingPost).toHaveBeenCalledWith(pane.id, post.id, { decision: "approve", scheduledAt: null }));
     fireEvent.change(within(review).getByRole("textbox", { name: "Post text" }), { target: { value: "I built SpaceApp: seamless agents." } });
-    expect(within(review).getByRole("note").textContent).toContain("seamless");
+    // The claims were read in the saved text, not in the operator's edit.
+    expect(within(review).queryByRole("note")).toBeNull();
     fireEvent.click(within(review).getByRole("button", { name: "Approve my version" }));
     await waitFor(() => expect(apiMock.decideMarketingPost).toHaveBeenLastCalledWith(pane.id, post.id, { decision: "edit", title: null, body: "I built SpaceApp: seamless agents.", scheduledAt: null }));
     // Send back needs a note.

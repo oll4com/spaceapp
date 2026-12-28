@@ -111,10 +111,10 @@ export function summarizeHeapProfile(head: HeapProfileNode, top = 6) {
 export function reportEventLoopLoad(
   log: { info: (fields: object, message: string) => void },
   intervalMs = 300_000,
-  { profileEveryMs = 3_600_000, profileAfterBlockMs = 1_000, pressureCheckMs = 5_000, heapUsedShare = () => {
+  { profileAtStart = true, profileEveryMs = 3_600_000, profileAfterBlockMs = 1_000, pressureCheckMs = 5_000, heapUsedShare = () => {
     const heap = getHeapStatistics();
     return heap.used_heap_size / heap.heap_size_limit;
-  } }: { profileEveryMs?: number; profileAfterBlockMs?: number; pressureCheckMs?: number; heapUsedShare?: () => number } = {}
+  } }: { profileAtStart?: boolean; profileEveryMs?: number; profileAfterBlockMs?: number; pressureCheckMs?: number; heapUsedShare?: () => number } = {}
 ): () => void {
   const delay = monitorEventLoopDelay({ resolution: RESOLUTION_MS });
   delay.enable();
@@ -167,7 +167,7 @@ export function reportEventLoopLoad(
     }
   };
 
-  void startProfile();
+  if (profileAtStart) void startProfile();
   // After a block, the histogram's own overdue timer records it only after this tick's timer, and reset() drops a delay not
   // yet recorded: setImmediate reads after every due timer ran (CI 42895647306 lost a 300 ms block this way).
   // shortcut: reset() also forgets the histogram's last tick, so a block that straddles the read is still lost (the next one profiles); a never-reset second histogram if that matters.

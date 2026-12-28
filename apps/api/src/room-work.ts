@@ -34,7 +34,7 @@ export interface RoomWorkPane {
   tickets: DeployQueueTicket[];
   task: string | null;
 }
-export interface RoomOverlap { title: string; detail: string; paneIds: string[]; /** R10-6: the shared or conflicting files (the monitor's re-record gate). */ files?: string[] }
+export interface RoomOverlap { title: string; detail: string; paneIds: string[]; /** R10-6: the shared or conflicting files (the monitor's re-record gate). */ files?: string[]; /** A queue ticket in conflict: each one is recorded, however soon after the last. */ conflict?: true }
 export interface RoomWork { panes: RoomWorkPane[]; overlaps: RoomOverlap[]; lines: string[] }
 
 function list(items: string[], max = 8): string {
@@ -73,7 +73,7 @@ export function roomWorkOverlaps(panes: RoomWorkPane[], trains: ReleaseTrain[]):
     if (latest?.status !== "CONFLICT") continue;
     const files = new Set(latest.conflictFiles);
     const touching = panes.filter((other) => other.paneId !== pane.paneId && other.files.some((file) => files.has(file)));
-    overlaps.push({ title: `${pane.name}'s queue ticket ${latest.id} hit a merge conflict`.slice(0, 200), paneIds: [pane.paneId, ...touching.map((other) => other.paneId)], files: latest.conflictFiles,
+    overlaps.push({ title: `${pane.name}'s queue ticket ${latest.id} hit a merge conflict`.slice(0, 200), paneIds: [pane.paneId, ...touching.map((other) => other.paneId)], files: latest.conflictFiles, conflict: true,
       detail: `Conflicting files: ${list(latest.conflictFiles) || "not reported"}.${touching.length ? ` Also changed by ${names(touching)}.` : ""}` });
   }
   for (const train of trains.filter(isLiveTrain)) {

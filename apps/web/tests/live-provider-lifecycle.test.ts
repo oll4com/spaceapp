@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getLiveSessionStats } from "../src/features/live-pane/live-stats.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
@@ -16,14 +17,14 @@ function openAIHarness() {
     setRemoteDescription: vi.fn(async () => {}), iceGatheringState: "complete", localDescription: { sdp: "v=0" },
     getSenders: () => [], close: vi.fn()
   };
-  const inspectRoomMission = vi.fn(async (roomId: string) => ({ roomId, snapshot: null }));
+  const watchesControlMcp = vi.fn(async (_roomId: string, _operation: string, _args: Record<string, unknown>): Promise<unknown> => ({ watches: [] }));
   const createVoiceRealtimeCall = vi.fn<(request: Record<string, unknown>) => Promise<{ answerSdp: string }>>(async () => ({ answerSdp: "v=0" }));
   installSpaceRuntime({ ...liveRuntime, api: { createVoiceRealtimeCall,
-    inspectRoomMission, reportLiveVoiceLog: vi.fn(async () => ({})) } as any,
+    watchesControlMcp, reportLiveVoiceLog: vi.fn(async () => ({})) } as any,
     platform: { ...liveRuntime.platform, userMediaSupported: true, peerConnectionSupported: true,
       getUserMedia: vi.fn(async () => stream as any), createPeerConnection: () => connection as any } });
   const emitTrack = (event: object) => connection.addEventListener.mock.calls.filter(([type]) => type === "track").forEach(([, fn]) => (fn as (event: object) => void)(event));
-  return { sent: channel.send, channel, createVoiceRealtimeCall, inspectRoomMission, emitTrack, open: () => handlers.get("open")?.({}), receive: (data: object) => handlers.get("message")?.({ data: JSON.stringify(data) }) };
+  return { sent: channel.send, channel, createVoiceRealtimeCall, watchesControlMcp, emitTrack, open: () => handlers.get("open")?.({}), receive: (data: object) => handlers.get("message")?.({ data: JSON.stringify(data) }) };
 }
 
 function harness(protocol: "google-live" | "gateway-realtime" | "fish-cascade" | "grant-cascade") {
@@ -54,15 +55,16 @@ function harness(protocol: "google-live" | "gateway-realtime" | "fish-cascade" |
     constructor() { sockets.push(this); }
   }
   vi.stubGlobal("WebSocket", Socket); vi.stubGlobal("AudioContext", Context);
+  const streamingLiveAction = vi.fn(async () => ({ ok: true }));
   const createVoiceRealtimeCall = vi.fn(async () => ({ protocol, model: protocol === "google-live" ? "gemini-3.8-live" : "openai/gpt-realtime-mini", websocketUrl: "/api/voice/ws-proxy/test" }));
   const getUserMedia = vi.fn(async () => stream as unknown as MediaStream);
-  const inspectRoomMission = vi.fn(async (roomId: string) => ({ roomId, snapshot: null }));
+  const watchesControlMcp = vi.fn(async (_roomId: string, _operation: string, _args: Record<string, unknown>): Promise<unknown> => ({ watches: [] }));
   const delegateVoiceIntent = vi.fn(async (_input: unknown): Promise<any> => ({ message: "No action" }));
-  installSpaceRuntime({ ...liveRuntime, api: { createVoiceRealtimeCall, inspectRoomMission, delegateVoiceIntent, reportLiveVoiceLog: vi.fn(async () => ({})) } as any, platform: { ...liveRuntime.platform, userMediaSupported: true, getUserMedia } });
+  installSpaceRuntime({ ...liveRuntime, api: { createVoiceRealtimeCall, streamingLiveAction, streamingLiveContext: vi.fn(async () => ({ targets: [] })), watchesControlMcp, delegateVoiceIntent, reportLiveVoiceLog: vi.fn(async () => ({})) } as any, platform: { ...liveRuntime.platform, userMediaSupported: true, getUserMedia } });
   const processAudio = (level = 0) => processors[0].onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(100).fill(level) } });
   const open = () => { sockets[0]!.readyState = 1; sockets[0]!.onopen?.({}); };
   const receive = (data: object) => sockets[0]!.onmessage?.({ data: JSON.stringify(data) });
-  return { contexts, processors, taps, playbackNodes, stream, track, sockets, open, receive, processAudio, createVoiceRealtimeCall, getUserMedia, inspectRoomMission, delegateVoiceIntent };
+  return { contexts, processors, taps, playbackNodes, stream, track, sockets, open, receive, processAudio, createVoiceRealtimeCall, getUserMedia, watchesControlMcp, delegateVoiceIntent, streamingLiveAction };
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); installSpaceRuntime(liveRuntime); });
 
@@ -108,7 +110,7 @@ describe("voice provider readiness and cleanup", () => {
   it("rejects late legacy Gateway delegation and resumes after a completed turn", async () => {
     const h = harness("gateway-realtime"); let room = "room:a";
     const session = await openVercelLiveConversationSession({ model: "openai/gpt-live-1", getCommandRoom: () => room });
-    const delegate = (id: string) => ({ type: "session.delegation.created", delegation_id: id, name: "space_plan_mission", arguments: '{"action":"status"}' });
+    const delegate = (id: string) => ({ type: "session.delegation.created", delegation_id: id, name: "space_watches", arguments: '{"operation":"list"}' });
     try {
       h.open(); await h.receive({ type: "session.started" });
       await session.sendInput?.([{ type: "text", text: "First" }]);
@@ -116,12 +118,12 @@ describe("voice provider readiness and cleanup", () => {
       await session.sendInput?.([{ type: "text", text: "Second" }]);
       await h.receive(delegate("late"));
       for (let i = 0; i < 20; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).not.toHaveBeenCalled();
+      expect(h.watchesControlMcp).not.toHaveBeenCalled();
       await h.receive({ type: "session.output_transcript.done" });
       await session.sendInput?.([{ type: "text", text: "Fresh" }]);
       await h.receive(delegate("fresh"));
       for (let i = 0; i < 30; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).toHaveBeenCalledExactlyOnceWith("room:b");
+      expect(h.watchesControlMcp).toHaveBeenCalledExactlyOnceWith("room:b", "list", expect.anything());
     } finally { session.close(); }
   });
 
@@ -131,15 +133,15 @@ describe("voice provider readiness and cleanup", () => {
     const session = await openVercelLiveConversationSession({ model: "openai/gpt-live-1", getCommandRoom: () => room });
     try {
       h.open(); await h.receive({ type: "session.started" });
-      await h.receive({ type: "session.input_transcript.delta", delta: "Inspect the mission" });
+      await h.receive({ type: "session.input_transcript.delta", delta: "List the watches" });
       const pending = h.receive({ type: "session.delegation.created", delegation_id: "old:intent" });
       expect(h.delegateVoiceIntent).toHaveBeenCalledWith(expect.objectContaining({ roomId: "room:a" }));
       room = "room:b";
       await h.receive({ type: "session.input_audio.speech_started" });
-      resolve({ toolCall: { name: "space_plan_mission", args: { action: "status" } } });
+      resolve({ toolCall: { name: "space_watches", args: { operation: "list" } } });
       await pending;
       for (let i = 0; i < 30; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).not.toHaveBeenCalled();
+      expect(h.watchesControlMcp).not.toHaveBeenCalled();
       const result = h.sockets[0]!.send.mock.calls.map(([raw]) => JSON.parse(raw)).find(m => m.type === "session.commentary.append" && m.delegation_id === "old:intent");
       expect(result.content).toContain("LIVE_ROOM_CONTEXT_UNSET");
     } finally { session.close(); }
@@ -155,17 +157,17 @@ describe("voice provider readiness and cleanup", () => {
       room = "room:b";
       await session.sendInput?.([{ type: "text", text: "Second mission" }]);
       await h.receive({ type: "response.created", response: { id: "response:second" } });
-      const tool = (response_id: string, call_id: string) => ({ type: "response.function_call_arguments.done", response_id, call_id, name: "space_plan_mission", arguments: '{"action":"status"}' });
+      const tool = (response_id: string, call_id: string) => ({ type: "response.function_call_arguments.done", response_id, call_id, name: "space_watches", arguments: '{"operation":"list"}' });
       await h.receive(tool("response:first", "call:old"));
       for (let i = 0; i < 20; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).not.toHaveBeenCalled();
+      expect(h.watchesControlMcp).not.toHaveBeenCalled();
       const rejected = h.sent.mock.calls.map(([raw]) => JSON.parse(raw)).find(m => m.item?.call_id === "call:old");
       expect(rejected.item.output).toContain("LIVE_ROOM_CONTEXT_UNSET");
       await h.receive(tool("response:second", "call:new"));
       for (let i = 0; i < 30; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).toHaveBeenCalledExactlyOnceWith("room:b");
+      expect(h.watchesControlMcp).toHaveBeenCalledExactlyOnceWith("room:b", "list", expect.anything());
       await h.receive(tool("response:second", "call:new"));
-      expect(h.inspectRoomMission).toHaveBeenCalledTimes(1);
+      expect(h.watchesControlMcp).toHaveBeenCalledTimes(1);
     } finally { session.close(); }
   });
 
@@ -180,15 +182,15 @@ describe("voice provider readiness and cleanup", () => {
       if (changed) room = "room:b";
       await h.receive({ type: "input_audio_buffer.speech_started", item_id: "input:2" });
       await h.receive({ type: "response.created", response: { id: "response:late" } });
-      await h.receive({ type: "response.done", response: { id: "response:late", output: [{ type: "function_call", call_id: "call:late", name: "space_plan_mission", arguments: '{"action":"status"}' }] } });
+      await h.receive({ type: "response.done", response: { id: "response:late", output: [{ type: "function_call", call_id: "call:late", name: "space_watches", arguments: '{"operation":"list"}' }] } });
       for (let i = 0; i < 20; i++) await Promise.resolve();
       if (changed) {
-        expect(h.inspectRoomMission).not.toHaveBeenCalled();
+        expect(h.watchesControlMcp).not.toHaveBeenCalled();
         expect(h.channel.close).toHaveBeenCalledOnce();
         expect(onError).toHaveBeenCalledWith(expect.stringContaining("Overlapping voice commands"));
       } else {
         // "Can you hear me?" while a command is on its way must not cancel it (operator review 2026-10-15).
-        expect(h.inspectRoomMission).toHaveBeenCalledExactlyOnceWith("room:a");
+        expect(h.watchesControlMcp).toHaveBeenCalledExactlyOnceWith("room:a", "list", expect.anything());
         expect(onError).not.toHaveBeenCalled();
       }
     } finally { session.close(); }
@@ -206,9 +208,9 @@ describe("voice provider readiness and cleanup", () => {
       await h.receive({ type: "session.output_transcript.delta", delta: "Opening it." });
       await h.receive({ type: "session.input_transcript.delta", delta: "Can you hear me?", start_ms: 3000, end_ms: 3400 });
       await h.receive({ type: "response.created", response: { id: "delegation:1" } });
-      await h.receive({ type: "response.done", response: { id: "delegation:1", output: [{ type: "function_call", call_id: "call:open", name: "space_plan_mission", arguments: '{"action":"status"}' }] } });
+      await h.receive({ type: "response.done", response: { id: "delegation:1", output: [{ type: "function_call", call_id: "call:open", name: "space_watches", arguments: '{"operation":"list"}' }] } });
       await vi.advanceTimersByTimeAsync(2000);
-      expect(h.inspectRoomMission).toHaveBeenCalledExactlyOnceWith("room:a");
+      expect(h.watchesControlMcp).toHaveBeenCalledExactlyOnceWith("room:a", "list", expect.anything());
       const finals = onTranscriptUpdate.mock.calls.map(([item]) => item).filter(item => item.role === "user" && !item.isDelta);
       expect(finals.map(item => item.text)).toEqual(["Open a Claude pane", "Can you hear me?"]);
       expect(new Set(finals.map(item => item.id)).size).toBe(2);
@@ -295,8 +297,8 @@ describe("voice provider readiness and cleanup", () => {
       getCommandRoom: () => "room:b" });
     try {
       h.open(); await h.receive({ setupComplete: {} });
-      await session.sendInput?.([{ type: "text", text: "Inspect the mission" }]);
-      h.receive({ toolCall: { functionCalls: [{ id: "queued:old", name: "space_plan_mission", args: { action: "status" } }] } });
+      await session.sendInput?.([{ type: "text", text: "List the watches" }]);
+      h.receive({ toolCall: { functionCalls: [{ id: "queued:old", name: "space_watches", args: { operation: "list" } }] } });
       expect(captureCommandRoom).toHaveBeenCalledTimes(1);
       epoch++;
       for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -315,17 +317,17 @@ describe("voice provider readiness and cleanup", () => {
       room = "room:b";
       if (input === "typed") await session.sendInput?.([{ type: "text", text: "Inspect the new mission" }]);
       else h.processAudio(0.1);
-      await h.receive({ toolCall: { functionCalls: [{ id: "late:old", name: "space_plan_mission", args: { action: "status" } }] } });
+      await h.receive({ toolCall: { functionCalls: [{ id: "late:old", name: "space_watches", args: { operation: "list" } }] } });
       for (let i = 0; i < 20; i++) await Promise.resolve();
       const responses = h.sockets[0]!.send.mock.calls.map(call => JSON.parse(call[0])).filter(value => value.toolResponse);
       expect(responses[0].toolResponse.functionResponses[0].response.output.result).toContain("LIVE_ROOM_CONTEXT_UNSET");
-      expect(h.inspectRoomMission).not.toHaveBeenCalled();
+      expect(h.watchesControlMcp).not.toHaveBeenCalled();
       // A completed provider turn and a fresh input restore normal operation.
       await h.receive({ serverContent: { turnComplete: true } });
       await session.sendInput?.([{ type: "text", text: "Inspect the current mission" }]);
-      await h.receive({ toolCall: { functionCalls: [{ id: "fresh:new", name: "space_plan_mission", args: { action: "status" } }] } });
+      await h.receive({ toolCall: { functionCalls: [{ id: "fresh:new", name: "space_watches", args: { operation: "list" } }] } });
       for (let i = 0; i < 30; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).toHaveBeenCalledExactlyOnceWith("room:b");
+      expect(h.watchesControlMcp).toHaveBeenCalledExactlyOnceWith("room:b", "list", expect.anything());
     } finally { session.close(); }
   });
 
@@ -334,9 +336,9 @@ describe("voice provider readiness and cleanup", () => {
     const session = await openGoogleGeminiConversationSession({ model: "gemini-3.8-live", getCommandRoom: () => "room:a" });
     try {
       h.open(); await h.receive({ setupComplete: {} });
-      await session.sendInput?.([{ type: "text", text: "Inspect the mission" }]);
-      const call = { id: "cancelled:call", name: "space_plan_mission", args: { action: "status" } };
-      if (change === "navigation") session.updateContext?.({ roomId: "room:b", name: "Second", description: null, objective: null, revision: "b", checkedAt: "", panes: [] });
+      await session.sendInput?.([{ type: "text", text: "List the watches" }]);
+      const call = { id: "cancelled:call", name: "space_watches", args: { operation: "list" } };
+      if (change === "navigation") session.updateContext?.({ roomId: "room:b", name: "Second", description: null, revision: "b", checkedAt: "", panes: [] });
       if (change === "interruption") await h.receive({ serverContent: { interrupted: true } });
       if (change === "notification") {
         await h.receive({ serverContent: { turnComplete: true } });
@@ -346,9 +348,25 @@ describe("voice provider readiness and cleanup", () => {
       if (change === "cancellation") await h.receive({ toolCallCancellation: { ids: [call.id] } });
       await h.receive({ toolCall: { functionCalls: [call] } });
       for (let i = 0; i < 20; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).not.toHaveBeenCalled();
+      expect(h.watchesControlMcp).not.toHaveBeenCalled();
       const response = h.sockets[0]!.send.mock.calls.map(call => JSON.parse(call[0])).find(value => value.toolResponse);
       expect(response.toolResponse.functionResponses[0].response.output.result).toContain("LIVE_ROOM_CONTEXT_UNSET");
+    } finally { session.close(); }
+  });
+  it.each([false, true])("runs a confirmed streaming action unless Google cancelled its call meanwhile (cancelled: %s)", async cancelled => {
+    const h = harness("google-live");
+    let click!: (accepted: boolean) => void;
+    const confirmStreamingAction = vi.fn(() => new Promise<boolean>(resolve => { click = resolve; }));
+    const session = await openGoogleGeminiConversationSession({ model: "gemini-3.8-live", streamingMode: true, roomId: "room:a", confirmStreamingAction });
+    try {
+      h.open(); await h.receive({ setupComplete: {} });
+      await session.sendInput?.([{ type: "text", text: "Pause the stream" }]);
+      await h.receive({ toolCall: { functionCalls: [{ id: "pause:1", name: "space_streaming_action", args: { action: "PAUSE" } }] } });
+      await vi.waitFor(() => expect(confirmStreamingAction).toHaveBeenCalledOnce());
+      if (cancelled) await h.receive({ toolCallCancellation: { ids: ["pause:1"] } });
+      click(true);
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      expect(h.streamingLiveAction).toHaveBeenCalledTimes(cancelled ? 0 : 1);
     } finally { session.close(); }
   });
   it.each([false, true])("keeps one Google speech origin across sentence pauses (room changed: %s)", async changed => {
@@ -364,29 +382,29 @@ describe("voice provider readiness and cleanup", () => {
       await vi.advanceTimersByTimeAsync(750);
       if (changed) {
         room = "room:b";
-        session.updateContext?.({ roomId: room, name: "Second", description: null, objective: null, revision: "b", checkedAt: "", panes: [] });
+        session.updateContext?.({ roomId: room, name: "Second", description: null, revision: "b", checkedAt: "", panes: [] });
       }
       h.processAudio(0.1);
       expect(onInputStart).toHaveBeenCalledTimes(1);
       expect(onInputEnd).not.toHaveBeenCalled();
-      await h.receive({ toolCall: { functionCalls: [{ id: "speech:sentences", name: "space_plan_mission", args: { action: "status" } }] } });
+      await h.receive({ toolCall: { functionCalls: [{ id: "speech:sentences", name: "space_watches", args: { operation: "list" } }] } });
       for (let i = 0; i < 40; i++) await Promise.resolve();
       expect(onInputEnd).toHaveBeenCalledTimes(1);
-      if (changed) expect(h.inspectRoomMission).not.toHaveBeenCalled();
-      else expect(h.inspectRoomMission).toHaveBeenCalledExactlyOnceWith("room:a");
+      if (changed) expect(h.watchesControlMcp).not.toHaveBeenCalled();
+      else expect(h.watchesControlMcp).toHaveBeenCalledExactlyOnceWith("room:a", "list", expect.anything());
     } finally { session.close(); }
   });
 
   it("keeps notifications out of the silent gap before a Google tool response completes", async () => {
     const h = harness("google-live");
     let settle!: (value: any) => void;
-    h.inspectRoomMission.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+    h.watchesControlMcp.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
     const session = await openGoogleGeminiConversationSession({ model: "gemini-3.8-live", getCommandRoom: () => "room:a" });
     try {
       h.open(); await h.receive({ setupComplete: {} });
-      await session.sendInput?.([{ type: "text", text: "Inspect the mission" }]);
+      await session.sendInput?.([{ type: "text", text: "List the watches" }]);
       expect(session.notify?.("Another task completed", "watch:1")).toBe(false);
-      await h.receive({ toolCall: { functionCalls: [{ id: "slow:tool", name: "space_plan_mission", args: { action: "status" } }] } });
+      await h.receive({ toolCall: { functionCalls: [{ id: "slow:tool", name: "space_watches", args: { operation: "list" } }] } });
       for (let i = 0; i < 30; i++) await Promise.resolve();
       await h.receive({ serverContent: { turnComplete: true } });
       expect(session.notify?.("Another task completed", "watch:1")).toBe(false);
@@ -412,9 +430,9 @@ describe("voice provider readiness and cleanup", () => {
       await Promise.resolve();
       expect(sent().filter(frame => frame.clientContent?.turnComplete)).toHaveLength(1);
       expect(sent().some(frame => frame.realtimeInput?.audio)).toBe(false);
-      await h.receive({ toolCall: { functionCalls: [{ id: "notification:late", name: "space_plan_mission", args: { action: "status" } }] } });
+      await h.receive({ toolCall: { functionCalls: [{ id: "notification:late", name: "space_watches", args: { operation: "list" } }] } });
       for (let i = 0; i < 60; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).not.toHaveBeenCalled();
+      expect(h.watchesControlMcp).not.toHaveBeenCalled();
       await h.receive({ serverContent: { turnComplete: true } });
       await pending;
       for (let i = 0; i < 30; i++) await Promise.resolve();
@@ -423,9 +441,9 @@ describe("voice provider readiness and cleanup", () => {
         expect(sent().some(frame => frame.realtimeInput?.audio)).toBe(true);
         expect(onInputStart).toHaveBeenCalledTimes(1);
       }
-      await h.receive({ toolCall: { functionCalls: [{ id: "user:fresh", name: "space_plan_mission", args: { action: "status" } }] } });
+      await h.receive({ toolCall: { functionCalls: [{ id: "user:fresh", name: "space_watches", args: { operation: "list" } }] } });
       for (let i = 0; i < 60; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).toHaveBeenCalledExactlyOnceWith("room:a");
+      expect(h.watchesControlMcp).toHaveBeenCalledExactlyOnceWith("room:a", "list", expect.anything());
     } finally { session.close(); }
   });
 
@@ -438,7 +456,7 @@ describe("voice provider readiness and cleanup", () => {
       const pending = session.sendInput!([{ type: "text", text: "Original room command" }]);
       const rejected = expect(pending).rejects.toThrow(/closed|room|context/i);
       if (change === "close") session.close();
-      else { room = "room:b"; session.updateContext?.({ roomId: room, name: "Second", description: null, objective: null, revision: "b", checkedAt: "", panes: [] }); await h.receive({ serverContent: { turnComplete: true } }); }
+      else { room = "room:b"; session.updateContext?.({ roomId: room, name: "Second", description: null, revision: "b", checkedAt: "", panes: [] }); await h.receive({ serverContent: { turnComplete: true } }); }
       await rejected;
       const turns = h.sockets[0]!.send.mock.calls.map(([raw]) => JSON.parse(raw)).filter(frame => frame.clientContent?.turnComplete);
       expect(turns).toHaveLength(1);
@@ -451,7 +469,7 @@ describe("voice provider readiness and cleanup", () => {
     try {
       h.open(); await h.receive({ setupComplete: {} }); session.notify?.("Done", "watch:one");
       h.processAudio(0.1);
-      room = "room:b"; session.updateContext?.({ roomId: room, name: "Second", description: null, objective: null, revision: "b", checkedAt: "", panes: [] });
+      room = "room:b"; session.updateContext?.({ roomId: room, name: "Second", description: null, revision: "b", checkedAt: "", panes: [] });
       await h.receive({ serverContent: { turnComplete: true } });
       expect(h.sockets[0]!.send.mock.calls.map(([raw]) => JSON.parse(raw)).some(frame => frame.realtimeInput?.audio)).toBe(false);
       expect(onError).toHaveBeenCalledWith(expect.stringContaining("room changed"));
@@ -476,20 +494,20 @@ describe("voice provider readiness and cleanup", () => {
   it("accepts the next Google input when turnComplete arrives before a tool settles", async () => {
     const h = harness("google-live");
     let settle!: (value: any) => void;
-    h.inspectRoomMission.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+    h.watchesControlMcp.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
     const session = await openGoogleGeminiConversationSession({ model: "gemini-3.8-live", getCommandRoom: () => "room:a" });
     try {
       h.open(); await h.receive({ setupComplete: {} });
       await session.sendInput?.([{ type: "text", text: "First command" }]);
-      await h.receive({ toolCall: { functionCalls: [{ id: "slow:first", name: "space_plan_mission", args: { action: "status" } }] } });
+      await h.receive({ toolCall: { functionCalls: [{ id: "slow:first", name: "space_watches", args: { operation: "list" } }] } });
       for (let i = 0; i < 30; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).toHaveBeenCalledTimes(1);
+      expect(h.watchesControlMcp).toHaveBeenCalledTimes(1);
       await h.receive({ serverContent: { turnComplete: true } });
       await session.sendInput?.([{ type: "text", text: "Next valid command" }]);
-      await h.receive({ toolCall: { functionCalls: [{ id: "fresh:next", name: "space_plan_mission", args: { action: "status" } }] } });
+      await h.receive({ toolCall: { functionCalls: [{ id: "fresh:next", name: "space_watches", args: { operation: "list" } }] } });
       settle({ roomId: "room:a", snapshot: null });
       for (let i = 0; i < 60; i++) await Promise.resolve();
-      expect(h.inspectRoomMission).toHaveBeenCalledTimes(2);
+      expect(h.watchesControlMcp).toHaveBeenCalledTimes(2);
     } finally { session.close(); }
   });
 
@@ -509,7 +527,7 @@ describe("voice provider readiness and cleanup", () => {
     const h = harness("google-live");
     const session = await openGoogleGeminiConversationSession({ model: "gemini-3.8-live", muted: true });
     try {
-      const context = { roomId: "room:b", name: "Second", description: null, objective: null, revision: "b", checkedAt: "", panes: [] };
+      const context = { roomId: "room:b", name: "Second", description: null, revision: "b", checkedAt: "", panes: [] };
       session.updateContext?.(context);
       expect(h.track.enabled).toBe(false);
       h.open(); await h.receive({ setupComplete: {} });
@@ -673,11 +691,11 @@ describe("voice provider readiness and cleanup", () => {
     } finally { session.close(); }
   });
 
-  it("rejects Google mission calls when MCP tools are disabled", async () => {
+  it("rejects Google tool calls when MCP tools are disabled", async () => {
     const h = harness("google-live"), onError = vi.fn();
     const session = await openGoogleGeminiConversationSession({ model: "gemini-3.8-live", enableMcpTools: false }, { onError });
     h.open(); h.receive({ setupComplete: {} });
-    h.receive({ toolCall: { functionCalls: [{ id: "google:disabled-call", name: "space_plan_mission", args: { action: "start", goal: "Do not execute" } }] } });
+    h.receive({ toolCall: { functionCalls: [{ id: "google:disabled-call", name: "space_watches", args: { action: "start", goal: "Do not execute" } }] } });
     expect(onError).toHaveBeenCalledWith(expect.stringContaining("disabled tool"));
     expect(h.track.stop).toHaveBeenCalledTimes(1);
     expect(h.sockets[0]!.send.mock.calls.map(call => JSON.parse(call[0])).filter(value => value.toolResponse)).toHaveLength(0);
@@ -771,11 +789,12 @@ describe("Fish Audio (S3 Pro) provider", () => {
   it("answers a heard turn through the delegate and a tool, speaks it with S3 Pro and stops on barge-in", async () => {
     const h = harness("fish-cascade");
     h.delegateVoiceIntent
-      .mockResolvedValueOnce({ toolCall: { name: "space_plan_mission", args: { action: "status" } }, message: null })
+      .mockResolvedValueOnce({ toolCall: { name: "space_watches", args: { operation: "list" } }, message: null, telemetry: { model: "openai/gpt-4o-mini", latencyMs: 1789 } })
       .mockResolvedValueOnce({ toolCall: null, message: "Η αποστολή προχωράει." });
     const statuses: string[] = [];
+    const onInputEnd = vi.fn();
     const session = await openLiveConversationSession({ provider: "fish", model: "s3-pro", getCommandRoom: () => "room:a" },
-      { onStatusChange: (status) => statuses.push(status) });
+      { onInputEnd, onStatusChange: (status) => statuses.push(status) });
     const sent = () => h.sockets[0]!.send.mock.calls.map(([data]) => data);
     const json = () => sent().filter((data): data is string => typeof data === "string").map((data) => JSON.parse(data));
     try {
@@ -787,13 +806,18 @@ describe("Fish Audio (S3 Pro) provider", () => {
       await h.receive({ type: "committed", user_turn: true, text: "Πώς πάει η αποστολή; [laughter]" });
       for (let i = 0; i < 40; i++) await Promise.resolve();
       expect(h.delegateVoiceIntent.mock.calls[0]![0]).toMatchObject({ query: "User: Πώς πάει η αποστολή;\n", roomId: "room:a" });
-      expect(h.inspectRoomMission).toHaveBeenCalledExactlyOnceWith("room:a");
-      expect(h.delegateVoiceIntent.mock.calls[1]![0]).toMatchObject({ query: expect.stringContaining("Tool space_plan_mission returned:") });
+      expect(h.watchesControlMcp).toHaveBeenCalledExactlyOnceWith("room:a", "list", expect.anything());
+      expect(h.delegateVoiceIntent.mock.calls[1]![0]).toMatchObject({ query: expect.stringContaining("Tool space_watches returned:") });
       expect(json()).toEqual([
         { type: "agent_speaking", speaking: true },
         { type: "say", text: "Η αποστολή προχωράει.", voice: "c70cfb98867a4bfb9ae20d2401257b92" }
       ]);
+      // The reply time ends when the reply is heard, not when its text is ready.
+      expect(statuses).not.toContain("speaking");
+      expect(onInputEnd).toHaveBeenCalledOnce();
+      expect(getLiveSessionStats()).toMatchObject({ answerModel: "openai/gpt-4o-mini", answerMs: 1789 });
       h.sockets[0]!.onmessage?.({ data: new Int16Array([1000, -1000]).buffer });
+      expect(statuses.at(-1)).toBe("speaking");
       expect(h.playbackNodes).toHaveLength(1);
       await h.receive({ type: "user_turn_taken" });
       expect(h.playbackNodes[0].stop).toHaveBeenCalled();
@@ -820,6 +844,10 @@ describe("startup voice grant providers", () => {
       await h.receive({ type: "committed", user_turn: true, text: "Γεια" });
       for (let i = 0; i < 20; i++) await Promise.resolve();
       expect(json()).toContainEqual({ type: "say", text: "Καλημέρα.", voice: "el-GR-stavros" });
+      h.delegateVoiceIntent.mockResolvedValueOnce({ toolCall: null, message: null });
+      await h.receive({ type: "committed", user_turn: true, text: "Ακούς;" });
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      expect(json().at(-1)).toMatchObject({ type: "say", text: "No model could answer right now. Try again in a minute." });
       await h.receive({ type: "tts_done", reason: "murf_402" });
       expect(errors).toEqual(["Murf AI has no characters left on this key."]);
       h.sockets[0]!.onclose?.({ reason: "assemblyai_1008" });

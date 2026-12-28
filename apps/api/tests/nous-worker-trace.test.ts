@@ -37,4 +37,23 @@ describe("Nous turns name their trace to the worker", () => {
     }
     expect(seen).toEqual(["trace:0123456789abcdef01234567", undefined]);
   });
+
+  it("Φ2: a worker error's code reaches the caller on the Error, streamed or plain", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nous-worker-"));
+    const socketPath = join(dir, "worker.sock");
+    const server = createServer((request, response) => request.resume().on("end", () => {
+      if (request.url === "/streamed") { response.writeHead(200, { "content-type": "application/x-ndjson" }); response.end(`${JSON.stringify({ error: "killed", code: "CLI_KILLED" })}\n`); }
+      else { response.writeHead(502, { "content-type": "application/json" }); response.end(JSON.stringify(request.url === "/plain" ? { error: "killed", code: "CLI_KILLED" } : { error: "other" })); }
+    }));
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    const failure = (path: string) => postToWorker(socketPath, path, {}, new AbortController().signal).then(() => null, (error: Error & { code?: string }) => ({ message: error.message, code: error.code }));
+    try {
+      expect(await failure("/streamed")).toEqual({ message: "killed", code: "CLI_KILLED" });
+      expect(await failure("/plain")).toEqual({ message: "killed", code: "CLI_KILLED" });
+      expect(await failure("/none")).toEqual({ message: "other", code: undefined });
+    } finally {
+      server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

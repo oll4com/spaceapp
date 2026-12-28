@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Pane, Room } from "@space/contracts";
+import { withHoldCode, type Pane, type Room } from "@space/contracts";
+import { SpaceFeatureDisabledError } from "@space/runtime";
+import { SpaceFeatureDisabledError } from "@space/runtime";
 import { createCopilotControl } from "../src/nous/copilot-control.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
+import { SpaceFeatureDisabledError } from "@space/runtime";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 /** Daily Nous errors 18/11 (brief 20261119-score-errors-delta): each call works, or refuses with the next step before it counts. */
@@ -28,24 +31,25 @@ describe("Daily Nous errors 18/11", () => {
   });
 
   it("holds a browser route another pane's account holds, and a tab the Browser Host will not reopen", async () => {
-    for (const message of ["BROWSER_ROUTE: another pane uses this browser account on another network route; …", "Browser navigation target must use http or https."]) {
-      const setBrowserRoute = vi.fn(async () => { throw new Error(message); });
-      expect(await tools({ setBrowserRoute } as never).execute("space_browser_set_route", { room: "Felix", pane: "Andy", route: "direct" }, ctx), message)
+    for (const error of [withHoldCode(new Error("reworded"), "BROWSER_ROUTE"), new SpaceFeatureDisabledError("BROWSER_TARGET_BLOCKED", "reworded")]) {
+      const setBrowserRoute = vi.fn(async () => { throw error; });
+      expect(await tools({ setBrowserRoute } as never).execute("space_browser_set_route", { room: "Felix", pane: "Andy", route: "direct" }, ctx), error.name)
         .toMatchObject({ ok: false, refused: true });
     }
   });
 
-  it("refuses a Design or Video run before the call (HTTP 404), and holds it", async () => {
+  it("refuses a Design or Video run before the call (HTTP 404), and holds it by its code", async () => {
     const invoke = vi.fn(async () => ({}));
     const control = createCopilotControl({ invoke, store: { getActivePaneCliSession: async () => null, listPaneCliSessions: async () => [] } as never });
     await expect(control(owner, pane("DESIGN"), "run_start")).rejects.toThrow("works on requests, not runs: ask it with space_design_request");
     expect(invoke).not.toHaveBeenCalled();
+    await expect(control(owner, pane("ENGINEER_COPILOT"), "run_start")).rejects.toMatchObject({ holdCode: "REQUESTS_ONLY" });
     expect(await tools({ copilots: { control } } as never, [room], "DESIGN").execute("space_copilot_control", { room: "Felix", pane: "Andy", action: "run_start" }, ctx))
       .toMatchObject({ ok: false, refused: true });
   });
 
   it("holds a campaign whose deliverability checks failed", async () => {
-    const mailCampaigns = { campaign: async () => ({ status: "DRAFT" }), submit: async () => { throw new Error("Fix the failed checks first: DNSBL."); } };
+    const mailCampaigns = { campaign: async () => ({ status: "DRAFT" }), submit: async () => { throw withHoldCode(new Error("DNSBL lists the domain."), "CHECKS_FAILED"); } };
     expect(await tools({ mailCampaigns } as never).execute("space_mail_campaign_submit", { campaign: "campaign:1" }, ctx)).toMatchObject({ ok: false, refused: true });
   });
 
@@ -74,8 +78,8 @@ describe("Daily Nous errors 18/11", () => {
       ["space_set_pane_model", "FAILED pane:nmJsQWoYY0I7: The CLI rejected the model selection. Check its model menu."],
       ["space_mail_campaign_submit", "Fix the failed checks first: DNSBL."],
       ["space_copilot_answer", "This design request has no open question."]
-    ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(true);
-    expect(historicalToolHold("space_files_write", "ENOSPC: no space left on device")).toBe(false);
-    expect(historicalToolHold("space_copilot_control", "Protected control failed (HTTP 500).")).toBe(false);
+    ] as const) expectStoredHolds(tool, [error]);
+    expectStoredHolds("space_files_write", [], ["ENOSPC: no space left on device"]);
+    expectStoredHolds("space_copilot_control", [], ["Protected control failed (HTTP 500)."]);
   });
 });

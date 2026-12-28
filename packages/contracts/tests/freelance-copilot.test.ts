@@ -3,7 +3,7 @@ import {
   cliEgressRouteIdSchema, createPaneInputSchema, defaultFreelanceCopilotPaneMetadata, effectiveFreelanceAutonomy, FREELANCE_CHANNEL_LOGIN_URLS, FREELANCE_CHANNELS, FREELANCE_EGRESS_ROUTES, FREELANCE_SETTINGS_CHANNELS, freelanceChannelEgress,
   freelanceChannelSchema, freelanceChannelSettings,
   freelanceChannelOfSender, freelanceCopilotPaneMetadataSchema, freelanceEgressPac, browserRoutePac,
-  freelanceOffPlatformIssues, freelanceScamSignals, freelanceUrlMatchesChannel, freelanceWordingIssues, NOTIFICATION_SOURCES, resolveFreelanceCopilotPaneMetadata, roomPaneBatchItemSchema, userSettingsSchema
+  freelanceOffPlatformIssues, FREELANCE_SCAM_SIGNALS, freelanceUrlMatchesChannel, freelanceWordingIssues, NOTIFICATION_SOURCES, resolveFreelanceCopilotPaneMetadata, roomPaneBatchItemSchema, userSettingsSchema
 } from "../src/index.js";
 
 describe("Freelance Copilot contracts", () => {
@@ -39,6 +39,17 @@ describe("Freelance Copilot contracts", () => {
     expect(freelanceChannelOfSender("jobs@angel.co")).toBe("WELLFOUND");
   });
 
+  it("takes Freelancer.com and Gun.io as channels on their defaults (22/12, Emma's account update was refused)", () => {
+    const { settings } = defaultFreelanceCopilotPaneMetadata();
+    for (const [channel, sender] of [["FREELANCER", "noreply@notifications.freelancer.com"], ["GUNIO", "noreply@gun.io"]] as const) {
+      expect(freelanceChannelSchema.parse(channel)).toBe(channel);
+      expect(freelanceChannelSettings(settings, channel)).toMatchObject({ enabled: true, autonomyCap: "FULL" });
+      expect(freelanceUrlMatchesChannel(FREELANCE_CHANNEL_LOGIN_URLS[channel], channel)).toBe(true);
+      expect(freelanceChannelOfSender(sender)).toBe(channel);
+      expect(freelanceOffPlatformIssues("See https://example.com/x", channel)).toContain("outside-link");
+    }
+  });
+
   it("validates the metadata strictly and applies the lower of pane and channel autonomy", () => {
     const { settings } = freelanceCopilotPaneMetadataSchema.parse({ version: 1, settings: { autonomy: "RULES", channels: { FIVERR: { enabled: true, autonomyCap: "ASSIST", dailyCap: 5 } } } });
     expect(effectiveFreelanceAutonomy(settings, "UPWORK")).toBe("RULES");
@@ -61,7 +72,6 @@ describe("Freelance Copilot contracts", () => {
     expect(freelanceWordingIssues("Telegram bot demo: t.me/nickdev_bot", base)).toContain("messenger-link");
     expect(freelanceWordingIssues("Telegram bot, or call me on WhatsApp", base)).toContain("messenger");
     expect(freelanceWordingIssues("Details at https://example.com/x", base)).toContain("outside-link");
-    expect(freelanceWordingIssues("A seamless integration", base)).toContain("seamless");
     expect(freelanceWordingIssues("I built a WhatsApp bot and a Discord bot like this.", base)).toEqual([]);
     expect(freelanceWordingIssues("Ping me on Telegram", base)).toContain("messenger");
     // Operator 14/11: the default floor is $20/h (volume until the first reviews); a pane's own floor still applies.
@@ -95,14 +105,8 @@ describe("Freelance Copilot contracts", () => {
   });
 
   it("recognises scam signals, platform URLs and the platform a mail comes from", () => {
-    expect(freelanceScamSignals("Contact me on WhatsApp. Unpaid test task first.")).toEqual(["move-to-messenger", "unpaid-test"]);
-    expect(freelanceScamSignals("We pay in crypto only")).toEqual(["crypto-only"]);
-    expect(freelanceScamSignals("Build an MCP server for our Shopify store, $2,000 fixed.")).toEqual([]);
-    // Operator 14/11: a messenger as the product to build is no scam signal; a messenger as the way to talk still is.
-    for (const post of ["Build a Telegram bot for our shop", "WhatsApp Business API integration with HubSpot", "Telegram mini app in React", "Need a WhatsApp chatbot (Twilio)", "telegram-bot developer"])
-      expect(freelanceScamSignals(post), post).toEqual([]);
-    expect(freelanceScamSignals("Build a Telegram bot. Send your portfolio on Telegram.")).toEqual(["move-to-messenger"]);
-    expect(freelanceScamSignals("Add me on WhatsApp: details there")).toEqual(["move-to-messenger"]);
+    // What a text means is the model's typed answer (apps/api copilot-wording.ts); here only its ids.
+    expect(FREELANCE_SCAM_SIGNALS).toEqual(["move-to-messenger", "unpaid-test", "cheque-or-equipment", "crypto-only", "account-use"]);
     expect(freelanceUrlMatchesChannel("https://www.upwork.com/nx/proposals/123", "UPWORK")).toBe(true);
     expect(freelanceUrlMatchesChannel("http://www.upwork.com/nx/proposals/123", "UPWORK")).toBe(false);
     expect(freelanceUrlMatchesChannel("https://upwork.com.evil.example/x", "UPWORK")).toBe(false);

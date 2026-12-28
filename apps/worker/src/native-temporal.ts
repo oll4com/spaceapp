@@ -7,8 +7,8 @@ import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client, Connection } from "@temporalio/client";
-import { freeLoopbackPort } from "@space/db";
-import { childProcessEnv } from "@space/runtime";
+import { freeLoopbackPort } from "@space/db/native-cluster";
+import { childProcessEnv } from "@space/runtime/child-process-env";
 import { DEFAULT_TEMPORAL_NAMESPACE } from "./constants.js";
 
 export interface NativeTemporalOptions {
@@ -35,10 +35,11 @@ async function connect(port: number): Promise<Connection> {
   return Connection.connect({ address: `127.0.0.1:${port}`, connectTimeout: 2_000 });
 }
 
-/** Starts the dev server unless it already runs; resolves once its gRPC front end answers. */
+/** Starts the dev server unless it already runs (on the asked port, when given); resolves once its gRPC front end answers. */
 export async function startNativeTemporal(options: NativeTemporalOptions): Promise<{ port: number; pid: number; started: boolean }> {
   const current = await running(options.dataDir);
-  if (current) return { ...current, started: false };
+  if (current && (!options.port || options.port === current.port)) return { ...current, started: false };
+  if (current) await stopNativeTemporal(options);
   await mkdir(options.dataDir, { recursive: true });
   const port = options.port ?? await freeLoopbackPort();
   const log = await open(join(options.dataDir, "temporal.log"), "a");

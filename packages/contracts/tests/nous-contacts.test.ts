@@ -11,16 +11,16 @@ describe("nousContactNameFromDomain", () => {
 });
 
 describe("nousContactCategoryGuess", () => {
-  it("picks a category, with the name lists winning over the source", () => {
-    expect(nousContactCategoryGuess("Hugging Face", "MAIL")).toBe("AI_PROVIDER");
-    expect(nousContactCategoryGuess("Hetzner", "INVESTORS")).toBe("CLOUD");
-    expect(nousContactCategoryGuess("OVHcloud", "MAIL")).toBe("CLOUD");
-    expect(nousContactCategoryGuess("Rendering Labs", "MAIL")).toBe("OTHER");
+  it("picks a category, with the domain lists winning over the source", () => {
+    expect(nousContactCategoryGuess(["huggingface.co"], "MAIL")).toBe("AI_PROVIDER");
+    expect(nousContactCategoryGuess(["hetzner.com"], "INVESTORS")).toBe("CLOUD");
+    expect(nousContactCategoryGuess(["ovhcloud.com"], "MAIL")).toBe("CLOUD");
+    expect(nousContactCategoryGuess(["renderinglabs.example"], "MAIL")).toBe("OTHER");
   });
 
-  it("falls back to the source when no name list matches", () => {
-    expect(nousContactCategoryGuess("Acme", "INVESTORS")).toBe("INVESTOR");
-    expect(nousContactCategoryGuess("Acme", "PROGRAMS")).toBe("PROGRAM");
-    expect(nousContactCategoryGuess("Acme", "MANUAL")).toBe("OTHER");
+  it("falls back to the source when no domain list matches", () => {
+    expect(nousContactCategoryGuess(["acme.example"], "INVESTORS")).toBe("INVESTOR");
+    expect(nousContactCategoryGuess(["acme.example"], "PROGRAMS")).toBe("PROGRAM");
+    expect(nousContactCategoryGuess(["acme.example"], "MANUAL")).toBe("OTHER");
   });
 });

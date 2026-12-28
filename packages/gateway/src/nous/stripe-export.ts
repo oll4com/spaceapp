@@ -52,6 +52,7 @@ export async function exportMeterDay(ops: pg.Pool, day: string): Promise<MeterEx
 
 /** Stripe keeps an idempotency key 24 h; a row first tried longer ago than this is never re-sent automatically (it may have counted). */
 export const STRIPE_RESEND_WINDOW_HOURS = 23;
+// format: id-prefix
 const STRIPE_KEY = /^(rk|sk)_(live|test)_[A-Za-z0-9]+$/;
 
 /**

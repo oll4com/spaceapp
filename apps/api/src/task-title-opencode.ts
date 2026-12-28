@@ -1,3 +1,4 @@
+import { openCodeModelRetired } from "./cli-adapters/opencode/wording.js";
 import { spawn } from "./safe-child-process.js";
 import { access, copyFile, mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -43,7 +44,7 @@ export class OpenCodeTitleRateLimited extends Error {
 export const openCodeTitleMaxInputTokens = 32_000;
 export const openCodeTitleMaxImageInputTokens = 96_000;
 
-function isolatedEnvironment(root: string, config: unknown): NodeJS.ProcessEnv {
+export function isolatedEnvironment(root: string, config: unknown): NodeJS.ProcessEnv {
   return {
     PATH: process.env.PATH,
     HOME: root,
@@ -72,7 +73,8 @@ const openCodeVersionByBinary = new Map<string, { identity: string; version: str
  * used, so an update cannot silently weaken it. OpenCode 1 was retired (plan clipboard:kJ1BIeylJRLG).
  */
 export function openCodeRunRejectsPermissionRequests(version: string, runHelp: string): boolean {
-  return /^opencode v2\.\d+\.\d+$/.test(version) && /^\s*--auto\s+Auto-approve permissions\b/m.test(runHelp);
+  // format: semver
+  return /^opencode v2\.\d+\.\d+$/.test(version) && runHelp.split("\n").some((line) => line.trim().split(/\s+/, 1)[0] === "--auto");
 }
 
 /** yargs prints `run --help` to stderr; read both streams, bounded. */
@@ -326,7 +328,7 @@ export async function generateNativeOpenCodeTitle(input: {
         while ((newline = lines.indexOf("\n")) >= 0) {
           const line = lines.slice(0, newline); lines = lines.slice(newline + 1);
           let event; try { event = JSON.parse(line); } catch { continue; }
-          if (event.type === "error" && /deprecated|retired/i.test(String(event.error?.data?.message ?? ""))) {
+          if (event.type === "error" && openCodeModelRetired(String(event.error?.data?.message ?? ""))) {
             failure = new OpenCodeTitleModelRetired(); kill(); return;
           }
           if (event.type === "error" && event.error?.status === 429) {

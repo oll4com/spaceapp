@@ -36,6 +36,16 @@ export const DATE_FORMAT_OPTIONS: DateFormatOption[] = [
   { value: "YYYY-MM-DD", label: "YYYY-MM-DD (e.g. 2026-09-28)" },
 ];
 
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+/** Building a DateTimeFormat costs far more than using one. Without a zone it is built anew: the system zone may change while the page is open. */
+function dateTimeFormat(locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  if (!options.timeZone) return new Intl.DateTimeFormat(locale, options);
+  const key = `${locale} ${JSON.stringify(options)}`;
+  const made = zoneFormats.get(key) ?? new Intl.DateTimeFormat(locale, options);
+  zoneFormats.set(key, made);
+  return made;
+}
+
 export function formatDateByPattern(
   date: Date,
   format: DateFormat = "DD/MM/YYYY",
@@ -53,7 +63,7 @@ export function formatDateByPattern(
   let month = "";
   let year = "";
   try {
-    const parts = new Intl.DateTimeFormat("en-US", options).formatToParts(date);
+    const parts = dateTimeFormat("en-US", options).formatToParts(date);
     for (const p of parts) {
       if (p.type === "day") day = p.value;
       else if (p.type === "month") month = p.value;
@@ -324,7 +334,7 @@ export function formatAppTime(
   }
 
   try {
-    return new Intl.DateTimeFormat(undefined, formatOptions).format(date);
+    return dateTimeFormat(undefined, formatOptions).format(date);
   } catch {
     delete formatOptions.timeZone;
     try {
@@ -349,7 +359,7 @@ export function allTimeZones(): string[] {
 export function timeZoneLabel(timeZone: string, date: Date = new Date()): string {
   let name: string;
   try {
-    name = new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "short" }).formatToParts(date).find((part) => part.type === "timeZoneName")?.value ?? "";
+    name = dateTimeFormat("en-GB", { timeZone, timeZoneName: "short" }).formatToParts(date).find((part) => part.type === "timeZoneName")?.value ?? "";
   } catch {
     return timeZone;
   }

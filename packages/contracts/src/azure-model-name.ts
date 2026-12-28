@@ -1,5 +1,9 @@
 /** Old catalogs put billing on each model; only this legacy suffix belongs to the account card. */
-export const withoutAzureCreditSuffix = (text: string) => text.replace(/\s*\(Azure credits\)\s*$/i, "").trim();
+const AZURE_CREDIT_SUFFIX = "(Azure credits)";
+export const withoutAzureCreditSuffix = (text: string) => {
+  const name = text.trim();
+  return name.endsWith(AZURE_CREDIT_SUFFIX) ? name.slice(0, -AZURE_CREDIT_SUFFIX.length).trim() : name;
+};
 
 export function azureModelName(id: string, displayName?: unknown) {
   const name = (typeof displayName === "string" ? withoutAzureCreditSuffix(displayName) : "") || id;

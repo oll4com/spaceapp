@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
-import { run } from "../src/cli.mjs";
+import { run as launch } from "../src/cli.mjs";
 import { addUser, createDefaultConfig, loadConfig, renderCliHosts, renderWorkspaceCompose, userSlug, validateConfig } from "../src/index.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 // Multi-user (plan clipboard:evAaFYqrgDfd step 5): each user's CLIs run in their own container with their own keys,
 // logins, memory and workspaces; the core reads the user -> pane host socket map from SPACE_CLI_HOST_SOCKETS_FILE.
@@ -56,7 +59,7 @@ test("user enable, add and remove give each user a CLI container and the core it
   // A user's CLI container runs the same pinned image as the owner's (1.1.7 review: a moved tag cannot change it).
   assert.match(compose, new RegExp(`  spaceapp-cli-${slug}:\\n    image: ghcr\\.io/oll4com/spaceapp-cli:\\$\\{SPACEAPP_IMAGE_TAG\\}\\$\\{SPACEAPP_CLI_IMAGE_DIGEST:-\\}\\n`));
   assert.match(compose, /mem_limit: "1536m"/);
-  for (const volume of ["cli-state", "memory", "cli-socket", "workspaces"]) assert.match(compose, new RegExp(`spaceapp-${volume}-${slug}:`));
+  for (const volume of ["cli-state", "opencode-control", "memory", "cli-socket", "workspaces"]) assert.match(compose, new RegExp(`spaceapp-${volume}-${slug}:`));
   assert.match(compose, new RegExp(`\\./secrets/users/${slug}/providers:/run/spaceapp-secrets/providers:ro`));
   // A user's container gets only their providers folder, never the pane bridge secret (1.2.0 review).
   assert.doesNotMatch(compose, /agent-token-secret|\.\/secrets(?!\/(?:users\/[\w-]+\/)?providers:)/);
@@ -66,6 +69,12 @@ test("user enable, add and remove give each user a CLI container and the core it
   // Nor joins the internal network of the owner's services (security review 2026-10-17).
   assert.doesNotMatch(service, /^      - spaceapp$/m);
   assert.match(service, new RegExp(`networks:\\n      - spaceapp-user-${slug}`));
+  // The model picker: the core reads only the user's control files, read-only, and calls their OpenCode server on their network.
+  const core = compose.slice(compose.indexOf("  spaceapp-core:"), compose.indexOf("  spaceapp-cli:"));
+  assert.ok(core.includes(`      - spaceapp-opencode-control-${slug}:/run/spaceapp-opencode-users/${slug}/opencode/space-cli-control:ro\n`));
+  assert.ok(core.includes(`    networks:\n      - spaceapp-user-${slug}\n`));
+  assert.doesNotMatch(core, /spaceapp-cli-state/);
+  assert.ok(service.includes(`      - spaceapp-opencode-control-${slug}:/var/lib/spaceapp-cli/providers/opencode/state/opencode/space-cli-control\n`));
   // The user-namespace profile follows the host (F17); its rendering is checked in compose-images.test.mjs.
   assert.match(renderWorkspaceCompose(await loadConfig(root), { cliSandbox: true }), new RegExp(`  spaceapp-cli-${slug}:[^]*?no-new-privileges:true\\n      - seccomp=\\./seccomp-cli\\.json\\n      - apparmor=unconfined`));
   assert.match(compose, new RegExp(`\\nnetworks:\\n  spaceapp-user-${slug}: \\{\\}`));

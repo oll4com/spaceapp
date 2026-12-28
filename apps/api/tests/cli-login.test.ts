@@ -1,4 +1,5 @@
-import { chmod, mkdtemp as createTempDir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp as createTempDir, readFile, rm, writeFile, stat } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -242,6 +243,23 @@ describe("CLI login endpoint", () => {
     await app.close();
   });
 
+  it("starts the desktop app's login in its workspace folder: Windows has no /etc", async () => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Desktop login", initialPaneCount: 0 });
+    const { app, cookie, csrfToken } = await authedApp(store);
+    const login = async () => cliLoginResponseSchema.parse((await app.inject({ method: "POST", url: `/api/rooms/${encodeURIComponent(room.id)}/cli-login`,
+      headers: { cookie, [csrfHeaderName]: csrfToken }, payload: { runtimeId: "cli:grok" } })).json()).session.session;
+    const server = await login();
+    expect(server.cwd).toBe("/etc");
+    store.updatePaneCliSession(server.sessionId, { status: "ERROR", statusReason: "ended", isActive: false, endedAt: new Date().toISOString() });
+    vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "x".repeat(32));
+    try {
+      const { cwd } = await login();
+      expect(cwd).not.toBe("/etc");
+      expect((await stat(cwd!)).isDirectory()).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("does not reuse a historical login pane that now owns an active normal CLI session", async () => {
     const store = new InMemorySpaceStore();
     const room = store.createRoom({ name: "Login reuse boundary", initialPaneCount: 0 });
@@ -285,6 +303,35 @@ describe("CLI login endpoint", () => {
     expect(next.pane.id).not.toBe(first.pane.id);
     expect(store.listPanes(room.id)).toHaveLength(2);
     expect(store.getActivePaneCliSession(first.pane.id)).toMatchObject({ purpose: "NORMAL", isActive: true });
+    await app.close();
+  });
+
+  it("starts a login in the named pane only, and never over its active normal session", async () => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Login in pane", initialPaneCount: 0 });
+    const { app, cookie, csrfToken } = await authedApp(store);
+    const addPane = () => store.createPane({ roomId: room.id, title: "Grok", mode: "TERMINAL", terminalRuntimeId: "cli:grok", cwd: "/srv" });
+    addPane();
+    const pane = addPane();
+    const request = () => app.inject({
+      method: "POST",
+      url: `/api/rooms/${encodeURIComponent(room.id)}/cli-login`,
+      headers: { cookie, [csrfHeaderName]: csrfToken },
+      payload: { runtimeId: "cli:grok", paneId: pane.id }
+    });
+
+    const opened = cliLoginResponseSchema.parse((await request()).json());
+    expect(opened.pane.id).toBe(pane.id);
+    expect(opened.session.session).toMatchObject({ paneId: pane.id, purpose: "LOGIN" });
+
+    store.updatePaneCliSession(opened.session.session.sessionId, { status: "EXITED", isActive: false, endedAt: new Date().toISOString() });
+    store.createPaneCliSession({
+      paneId: pane.id, roomId: room.id, runtimeId: "cli:grok", providerId: "xai", agentId: "grok", modelId: null,
+      reasoningEffort: "medium", purpose: "NORMAL", cwd: "/srv", status: "RUNNING", statusReason: "Running.", isActive: true
+    });
+    expect((await request()).statusCode).toBe(409);
+    expect(store.getActivePaneCliSession(pane.id)).toMatchObject({ purpose: "NORMAL", isActive: true });
+    expect(store.listPanes(room.id)).toHaveLength(2);
     await app.close();
   });
 
@@ -690,6 +737,96 @@ describe("CLI login endpoint", () => {
     expect(store.listPaneCliTranscriptChunks(created.session.session.sessionId)).toEqual([]);
     socket.terminate();
     await app.close();
+  });
+
+  it("opens a public install's LOGIN on the CLI container's observation, never on this container's wrapper", async () => {
+    // 1.3.1 Windows lab (2026-12-23): the core's own wrapper sees no CLI state, so no signed-out CLI could open its login.
+    const commandDir = await mkdtemp(join(tmpdir(), "space-public-login-"));
+    const commandPath = join(commandDir, "grok-vscode-parity");
+    await writeFile(commandPath, "#!/bin/sh\nexit 1\n", "utf8");
+    await chmod(commandPath, 0o755);
+    const actions: string[] = [];
+    let ready = false;
+    const agent = createServer({ allowHalfOpen: true }, (client) => {
+      client.once("data", (raw) => {
+        const { action } = JSON.parse(raw.toString("utf8")) as { action: string };
+        actions.push(action);
+        const signedIn: Record<string, string> = {
+          "credential-observation": `OBSERVATION:${"3".repeat(64)}\n`, "credential-smoke": "SPACE_GROK_OK\n", "credential-status": "READY\n"
+        };
+        client.end(`${JSON.stringify(ready
+          ? { exitCode: 0, stdout: signedIn[action] ?? "" }
+          : action === "credential-observation"
+            ? { exitCode: 0, stdout: "OBSERVATION:MISSING\n" }
+            : { exitCode: 1, stdout: "NOT_READY\n" })}\n`);
+      });
+    });
+    await new Promise<void>((resolve) => agent.listen(join(commandDir, "credentials.sock"), resolve));
+    try {
+      const store = new InMemorySpaceStore();
+      const room = store.createRoom({ name: "Public login", initialPaneCount: 0 });
+      const attach = vi.fn(async (request: CliHostAttachInput) => ({
+        attachmentId: "attachment:public-login",
+        session: {
+          ...request.identity, generationId: "00000000-0000-4000-8000-000000000203", pid: 9203, status: "RUNNING" as const,
+          statusReason: "Login is running.", exitCode: null, signal: null, nextOutputSequence: 0, attachmentCount: 1,
+          startedAt: new Date().toISOString(), endedAt: null
+        },
+        replay: []
+      }));
+      const workspaceRoot = await mkdtemp(join(tmpdir(), "space-public-login-workspaces-"));
+      const app = await createApp({
+        store,
+        cliLoginObservationIntervalMs: 10,
+        config: getApiConfig({
+          SPACE_CLI_ENABLED: "true",
+          SPACE_PUBLIC_DISTRIBUTION: "true",
+          SPACE_CLI_COMMAND_PATH: commandDir,
+          SPACE_CLI_HOST_SOCKET: join(commandDir, "host.sock"),
+          SPACE_CONNECTOR_KEY_FILE: join(commandDir, "connector.key"),
+          SPACE_CLI_WORKSPACE_ROOT: workspaceRoot
+        }),
+        cliHostClient: {
+          health: async () => ({ hostPid: 1, startedAt: new Date().toISOString(), buildCommit: null, sessions: [] }),
+          inspect: async () => null, attach, input: async () => ({ accepted: true, acceptedAtMs: Date.now() }),
+          resize: async () => undefined, detach: async () => true, terminate: async () => true, close: async () => undefined
+        } as CreateAppOptions["cliHostClient"],
+        auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false }
+      });
+      const login = await app.inject({
+        method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" }
+      });
+      const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
+      const csrf = await app.inject({ method: "GET", url: "/api/auth/csrf", headers: { cookie } });
+      const created = cliLoginResponseSchema.parse((await app.inject({
+        method: "POST",
+        url: `/api/rooms/${encodeURIComponent(room.id)}/cli-login`,
+        headers: { cookie, [csrfHeaderName]: csrf.json().csrfToken as string },
+        payload: { runtimeId: "cli:grok" }
+      })).json());
+      const messages: PaneCliWebSocketServerMessage[] = [];
+      const socket = await app.injectWS(
+        `/api/panes/${encodeURIComponent(created.pane.id)}/cli/terminal` +
+        `?sessionId=${encodeURIComponent(created.session.session.sessionId)}` +
+        `&token=${encodeURIComponent(created.session.websocket?.token ?? "")}`,
+        { headers: { cookie } },
+        { onInit(ws) { ws.on("message", (raw) => messages.push(decodeWsMessage(raw))); } }
+      );
+      await waitForWsMessage(messages, (message) => message.type === "ready");
+      expect(actions).toContain("credential-observation");
+      expect(attach.mock.calls[0]?.[0].spawn?.args).toEqual(["login"]);
+
+      // The session after the login opens in the room's own folder: in /etc Claude asked to trust the folder, and "No" left a dead pane.
+      ready = true;
+      await waitForWsMessage(messages, (message) => message.type === "session_replaced");
+      const { cwd } = store.getActivePaneCliSession(created.pane.id)!;
+      expect(cwd).toContain(`${workspaceRoot}/`);
+      expect((await stat(cwd!)).isDirectory()).toBe(true);
+      socket.terminate();
+      await app.close();
+    } finally {
+      await new Promise((resolve) => agent.close(resolve));
+    }
   });
 
   it("replaces Grok LOGIN with NORMAL only after its foreground smoke exits successfully", async () => {

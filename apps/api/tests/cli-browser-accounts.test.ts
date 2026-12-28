@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { FREELANCE_EGRESS_ROUTES } from "@space/contracts";
+import { FREELANCE_EGRESS_ROUTES, resolveFreelanceCopilotPaneMetadata } from "@space/contracts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -221,6 +221,24 @@ describe("CLI browser bridge Google account selection", () => {
     expect(store.getActiveBrowserHandoffRequest("browser_session:relaunched")).toMatchObject({ paneId: browserPane.id, requestedByType: "AGENT",
       requestedById: "cli:cli_session:job", reason: "Sign in to the careers site", status: "REQUESTED" });
     expect(store.getBrowserHandoffRequest(asked.handoffRequestId)?.status).toBe("CANCELLED");
+  });
+
+  it("moves a Freelance Copilot on the same Chrome to the chosen route instead of the pane back to its route (operator 21/12)", async () => {
+    const { room, browserPane } = fixture(admin.id);
+    const freelance = fixture(admin.id, undefined, "FREELANCE_COPILOT");
+    const setup = resolveFreelanceCopilotPaneMetadata(store.getPane(freelance.browserPane.id).freelanceCopilotMetadata);
+    store.updateFreelanceCopilotMetadata(freelance.browserPane.id, { ...setup, settings: { ...setup.settings, browserEgress: "greece" } });
+    const shared = `${root}/profiles/shared-account`;
+    for (const pane of [browserPane, freelance.browserPane]) store.createPaneBrowserSession({ sessionId: `browser_session:shared-${pane.id.slice(5)}`, agentNumber: 1,
+      paneId: pane.id, roomId: pane.id === browserPane.id ? room.id : freelance.room.id, profileId: "profile:shared", profilePath: shared, viewport: "desktop", status: "READY", isActive: true });
+    stop.mockClear(); start.mockClear();
+    const signed = signSession({ id: admin.id, email: admin.email, role: "ADMIN" }, "test-cli-browser-accounts-secret");
+    const headers = { cookie: `space_session=${signed}`, "x-space-csrf-token": createCsrfToken(signed, "test-cli-browser-accounts-secret")! };
+    const put = await app.inject({ method: "PUT", url: `/api/panes/${browserPane.id}/browser/route`, headers, payload: { route: "thailand" } });
+    expect(put.json(), put.body).toMatchObject({ route: "thailand", restarted: true });
+    expect(store.getPane(freelance.browserPane.id).freelanceCopilotMetadata?.settings.browserEgress).toBe("thailand");
+    expect(stop).toHaveBeenCalledWith(freelance.browserPane.id, expect.any(String), expect.anything());
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ pane: expect.objectContaining({ id: freelance.browserPane.id }) }), expect.anything());
   });
 
   it("starts a hung Chrome again after its stop times out at the host, once the host's stop closes it (21/11, Job Copilot Andy)", async () => {

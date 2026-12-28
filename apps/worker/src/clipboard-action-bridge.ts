@@ -10,11 +10,11 @@ import {
   type SpaceClipboardToolId
 } from "@space/contracts";
 import { redactMemoryText, type SpaceStore } from "@space/runtime";
+import { bridgeOutput } from "./bridge-output.js";
 
 const clipboardActionBlockPattern = /```space-clipboard-actions\s*([\s\S]*?)```/gi;
 const listPreviewCharacters = 800;
 const getTextCharacters = 6_000;
-const bridgeOutputCharacters = 12_000;
 
 export interface ParsedClipboardActionBlock {
   found: boolean;
@@ -226,7 +226,7 @@ export async function executeClipboardActionBridge(input: {
 
   return {
     cleanedContent,
-    toolMessageContent: redactMemoryText(lines.join("\n")).slice(0, bridgeOutputCharacters),
+    toolMessageContent: bridgeOutput(lines),
     executedActionCount
   };
 }

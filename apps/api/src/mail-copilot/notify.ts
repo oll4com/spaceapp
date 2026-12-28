@@ -1,8 +1,12 @@
-import { MAIL_FLAG_YES_NO, makeNeedsYouAsk, mailFlagAsksYesNo, resolveMailCopilotPaneMetadata, type MailComposeInput, type MailCopilotEvent, type NeedsYouAsk, type Pane, type SpaceNotification } from "@space/contracts";
+import { cutAtBoundary, MAIL_FLAG_YES_NO, makeNeedsYouAsk, NEEDS_YOU_IGNORE, resolveMailCopilotPaneMetadata, type MailComposeInput, type MailCopilotEvent, type NeedsYouAsk, type Pane, type SpaceNotification } from "@space/contracts";
 import type { NotificationService } from "../notifications/service.js";
+import { readsAs } from "../nous/held-once-reads.js";
 import { allNotifications } from "../nous/pane-notices.js";
+import { foldTargetOf } from "../notifications/folded-cards.js";
 import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
+import { firstSentence } from "../notifications/needs-you-brief.js";
 import { statedPayload, withStated } from "../notifications/needs-you-gate.js";
+import type { TextClassify } from "../text-classifier.js";
 
 const NEEDS_YOU = new Set(["QUESTION", "REVIEW_REQUESTED", "NEEDS_USER", "RULE_PROPOSED"]);
 const RESOLVES = new Set(["ANSWERED", "REVIEW_DECIDED", "RULE_DECIDED"]);
@@ -25,19 +29,14 @@ export const sameMailKey = (event: Pick<MailCopilotEvent, "accountEmail" | "mess
   ? `mail:${event.accountEmail}:${sender.toLowerCase()}:${event.createdAt.slice(0, 10)}:${subject.toLowerCase().replace(/\s+/g, " ").trim()}`
   : `mail:${event.accountEmail}:${event.messageId ?? event.id}`).slice(0, 200);
 
-const SECURITY_ALERT = /ύποπτ\S* (?:σύνδεσ|δραστηριότ|είσοδ)|ειδοποι\S* (?:ασφαλείας|σύνδεσης)|νέα\S* σύνδεσ|suspicious (?:sign[- ]?in|login|activity)|unusual (?:sign[- ]?in|activity)|security alert|new (?:sign[- ]?in|login)/i;
-const PAYMENT_FAILED = /αποτυχ\S* (?:πληρωμ|χρέωσ)|(?:πληρωμή|χρέωση)[^.·]{0,40}απέτυχε|απέτυχε η (?:χρέωση|πληρωμή)|ληξιπρόθεσμ|χωρίς έγκυρη πληρωμή|payment (?:failed|failure|declined|unsuccessful)|(?:failed|declined|unsuccessful) payment|(?:charge|card)[^.]{0,30}(?:declined|failed)|past due|overdue/i;
-const ALREADY_ASKED = /αντίγραφ|διπλότυπ|ήδη (?:έχει )?(?:τεθεί|ανοιχτ|αναφερθεί)|already (?:asked|open|reported)|duplicate|copy of/i;
 /**
  * Nous decision 8/12 (audit C21, operator 30/11 split rule kept): a no-ask report of a security alert or a failed payment gets its question card
- * (7 d before: 92 of 118 reports in a day said "nothing to do", among them a suspicious sign-in and Workspace/LinkedIn payment failures). A copy of
- * one already asked stays a report.
+ * (7 d before: 92 of 118 reports in a day said "nothing to do", among them a suspicious sign-in and Workspace/LinkedIn payment failures). Φ3 (11): the
+ * copilot's typed `alert` decides, never the report's words; a copy of one already asked carries askedIn and no alert.
  */
-export function mailMustAsk(message: string): string | null {
-  if (ALREADY_ASKED.test(message)) return null;
-  if (SECURITY_ALERT.test(message)) return "Security alert on this account: was it you? If not, secure the account.";
-  if (PAYMENT_FAILED.test(message)) return "A payment failed: update the payment method, or let the service lapse?";
-  return null;
+export function mailMustAsk(alert: unknown): string | null {
+  return alert === "SECURITY_ALERT" ? "Security alert on this account: was it you? If not, secure the account."
+    : alert === "PAYMENT_FAILED" ? "A payment failed: update the payment method, or let the service lapse?" : null;
 }
 
 /** Whether a Mail Copilot event may raise or resolve a Space notification (checked before any lookup). */
@@ -47,7 +46,7 @@ export function mailCopilotEventNotifies(event: MailCopilotEvent): boolean {
 
 /** New mail (INFO), what the copilot waits on (ATTENTION), learned and retired rules (INFO) and their resolutions, by the pane's settings. */
 export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { roomId: string; pane: Pane; owner: string;
-  notifications: Pick<NotificationService, "raise" | "resolve"> & Partial<Pick<NotificationService, "list">> }): Promise<void> {
+  notifications: Pick<NotificationService, "raise" | "resolve"> & Partial<Pick<NotificationService, "list">>; classify?: TextClassify }): Promise<void> {
   const { roomId, pane, owner, notifications } = input;
   const settings = resolveMailCopilotPaneMetadata(pane.mailCopilotMetadata).settings;
   const key = String(event.payload.questionId ?? event.payload.reviewId ?? event.payload.ruleId ?? event.id);
@@ -59,7 +58,7 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
   }
   if (event.type === "MAIL_RECEIVED") {
     // A mail an approved rule already archived or trashed on arrival, or a copy of our own send, is no news (plan 7CXNVWatGSsd C14, C15).
-    if (!settings.notifications.newMail || !event.accountEmail || !event.threadId || event.payload.organizedBy || event.payload.ownCopy || event.payload.campaignMail) return;
+    if (!settings.notifications.newMail || !event.accountEmail || !event.threadId || event.payload.restored || event.payload.organizedBy || event.payload.ownCopy || event.payload.campaignMail) return;
     if (settings.notifications.mutedAccounts.some((email) => email.toLowerCase() === event.accountEmail!.toLowerCase())) return;
     const from = event.payload.from as { name?: string; address?: string } | undefined;
     const subject = typeof event.payload.subject === "string" && event.payload.subject ? event.payload.subject : "(no subject)";
@@ -76,7 +75,7 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
   const link = { roomId, paneId: pane.id, target: event.threadId && event.accountEmail ? `thread:${event.accountEmail}:${event.threadId}` : `event:${event.id}` };
   if (event.type === "NEEDS_USER") {
     const own = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
-    const question = own ?? mailMustAsk(event.message);
+    const question = own ?? mailMustAsk(event.payload.alert);
     // Space's own ask is one card per thread, like its report (C20): the copilot reports the same alert every round.
     const askKey = !own && question && event.accountEmail && event.threadId ? `must-ask:${event.accountEmail}:${event.threadId}` : key;
     // Words on the card hand the mail to the copilot (Send to AI), an option acknowledges.
@@ -85,7 +84,7 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
       ...(event.accountEmail && event.threadId ? { reportKey: `mail-copilot:report:${event.accountEmail}:${event.threadId}`.slice(0, 200) } : {}),
       message: event.message, dedupeKey: mailCopilotNoticeKey(askKey), checked: mailChecked(event, pane), telegram: telegram === true,
       ask: question ? makeNeedsYouAsk(question, { kind: "MAIL_FIX", ...(event.accountEmail ? { account: event.accountEmail } : {}), ...(event.threadId ? { threadId: event.threadId } : {}) },
-        mailNeedsUserOptions(question)) : null });
+        await mailNeedsUserOptions(question, input.classify)) : null });
     return;
   }
   if (FIX_NEWS.has(event.type)) {
@@ -104,7 +103,7 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
   }
   await notifications.raise(withStated({ ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", kind: event.type, severity: "ATTENTION",
     title: `Mail Copilot needs you (${pane.title})`, body: event.type === "REVIEW_REQUESTED" ? reviewBody(event.message) : event.message, link,
-    dedupeKey: mailCopilotNoticeKey(key), payload: { eventId: event.id, ask: mailAsk(event), ...(event.payload.operatorReads ? { operatorReads: event.payload.operatorReads } : {}),
+    dedupeKey: mailCopilotNoticeKey(key), payload: { eventId: event.id, asker: pane.title, ask: mailAsk(event), ...(event.payload.operatorReads ? { operatorReads: event.payload.operatorReads } : {}),
       ...(MAIL_DECISION_BRIEF[event.type] ? statedPayload("MAIL_COPILOT", MAIL_DECISION_BRIEF[event.type]!) : {}),
       ...(event.type === "REVIEW_REQUESTED" ? mailReview(event) : {}) }, telegram }, event));
 }
@@ -120,12 +119,14 @@ const MAIL_DECISION_BRIEF: Partial<Record<string, { why: string; effects: string
 
 export const ASK_KINDS = ["NEEDS_USER", "QUESTION", "REVIEW_REQUESTED"] as const;
 const day = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
-/** A mail question's answers: Yes / No only when it asks yes or no. */
-export const mailNeedsUserOptions = (question: string) => [...(mailFlagAsksYesNo(question) ? MAIL_FLAG_YES_NO : []), "I handled it", "Ignore it"];
+const YES_NO_QUESTION = `The text is one question a mail assistant asks its operator. YES_NO: it asks one thing and a plain Yes or a plain No answers it, also when it adds what follows from a No or a Yes ("was it you? If not, secure the account"). OTHER: it asks what, which, who, when or how, it offers two or more ways to go ("reject it or ask for a free one?"), or it asks nothing.`;
+/** A mail question's answers: Yes / No only when it asks yes or no (unread, it offers neither: the card takes words). */
+export const mailNeedsUserOptions = async (question: string, classify?: TextClassify) =>
+  [...(await readsAs("YES_NO", YES_NO_QUESTION, question, classify) ? MAIL_FLAG_YES_NO : []), "I handled it", NEEDS_YOU_IGNORE];
 /** A re-asked mail's question: the event's own ask, else Space's must-ask, else one naming the sender and the subject (or the copilot's first sentence). */
 export function reaskQuestion(event: Pick<MailCopilotEvent, "message" | "payload">, from: string | undefined, subject: string | undefined): string {
-  const about = subject?.trim() || event.message.split(/(?<=[.!?;·])\s|\n/)[0]!.trim().slice(0, 150);
-  return typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : mailMustAsk(event.message)
+  const about = subject?.trim() || firstSentence(event.message).slice(0, 150);
+  return typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : mailMustAsk(event.payload.alert)
     ?? `What should happen with the mail ${from?.trim() ? `from ${from.trim()} ` : ""}about "${about}"?`;
 }
 /** Why a re-asked card came back: since when the mail waits and how the previous card on its thread ended. */
@@ -145,7 +146,7 @@ export function reaskWhy(since: string, previous: Pick<SpaceNotification, "paylo
  * its body says since when the mail waits and how the previous card ended.
  */
 export async function reaskLostNeedsUser(kept: Array<{ event: MailCopilotEvent; receivedAt: string | null; from?: string; subject?: string }>, input: { roomId: string; pane: Pane; owner: string;
-  notifications: Pick<NotificationService, "raise" | "list"> }): Promise<number> {
+  notifications: Pick<NotificationService, "raise" | "list">; classify?: TextClassify }): Promise<number> {
   const { roomId, pane, owner, notifications } = input;
   if (!kept.length || !resolveMailCopilotPaneMetadata(pane.mailCopilotMetadata).settings.notifications.needsYou) return 0;
   const cards = (await Promise.all(ASK_KINDS.map((kind) => allNotifications(notifications.list, owner, { status: kind === "NEEDS_USER" ? "ALL" : "WAITING", source: "MAIL_COPILOT", kind }))))
@@ -156,14 +157,22 @@ export async function reaskLostNeedsUser(kept: Array<{ event: MailCopilotEvent; 
     const target = `thread:${event.accountEmail}:${event.threadId}`;
     const since = receivedAt ?? event.createdAt;
     const answeredAt = (card: (typeof cards)[number]) => (card.payload.answer as { at?: unknown } | undefined)?.at;
-    if (cards.some((card) => card.link?.target === target && (card.status === "OPEN" || card.status === "READ"
-      || String(answeredAt(card) ?? "") >= since || (card.payload.reasked === true && card.createdAt >= since)))) continue;
+    const closedSince = (card: (typeof cards)[number]) => String(card.resolvedAt ?? card.updatedAt) >= since;
+    const settled = (on: string) => cards.some((card) => card.link?.target === on && (card.status === "OPEN" || card.status === "READ"
+      || String(answeredAt(card) ?? "") >= since || (card.payload.reasked === true && card.createdAt >= since)
+      // 21/12: a card closed as a duplicate since the newest mail rides on the card it repeats (folded-cards.ts), which asks it; never re-asked here.
+      || (foldTargetOf(card.payload.resolvedReason, card.id) !== null && closedSince(card))
+      // 21/12 (8af90c1c, 916f26c6: Nous closed them as duplicates, the next scan asked again): Nous closed it with a reason, so it was decided, not lost.
+      || (card.status === "RESOLVED" && card.payload.resolvedBy === "nous" && closedSince(card))));
+    // 21/12 (8b7c85b4): the copilot said the question is asked on another thread's card (askedIn), which decides this thread too.
+    const askedIn = typeof event.payload.askedIn === "string" ? `thread:${event.accountEmail}:${event.payload.askedIn}` : null;
+    if (settled(target) || (askedIn !== null && askedIn !== target && settled(askedIn))) continue;
     const question = reaskQuestion(event, from, subject);
     const why = reaskWhy(since, cards.filter((card) => card.link?.target === target).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]);
     await raiseNeedsUserSplit((card) => notifications.raise(withStated(card, event)), { ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", link: { roomId, paneId: pane.id, target },
       paneTitle: pane.title, eventId: event.id, reportKey: `mail-copilot:report:${event.accountEmail}:${event.threadId}`.slice(0, 200), message: `${event.message}\n\n${why}`,
       dedupeKey: mailCopilotNoticeKey(`reask:${event.accountEmail}:${event.threadId}`).slice(0, 200), checked: mailChecked(event, pane), telegram: false, payload: { reasked: true, ownTopic: true },
-      ask: makeNeedsYouAsk(question, { kind: "MAIL_FIX", account: event.accountEmail, threadId: event.threadId }, mailNeedsUserOptions(question)) });
+      ask: makeNeedsYouAsk(question, { kind: "MAIL_FIX", account: event.accountEmail, threadId: event.threadId }, await mailNeedsUserOptions(question, input.classify)) });
     raised += 1;
   }
   return raised;
@@ -174,7 +183,7 @@ function mailReview(event: MailCopilotEvent): { review?: Record<string, unknown>
   const draft = event.payload.draft as MailComposeInput | undefined;
   if (!draft?.text) return {};
   const files = Array.isArray(event.payload.attachments) ? event.payload.attachments as Array<{ filename?: unknown }> : [];
-  return { review: { text: draft.text, from: typeof event.payload.from === "string" ? event.payload.from : draft.account, to: draft.to, cc: draft.cc ?? [],
+  return { review: { text: draft.text, from: typeof event.payload.from === "string" ? event.payload.from : draft.account, to: draft.to, cc: draft.cc ?? [], bcc: draft.bcc ?? [],
     subject: draft.subject, attachments: files.map((file) => String(file.filename ?? "")).filter(Boolean), inReplyTo: draft.inReplyToMessageId ?? null } };
 }
 
@@ -185,13 +194,17 @@ function mailReview(event: MailCopilotEvent): { review?: Record<string, unknown>
 function reviewQuestion(event: MailCopilotEvent): { question?: string } {
   const draft = event.payload.draft as MailComposeInput | undefined;
   if (!draft?.to?.length) return {};
-  return { question: mailReviewQuestion(draft.to, typeof event.payload.from === "string" ? event.payload.from : draft.account, Boolean(draft.inReplyToMessageId || draft.threadId)) };
+  return { question: mailReviewQuestion(draft.to, typeof event.payload.from === "string" ? event.payload.from : draft.account, Boolean(draft.inReplyToMessageId || draft.threadId), draft.cc?.length, draft.bcc?.length) };
 }
-/** What Approve does, in one line (also the rebuild's, needs-you-remake.ts). */
-export const mailReviewQuestion = (to: readonly string[], from: string, reply: boolean) => `Send ${reply ? "this reply" : "this new mail"} to ${to.join(", ")} from ${from}?`;
-/** The card body of a review: its summary, a "Replaces mailrev:…" lead said in words. */
-export const reviewBody = (message: string) => message.replace(/^Review: Replaces mailrev:[\w-]+\.?\s*/, "Review: a corrected draft of an earlier one. ");
+/** What Approve does, in one line (also the rebuild's, needs-you-remake.ts). 22/12: seven Bcc customers were a mail "to" our own address, so hidden recipients are counted; the card lists them all. */
+export const mailReviewQuestion = (to: readonly string[], from: string, reply: boolean, cc = 0, bcc = 0) => {
+  const more = [cc && `${cc} in Cc`, bcc && `${bcc} in Bcc`].filter(Boolean).join(", ");
+  return `Send ${reply ? "this reply" : "this new mail"} to ${cutAtBoundary(to.join(", "), 160)}${more ? ` (plus ${more})` : ""} from ${from}?`;
+};
+/** The card body of a review: its summary, another draft's id said in words (its `replaces` closes that draft; the id tells the operator nothing). */
+export const reviewBody = (message: string) => message.replace(/\bmailrev:[\w-]+/g, "an earlier draft"); // format: id-prefix
 
+// format: id-prefix
 const ITEM_IDS = /\bmail(?:rev|q):[\w-]+/g;
 /** Goal 7365014c (27/11 card 9f8d98b7: mailrev:exampleRev23 decided at 16:46, the agent's "approve it in Mail Copilot" card stayed open until the
  *  operator marked it Failed): an agent needs-you card that asks for this item and no other closes with it. */

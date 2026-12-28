@@ -7,6 +7,7 @@ import { readSetupAssistantProof } from "./installation-handoff.js";
 import { readVerifiedFreeModel } from "./verified-free-model.js";
 import { isolatedOpenCodeEnvironment, listFreeModels, openCodeExecutor, openCodeRunText, parseFreeModelCatalog } from "@space/opencode-control";
 
+// format: secret-redaction
 const credentialValue = /(?:sk-[a-zA-Z0-9_-]{12,}|AKIA[A-Z0-9]{16}|(?:api[_ -]?key|access[_ -]?token|password|secret)\s*[=:]\s*\S+)/i;
 const questionSchema = z.string().trim().min(1).max(1200).refine(value => !credentialValue.test(value), "Keep credentials in their dedicated connection forms.");
 const responseSchema = z.object({ message: z.string().trim().min(1).max(1800).refine(value => !credentialValue.test(value)) }).strict();
@@ -14,7 +15,7 @@ const unavailable = { available: false as const, modelId: null, message: "The se
 type Options = { store: SpaceStore; memoryRoot?: string; handoffRoot?: string; installationSecret?: string; scratchRoot: string; command?: string; signal?: AbortSignal;
   /** A public install has no OpenCode in core (1.1.7 decision B): the CLI container's OpenCode answers through the credential agent. */
   openCodeText?: (modelId: string, prompt: string, timeoutMs: number, signal?: AbortSignal) => Promise<string | null>;
-  openCodeModels?: (provider: string) => Promise<string> };
+  openCodeModels?: (provider: string, timeoutMs?: number) => Promise<string> };
 
 /** Conversation uses only selected IDs/statuses and the authenticated allowlisted installation projection. */
 export async function answerSetupQuestion(options: Options & { ownerId: string }, question: string) {
@@ -46,7 +47,7 @@ export async function answerSetupQuestion(options: Options & { ownerId: string }
   try {
     let message: string | null;
     if (options.openCodeText && options.openCodeModels) {
-      if (!parseFreeModelCatalog(await options.openCodeModels("opencode")).includes(modelId)) return unavailable;
+      if (!parseFreeModelCatalog(await options.openCodeModels("opencode", 10_000)).includes(modelId)) return unavailable;
       message = respond(await options.openCodeText(modelId, prompt, 25_000, options.signal));
     } else message = await answerLocally(options, modelId, prompt, respond);
     if (!message || await readVerifiedFreeModel(options.memoryRoot) !== modelId) return unavailable;

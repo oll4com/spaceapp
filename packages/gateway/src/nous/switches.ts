@@ -12,6 +12,7 @@ import type { AdminAudit, AdminCaller } from "./admin.js";
  */
 export const SWITCH_CHANGED = "ngw_switch_changed";
 export const SWITCHES = {
+  // format: id-prefix
   provider_off: /^(CLAUDE|CODEX|GEMINI)(:[a-z0-9-]{2,16}:(paid|trial))?$/, // a provider everywhere, or in one pool
   model_off: /^[a-z0-9][a-z0-9.-]{1,79}$/,
   user_traffic_only: /^\*$/, // BACKGROUND refused everywhere

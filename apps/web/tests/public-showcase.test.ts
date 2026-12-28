@@ -42,7 +42,6 @@ describe("isolated public showcase", () => {
     const { runtime } = createDemoRuntime({ fixture: createShowcaseFixture() });
     expect(runtime.api.harnessUrl).toContain("demo/media/harness-preview.html");
     const agent = await runtime.api.roomAgent(createShowcaseFixture().rooms[0]!.id);
-    expect(agent.messages).toHaveLength(2);
-    expect(agent.roomInventory?.totalPanes).toBe(4);
+    expect(agent).toMatchObject({ messages: [], monitor: { enabled: true } });
   });
 });

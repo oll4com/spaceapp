@@ -22,10 +22,10 @@ export const releasesReportSchema = z.object({
     verifiedCommit: z.string().max(40).nullable(),
     url: z.string().max(200)
   }).strict(),
-  pending: z.array(releasePendingChangeSchema).max(200),
+  pending: z.array(releasePendingChangeSchema),
   pendingCount: z.number().int().min(0),
   promotion: deployQueueTicketSchema.nullable(),
-  hotfixes: z.array(deployQueueTicketSchema).max(50),
+  hotfixes: z.array(deployQueueTicketSchema),
   devQueue: deployQueueReportSchema
 }).strict();
 

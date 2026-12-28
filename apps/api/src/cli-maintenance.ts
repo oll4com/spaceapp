@@ -396,7 +396,7 @@ export class CliMaintenanceManager {
   applyPlan(planId: string, input: MaintenanceApplyRequest, actorUserId: string): Promise<AdminOperationRun> {
     return this.enqueue(async () => {
       const parsed = maintenanceApplyRequestSchema.parse(input);
-      const runs = await this.options.store.listAdminOperationRuns(500);
+      const runs = await this.options.store.listAdminOperationRuns();
       const existing = runs.find(r => r.operationType === "CLI_MAINTENANCE_APPLY" &&
         (r.result.planId === planId || (r.actorUserId === actorUserId && r.result.idempotencyKey === parsed.idempotencyKey)));
       if (existing) {
@@ -425,7 +425,7 @@ export class CliMaintenanceManager {
 
   private async createPlannedRun(operationType: AdminOperationRun["operationType"], actorUserId: string,
     result: Record<string, unknown>, summary: string): Promise<AdminOperationRun> {
-    const active = (await this.options.store.listAdminOperationRuns(500)).find(r => cliOperationTypes.has(r.operationType) && activeStatuses.has(r.status));
+    const active = (await this.options.store.listAdminOperationRuns()).find(r => cliOperationTypes.has(r.operationType) && activeStatuses.has(r.status));
     if (active) throw new CliMaintenanceError("CLI_MAINTENANCE_IN_PROGRESS", "A maintenance operation is already in progress.", 409);
     const run = await this.options.store.createAdminOperationRun({ operationType, actorUserId: idSchema.parse(actorUserId), result, summary });
     try { await this.dispatcher.dispatch(run.id); }
@@ -455,7 +455,7 @@ export class CliMaintenanceManager {
         503
       );
     }
-    const active = (await this.options.store.listAdminOperationRuns(500)).find(
+    const active = (await this.options.store.listAdminOperationRuns()).find(
       (run) => cliOperationTypes.has(run.operationType) && activeStatuses.has(run.status)
     );
     if (active) {
@@ -499,7 +499,7 @@ export class CliMaintenanceManager {
   }
 
   async list(): Promise<AdminOperationRun[]> {
-    return (await this.options.store.listAdminOperationRuns(100))
+    return (await this.options.store.listAdminOperationRuns())
       .filter((run) => cliOperationTypes.has(run.operationType))
       .map(redactRun);
   }
@@ -541,7 +541,7 @@ export class CliMaintenanceManager {
         .filter((setting) => setting.enabled)
         .map((setting) => setting.runtimeId)
     );
-    const runs = (await this.options.store.listAdminOperationRuns(500))
+    const runs = (await this.options.store.listAdminOperationRuns())
       .filter((run) => ["CLI_MAINTENANCE_REPAIR", "CLI_MAINTENANCE_APPLY"].includes(run.operationType));
     const handoffs = (
       await Promise.all(runs.map((run) => this.options.store.listCliMaintenanceAuthHandoffs(run.id)))
@@ -557,7 +557,7 @@ export class CliMaintenanceManager {
 
   async completeAuthHandoffsForRuntime(runtimeId: string): Promise<CliMaintenanceAuthHandoff[]> {
     const parsedRuntimeId = cliToggleRuntimeIdSchema.parse(runtimeId);
-    const runs = (await this.options.store.listAdminOperationRuns(500))
+    const runs = (await this.options.store.listAdminOperationRuns())
       .filter((run) => ["CLI_MAINTENANCE_REPAIR", "CLI_MAINTENANCE_APPLY"].includes(run.operationType));
     const completed: CliMaintenanceAuthHandoff[] = [];
 

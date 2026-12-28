@@ -21,18 +21,18 @@ const accountParamsSchema = z.object({ accountId: accountIdSchema }).strict();
 const keyParamsSchema = z.object({ keyId: keyIdSchema }).strict();
 const isoQuery = z.string().max(40).refine((value) => Number.isFinite(Date.parse(value)), "Expected a date and time.");
 /** A query parameter given once or repeated. */
-const many = <T extends z.ZodTypeAny>(item: T, max: number) => z.union([item, z.array(item).max(max)])
+const many = <T extends z.ZodTypeAny>(item: T) => z.union([item, z.array(item)])
   .transform((value) => (Array.isArray(value) ? value : [value]) as z.output<T>[]).optional();
 const logFilterQuery = {
   q: z.string().trim().min(1).max(200).optional(),
   from: isoQuery.optional(),
   to: isoQuery.optional(),
-  account: many(accountIdSchema, 100),
-  key: many(keyIdSchema, 100),
-  model: many(z.string().min(1).max(160), 100),
-  provider: many(gatewayProviderSchema, 20),
-  status: many(gatewayLogStatusCategorySchema, 5),
-  client: many(z.string().min(1).max(80), 50)
+  account: many(accountIdSchema),
+  key: many(keyIdSchema),
+  model: many(z.string().min(1).max(160)),
+  provider: many(gatewayProviderSchema),
+  status: many(gatewayLogStatusCategorySchema),
+  client: many(z.string().min(1).max(80))
 };
 const logsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),

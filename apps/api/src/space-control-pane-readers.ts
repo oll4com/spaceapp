@@ -3,7 +3,7 @@ import type { SpaceStore } from "@space/runtime";
 import { fetchOpenCodeCurrentModel, type OpenCodeServerControl } from "@space/opencode-control";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import { findRuntime, type createCliRuntimeRegistryCache } from "./cli-runtimes.js";
-import type { createNativeCliModelCatalog } from "./cli-native-model-picker.js";
+import type { createNativeCliModelCatalog } from "./cli-adapters/model-picker.js";
 import { isOpenCodeDirectParityRuntime } from "./cli-parity.js";
 import { verifyGeminiPaneSession } from "./gemini-session-verification.js";
 import type { createRoomPaneCommands } from "./room-pane-commands.js";
@@ -54,7 +54,7 @@ export function createControlPaneReaders({
         if (pane.mode === "YOUTUBE") {
           try {
             const pb = await youtubePlaybackStore.getByPaneId(pane.id);
-            const effectiveTitle = pb?.title || (pane.title && !/^YouTube( \d+)?$/i.test(pane.title) ? pane.title : null);
+            const effectiveTitle = pb?.title || (pane.title && pane.title.replace(/ \d+$/, "").toLowerCase() !== "youtube" ? pane.title : null);
             if (effectiveTitle || pb?.videoId) {
               return {
                 mediaTitle: effectiveTitle,

@@ -1,7 +1,8 @@
-import { roomOpenCodeTerminalState } from "../src/room-terminal-screen.js";
+import { roomOpenCodeTerminalState } from "../src/cli-adapters/screen.js";
 import { describe, expect, it } from "vitest";
 import { codexTaskTimelineReducer, openCodeTaskTimeline, summarizeNativeTasks } from "../src/room-task-telemetry.js";
-import { projectRoomTerminalScreen, roomTerminalState, roomTerminalInterruptKey, roomTerminalMode } from "../src/room-terminal-screen.js";
+import { projectRoomTerminalScreen } from "../src/room-terminal-screen.js";
+import { roomTerminalState, roomTerminalInterruptKey, roomTerminalMode } from "../src/cli-adapters/screen.js";
 const at = (seconds: number) => new Date(Date.UTC(2026, 8, 5, 10, 0, seconds)).toISOString();
 const event = (seconds: number, type: string, payload: unknown) => JSON.stringify({ timestamp: at(seconds), type, payload });
 

@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+  freelanceQuestionAskSchema, jobApplyQuestionAskSchema, mailCopilotQuestionAskSchema, makeNeedsYouAsk, marketingPostUpdateSchema, marketingQuestionAskSchema,
   createPaneInputSchema, defaultMarketingCopilotPaneMetadata, effectiveMarketingAutonomy, MARKETING_CHANNELS, marketingCopilotPaneMetadataSchema,
   marketingUrlMatchesChannel, resolveMarketingCopilotPaneMetadata, roomPaneBatchItemSchema, userSettingsSchema
 } from "../src/index.js";
 
 describe("Marketing Copilot contracts", () => {
+  it("takes any number of assets, and only as many question options as the Needs you card shows", () => {
+    const assets = Array.from({ length: 11 }, (_, index) => ({ artifactId: `artifact:${index}`, label: `Shot ${index}` }));
+    expect(marketingPostUpdateSchema.parse({ assets }).assets).toHaveLength(11);
+    const options = Array.from({ length: 7 }, (_, index) => `Option ${index}`);
+    expect(makeNeedsYouAsk("Which?", { kind: "NOUS" }, options.slice(0, 6)).options).toHaveLength(6);
+    for (const schema of [marketingQuestionAskSchema, freelanceQuestionAskSchema, mailCopilotQuestionAskSchema, jobApplyQuestionAskSchema]) {
+      expect(schema.safeParse({ question: "Which?", options: options.slice(0, 6) }).success).toBe(true);
+      expect(schema.safeParse({ question: "Which?", options }).success).toBe(false);
+    }
+  });
+
   it("reads unconfigured panes as Assist with every channel on and the self-promotion-sensitive ones capped", () => {
     const metadata = defaultMarketingCopilotPaneMetadata();
     expect(metadata.settings).toMatchObject({ autonomy: "ASSIST", paused: false, releaseCampaigns: true, notifications: { needsYou: true, published: true, telegram: false } });

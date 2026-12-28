@@ -14,6 +14,7 @@ import "../features/ui-theme/aurora-theme.css";
 import "../features/ui-theme/liquid-glass-theme.css";
 import "../features/ui-theme/jarvis-theme.css";
 import "../features/ui-theme/aira-theme.css";
+import "../features/ui-theme/workspace-chrome.css";
 
 // This entry mounts only the real feature components. It never imports App
 // or preloads the terminal renderer used by the full interactive workspace.

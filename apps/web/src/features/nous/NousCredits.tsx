@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { CREDIT_RUNWAY_GOAL_PERCENT, creditRunway, type CreditRunwayLine, type CreditRunwayVerdict, type NousProgram } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatAppDate } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockState } from "../dock-kit/DockKit.js";
 import { CreditCard } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./nous-lanes.css";
 import "./nous-credits.css";
 
@@ -60,16 +62,15 @@ function Lane({ line, t }: { line: CreditRunwayLine; t: (text: string, vars?: Re
 export function NousCredits({ active }: { active: boolean }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [programs, setPrograms] = useState<NousProgram[] | null>(null);
+  const [programs, setPrograms] = useKeptState<NousProgram[]>("programs.startup");
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     try { setPrograms((await api.nousPrograms("startup")).programs); setError(null); } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : "The programs could not be loaded."); }
-  }, []);
+  }, [setPrograms]);
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
 
   if (error && !programs) return <div className="nous-decisions nous-lanes"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;

@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { renderHtml, sleep, startChrome } from "./lib/space-chrome-render.mjs";
+import { settingsCategoryShown } from "./lib/space-settings-category.mjs";
 import { scopeRoomList } from "./space-dots-home-check.mjs";
 
 export const OUTPUT_ROOT = "/var/lib/spaceapp-user/agent-workspace/active";
@@ -65,6 +66,8 @@ export const DOCKS = {
   "nous-load": "nous",
   // Nous on its Quotas tab (plan clipboard:FDitYcI63D9R), the same way.
   "nous-quotas": "nous",
+  // Nous on its ADMIN-only Token costs tab (--token-usage), the same way.
+  "nous-tokens": "nous",
   // Nous on its ADMIN-only Task runs tab (plan clipboard:GA__W4qBxSPR), the same way.
   "nous-task-runs": "nous",
   // Nous on its Goals tab (plan clipboard:ESIzQb7rHGQM: the stable proof of a goal's limit row), the same way.
@@ -83,7 +86,7 @@ export const DOCKS = {
   "nous-affiliate": "nous", "nous-affiliate-fullscreen": "nous"
 };
 // The Nous tab each of those docks opens on (the dock's `space.nous.ui.tab`).
-const NOUS_TABS = { "nous-load": "load", "nous-quotas": "quotas", "nous-task-runs": "taskRuns", "nous-goals": "goals", "nous-needs-you": "needs", "nous-startup": "startup", "nous-funding": "startup", "nous-jobs": "jobs", "nous-crypto": "crypto", "nous-marketing": "marketing", "nous-score": "score", "nous-plans": "plans", "nous-requests": "requests", "nous-affiliate": "affiliate", "nous-investors": "investors", "nous-affiliate-fullscreen": "affiliate" };
+const NOUS_TABS = { "nous-load": "load", "nous-quotas": "quotas", "nous-tokens": "tokens", "nous-task-runs": "taskRuns", "nous-goals": "goals", "nous-needs-you": "needs", "nous-startup": "startup", "nous-funding": "startup", "nous-jobs": "jobs", "nous-crypto": "crypto", "nous-marketing": "marketing", "nous-score": "score", "nous-plans": "plans", "nous-requests": "requests", "nous-affiliate": "affiliate", "nous-investors": "investors", "nous-affiliate-fullscreen": "affiliate" };
 // The Startup programs and Affiliate pages share the programs view: its status chips and a program's details.
 // The Inbox's tabs in the order NousInbox.tsx renders their chips.
 const INBOX_TABS = ["needs", "done", "updates", "requests"];
@@ -97,11 +100,11 @@ export const SETTINGS_SECTIONS = {
   plugins: "Plugins", "agent-capabilities": "Agent capabilities", "default-provider": "Default provider", "voice-input": "Voice input",
   releases: "Releases", "cli-pane-controls": "CLI pane controls", "date-time": "Date & time", "image-previews": "Image previews",
   "prompt-variables": "Prompt variables", "room-cache": "Room cache", "git-worktrees": "Git worktrees", diagnostics: "Diagnostics",
-  "job-copilot": "Job Copilot", "mail-copilot": "Mail Copilot", "marketing-copilot": "Marketing Copilot", "freelance-copilot": "Freelance Copilot", nous: "Nous",
+  copilots: "Copilots", nous: "Nous",
   history: "History"
 };
 
-export const HEALTH_SECTIONS = ["overview", "topology", "performance", "processes", "services", "ai", "alerts", "usage",
+export const HEALTH_SECTIONS = ["overview", "performance", "processes", "services", "ai", "alerts", "usage",
   // Resources → AI on one Accounts & quotas tab: the engine presses that tab (ACCOUNT_TABS) in the capture browser only.
   "ai-antigravity", "ai-codex", "ai-claude", "ai-api"];
 // Accounts & quotas provider tabs by their accessible name (apps/web/src/features/toolbar-metrics/ToolbarMetrics.tsx providerTabs).
@@ -230,10 +233,10 @@ export function validateStep(raw, instance) {
   return step;
 }
 
-/** Scenario file for --video: at most 20 steps and 180 seconds. */
+/** Scenario file for --video: any number of steps (each at least 500 ms) within 180 seconds. */
 export function validateScenario(raw, instance) {
-  if (!raw || typeof raw !== "object" || !Array.isArray(raw.steps) || raw.steps.length < 1 || raw.steps.length > 20) {
-    throw new Error('A video scenario is {"steps":[...]} with 1 to 20 steps.');
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.steps) || raw.steps.length < 1) {
+    throw new Error('A video scenario is {"steps":[...]} with at least one step.');
   }
   let total = 0;
   const steps = raw.steps.map((entry, index) => {
@@ -365,8 +368,8 @@ export function seedScript({ room, pane, dock, rail, appointments, tokenUsage, s
   // without --pane, the Nous board's Appointments card (the device-wide `space.nous.ui.<key>`).
   if (["week", "month"].includes(appointments)) lines.push(pane ? `localStorage.setItem(${JSON.stringify(`space.appointments.view:${pane}`)}, ${JSON.stringify(appointments)});`
     : `localStorage.setItem("space.nous.ui.appointments.view", ${JSON.stringify(JSON.stringify(appointments))});`);
-  // --token-usage: the Quotas view's Token usage period (a fresh capture browser reads the device-wide `space.nous.ui.<key>`).
-  if (["day", "week", "month"].includes(tokenUsage)) lines.push(`localStorage.setItem("space.nous.ui.tokenUsage.period", ${JSON.stringify(JSON.stringify(tokenUsage))});`);
+  // --token-usage: the Token costs view's period (a fresh capture browser reads the device-wide `space.nous.ui.<key>`).
+  if (["day", "week", "month"].includes(tokenUsage)) lines.push(`localStorage.setItem("space.nous.ui.tokenCosts.period", ${JSON.stringify(JSON.stringify(tokenUsage))});`);
   // --score-range: the Score tab's 24 h / 7 days / 30 days chip, device-wide like the period above.
   if (["24h", "7d", "30d"].includes(scoreRange)) lines.push(`localStorage.setItem("space.nous.ui.score.range", ${JSON.stringify(JSON.stringify(scoreRange))});`);
   // --requests-status / --requests-search: the Requests tab's filter and search, device-wide like the period above.
@@ -707,7 +710,7 @@ async function applyStep(page, step) {
     try {
       await page.until(`Boolean(document.querySelector(".nous-board-subhead, .nous-plans-section[aria-label='Closed with work left']"))`, "Closed with work left", 30_000);
       // The first closed card with conditions to reopen, else the group's heading.
-      await page.evaluate(`((document.querySelector(".nous-board-closed:has(ul), .nous-plan-item:has(.nous-plan-closed ul)") ?? document.querySelector(".nous-board-subhead, .nous-plans-section[aria-label='Closed with work left']")).scrollIntoView({ block: "start" }), true)`);
+      await page.evaluate(`((document.querySelector(".nous-plan-item:has(.nous-plan-closed ul)") ?? document.querySelector(".nous-board-subhead, .nous-plans-section[aria-label='Closed with work left']")).scrollIntoView({ block: "start" }), true)`);
     } catch { skipped.push("closed-plans"); }
   }
   if (step.dock === "nous-goals" && !skipped.length) {
@@ -774,6 +777,7 @@ async function applyStep(page, step) {
     const selector = JSON.stringify(`.settings-disclosure button[aria-label="${title}"], .settings-disclosure[data-title="${title}"] > h3 > button`);
     try {
       await page.until(`Boolean(document.querySelector(${selector}))`, "The Settings section", 15_000);
+      await page.until(settingsCategoryShown(JSON.parse(selector)), "The Settings category", 5_000);
       if (step.settingsFullscreen && !await page.evaluate(`(() => { const b = document.querySelector(".agent-settings-dock .dock-fullscreen-toggle");
         if (b && !b.classList.contains("is-active")) b.click(); return Boolean(b); })()`)) skipped.push("settings-fullscreen");
       await page.evaluate(`(() => { const b = document.querySelector(${selector}); if (b.getAttribute("aria-expanded") !== "true") b.click();
@@ -1050,7 +1054,7 @@ export async function capture(input, { session: given, dir: videoDir = null, fit
         report.hiddenDocks = Array.isArray(hidden) ? hidden : [];
         for (const dock of input.hideDocks) if (!report.hiddenDocks.includes(dock)) report.skipped.push(`hide-dock:${dock}`);
       }
-      // Token usage ends the Quotas view, below the fold: wait for its bars (a month of request logs reads slowly), grow the window until the whole
+      // Token costs runs below the fold: wait for its bars (a month of request logs reads slowly), grow the window until the whole
       // section fits the dock, and shoot only the section; the report names every row and any label that overlaps or is clipped.
       if (input.tokenUsage) await page.until(`Boolean(document.querySelector(".nous-token-usage .nous-load-parts"))`, "The token usage", 60_000)
         .then(async () => {

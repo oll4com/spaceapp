@@ -1,4 +1,4 @@
-// The task history cap on a real, disposable PostgreSQL: the newest-100 prune on every upsert deleted OPEN reminders and
+// The task history prune on a real, disposable PostgreSQL: the old newest-100 prune on every upsert deleted OPEN reminders and
 // scheduled tasks between runs (next_run_at NULL) once 100 newer tasks arrived (task loss 2026-10-19). Only DONE/ARCHIVED
 // tasks without a schedule are pruned. Skips with a reason when Docker or the image is missing.
 import type pg from "pg";
@@ -33,7 +33,7 @@ describe.skipIf(unavailable !== null)(`Task prune on PostgreSQL${unavailable ? `
     await server?.stop();
   });
 
-  it("keeps open and scheduled tasks while DONE/ARCHIVED history stays capped at 100", async () => {
+  it("keeps open and scheduled tasks while DONE/ARCHIVED history of the last 90 days stays, older past 100 goes", async () => {
     const user = await store.upsertUser({ id: "user:taskcap", email: "taskcap@space.local", role: "ADMIN" });
     const base = { ownerUserId: user.id, source: "MANUAL" as const };
     const kept = [
@@ -44,6 +44,9 @@ describe.skipIf(unavailable !== null)(`Task prune on PostgreSQL${unavailable ? `
     for (let index = 0; index < 150; index += 1) {
       await store.upsertTaskItem({ ...base, title: `Done ${index}`, objective: `done ${index}`, status: index % 2 ? "DONE" : "ARCHIVED" });
     }
+    expect((await store.listTaskItems(user.id, { page: 1, pageSize: 100 })).total).toBe(153);
+    await pool.query("UPDATE task_items SET last_used_at = last_used_at - interval '91 days'");
+    await store.upsertTaskItem({ ...base, title: "Done new", objective: "done new", status: "DONE" });
 
     for (const task of kept) expect(await store.getTaskItem(user.id, task.id)).toMatchObject({ status: task.status, title: task.title });
     expect((await store.listTaskItems(user.id, { page: 1, pageSize: 100 })).total).toBe(103);

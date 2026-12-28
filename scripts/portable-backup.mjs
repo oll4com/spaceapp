@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import {
   chmod,
-  chown,
+  lchown,
   lstat,
   mkdir,
   readFile,
@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import process from "node:process";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
 const backupNamePattern = /^spaceapp-backup-\d{8}T\d{9}Z$/;
@@ -58,7 +59,8 @@ export async function readDatabaseUrl(env = process.env) {
 
 export async function createFileRecord(path) {
   const digest = createHash("sha256");
-  for await (const chunk of createReadStream(path)) {
+  // 1 MB pieces: a Windows folder reads 19 MB/s with them, 12 MB/s with the default 64 KB.
+  for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 })) {
     digest.update(chunk);
   }
   return {
@@ -100,6 +102,28 @@ export async function runCommand(command, args, {
   });
 }
 
+// pg_dump writes 4 KB at a time, and each write to a Windows folder in Docker Desktop is a slow round trip (measured
+// 1.7 MB/s against 29 MB/s in 1 MB writes) while the writers are paused. The stream joins the waiting pieces.
+// The checksum is of what was sent, taken on the way: reading 9 GB back took 12 more minutes of that pause.
+export async function runCommandToFile(command, args, path, { env = process.env } = {}) {
+  const child = spawn(command, args, { env, shell: false, stdio: ["ignore", "pipe", "inherit"] });
+  const exited = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => code === 0 ? resolve() : reject(new Error(`${command} failed (${code ?? signal}).`)));
+  });
+  const digest = createHash("sha256");
+  let size = 0;
+  await Promise.all([exited, pipeline(child.stdout, async function* (chunks) {
+    for await (const chunk of chunks) {
+      digest.update(chunk);
+      size += chunk.length;
+      yield chunk;
+    }
+  }, createWriteStream(path, { highWaterMark: 8 * 1024 * 1024 }))]);
+  if ((await stat(path)).size !== size) throw new Error(`${path} was not written completely.`);
+  return { sha256: digest.digest("hex"), size };
+}
+
 // Integration secrets kept in the data root stay on their host: backups leave them out and a
 // restore keeps the current ones, so a backup never carries the Google OAuth client or bot tokens.
 export const hostSecretEntries = ["google-oauth.json", "telegram"];
@@ -136,33 +160,32 @@ export async function createPortableBackup({
     const memoryArchive = join(target, "memory.tar.gz");
     const postgresEnv = { ...env, ...database.env };
 
-    await runCommand("pg_dump", [
+    const files = {};
+    files["database.dump"] = await runCommandToFile("pg_dump", [
       "--format=custom",
       "--no-owner",
       "--no-acl",
       dumpLockWait,
-      `--file=${databaseDump}`,
       ...database.args
-    ], { env: postgresEnv });
+    ], databaseDump, { env: postgresEnv });
     const present = (await runCommand("psql", [
       "--no-psqlrc", "--tuples-only", "--no-align",
       `--command=SELECT datname FROM pg_database WHERE datname IN (${temporalDatabases.map((name) => `'${name}'`).join(", ")}) ORDER BY datname`,
       ...database.args
     ], { env: postgresEnv, capture: true })).split(/\r?\n/).filter((name) => temporalDatabases.includes(name));
     for (const name of present) {
-      await runCommand("pg_dump", [
+      files[`${name}.dump`] = await runCommandToFile("pg_dump", [
         "--format=custom",
         "--no-owner",
         "--no-acl",
         dumpLockWait,
-        `--file=${join(target, `${name}.dump`)}`,
         `--dbname=${name}`
-      ], { env: { ...postgresEnv, PGDATABASE: name } });
+      ], join(target, `${name}.dump`), { env: { ...postgresEnv, PGDATABASE: name } });
     }
-    await runCommand("tar", [
+    files["data.tar.gz"] = await runCommandToFile("tar", [
       "--create",
       "--gzip",
-      `--file=${dataArchive}`,
+      "--file=-",
       `--directory=${dataRoot}`,
       "--exclude=./memory",
       "--exclude=./.spaceapp-restore-staging",
@@ -173,23 +196,17 @@ export async function createPortableBackup({
       "--exclude=./browser-profiles",
       ...hostSecretEntries.map((name) => `--exclude=./${name}`),
       "."
-    ]);
-    await runCommand("tar", [
+    ], dataArchive);
+    files["memory.tar.gz"] = await runCommandToFile("tar", [
       "--create",
       "--gzip",
-      `--file=${memoryArchive}`,
+      "--file=-",
       `--directory=${memoryRoot}`,
       "--exclude=./.spaceapp-restore-staging",
       "--exclude=./.spaceapp-restore-previous",
       "."
-    ]);
+    ], memoryArchive);
 
-    const files = Object.fromEntries(await Promise.all(
-      [...requiredBackupFiles, ...present.map((name) => `${name}.dump`)].map(async (name) => [
-        name,
-        await createFileRecord(join(target, name))
-      ])
-    ));
     const manifest = {
       format: "spaceapp-portable-backup",
       schemaVersion: 2,
@@ -218,11 +235,12 @@ export async function setTreeOwnership(path, uid, gid) {
       await setTreeOwnership(join(path, entry), uid, gid);
     }
     await chmod(path, 0o700);
-  } else {
+  } else if (!item.isSymbolicLink()) {
+    // chmod follows a link: Chromium's dangling SingletonLock failed a restore after its data was in (review 2026-12-24).
     await chmod(path, 0o600);
   }
   try {
-    await chown(path, uid, gid);
+    await lchown(path, uid, gid);
   } catch (error) {
     if (error?.code !== "EPERM" && error?.code !== "EINVAL") throw error;
   }

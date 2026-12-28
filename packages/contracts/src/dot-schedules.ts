@@ -17,6 +17,10 @@ export const dotScheduleRecurrenceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("WEEKLY"), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), time }).strict(),
   z.object({ kind: z.literal("INTERVAL"), minutes: z.number().int().min(15).max(10080) }).strict()
 ]);
+/** How a scheduled run's message opens, before the task's title; the Dot feed reads the title back. */
+export const SCHEDULED_TASK = "Scheduled task “";
+/** In the last outcome of a task skipped because its pane is closed; the Tasks dock offers to rebind it. */
+export const TASK_PANE_CLOSED = "its pane is closed";
 export const dotScheduleStatusSchema = z.enum(["PENDING_CONFIRMATION", "ACTIVE", "PAUSED", "COMPLETED", "CANCELLED"]);
 export const dotScheduleSchema = z.object({
   scheduleId: z.string().regex(/^dot_schedule:[a-f0-9]{32}$/),

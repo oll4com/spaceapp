@@ -22,9 +22,9 @@ function ConfirmationCopy({ next }: { next: GatewayCompressionMode }) {
       <p>Space Gateway will compress tool output (logs, JSON, search results, diffs, source code and prose) before it
         reaches Claude, Codex and the other providers.</p>
       <ul>
-        <li>Fewer input tokens: less cost and more room in account quotas (often half or more of large tool output).</li>
-        <li>File reads and your own messages are never changed; tool output is compressed the same way on every turn, so
-          the provider's prompt cache keeps hitting.</li>
+        <li>Fewer input tokens, but not a lower cost: measured on Space&apos;s own traffic it raised the cost on Claude by 30% and on
+          Antigravity by 16%, and changed nothing on Codex, because changed text is written to the prompt cache again.</li>
+        <li>File reads and your own messages are never changed.</li>
         <li>A model may occasionally miss a detail that compression shortened; error lines in logs and the failures,
           assertions and counts of a test run are kept.</li>
       </ul>
@@ -36,7 +36,7 @@ function ConfirmationCopy({ next }: { next: GatewayCompressionMode }) {
       <p>Space Gateway will send every request to the providers unchanged.</p>
       <ul>
         <li>Models see all tool output in full.</li>
-        <li>More input tokens: higher cost, and account quotas run out sooner.</li>
+        <li>More input tokens, mostly read from the providers&apos; prompt cache at a tenth of the price or less.</li>
         <li>Requests in progress finish as they started.</li>
       </ul>
       <p>It applies at once to new requests of every provider that follows the global setting; a provider with its own

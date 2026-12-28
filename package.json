@@ -22,7 +22,8 @@
     "ws": "8.23.1"
   },
   "overrides": {
-    "@hono/node-server": "2.1.6",
+    "katex": "0.18.2",
+    "@hono/node-server": "2.1.13",
     "ip-address": "10.7.4",
     "@xmldom/xmldom": "0.8.15",
     "mammoth": {
@@ -36,9 +37,9 @@
         "fast-uri": "3.1.9"
       }
     },
-    "sanitize-html": "2.18.1",
+    "sanitize-html": "2.19.0",
     "@fastify/busboy": "3.2.2",
-    "hono": "4.13.16",
+    "hono": "4.13.28",
     "qs": "6.16.1",
     "proxy-addr": "2.0.8",
     "http-cache-semantics": "4.3.0",
@@ -55,7 +56,14 @@
     },
     "@bundled-es-modules/glob": {
       "glob": "14.0.6"
-    }
+    },
+    "plist": {
+      ".": "5.0.1",
+      "@xmldom/xmldom": "0.9.12"
+    },
+    "tar": "8.1.12",
+    "node-gyp": "13.2.0",
+    "semver@~7.7.3": "7.8.6"
   },
   "scripts": {
     "dev:api": "npm run dev -w @space/api",

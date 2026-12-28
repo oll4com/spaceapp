@@ -6,11 +6,11 @@
 .nous-lanes-now svg { width: 1rem; height: 1rem; }
 .nous-lanes-now.is-running { color: var(--dock-success); }
 .nous-lanes-now.is-running svg { animation: nous-lane-pulse 1.6s ease-in-out infinite; }
-.nous-lanes-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 0.5rem; }
+.nous-lanes-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 0.5rem; }
 .nous-lanes-kpi { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.6rem 0.7rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius);
   background: linear-gradient(160deg, var(--dock-accent-soft), var(--dock-surface) 70%); }
 .nous-lanes-kpi > span { color: var(--dock-muted); font-size: var(--dock-font-sm); }
-.nous-lanes-kpi strong { color: var(--dock-text); font-size: 1.35rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.nous-lanes-kpi strong { color: var(--dock-text); font-size: var(--space-font-size-xl); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .nous-lanes-kpi.is-danger strong { color: var(--dock-danger); }
 .nous-lanes-chart { margin: 0; padding: 0.7rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-surface); }
 .nous-lanes-chart-svg { display: block; width: 100%; height: 8.5rem; }
@@ -22,9 +22,10 @@
 .nous-lanes-axis { display: flex; justify-content: space-between; color: var(--dock-muted); font-size: var(--dock-font-sm); margin-top: 0.25rem; }
 .nous-lanes-legend { display: flex; flex-wrap: wrap; gap: 0.9rem; margin-top: 0.4rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
 .nous-lanes-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
-.nous-lanes-legend i { width: 0.65rem; height: 0.65rem; border-radius: 3px; }
+.nous-lanes-legend i { width: 0.65rem; height: 0.65rem; border-radius: var(--space-radius-sm); }
 .nous-lanes-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.6rem; }
-.nous-lane-card { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised);
+/* Rows keep their own height: a card as tall as its neighbour spread them apart. */
+.nous-lane-card { align-content: start; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised);
   border-top: 3px solid var(--lane-pane-steward); }
 .nous-lane-card.is-copilot-desk { border-top-color: var(--lane-copilot-desk); }
 .nous-lane-card.is-custom { border-top-color: var(--lane-custom); }
@@ -43,8 +44,8 @@
 .nous-lane-tools { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; font-size: var(--dock-font-sm); }
 .nous-lane-tools li { display: grid; grid-template-columns: minmax(0, 9rem) 1fr auto; align-items: center; gap: 0.45rem; }
 .nous-lane-tools span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dock-text); }
-.nous-lane-tools li > b { height: 0.4rem; border-radius: 999px; background: var(--dock-soft); overflow: hidden; }
-.nous-lane-tools li > b i { display: block; height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+.nous-lane-tools li > b { height: 0.4rem; border-radius: var(--space-radius-full); background: var(--dock-soft); overflow: hidden; }
+.nous-lane-tools li > b i { display: block; height: 100%; border-radius: var(--space-radius-full); transition: width 0.4s ease; }
 .nous-lane-tools em { font-style: normal; color: var(--dock-muted); font-variant-numeric: tabular-nums; }
 .nous-lane-tools em .is-failed { color: var(--dock-danger); font-weight: 600; }
 .nous-lane-last { margin: 0; font-size: var(--dock-font-sm); color: var(--dock-text); }
@@ -54,16 +55,16 @@
 @keyframes nous-lane-ring { to { box-shadow: 0 0 0 0.45rem transparent; } }
 @media (prefers-reduced-motion: reduce) { .nous-lanes-now svg, .nous-lanes-mark svg, .nous-lane-dot { animation: none !important; } .nous-lanes-bar, .nous-lane-tools b i { transition: none; } }
 /* The lanes' log: one row a step, its full text folded under it; a problem (failed or held call, turn not DONE, wait) in the danger colour. */
-.nous-lane-log { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-surface); }
+.nous-lane-log { grid-template-columns: minmax(0, 1fr); display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-surface); }
 .nous-lane-log > header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .nous-lane-log h3 { margin: 0 auto 0 0; font-size: var(--dock-font); }
 .nous-lane-log-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--dock-font-sm); }
-.nous-lane-log-row summary { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr); align-items: center; gap: 0.45rem; padding: 0.3rem 0.45rem; border-radius: var(--dock-radius-sm); cursor: pointer; list-style: none; }
+.nous-lane-log-row summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.45rem; padding: 0.3rem 0.45rem; border-radius: var(--dock-radius-sm); cursor: pointer; list-style: none; }
 .nous-lane-log-row summary::-webkit-details-marker { display: none; }
 .nous-lane-log-row summary:hover, .nous-lane-log-row details[open] summary { background: var(--dock-raised); }
 .nous-lane-log-row time, .nous-lane-log-lane { color: var(--dock-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nous-lane-log-row b { color: var(--dock-text); white-space: nowrap; }
-.nous-lane-log-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dock-muted); }
+.nous-lane-log-summary { flex: 1 1 10rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dock-muted); }
 .nous-lane-log-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--dock-muted); }
 .nous-lane-log-row.is-pane-steward .nous-lane-log-dot { background: var(--dock-accent); }
 .nous-lane-log-row.is-copilot-desk .nous-lane-log-dot { background: var(--dock-warning); }

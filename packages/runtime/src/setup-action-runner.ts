@@ -13,6 +13,9 @@ export interface SetupActionAdapter {
   apply(task: SetupTask): Promise<void>;
 }
 
+/** The provider answered, but its usage limit stopped the check: retrying later helps, reinstalling does not. */
+export class SetupQuotaLimitedError extends Error {}
+
 export class SetupActionRunner {
   constructor(
     private readonly coordinator: SetupExecutionCoordinator,
@@ -71,8 +74,9 @@ export class SetupActionRunner {
       }
       if (inspection.outcome === "NOT_APPLIED") {
         try { await adapter.apply(task); }
-        catch {
-          await this.coordinator.failTask(ownerId, runId, task.id, workerId, "ACTION_APPLY_FAILED");
+        catch (error) {
+          await this.coordinator.failTask(ownerId, runId, task.id, workerId,
+            error instanceof SetupQuotaLimitedError ? "PROVIDER_QUOTA_LIMITED" : "ACTION_APPLY_FAILED");
           return;
         }
         try { inspection = await adapter.inspect(task); }

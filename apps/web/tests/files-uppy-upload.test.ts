@@ -17,7 +17,7 @@ const server = createServer((request, response) => {
     bodies.push({ headers: request.headers, body });
     const bad = body.includes("bad.txt");
     response.writeHead(bad ? 403 : 200, { "Content-Type": "application/json" });
-    response.end(JSON.stringify(bad ? { ok: false, error: "File upload strictly requires Admin Mode." } : { ok: true, uploadedCount: 1 }));
+    response.end(JSON.stringify(bad ? { ok: false, error: { code: "FORBIDDEN", message: "File upload strictly requires Admin Mode." } } : { ok: true, uploadedCount: 1 }));
   });
 });
 let endpoint = "";
@@ -41,5 +41,8 @@ describe("Files pane uploads through Uppy (plan clipboard:uY7PO19Wt0Ke)", () => 
       expect(body).toContain("/srv/work");
     }
     expect(progress.length).toBeGreaterThan(0);
+    const reported = progress.length;
+    await new Promise((resolve) => setTimeout(resolve, 600)); // Uppy throttles progress by 500 ms
+    expect(progress).toHaveLength(reported);
   });
 });

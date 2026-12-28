@@ -54,8 +54,8 @@ export const evalReceiptSchema = z.object({
   /** The case ran but did not finish (timeout or runner error); it fails. */
   unfinished: z.boolean().optional(),
   result: z.string().max(50_000),
-  tools: z.array(z.object({ toolId: z.string().min(1).max(200), status: z.string().min(1).max(40) }).strict()).max(200),
-  attachments: z.array(z.object({ name: z.string().min(1).max(512), coverage: z.enum(["FULL", "PARTIAL", "UNAVAILABLE"]).nullable() }).strict()).max(8),
+  tools: z.array(z.object({ toolId: z.string().min(1).max(200), status: z.string().min(1).max(40) }).strict()),
+  attachments: z.array(z.object({ name: z.string().min(1).max(512), coverage: z.enum(["FULL", "PARTIAL", "UNAVAILABLE"]).nullable() }).strict()),
   goal: z.object({ status: z.string().min(1).max(40) }).strict().nullable(),
   model: z.string().max(200).nullable(),
   cost: z.object({ status: z.enum(["UNKNOWN", "ESTIMATED", "ACTUAL"]), amountUsd: z.number().nonnegative().nullable(),

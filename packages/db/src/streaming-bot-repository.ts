@@ -372,7 +372,6 @@ interface BotSettingsRow {
   fallback_model_selection: unknown | null;
   memory_enabled: boolean;
   moderation_enabled: boolean;
-  jev_enabled: boolean;
   overlay_ticker_enabled: boolean;
   updated_by: string | null;
   updated_at: Date;
@@ -392,7 +391,6 @@ function mapSettings(row: BotSettingsRow): StreamingBotSettings {
     fallbackModelSelection: row.fallback_model_selection,
     memoryEnabled: row.memory_enabled,
     moderationEnabled: row.moderation_enabled,
-    jevEnabled: row.jev_enabled,
     overlayTickerEnabled: row.overlay_ticker_enabled,
     updatedAt: row.updated_at.toISOString(),
     updatedBy: row.updated_by
@@ -597,7 +595,7 @@ export class PostgresStreamingBotRepository implements StreamingBotRepository {
   async getSettings(): Promise<StreamingBotSettings> {
     const result = await this.pool.query<BotSettingsRow>(
       `SELECT version, enabled, persona, platforms, facts, faq, instructions, guardrails,
-              memory_enabled, moderation_enabled, jev_enabled, overlay_ticker_enabled, model_selection, fallback_model_selection, updated_by, updated_at
+              memory_enabled, moderation_enabled, overlay_ticker_enabled, model_selection, fallback_model_selection, updated_by, updated_at
        FROM streaming_bot_settings WHERE singleton = true`
     );
     if (!result.rows[0]) return defaultSettings();
@@ -626,12 +624,11 @@ export class PostgresStreamingBotRepository implements StreamingBotRepository {
           updated_by = $11,
           updated_at = $12,
           moderation_enabled = $13,
-          jev_enabled = $14,
-          model_selection = $15::jsonb,
-          fallback_model_selection = $16::jsonb
+          model_selection = $14::jsonb,
+          fallback_model_selection = $15::jsonb
         WHERE singleton = true AND version = $1
         RETURNING version, enabled, persona, platforms, facts, faq, instructions, guardrails,
-                  memory_enabled, moderation_enabled, jev_enabled, overlay_ticker_enabled, model_selection, fallback_model_selection, updated_by, updated_at
+                  memory_enabled, moderation_enabled, overlay_ticker_enabled, model_selection, fallback_model_selection, updated_by, updated_at
       `,
       [
         input.expectedVersion,
@@ -647,7 +644,6 @@ export class PostgresStreamingBotRepository implements StreamingBotRepository {
         input.updatedBy,
         input.updatedAt,
         input.settings.moderationEnabled,
-        input.settings.jevEnabled,
         input.settings.modelSelection ? JSON.stringify(input.settings.modelSelection) : null,
         input.settings.fallbackModelSelection ? JSON.stringify(input.settings.fallbackModelSelection) : null
       ]

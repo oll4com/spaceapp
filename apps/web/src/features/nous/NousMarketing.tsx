@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { NousMarketingNumbers, NousMarketingPostRow, NousMarketingReport, NousSiteFunnel, NousSiteRow } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
 import { ChevronDown, ChevronRight, Megaphone } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { Bar } from "./NousCrypto.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Marketing (operator 5/11 10:42 WIB, nous_msg:25daa8b6ebbf, plan clipboard:netzt-nNvtBL): the overall marketing score and its trend on top,
@@ -24,19 +26,18 @@ const count = (value: number | null) => (value === null ? "–" : value.toLocale
 export function NousMarketing({ active }: { active: boolean }) {
   const language = useUiLanguage();
   const t: T = (text, vars) => uiText(language, text, vars);
-  const [report, setReport] = useState<NousMarketingReport | null>(null);
+  const [report, setReport] = useKeptState<NousMarketingReport>("marketing");
   const [error, setError] = useState<string | null>(null);
   const [channel, setChannel] = useState("all");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const load = useCallback(async () => {
     try { setReport((await api.nousMarketingReport()).report); setError(null); } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : "The marketing stats could not be loaded."); }
-  }, []);
+  }, [setReport]);
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
 
   if (error && !report) return <div className="nous-decisions nous-programs"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;

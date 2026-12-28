@@ -46,6 +46,11 @@ install -d -o spaceapp -g spaceapp -m 0700 \
   /run/spaceapp \
   /run/spaceapp-cli
 
+# run-spaceapp mounts the secrets 0644 (other containers read them as their own users): only root and the spaceapp group
+# may enter the folder, so the web proxy (uid 10002) reads none of them (SEC-014).
+install -d -o root -g spaceapp -m 0750 /run/secrets
+# The same for the Make and Nous Cloud mounts: Docker Desktop's bind mounts need not keep the host's 0700 (SEC-014).
+install -d -o root -g spaceapp -m 0750 /run/spaceapp-secrets
 install -o spaceapp -g spaceapp -m 0400 \
   "$SPACE_DATABASE_URL_SOURCE_FILE" \
   "$SPACE_DATABASE_URL_FILE"
@@ -73,6 +78,8 @@ if [ -f /run/spaceapp-secrets/nous-cloud/gateway-url ] && [ -f /run/spaceapp-sec
   export SPACE_NOUS_CLOUD_GATEWAY_URL SPACE_NOUS_CLOUD_GATEWAY_KEY_FILE
 fi
 
+export SPACE_WEB_RELAY_STATE_DIR=/var/lib/spaceapp-web
+sh deploy/docker/web-relay-state.sh /var/lib/spaceapp/web-relay "$SPACE_WEB_RELAY_STATE_DIR"
 sh deploy/docker/memory-names.sh "$SPACE_MEMORY_ROOT"
 if [ ! -e "$SPACE_MEMORY_ROOT/space_memory.md" ]; then
   install -o spaceapp -g spaceapp -m 0600 \
@@ -96,4 +103,5 @@ SPACE_SESSION_SECRET="$(cat "$SPACE_SESSION_SECRET_FILE")"
 # The api signs the panes' bridge tokens with it; the worker and the web proxy never get it (core-supervisor.mjs).
 export SPACE_AGENT_TOKEN_SECRET
 SPACE_AGENT_TOKEN_SECRET="$(cat "$SPACE_AGENT_TOKEN_SECRET_FILE")"
-exec gosu spaceapp node deploy/docker/core-supervisor.mjs
+# The supervisor stays root only to start each service under its own user (gosu in core-supervisor.mjs, SEC-014).
+exec node deploy/docker/core-supervisor.mjs

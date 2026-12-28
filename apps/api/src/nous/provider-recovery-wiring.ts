@@ -1,5 +1,6 @@
 import { needsYou, type NotificationListQuery, type SpaceNotification } from "@space/contracts";
 import type { FastifyInstance } from "fastify";
+import { createAntigravityModelsRefresh } from "../gateway/antigravity-models-refresh.js";
 import { createProviderRecoveryWatch, recoveryEvidence } from "../gateway/provider-recovery-watch.js";
 import type { ControlRepository, GatewayRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
@@ -12,12 +13,13 @@ import { createRecoverySignal } from "./provider-recovery-signal.js";
 import { createProviderRecovery } from "./provider-recovery.js";
 import type { NousWiring } from "./wiring.js";
 
-export function wireProviderRecovery(d: { app: FastifyInstance; watch: boolean; repository(): GatewayRepository; store: SpaceStore; records: ControlRepository; gateway?: GatewayAdminService | null; nous: { current: NousWiring | null };
+export function wireProviderRecovery(d: { app: FastifyInstance; watch: boolean; repository(): GatewayRepository; store: SpaceStore; records: ControlRepository; gateway?: GatewayAdminService | null; refreshAntigravityModels(): Promise<unknown>; nous: { current: NousWiring | null };
   notifications: { list(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]> }; controller: Pick<RoomPaneController, "inspect">;
   command: ReturnType<typeof createRoomCliControl>["commandRoomCli"]; log(event: string, detail: Record<string, unknown>): void }) {
   const signal = createRecoverySignal(d.records, async (owner, room, event, pool) => { await d.nous.current?.providerRecovered(owner, room, event, pool); });
   if (d.watch && d.gateway) {
-    const observe = createProviderRecoveryWatch({ accounts: async () => (await d.gateway!.listAccounts()).data, rooms: async () => d.store.listRooms(), records: d.records,
+    const antigravityModels = createAntigravityModelsRefresh(d.refreshAntigravityModels);
+    const observe = createProviderRecoveryWatch({ accounts: async () => { const { data } = await d.gateway!.listAccounts(); antigravityModels(data); return data; }, rooms: async () => d.store.listRooms(), records: d.records,
       confirmed: (...args) => recoveryEvidence(d.repository())(...args), signal: (room, pool, since, id) => signal(room, since, id, pool) });
     const tick = () => void observe().catch(() => d.log("quota_recovery.watch_failed", {}));
     let timer: ReturnType<typeof setInterval> | undefined;

@@ -3,6 +3,7 @@ import type { Pane } from "@space/contracts";
 import { InMemoryControlRepository } from "@space/db";
 import { createHeldDispatch, type HeldDispatch } from "../src/nous/held-dispatch.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { OWN_SAVE_NOTE } from "../src/nous/work-own-save.js";
 import { deliverHeldPane } from "../src/nous/unavailable-send-target.js";
 
 const ctx = { owner: "user:operator", turnId: "nous_turn:one", callId: "call:one", traceId: "trace:one" };
@@ -26,7 +27,7 @@ function fixture(repository = new InMemoryControlRepository()) {
   const held: HeldDispatch = createHeldDispatch({ repository, level, notice, deliver: item => deliverHeldPane(item, store, { execute: roomTool }, { inspectPane }, tools.execute) });
   return { pane, view, held, roomTool, notice, repository,
     select: () => held.hold(ctx.owner, target, "Set Astra", "light", model),
-    send: (brief = text) => tools.execute("space_send_to_pane", { room: "Alex", panes: ["Iris"], text: brief }, ctx),
+    send: (brief = text, effects?: string[]) => tools.execute("space_send_to_pane", { room: "Alex", panes: ["Iris"], text: brief, ...(effects ? { effects } : {}) }, ctx),
     confirm: () => { pane.modelId = view.modelId = model.modelId; view.openCodeServerModel = model; } };
 }
 
@@ -56,7 +57,7 @@ describe("OpenCode paid-model holds", () => {
     expect(after.roomTool).not.toHaveBeenCalled();
     after.view.usageLimited = false;
     await Promise.all([after.held.tick(), after.held.tick()]);
-    expect(after.roomTool).toHaveBeenCalledExactlyOnceWith("send_to_pane", { panes: [target.paneId], text, when: "now" }, expect.anything());
+    expect(after.roomTool).toHaveBeenCalledExactlyOnceWith("send_to_pane", { panes: [target.paneId], text: `${text}${OWN_SAVE_NOTE}`, when: "now" }, expect.anything());
     expect(await after.held.summary(ctx.owner)).toBeNull();
   });
 
@@ -80,6 +81,8 @@ describe("OpenCode paid-model holds", () => {
     expect((await f.send()).ok).toBe(false);
     await f.select();
     expect((await f.send("Run space-queue promote now")).ok).toBe(false);
+    // Φ1.6: a prompt that declares an effect is the operator's in any words, never held for the model switch.
+    expect((await f.send("Σβήσε τον φάκελο backups", ["DESTRUCTIVE"])).ok).toBe(false);
     expect(await f.held.summary(ctx.owner)).toContain("Alex/Iris 2");
   });
 

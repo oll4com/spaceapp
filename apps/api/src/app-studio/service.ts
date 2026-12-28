@@ -13,7 +13,7 @@ import type { NotificationService } from "../notifications/service.js";
 import { withPersistedUpload, type StagedFile } from "../multipart-upload.js";
 import { buildGenericUserUploadStorage } from "../upload-media.js";
 import { imageDimensions, sniffDesignMime } from "../design/images.js";
-import { SPACE_INSTALL_ROOT, type NeedsYouStated } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, withHoldCode, type NeedsYouStated } from "@space/contracts";
 import { withStated } from "../notifications/needs-you-gate.js";
 import { runStartOf } from "../copilot-run-starter.js";
 import { runTotalsSince } from "../copilot-run-totals.js";
@@ -119,13 +119,16 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
       severity: info ? "INFO" : "ATTENTION", title: trimmed(many ? `App Studio could not finish ${many} briefs` : title, 200),
       body: trimmed(many ? `${many} briefs failed since this card was raised; the newest: ${body}` : body),
       link: { roomId: pane.roomId, paneId: pane.id, target }, dedupeKey: kind === "failed" ? `app-studio:failed:${pane.id}` : `app-studio:${kind}:${event.id}`,
-      payload: { eventId: event.id, ...(kind === "failed" ? { failedBriefs } : {}), ...(kind === "question" ? { ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "APP_STUDIO", questionId: event.id },
+      payload: { eventId: event.id, ...(kind === "failed" ? { failedBriefs } : {}), ...(kind === "question" ? { asker: null, ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "APP_STUDIO", questionId: event.id },
         Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null) } : {}) }, telegram: settings.telegram ? true : null }, event)).catch(() => undefined);
   }
 
   async function eventOf(owner: string, pane: Pane, id: string, type: "BRIEF" | "QUESTION"): Promise<AppStudioEvent> {
     const event = await repository.getEvent(owner, id);
-    if (!event || event.paneId !== pane.id || event.type !== type) throw new SpaceNotFoundError(`App Studio ${type === "BRIEF" ? "brief" : "question"} ${id} was not found.`);
+    if (!event || event.paneId !== pane.id || event.type !== type) {
+      const missing = new SpaceNotFoundError(`App Studio ${type === "BRIEF" ? "brief" : "question"} ${id} was not found.`);
+      throw type === "QUESTION" ? withHoldCode(missing, "QUESTION_GONE") : missing;
+    }
     return event;
   }
   async function runStatus(owner: string, pane: Pane): Promise<AppStudioRunStatus> {
@@ -142,6 +145,8 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
     if (settingsOf(pane).paused) return "PAUSED";
     if (now() - (lastKickoff.get(pane.id) ?? 0) < KICKOFF_GAP_MS) return "RECENT";
     if (!(await options.kickoff.ready(pane))) return "BUSY";
+    // A brief's own kick and the event it raises can both read the same empty prompt.
+    if (now() - (lastKickoff.get(pane.id) ?? 0) < KICKOFF_GAP_MS) return "RECENT";
     lastKickoff.set(pane.id, now());
     const open = await items(owner, pane);
     await options.kickoff.send(pane, !open.questions.length && !open.briefs.some((brief) => brief.status === "TAKEN"));
@@ -370,7 +375,7 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
     },
     previews: (owner: string, pane: Pane) => repository.listPreviews(owner, pane.id),
     /**
-     * The once-a-minute pass Design and Video have: a PENDING brief's kickoff again for an open, unpaused pane whose run is not paused
+     * The queue pass Design and Video have (pane-work-trigger.ts): a PENDING brief's kickoff again for an open, unpaused pane whose run is not paused
      * or stopped. kick() still types only at an empty prompt, at most once a minute; it never starts a CLI.
      */
     async dispatchPending(): Promise<number> {

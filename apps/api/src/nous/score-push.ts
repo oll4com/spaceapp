@@ -4,7 +4,7 @@
  * asked: the levers were text, so a turn could end in words or NOTHING_NEW. While the Score is negative, each variable over 5 % of the negative
  * that no pane works on (score.ts levers, `uncovered`) is a hold A item (turn-items.ts) on every Score snapshot: the turn opens or briefs a
  * code-fix pane naming it, or records why it waits; words alone do not pass it (`always`).
- * Plan clipboard:nLYbDf3TqBPm step 1 (Open plans −105, W47 audit): whatever the Score, each open plan past 24 h with no working pane and no
+ * Plan clipboard:nLYbDf3TqBPm step 1 (Open plans −105, W47 audit): whatever the Score, each open plan past `panelessPlanMs` (turbo.ts nousPace) with no working pane and no
  * recorded wait is a hold A item too, until a pane works on it or its wait is recorded (space_plan_update waitsOn).
  */
 import type { NousTurnItem } from "./turn-items.js";
@@ -15,7 +15,7 @@ export const CLOSE_PARKED = "park it (space_plan_update park {reason, conditions
 
 /** A Score variable no working pane names: its breakdown label, share of the negative (%), points and the move that cuts it. */
 export interface UnworkedScoreVariable { label: string; share: number; points: number; move: string }
-/** An open plan past 24 h that no pane works on and no recorded wait explains (score.ts `paneless`). */
+/** An open plan past `panelessPlanMs` that no pane works on and no recorded wait explains (score.ts `paneless`). */
 export interface PanelessPlan { id: string; title: string; points: number; age: string; /** Its wait, recorded on the plan: the move is closing it parked. */ held?: string }
 
 export function scorePushItems(score: number, variables: readonly UnworkedScoreVariable[], plans: readonly PanelessPlan[] = []): { line: string; items: NousTurnItem[] } | null {
@@ -31,7 +31,7 @@ export function scorePushItems(score: number, variables: readonly UnworkedScoreV
     ...(unworked.length ? [`Score ${score}: open or brief a code-fix pane now for each variable below, naming it in the pane's prompt or brief `
       + "(space_open_panes, space_copilot_brief, space_send_to_pane), or record why it waits (space_nous_followup add naming it in the note; no push while it is open):",
     ...unworked.map((item) => `- ${item.line}`)] : []),
-    ...(paneless.length ? ["Open plans with no working pane for over 24 h: open or resume a pane on each and send its next step (space_open_panes, space_execute resume, "
+    ...(paneless.length ? ["Open plans with no working pane: open or resume a pane on each and send its next step (space_open_panes, space_execute resume, "
       + `space_send_to_pane), or, when it only waits (the operator, a date, a third party, a promote, the server), ${CLOSE_PARKED}:`,
     ...paneless.map((item) => `- ${item.line}`)] : []),
     ...(waiting.length ? ["Open plans that only wait (the wait is recorded on the plan, no pane works on them): each costs more every day it stays open, "

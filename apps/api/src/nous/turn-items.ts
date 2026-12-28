@@ -32,6 +32,8 @@ export interface NousTurnItem {
   need?: number;
   /** Goal 5acd171d: what a left item's re-push is compared on when its line carries more than the item (the push's pane lists, a request's ages). */
   shape?: string;
+  /** Its source keeps it when its holds are spent (a follow-up waits on, still open); without it the item is only in the left items. */
+  onLeft?: () => Promise<void>;
   /** IDLE: the operator's own pane, which Nous only flags (a space_pane_checked moves it). */
   operator?: boolean;
 }
@@ -45,11 +47,16 @@ export interface NousTurnAct { name: string; args: Record<string, unknown>; ok: 
 export const NOUS_ITEM_HOLDS = 2;
 
 /** The acts that move an item (plan clipboard:ZWJJdBgHm64Z A); space_nous_outcome too, which the "looks finished" line itself offers. */
-/** A follow-up about idle capacity: the same words datedHolds reads to keep the next push quiet until it fires. */
-const UTILIZATION_NOTE = /\butili[sz]ation\b/i;
+// format: id-prefix
+const OPEN_CARD_ID = /\b(?:notification|nous_decision):[A-Za-z0-9_-]{6,}/;
 const DISPATCH = new Set(["space_send_to_pane", "space_copilot_brief", "space_open_panes", "space_execute"]);
+const STARTS: ReadonlySet<unknown> = new Set(["prompt", "open", "reopen", "start", "resume"]);
+const UNSTICKS: ReadonlySet<unknown> = new Set(["restart", "stop", "cancel", "close", "reopen", "resume", "start"]);
+/** A space_execute call with an action of one of these operations. */
+const runs = (act: Pick<NousTurnAct, "args">, operations: ReadonlySet<unknown>) => Array.isArray(act.args.actions)
+  && act.args.actions.some((action: { operation?: unknown } | null) => operations.has(action?.operation));
 export const dispatches = (act: Pick<NousTurnAct, "name" | "args">) => DISPATCH.has(act.name)
-  && (act.name !== "space_execute" || /"operation":"(?:prompt|open|reopen|start|resume)"/.test(JSON.stringify(act.args)));
+  && (act.name !== "space_execute" || runs(act, STARTS));
 function counts(act: NousTurnAct): boolean {
   if (!act.ok) return false;
   switch (act.name) {
@@ -86,7 +93,7 @@ function names(act: NousTurnAct, item: NousTurnItem): boolean {
 }
 /** R35-1: a stuck pane moves only by a control act on it (a text sent to it waits like the ones before). */
 const unsticks = (act: NousTurnAct) => act.ok && (["space_restart_pane", "space_stop_pane", "space_close_pane"].includes(act.name)
-  || (act.name === "space_execute" && /"operation":"(?:restart|stop|cancel|close|reopen|resume|start)"/.test(JSON.stringify(act.args))));
+  || (act.name === "space_execute" && runs(act, UNSTICKS)));
 /**
  * Plan clipboard:7L5KyWp3kQsP step 1 (1/11 17:10 UTC: jobq:Tcoa0D_0Vp3t reached an INBOX turn that ended NOTHING_NEW, then sat 9.5 h in Needs
  * you while Job memory held the answer): a copilot question held for Nous moves only by its answer, its forward to the operator (a card with
@@ -115,14 +122,16 @@ export const itemActed = (item: NousTurnItem, acts: readonly NousTurnAct[]): boo
     : item.kind === "QUESTION" ? acts.some((act) => settles(act) && names(act, item))
     // Idle capacity moves by a dispatch, helpers started, or the wait recorded (a follow-up saying what blocks the work and when to look again).
     // 21/11 05:38-06:12Z (load 35-44 %, 2-4 of 19 working): a follow-up on another matter and "save to memory" closeouts (they shrink the pool) passed it.
-    : item.kind === "UTILIZATION" ? acts.some((act) => act.ok && (act.name === "space_subagents" || (act.name === "space_nous_followup" && act.args.op === "add" && UTILIZATION_NOTE.test(String(act.args.note ?? "")))))
+    : item.kind === "UTILIZATION" ? acts.some((act) => act.ok && (act.name === "space_subagents" || (act.name === "space_nous_followup" && act.args.op === "add" && act.args.about === "UTILIZATION")))
       || acts.filter((act) => act.ok && dispatches(act) && !NOUS_SAVE_REQUEST.test(String(act.args.text ?? ""))).reduce((sum, act) => sum + (Array.isArray(act.args.panes) ? Math.max(1, act.args.panes.length) : 1), 0) >= (item.need ?? 1)
     : item.kind === "STUCK" ? acts.some((act) => unsticks(act) && names(act, item))
     // unanswered-waits.ts: a pane asking for help moves by a text or answer to it, a card for the operator, its wait recorded, or its close.
-    : item.kind === "WAIT" ? acts.some((act) => (counts(act) || (act.ok && WAIT_ACTS.has(act.name))) && names(act, item))
+    : item.kind === "WAIT" ? acts.some((act) => (counts(act) || (act.ok && WAIT_ACTS.has(act.name))) && names(act, item)
+      // 22/12: a fired follow-up checked and no longer needed is settled by its own cancel.
+      || (act.ok && act.name === "space_nous_followup" && act.args.op === "cancel" && item.refs?.includes(String(act.args.followup))))
     // idle-pane-round.ts: a pane idle past 60 min moves by an act on it, never a verdict alone; a WAITING_OPERATOR verdict naming its open card, or any verdict on the operator's own pane.
-    : item.kind === "IDLE" ? acts.some((act) => act.ok && names(act, item) && (dispatches(act) || WAIT_ACTS.has(act.name) || unsticks(act)
-      || (act.name === "space_pane_checked" && (item.operator || (act.args.verdict === "WAITING_OPERATOR" && /\b(?:notification|nous_decision):[A-Za-z0-9_-]{6,}/.test(String(act.args.note ?? "")))))))
+    : item.kind === "IDLE" ? acts.some((act) => act.ok && names(act, item) && (dispatches(act) || WAIT_ACTS.has(act.name) || unsticks(act) || (Boolean(item.plan) && act.name === "space_plan_update")
+      || (act.name === "space_pane_checked" && (item.operator || (act.args.verdict === "WAITING_OPERATOR" && OPEN_CARD_ID.test(String(act.args.note ?? "")))))))
     // Task review (14/12 stable: a text to a pane about one listed task passed it unreviewed): a task changed, or "keep them all" recorded by its key.
     : item.kind === "TASKS" ? acts.some((act) => act.ok && ((act.name === "space_task_update" && names(act, item))
       || (act.name === "space_nous_followup" && act.args.op === "add" && JSON.stringify(act.args).includes(item.key))))
@@ -146,7 +155,7 @@ export function renderItemsHold(reason: string, items: readonly NousTurnItem[], 
     + "Nous moves work on its own, not only when he asks). Act on each now: a request you checked finished in this turn goes to Done, one at a time with that check (space_request_done, or space_open_requests close of that one); "
     + "a request or plan that waits gets its next step sent to a pane (space_send_to_pane, space_copilot_brief, space_open_panes, space_execute prompt) "
     + "naming its id or plan, or its wait recorded (space_plan_update waitsOn, space_pane_checked WAITING_*, a space_nous_followup naming it); idle capacity gets parallel work started "
-    + "(a pane, space_subagents) or what blocks it recorded (space_nous_followup add naming utilization); "
+    + "(a pane, space_subagents) or what blocks it recorded (space_nous_followup add with about UTILIZATION); "
     + "a pane idle past 60 min gets an act on it (its next step, \"continue\", an answer or a card, \"save to memory\" and close), never a verdict alone; "
     + "a stuck pane is restarted, stopped or closed (space_restart_pane, space_stop_pane, space_close_pane, space_execute); "
     + `${REVIEW_ACT_LINE}. `

@@ -45,22 +45,23 @@ function objectIn(content: unknown): Record<string, unknown> | null {
 }
 
 /**
+ * Throws with each route's refusal, so the log says why a card kept its producer's words (22/12: 429s read as bad JSON).
  * Operator 20/12 (Codex 0/4 active, OpenCode missing for the API: 29 cards left unwritten): the card writer's route when the Room Agent's model does
  * not answer, the translator's own (free pools, then the cheapest Codex model); the Room Agent's decisions keep only its selected model (rule 4/12).
  */
 export function createCardCompleter(options: { baseUrl: string | null; keyFile: string | null; model?: string; fetchImpl?: typeof fetch;
   first?: (systemPrompt: string, content: string, traceId?: string) => Promise<string | null> }) {
   const askGateway = createGatewayFallback(options.fetchImpl);
-  return async (systemPrompt: string, content: string, traceId?: string): Promise<string | null> => {
+  return async (systemPrompt: string, content: string, traceId?: string, accept: (answer: string) => boolean = (answer) => objectIn(answer) !== null): Promise<string | null> => {
     const first = options.first ? await options.first(systemPrompt, content, traceId).catch(() => null) : null;
-    if (first) return first;
+    if (first && accept(first)) return first;
     const key = options.keyFile ? (await readFile(options.keyFile, "utf8").catch(() => "")).trim() : "";
     if (!options.baseUrl || !key) return null;
     const headers = { authorization: `Bearer ${key}`, "content-type": "application/json", ...gatewayRequestIdHeader(traceId) };
-    const answer = await askGateway({ root: codexServiceRoot(options.baseUrl), headers, timeoutMs: 30_000, accept: (text) => objectIn(text) !== null,
+    const answer = await askGateway({ root: codexServiceRoot(options.baseUrl), headers, timeoutMs: 30_000, accept: (text) => typeof text === "string" && accept(text),
       pools: [...GRANTED_POOLS, ...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna", timeoutMs: 90_000 }],
-      body: { messages: [{ role: "system", content: systemPrompt }, { role: "user", content }] } }).catch(() => null);
-    return typeof answer?.content === "string" ? answer.content : null;
+      body: { messages: [{ role: "system", content: systemPrompt }, { role: "user", content }] } });
+    return typeof answer.content === "string" ? answer.content : null;
   };
 }
 
@@ -128,9 +129,11 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
  * mixes languages; a version 3 one still shows until it is made again. 5 (12/12, stage 8): a Greek value with foreign letters or far shorter than its
  * source is refused, and the prompt says to translate Space's fixed phrases too. 6 (12/12, NEEDSYOU-001): earlier cards' close reasons too (`reasons`).
  * 7 (13/12): marked Latin letters and brackets the source lacks are refused too, so the translations made before are checked again.
+ * 8 (22/12): Space's own options from their table, texts already Greek kept as written, and a word mixing alphabets refused.
+ * 9 (22/12): the plan card's Why and Where labels too.
  * Raise it when the prompt or protocol changes.
  */
-export const CARD_TRANSLATOR_VERSION = 7;
+export const CARD_TRANSLATOR_VERSION = 9;
 
 const ENGLISH_WORDS = new Set("the and to of a an in is are be you your for on with this that it we our i my me as at by from have has will can not or please if do".split(" "));
 /**
@@ -168,6 +171,8 @@ const TRANSLATION_SHORT_SOURCE = 80;
 const strayLetters = (text: string) => text.match(/(?![\p{Script=Greek}\p{Script=Latin}])\p{L}/gu)?.length ?? 0;
 /** Latin letters beyond A-Z (đ, ủ, é): a translation adds none its source lacks (stable 13/12, campaign card faa5ddc7: «66 đủνιοι παραλήπτες»). */
 const markedLatin = (text: string) => new Set(text.normalize("NFC").match(/(?![A-Za-z])\p{Script=Latin}/gu) ?? []);
+/** Words mixing Greek and Latin letters (22/12: «ναC», «Αγνόρέήστο» beside it). */
+export const mixedWords = (text: string) => new Set((text.match(/\p{L}+/gu) ?? []).filter((word) => /\p{Script=Greek}/u.test(word) && /\p{Script=Latin}/u.test(word)));
 /** Stable 13/12, the same card: «Διάβασε και([-έγκρινε])», the model's edit marks left in the value. */
 const brackets = (text: string) => text.match(/[[\]{}<>]/g)?.length ?? 0;
 /**
@@ -179,12 +184,16 @@ export function translationFlaw(source: string, value: string): string | null {
   const own = markedLatin(source);
   if ([...markedLatin(value)].some((letter) => !own.has(letter))) return "letters of a foreign alphabet";
   if (brackets(value) > brackets(source)) return "brackets its source does not have";
+  const mixed = mixedWords(source);
+  if ([...mixedWords(value)].some((word) => !mixed.has(word))) return "a word of two alphabets";
   // The names a translation keeps are its source's own words ("Συνδέσου στο Google Cloud Console"): only the Latin words it added can be a third language.
   const kept = new Set(source.toLowerCase().match(/\p{Script=Latin}+/gu) ?? []);
   if (foreignLanguage(value.replace(/\p{Script=Latin}+/gu, (word) => kept.has(word.toLowerCase()) ? " " : word))) return "a third language";
   return source.length >= TRANSLATION_SHORT_SOURCE && value.trim().length < source.length * TRANSLATION_MIN_SHARE ? "far shorter than its source" : null;
 }
 
+/** Greek already on every line: the card writer's words, a Greek agent's. Translating them again only changes them (22/12, card 95332443). */
+const readsGreek = (text: string) => /\p{Script=Greek}/u.test(text) && text.split("\n").every((line) => !/[A-Za-z]{3,}/.test(line) || (/\p{Script=Greek}/u.test(line) && !readsEnglish(line)));
 /** Into Greek, a card with any Latin word (Nous writes Greek already); into English, one with a text in a third language. */
 const needsTranslation = (texts: string[], language: UiLanguage) => language === "en" ? texts.some(foreignLanguage) : texts.some((text) => /[A-Za-z]{3,}/.test(text));
 
@@ -198,21 +207,31 @@ export async function translateMail(translate: CardTranslate, mail: NeedsYouMail
   return out ? { language, original: mail, subject: out[0]!, text: out[1]! } : null;
 }
 
+/** The labels Space's plan card writes in its body (plan-needs-you.ts): fixed words, so a Greek body is not sent to the model for them. */
+const BODY_LABELS: Partial<Record<UiLanguage, Record<string, string>>> = { el: { "Why: ": "Γιατί: ", "Where: ": "Πού: " } };
+const withLabels = (text: string, language: UiLanguage) => text.split("\n").map((line) => {
+  const label = Object.entries(BODY_LABELS[language] ?? {}).find(([from]) => line.startsWith(from));
+  return label ? label[1] + line.slice(label[0].length) : line;
+}).join("\n");
+
 /** A card's translation into `language`, null when it needs none or the model failed. */
 export async function translateCard(translate: CardTranslate, record: Pick<SpaceNotification, "title" | "body" | "payload"> & { id?: string }, language: UiLanguage): Promise<NeedsYouTranslation | null> {
   const { texts, from } = needsYouCardTexts(record);
   // NEEDSYOU-001: earlier cards' close reasons are their closers' English sentences; translated last, outside `from`, so the card's texts keep their places.
   const closes = needsYouHistory(record).flatMap((entry) => entry.reason ? [[entry.id, entry.reason] as const] : []);
   if (!needsTranslation([...texts, ...closes.map(([, reason]) => reason)], language)) return null;
-  const all = await translate([...texts, ...closes.map(([, reason]) => reason)], language, record.id);
-  if (!all) return null;
+  const wanted = [...texts, ...closes.map(([, reason]) => reason)].map((text, index) => index === 1 ? withLabels(text, language) : text);
+  const settled = wanted.map((text) => NEEDS_YOU_FIXED_WORDS[language]?.[text] ?? (!text.trim() || (language === "el" && readsGreek(text)) ? text : null));
+  const rest = wanted.filter((_, index) => settled[index] === null);
+  const translated = rest.length ? await translate(rest, language, record.id) : [];
+  if (!translated) return null;
+  const all = settled.map((text) => text ?? translated.shift()!);
   const out = all.slice(0, texts.length);
   const reasons = Object.fromEntries(closes.map(([id], index) => [id, all[texts.length + index]!]));
-  const [title, main, checked, question, ...rest] = out as [string, string, string, string, ...string[]];
-  const [subject, why] = rest.splice(-2) as [string, string];
-  const fixed = (index: number, translated: string) => NEEDS_YOU_FIXED_WORDS[language]?.[texts[index]!] ?? translated;
+  const [title, main, checked, question, ...after] = out as [string, string, string, string, ...string[]];
+  const [subject, why] = after.splice(-2) as [string, string];
   // Stage 6: what is left after the options is one effect per option (needsYouCardTexts).
-  const effects = rest.splice(needsYouAsk(record).options?.length ?? 0);
-  return { language, from, title: fixed(0, title), body: checked.trim() ? `${main}${NEEDS_YOU_CHECKED_HEADER}${checked}` : main, question: fixed(3, question),
-    options: rest.map((option, index) => fixed(4 + index, option)), ...(effects.length ? { effects } : {}), subject, why, ...(closes.length ? { reasons } : {}), version: CARD_TRANSLATOR_VERSION };
+  const effects = after.splice(needsYouAsk(record).options?.length ?? 0);
+  return { language, from, title, body: checked.trim() ? `${main}${NEEDS_YOU_CHECKED_HEADER}${checked}` : main, question,
+    options: after, ...(effects.length ? { effects } : {}), subject, why, ...(closes.length ? { reasons } : {}), version: CARD_TRANSLATOR_VERSION };
 }

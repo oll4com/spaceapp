@@ -1,4 +1,4 @@
-import { holdCodeOf, holdFactsOf, withHoldCode } from "@space/contracts";
+import { holdCodeOf, holdFactsOf, panesTowardCap, withHoldCode, type NousHoldCode } from "@space/contracts";
 /** A refused action keeps its guard's code in the result (Φ1.1), as ROOM_LOCK_TIMEOUT does. */
 // The MCP gate's reason codes (@space/runtime mcp-policy.ts, mcp-tool-executor.ts): an ask needs the operator's yes, the rest hold until the registry changes.
 const MCP_ASK_CODES: ReadonlySet<string> = new Set(["GATEWAY_ALWAYS_ASK", "RISK_APPROVAL_REQUIRED", "TOOL_APPROVAL_REQUIRED"]);
@@ -7,7 +7,7 @@ const holdEvidence = (error: unknown): Record<string, unknown> => { const code =
 import { liveWatchedTask, liveWatchSubmission } from "./live-watch-identity.js";
 import { terminalRenderAuditEvidenceSchema, terminalRenderBatchSchema, terminalRenderFreshnessMs, type TerminalRenderObservation, type controlScreenshotViewports, controlCaptureAspects } from "@space/contracts";
 import { createHash } from "node:crypto";
-import { appendFileSync, promises as fsPromises } from "node:fs";
+import { appendFileSync, mkdirSync, promises as fsPromises } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { controlExecuteSchema, controlLayoutSchema, controlOperationSchema, controlScheduleSchema, controlWatchSchema, controlToolSchemas, controlToolDescriptions, controlResourceOperations, controlInspectSections, SPACE_CONTROL_VERSION, cliToggleRuntimeIds,
@@ -15,16 +15,17 @@ import { controlExecuteSchema, controlLayoutSchema, controlOperationSchema, cont
   resolvePaneByName, MAX_ROOMS, pickNextAvailableRoomName, roomLimitReached,
   type ControlAction, type ControlExecute, type ControlInspect, type ControlLayout, type ControlOperation, type ControlResult, type ControlTarget,
   type Pane, type Event } from "@space/contracts";
-import type { ControlRecord, ControlRepository } from "@space/db";
+import { LockTimeoutError, type ControlRecord, type ControlRepository } from "@space/db";
 import { makeSpaceId, nowIso, SpaceConflictError, SpaceNotFoundError, redactMemoryText, type SpaceStore } from "@space/runtime";
 import type { RoomPaneController, RoomPaneObservation } from "./room-pane-control.js";
-import { isCliPane, sameModelId } from "./pane-guards.js";
+import { isCliPane, reopenedColor, sameModelId } from "./pane-guards.js";
 import { CliTaskNotResumableError } from "./unified-cli-task-registry.js";
 import { type ControlActor, resolveControlSettingsAction, executeControlPluginAction, restoreControlSettingsSnapshot, executeControlAppearanceAction, ALLOWED_APPEARANCE_THEMES, controlPluginActionSchema, controlRollbackSchema } from "./space-control-settings.js";
 import type { DecisionsService } from "./decisions-service.js";
 import type { PluginsService } from "./plugins-service.js";
 import type { ControlCaptureParams } from "./space-control-capture.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { RAIL_CLI_NOT_RESTARTED } from "./space-lines.js";
 
 /** `dotId` attributes operations and schedules to the Space Dot acting for this user. */
 export type { ControlActor } from "./space-control-settings.js";
@@ -43,7 +44,6 @@ type InspectProbeResult = { data?: { runtimes?: unknown[]; uptimeSeconds?: numbe
   runtimes?: unknown[]; uptimeSeconds?: number; installed?: { skills?: unknown[] }; transcription?: unknown; plugins?: unknown[] };
 
 /** A rail CLI that a forced restart could not replace (nous/pane-restart.ts turns it into a refusal with the next step). */
-export const RAIL_CLI_NOT_RESTARTED="The CLI did not restart even when forced:";
 export function supportsControlRuntime(pane: Pane, phase: 1 | 2 = 2) {
   if (pane.mode !== "TERMINAL") return true;
   if (phase === 1) return pane.terminalRuntimeId === "cli:codex";
@@ -58,20 +58,9 @@ function assertControlRuntime(pane: Pane, p: 1 | 2 = 2) {
   if (!supportsControlRuntime(pane, p)) throw new SpaceConflictError("Native controls for this CLI runtime are not supported.");
 }
 
-const FORBIDDEN_SECURITY_PATTERNS = [
-  /password/i,
-  /secret/i,
-  /api[_-]?key/i,
-  /auth[_-]?token/i,
-  /bearer/i,
-  /credential/i,
-  /private[_-]?key/i,
-  /session[_-]?secret/i,
-  /sudo/i,
-  /shadow/i,
-  /root/i,
-  /ssh/i
-];
+// Matched on an input's field names, never on its values: credentials and the host's own access.
+// format: secret-redaction
+const FORBIDDEN_KEY = /password|secret|api[_-]?key|auth[_-]?token|bearer|credential|private[_-]?key|sudo|shadow|root|ssh/i;
 export function assertSecurityPolicy(spec: ControlAction): void {
   if (spec.kind === "resource" && spec.input && typeof spec.input === "object") {
     const pending: unknown[] = [spec.input];
@@ -81,10 +70,8 @@ export function assertSecurityPolicy(spec: ControlAction): void {
      if (!value || typeof value !== "object" || visited.has(value)) continue;
      visited.add(value);
      for (const [key, child] of Object.entries(value)) {
-      for (const pattern of FORBIDDEN_SECURITY_PATTERNS) {
-        if (pattern.test(key)) {
-          throw new SpaceConflictError(`Security violation: Direct modification of '${key}' is forbidden. Credentials, secrets, and auth tokens cannot be modified via Space Control.`);
-        }
+      if (FORBIDDEN_KEY.test(key)) {
+        throw new SpaceConflictError(`Security violation: Direct modification of '${key}' is forbidden. Credentials, secrets, and auth tokens cannot be modified via Space Control.`);
       }
       pending.push(child);
      }
@@ -93,7 +80,11 @@ export function assertSecurityPolicy(spec: ControlAction): void {
 }
 /** A browser unseen this long no longer receives control commands; it heartbeats every CONTROL_CLIENT_HEARTBEAT_MS (web) and releases itself on blur. */
 export const CONTROL_CLIENT_LIVE_MS = 10_000;
-export function createSpaceControl(options:{store:SpaceStore;repository:ControlRepository;controller:RoomPaneController;
+const WATCH_PASSED = "SPACE_VERIFICATION=PASSED", WATCH_FAILED = "SPACE_VERIFICATION=FAILED";
+/** The agent's last verdict; Space's own request never spells one out, so its echo on the pane counts as none (not passed). */
+const watchVerificationPassed = (text: string) => text.lastIndexOf(WATCH_PASSED) > text.lastIndexOf(WATCH_FAILED);
+
+export function createSpaceControl(options:{installRoot?:string;store:SpaceStore;repository:ControlRepository;controller:RoomPaneController;
   phase?: 1 | 2;
   /** How long a watch or schedule tick waits for its pane's read before it tries again next tick (default 8 s, under the lock's 30 s). */
   observeBudgetMs?: number;
@@ -128,6 +119,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   pluginsService?: Pick<PluginsService, "getPlugins" | "connectPlugin" | "disconnectPlugin">;
 }) {
  const {store,controller}=options;
+ // This instance's own var: dev cannot write stable's.
+ const incidentDir=`${options.installRoot??SPACE_INSTALL_ROOT}/var/live-voice-logs`;
  // Watch, schedule and operation records are only written through this
  // wrapper, so an idle control loop can wake on the next 1 s tick after any
  // new or changed work instead of polling the table every second.
@@ -207,11 +200,10 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      try{return await roomContext.run([...(context??[]),scope],work);}finally{scope.held=false;entry.until??=Date.now();}
     }, 30000);
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes("timed out") || msg.includes("freeze")) {
+    if (error instanceof LockTimeoutError && error.key === key) {
       const describe=(who:RoomLockOwner)=>`${who.source}${who.paneIds?.length?` for ${who.paneIds.join(", ")}`:""}${who.requestId?` (request ${who.requestId})`:""}`;
       // The repository's execution timer: this mutation held the lock itself past the timeout (it keeps running, unlocked).
-      const overran=msg.includes("holding lock");
+      const overran=error.phase==="HOLDING";
       if(overran)entry.until??=Date.now();
       const now=Date.now();
       const during=(h:LockHolder)=>Math.min(h.until??now,now)-Math.max(h.since,waitingSince);
@@ -235,7 +227,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         payload: {
           kind: "ROOM_LOCK_TIMEOUT_ABORT",
           roomId,
-          error: msg,
+          error: error.message,
           blocked,
           holder,
           abortedAt: nowIso()
@@ -243,7 +235,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         createdAt: nowIso()
       };
       // An overrun names only its holder (12/11: journal lines naming one request as both blocked and holder read as a self-deadlock).
-      console.warn(JSON.stringify({level:40,time:Date.now(),event:"space_control.room_lock_timeout",roomId,overran,blocked:overran?null:blocked,holder,retrying:Boolean(owner.retrying),error:msg}));
+      console.warn(JSON.stringify({level:40,time:Date.now(),event:"space_control.room_lock_timeout",roomId,overran,blocked:overran?null:blocked,holder,retrying:Boolean(owner.retrying),error:error.message}));
       // 2/11: a timeout recovers by itself (the caller hears ROOM_LOCK_TIMEOUT, an overrun's lock is free again): the room-hour summary for
       // Nous, never a banner or a room event (50 in an hour stacked red banners and filled the room's 50-event replay).
       if (!owner.retrying) options.reportWatchdog?.(alertEvent);
@@ -361,8 +353,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       }
     }
 
-    const defaultTitleRegex = /^(codex|gemini|antigravity|agy|opencode|terminal|claude|qwen|copilot|hermes|kimi|grok|deepseek|cursor|omp|oh my pi)\s*(cli|agent|code|build)*$/i;
-    const isDefaultTitle = pane.titleSource === "auto" || defaultTitleRegex.test(pane.title.trim());
+    const isDefaultTitle = pane.titleSource === "auto";
     const isLivePane = pane.mode === "LIVE" || pane.terminalRuntimeId === "LIVE" || pane.providerId === "LIVE";
     const hasTask = Boolean(cli?.codexThreadId || chat?.threadId || (pane.status === "RUNNING"));
     const isCliOrChat = pane.mode === "TERMINAL" || pane.mode === "CHAT";
@@ -929,7 +920,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
                      // Daily Nous errors 20/11: the old generic text hid the MCP gate's SCHEMA_HASH_NOT_ALLOWLISTED (held since 16/11); name the status instead.
                      `The protected adapter answered ${outcome?.status??(outcome?.isError?"isError":"ok: false")} with no reason; its result is in this receipt's evidence.`;
     const mcp=typeof outcome?.code==="string"?(MCP_ASK_CODES.has(outcome.code)?"MCP_ASK":MCP_HELD_CODES.has(outcome.code)?"MCP_HELD":null):null;
-    return [{index,status:"FAILED",detail:errorMsg,error:errorMsg,evidence:{result,...(mcp?{code:mcp}:{})}}];
+    return [{index,status:"FAILED",detail:errorMsg,error:errorMsg,evidence:{result,...holdEvidence(outcome),...(mcp?{code:mcp}:{})}}];
    }
    if (["RUNNING", "PENDING", "QUEUED", "UNKNOWN", "CANCELLED"].includes(outcome?.status ?? "")) {
     return [{ index, status: outcome?.status === "CANCELLED" ? "CANCELLED" : "UNKNOWN", detail: "The adapter has not confirmed completion. Inspect its receipt before continuing; do not repeat the mutation.", evidence: { result, adapterStatus: outcome?.status } }];
@@ -976,7 +967,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      }else if(spec.kind==="pane"&&["reopen","restart","resume","start"].includes(spec.operation)){
       const priorSession=pane.mode==="TERMINAL"?await lastCli(pane):null;
       let fresh=false;
-      if(pane.isClosed)pane=await store.updatePane(pane.id,{isClosed:false,status:"IDLE"},traceId);
+      if(pane.isClosed)pane=await store.updatePane(pane.id,{isClosed:false,status:"IDLE",categoryColor:reopenedColor(pane.categoryColor,traceId)},traceId);
       if(spec.operation==="restart")await options.relaunchHungBrowser?.(pane);
       // Only an explicit start starts a rail-tab CLI; opening such a pane never does (operator decision 2026-10-23).
       // 4/12: restart of a copilot pane relaunched only its Chrome yet read COMPLETED, so Nous restarted frozen Dino/Zoe and Bob hourly for days.
@@ -984,7 +975,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       if(railRestart)await controller.interrupt(pane,traceId).catch(()=>undefined);
       if(!["TERMINAL","CHAT"].includes(pane.mode)){
        try{evidence=(spec.operation==="start"||railRestart)&&isCliPane(pane)&&options.startRailCli?await options.startRailCli(actor,pane,traceId,railRestart):pane;}
-       catch(error){if(!railRestart)throw error;return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} ${message(error)}`,evidence:{}};}
+       catch(error){if(!railRestart)throw error;return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} ${message(error)}`,evidence:{code:"CLI_NOT_REPLACED" satisfies NousHoldCode}};}
       }
       else if(pane.mode==="CHAT"&&["reopen","start"].includes(spec.operation))evidence=await controller.start(pane,traceId);
        else if(spec.operation==="start"){
@@ -1004,7 +995,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         fresh=true;return controller.start(pane,traceId);
        });
       if(railRestart&&(evidence as {detail?:string}|null)?.detail==="Pane session is already active.")
-       return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} it still runs.`,evidence:{result:evidence}};
+       return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} it still runs.`,evidence:{code:"CLI_NOT_REPLACED" satisfies NousHoldCode,result:evidence}};
       if(pane.mode==="TERMINAL"){
        let observed=await controller.inspect(pane,{fresh:true});
        // Slice 15 (Daily Nous errors, restart_pane UNKNOWN 8/11 Bob): a resumed CLI records its native task id a moment after it starts, so a
@@ -1422,7 +1413,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
  async function recover(){
   // Only a RUNNING receipt can change: locking and rewriting all of them (6,208, 2 RUNNING, 6/11) took 31 s per start and past
   // the 120 s onReady limit on the Greece DR copy's slow disk, so the API exited before it listened.
-  for(const record of (await repository.list("operation",null)).filter(r=>(r.value as {status?:unknown}|null)?.status==="RUNNING")){
+  for(const record of (await listActiveRecords("operation",["RUNNING"])).filter(r=>(r.value as {status?:unknown}|null)?.status==="RUNNING")){
    await withRoomLock(record.roomId,async()=>{
     await updateRecord("operation",record.actorId,record.key,raw=>{
      const value=controlOperationSchema.parse(raw);
@@ -1737,7 +1728,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
        value.status="VERIFYING";value.updatedAt=nowIso();
        const traceId=makeSpaceId("trace_verification");
        const submittedAt = nowIso();
-       const receipt = await options.send(pane,value.verificationPrompt,traceId);
+       const receipt = await options.send(pane,`${value.verificationPrompt}\n\nEnd your answer with SPACE_VERIFICATION= and then PASSED or FAILED, as one word.`,traceId);
        value.submission = liveWatchSubmission(observed, receipt, submittedAt);
        value.targetTaskRef = value.submission.turnId;
        value.auditTrail.push({timestamp:nowIso(),status:"VERIFYING",detail:"Primary task completed. Running independent verification.",evidence:{traceId}});
@@ -1756,7 +1747,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      if(observed.state==="RUNNING")return;
      const verificationTask = liveWatchedTask(value, observed);
      if (!verificationTask || !["COMPLETED", "FAILED", "INTERRUPTED"].includes(verificationTask.status)) return;
-     const verificationFailed=verificationTask.status !== "COMPLETED" || observed.state==="ERROR"||observed.state==="EXITED"||/fail|error|mismatch/i.test((observed.text || "").slice(-1000));
+     const verificationFailed=verificationTask.status !== "COMPLETED" || observed.state==="ERROR"||observed.state==="EXITED"||!watchVerificationPassed(observed.text || "");
      if(verificationFailed){
       if(value.retriesCount<value.maxRetries&&value.remediationPrompt){
        value.retriesCount+=1;value.status="RUNNING";value.taskState="RUNNING";value.updatedAt=nowIso();
@@ -2116,7 +2107,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
           failedTools: failedTools.map(f => ({ tool: f.tool, error: f.error })),
           agentHandoffPrompt
         }) + "\n";
-        appendFileSync(`${SPACE_INSTALL_ROOT}/var/live-voice-logs/debug-incidents.jsonl`, line);
+        mkdirSync(incidentDir, { recursive: true });
+        appendFileSync(`${incidentDir}/debug-incidents.jsonl`, line);
       } catch { /* The incident log is best-effort; the tool test result is still returned. */ }
     }
 
@@ -2204,7 +2196,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
     if (effectiveRoomId) {
       try {
         const r = await store.getRoom(effectiveRoomId);
-        const openCount = (await store.listPanes(effectiveRoomId, true)).filter((p) => !p.isClosed).length;
+        const openCount = panesTowardCap((await store.listPanes(effectiveRoomId, true)).filter((p) => !p.isClosed));
         capacityInfo = { openCount, cap: r.paneCap ?? 16 };
         if (openCount >= (r.paneCap ?? 16)) {
           issues.push(`Room has reached maximum capacity (${openCount}/${r.paneCap ?? 16} panes).`);
@@ -2224,7 +2216,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
 
     let recentIncidents: unknown[] = [];
     try {
-      const content = await fsPromises.readFile(`${SPACE_INSTALL_ROOT}/var/live-voice-logs/debug-incidents.jsonl`, "utf8");
+      const content = await fsPromises.readFile(`${incidentDir}/debug-incidents.jsonl`, "utf8");
       recentIncidents = content.trim().split("\n").filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean).slice(-5);
     } catch { /* No incident log yet: the count stays 0. */ }
 

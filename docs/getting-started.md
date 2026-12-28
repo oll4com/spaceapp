@@ -197,7 +197,7 @@ The default installation roots are:
 | --- | --- |
 | Linux | `$XDG_CONFIG_HOME/spaceapp` or `$HOME/.config/spaceapp` |
 | macOS | `$HOME/Library/Application Support/SpaceApp` |
-| Windows | `%APPDATA%\SpaceApp` |
+| Windows | `%APPDATA%\SpaceApp-Server` (an installation that is already in `%APPDATA%\SpaceApp` stays there) |
 
 To isolate an installation or clean-room test, set `SPACEAPP_HOME` to an
 absolute path before every launcher command.

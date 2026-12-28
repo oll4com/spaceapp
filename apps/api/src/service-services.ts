@@ -140,6 +140,31 @@ function parseSystemctlShowOrUnitFiles(raw: string): Map<string, string | null> 
   return states;
 }
 
+/** The `show` output has one block per unit, blank line between, properties in its own order. */
+function parseSystemctlStarts(raw: string): Map<string, Pick<SystemServiceUnit, "lastStartedAt" | "automaticRestarts">> {
+  const starts = new Map<string, Pick<SystemServiceUnit, "lastStartedAt" | "automaticRestarts">>();
+  for (const block of raw.split(/\n\s*\n/)) {
+    const values = new Map(block.split("\n").map((line): [string, string] => {
+      const at = line.indexOf("=");
+      return [line.slice(0, at), line.slice(at + 1).trim()];
+    }));
+    const unit = values.get("Id");
+    const seconds = Number((values.get("InactiveExitTimestamp") ?? "").replace("@", ""));
+    const restarts = values.get("NRestarts");
+    if (unit) starts.set(unit, {
+      lastStartedAt: seconds > 0 ? new Date(seconds * 1000).toISOString() : null,
+      ...(restarts ? { automaticRestarts: Number(restarts) } : {})
+    });
+  }
+  return starts;
+}
+
+/** A Docker install has no systemd, so no units; any other failure stays an error. */
+function noUnitsWithoutSystemd(error: NodeJS.ErrnoException) {
+  if (error.code === "ENOENT") return { stdout: "[]" };
+  throw error;
+}
+
 export async function runSystemServicesCollector(): Promise<SystemServicesResponse> {
   const sampledAt = new Date();
   const [unitsRaw, timersRaw, showRaw] = await Promise.all([
@@ -149,13 +174,13 @@ export async function runSystemServicesCollector(): Promise<SystemServicesRespon
       "--all",
       "--type=service,timer",
       "--output=json"
-    ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }),
+    ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }).catch(noUnitsWithoutSystemd),
     execFileAsync(SYSTEM_SERVICES_COMMAND.command, [
       ...SYSTEM_SERVICES_COMMAND.args,
       "list-timers",
       "--all",
       "--output=json"
-    ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }),
+    ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }).catch(noUnitsWithoutSystemd),
     execFileAsync(SYSTEM_SERVICES_COMMAND.command, [
       ...SYSTEM_SERVICES_COMMAND.args,
       "list-unit-files",
@@ -175,14 +200,23 @@ export async function runSystemServicesCollector(): Promise<SystemServicesRespon
   const timers = parseSystemctlTimers(String(timersRaw.stdout));
   const fileStates = parseSystemctlShowOrUnitFiles(String(showRaw.stdout));
 
-  const matched = [...units.values()]
-    .filter((unit) => matchesSpaceService(unit.unit))
+  const spaceUnits = [...units.values()].filter((unit) => matchesSpaceService(unit.unit));
+  const starts = parseSystemctlStarts(spaceUnits.length ? String((await execFileAsync(SYSTEM_SERVICES_COMMAND.command, [
+    ...SYSTEM_SERVICES_COMMAND.args,
+    "show",
+    "--property=Id,InactiveExitTimestamp,NRestarts",
+    "--timestamp=unix",
+    ...spaceUnits.map((unit) => unit.unit)
+  ], { timeout: 8_000, maxBuffer: 2 * 1024 * 1024 }).catch(() => ({ stdout: "" }))).stdout) : "");
+
+  const matched = spaceUnits
     .sort((left, right) => left.unit.localeCompare(right.unit))
     .map((unit) => {
       const timer = timers.get(unit.unit);
       return systemServicesResponseSchema.shape.units.element.parse({
         ...unit,
         unitFileState: fileStates.get(unit.unit) ?? null,
+        ...starts.get(unit.unit),
         timerActivates: timer?.activates ?? null,
         timerNextElapse: timer?.next ?? null,
         timerLastTrigger: timer?.last ?? null

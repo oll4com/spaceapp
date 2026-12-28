@@ -32,6 +32,14 @@ describe("install pings summary", () => {
     expect(installKpi("")).toEqual({ active_7d: 0, consented: 0, completed: 0 });
   });
 
+  it("still counts the ping that joined a half-written line", () => {
+    const active = line("2026-10-21T09:00:00Z", { event: "active", install_id: linked });
+    const torn = line("2026-10-21T08:00:00Z", { event: "install_started", install_id: "torn-install" }).trimEnd().slice(0, -5);
+    const { summary, installs } = summarizeInstallPings(`${torn}${active}\n`, Date.parse("2026-10-22T00:00:00Z"));
+    expect(installs.map((row) => row.installId)).toEqual([linked]);
+    expect(summary).toMatchObject({ installs: 1, completed: 1, active7d: 1 });
+  });
+
   it("links an installation's funnel by install id and keeps older single pings as their own rows", () => {
     const result = summarizeInstallPings(log, Date.parse("2026-10-22T00:00:00Z"));
     expect(result.summary).toEqual({ installs: 3, completed: 2, failed: 1, setupCompleted: 1, firstCli: 1, firstAnswer: 2, active7d: 1, internal: 1 });

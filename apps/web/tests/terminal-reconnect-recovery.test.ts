@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { SpaceApiError } from "../src/runtime/SpaceRuntime.js";
-import {
-  createTerminalReconnectCoordinator,
-  isRetryableCliReconnectError
-} from "../src/features/terminal-pane/TerminalPane.js";
+import { pinDialog, SpaceApiError } from "../src/runtime/SpaceRuntime.js";
+import { createTerminalReconnectCoordinator } from "../src/features/terminal-pane/TerminalPane.js";
+import { isRetryableCliReconnectError } from "../src/cli-adapters/terminal-screen.js";
 import { api } from "../src/live-api.js";
 
 describe("terminal reconnect recovery and retryability", () => {
@@ -77,6 +75,27 @@ describe("terminal reconnect recovery and retryability", () => {
       const freshTask = () => Promise.resolve("recovered");
       await expect(coordinator.runSessionRequest(freshTask)).resolves.toBe("recovered");
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not time out a request held for the protection PIN while its dialog is open", async () => {
+    vi.useFakeTimers();
+    try {
+      let close!: () => void;
+      pinDialog.open = new Promise<void>((resolve) => { close = resolve; });
+      const failed = vi.fn();
+      createTerminalReconnectCoordinator().runSessionRequest(() => new Promise<string>(() => undefined)).catch(failed);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(failed).not.toHaveBeenCalled();
+      pinDialog.open = null;
+      close();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ code: "REQUEST_TIMEOUT" }));
+    } finally {
+      pinDialog.open = null;
       vi.useRealTimers();
     }
   });

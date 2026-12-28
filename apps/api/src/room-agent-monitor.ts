@@ -129,7 +129,7 @@ export interface RoomAgentMonitorOptions {
   /** A new attention event for the Room Agent to handle; never awaited, so a slow decision cannot hold the scan. */
   onAttention?(event: RoomAgentEvent): void;
   /** Where the panes' work collides; a title names one overlap for as long as it lasts. */
-  readOverlaps?(roomId: string): Promise<Array<{ title: string; detail: string; files?: string[]; paneIds?: string[] }>>;
+  readOverlaps?(roomId: string): Promise<Array<{ title: string; detail: string; conflict?: boolean; files?: string[]; paneIds?: string[] }>>;
   /** Every 30 s: open attention events of the monitored rooms (left by a restart or a failed handler). */
   onAttentionSweep?(roomIds: string[]): Promise<void>;
   now?: () => number;
@@ -150,13 +150,15 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
   const overlapOpen = new Map<string, Map<string, OpenOverlap>>();
   /** Per pane: when its last usage-limit event was recorded. */
   const limitAnnounced = new Map<string, number>();
+  /** Copilot panes' last status per room: only a signal for their waiting work (pane-work-trigger.ts), never an activity record or an event. */
+  const copilotStatus = new Map<string, Map<string, string>>();
   let running = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   let lastPrune = 0;
   let lastSweep = 0;
   let lastWarning = 0;
 
-  function forget(roomId: string) { known.delete(roomId); nextDue.delete(roomId); transientWaits.delete(roomId); overlapDue.delete(roomId); overlapEvents.delete(roomId); overlapOpen.delete(roomId); }
+  function forget(roomId: string) { known.delete(roomId); copilotStatus.delete(roomId); nextDue.delete(roomId); transientWaits.delete(roomId); overlapDue.delete(roomId); overlapEvents.delete(roomId); overlapOpen.delete(roomId); }
 
   async function previousActivity(roomId: string) {
     let room = known.get(roomId);
@@ -174,9 +176,20 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       if (event.kind === "FINISHED") continue;
       const answered = (event.kind === "WAITING" || event.kind === "STUCK") && event.status === "OPEN" && reached !== undefined
         && reached >= Date.parse(event.createdAt) - ROOM_MONITOR_ANSWER_LEAD_MS;
-      const resolved = await options.repository.updateEvent(event.eventId, answered ? { status: "HANDLED", decision: "A text Space sent for Nous or the Room Agent reached the pane and it moved on." }
-        // Goal 401b115b: a resolved escalation keeps its "Needs you:" reason (the scorecard names the operator from it) and says it ended.
-        : { status: "RESOLVED", decision: event.status === "ESCALATED" && event.decision ? `${event.decision} The pane moved on before anyone answered.` : event.decision ?? "The pane moved on." }, ["OPEN", "ESCALATED"]);
+      const resolved = await options.repository.updateEvent(event.eventId, answered ? { status: "HANDLED", decision: "A text Space sent for Nous or the Room Agent reached the pane and it moved on.", outcome: "SENT_TEXT" as const }
+        // Goal 401b115b: a resolved escalation keeps its "Needs you:" reason and its outcome (the scorecard names the operator from it) and says it ended.
+        : { status: "RESOLVED", decision: event.status === "ESCALATED" && event.decision ? `${event.decision} The pane moved on before anyone answered.` : event.decision ?? "The pane moved on.",
+          outcome: event.outcome ?? (event.status === "ESCALATED" ? "ESCALATED" as const : null) }, ["OPEN", "ESCALATED"]);
+      if (resolved) await options.onEvent?.(resolved);
+    }
+  }
+
+  /** A closed pane's notices wait for nobody. Questions stay with the routing sweep, which also ends their needs-you card. */
+  async function resolveClosed(roomId: string, closed: Set<string>) {
+    for (const event of await options.repository.listEvents(roomId, { statuses: ["OPEN", "ESCALATED"] })) {
+      if (!event.paneId || !closed.has(event.paneId) || event.kind === "FINISHED" || event.kind === "QUESTION") continue;
+      const resolved = await options.repository.updateEvent(event.eventId, { status: "RESOLVED",
+        decision: event.decision ? `${event.decision} The pane closed.` : "The pane closed.", outcome: event.outcome ?? null }, ["OPEN", "ESCALATED"]);
       if (resolved) await options.onEvent?.(resolved);
     }
   }
@@ -196,7 +209,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
     for (const [eventId, entry] of open) {
       if (!entry.paneIds.some((paneId) => (sentPanes.get(paneId) ?? -1) >= entry.at)) continue;
       open.delete(eventId);
-      const handled = await options.repository.updateEvent(eventId, { status: "HANDLED", decision: OVERLAP_COORDINATED }, ["OPEN", "ESCALATED"]);
+      const handled = await options.repository.updateEvent(eventId, { status: "HANDLED", decision: OVERLAP_COORDINATED, outcome: "COORDINATION_TEXT" }, ["OPEN", "ESCALATED"]);
       if (handled) await options.onEvent?.(handled);
     }
   }
@@ -234,8 +247,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       if (recorded.has(overlap.title)) continue;
       const before = seen.get(overlap.title);
       const files = new Set(overlap.files ?? []);
-      const conflict = / hit a merge conflict$/.test(overlap.title);
-      if (!conflict && before && now() - before.at < ROOM_MONITOR_OVERLAP_REPEAT_MS && [...files].every((file) => before.files.has(file))) continue;
+      if (!overlap.conflict && before && now() - before.at < ROOM_MONITOR_OVERLAP_REPEAT_MS && [...files].every((file) => before.files.has(file))) continue;
       seen.set(overlap.title, { at: now(), files });
       const event = await options.repository.addEvent({ roomId, paneId: null, paneName: null, kind: "OVERLAP", severity: "ATTENTION",
         title: overlap.title.slice(0, 200), detail: overlap.detail.slice(0, 2000) });
@@ -254,14 +266,27 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
     transientWaits.set(roomId, waits);
     const openPanes = new Set(sample.data.filter((pane) => !pane.isClosed).map((pane) => pane.id));
     for (const paneId of waits.keys()) if (!openPanes.has(paneId)) waits.delete(paneId);
+    const closed = new Set([...previous.keys()].filter((paneId) => !openPanes.has(paneId)));
+    if (closed.size) {
+      await resolveClosed(roomId, closed);
+      for (const paneId of closed) previous.delete(paneId);
+    }
     let autoAnswer: Promise<boolean> | undefined;
     const changed: RoomPaneActivityRecord[] = [];
+    const copilotsBefore = copilotStatus.get(roomId);
+    const copilots = new Map<string, string>();
+    copilotStatus.set(roomId, copilots);
     let busy = false;
     let agents = 0;
     for (const pane of sample.data) {
       if (pane.isClosed) continue;
       const item = roomAgentSnapshotPane(pane, sample.details[pane.id]);
-      if (item.activity === "NONE") { waits.delete(pane.id); continue; }
+      if (item.activity === "NONE") {
+        waits.delete(pane.id);
+        const detail = sample.details[pane.id];
+        if (detail) copilots.set(pane.id, `${detail.status} ${detail.since ?? ""}`);
+        continue;
+      }
       agents += 1;
       if (item.activity === "WORKING" || item.activity === "WAITING") busy = true;
       // A pane the reader could not classify keeps its last known state instead of flapping.
@@ -298,22 +323,20 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       if (repeatKey && now() - (limitAnnounced.get(repeatKey) ?? -Infinity) < ROOM_MONITOR_LIMIT_REPEAT_MS) continue;
       if (transition.severity === "ATTENTION") {
         // One open attention event per pane and question.
-        const open = await options.repository.listEvents(roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"], limit: 5 });
+        const open = await options.repository.listEvents(roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"] });
         if (open.some((event) => event.kind === transition.kind)) { if (wait) wait.announced = true; continue; }
       }
       const name = item.paneName ?? item.title;
       const text = roomMonitorEventText(transition.kind, name, item.reason, { title: item.taskTitle, summary: item.taskSummary });
       const event = await options.repository.addEvent({ roomId, paneId: pane.id, paneName: item.paneName, kind: transition.kind,
-        severity: transition.severity, title: text.title, detail: text.detail });
+        severity: transition.severity, title: text.title, detail: text.detail, permissionPrompt: item.reason === "Permission prompt" });
       if (repeatKey) limitAnnounced.set(repeatKey, now());
       if (wait) wait.announced = true;
       await options.onEvent?.(event);
       if (event.severity === "ATTENTION") options.onAttention?.(event);
     }
-    if (changed.length) {
-      await options.repository.savePaneActivity(changed);
-      await options.onActivity?.(roomId);
-    }
+    if (changed.length) await options.repository.savePaneActivity(changed);
+    if (changed.length || [...copilots].some(([paneId, status]) => copilotsBefore?.get(paneId) !== status)) await options.onActivity?.(roomId);
     await settleOverlaps(roomId).catch((error) => options.log?.warn({ err: error, roomId }, "Room Agent monitor could not settle an overlap."));
     await syncOverlaps(roomId).catch((error) => {
       if (!(error instanceof SpaceNotFoundError)) options.log?.warn({ err: error, roomId }, "Room Agent monitor could not read the room's overlaps.");

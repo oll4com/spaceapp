@@ -7,7 +7,7 @@ import { cp, lstat, mkdir, readdir, readFile, rm, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import pg from "pg";
-import { childProcessEnv } from "@space/runtime";
+import { childProcessEnv } from "@space/runtime/child-process-env";
 import { applyPendingMigrations } from "./migration-runner.js";
 import { loadMigrations } from "./migrations.js";
 import { backupNativeCluster, nativeDatabaseUrl, type NativeClusterOptions } from "./native-cluster.js";

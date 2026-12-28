@@ -1,15 +1,18 @@
+import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { eventSchema, nousSettingsSchema, type Pane, type SecurityEvent } from "@space/contracts";
 import { InMemorySecurityCopilotRepository, PostgresSecurityCopilotRepository, type SecurityCopilotRepository } from "@space/db";
 import { makeSpaceId, SpaceConflictError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { clearIdleClaudeSession, submitCliPrompt } from "../cli-prompt-submit.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
+import { startPaneWorkTrigger } from "../pane-work-trigger.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { NotificationService } from "../notifications/service.js";
 import { allowPaneQueueCommand, operatorPromptedLast } from "../queue-operator-grants.js";
+import type { TextClassify } from "../text-classifier.js";
 import { createFeeds, type SecurityFeeds } from "./feeds.js";
-import { nucleiLastScan, runNucleiScan, type NucleiScan } from "./nuclei.js";
+import { NUCLEI_LAST_SCAN_FILE, nucleiLastScan, runNucleiScan, type NucleiScan } from "./nuclei.js";
 import { registerSecurityCopilotRoutes, type SecurityCopilotRouteDependencies } from "./routes.js";
 import { createSecurityCopilotService, SECURITY_KICKOFF, type SecurityCopilotService } from "./service.js";
 
@@ -23,6 +26,8 @@ export interface SecurityCopilotWiring extends Omit<SecurityCopilotRouteDependen
   /** Tests pass an in-memory repository and feeds; otherwise Postgres when a database is configured and the public feeds. */
   repository?: SecurityCopilotRepository;
   feeds?: SecurityFeeds;
+  /** 3.2: what a news headline means (createTextClassifier on the gateway); unset, only KEV and the CVE record decide. */
+  classify?: TextClassify;
   /** Tests replace the daily Nuclei scan of the own origins; it runs only with the watch job. */
   webScan?: (target: string) => Promise<NucleiScan>;
   terminal: Pick<CliTerminalManager, "runSerializedTerminalMutation" | "sendInput" | "observeRoomScreenUndimmed">;
@@ -78,9 +83,10 @@ export function registerSecurityCopilot(app: FastifyInstance, deps: SecurityCopi
   const scans = new AbortController();
   app.addHook("onClose", async () => scans.abort());
   const service = createSecurityCopilotService({
-    repository, store, notifications: deps.notifications, feeds: deps.feeds ?? createFeeds(),
+    repository, store, notifications: deps.notifications, feeds: deps.feeds ?? createFeeds(), classify: deps.classify,
     webScan: deps.watch ? deps.webScan ?? ((target) => runNucleiScan(target, { signal: scans.signal })) : undefined,
     ...(deps.watch && !deps.webScan ? { webScanStamp: nucleiLastScan() } : {}),
+    ...(deps.watch ? { discoveryStamp: (owner: string) => nucleiLastScan(join(dirname(NUCLEI_LAST_SCAN_FILE), `security-copilot-discovery-${encodeURIComponent(owner)}.json`)) } : {}),
     hotfix: { allowed: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).maySecurityHotfix, grant: allowPaneQueueCommand },
     askOwnHosts: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).askOwnHostChanges,
     kickoff: { ready: async (pane) => deps.kickoff !== undefined || (Boolean(await activeSession(pane))
@@ -107,12 +113,11 @@ export function registerSecurityCopilot(app: FastifyInstance, deps: SecurityCopi
     };
     const first = setTimeout(pass, FIRST_WATCH_MS);
     const timer = setInterval(pass, WATCH_EVERY_MS);
-    // Queue item 33: a waiting brief is typed within a minute, not at the next 30-minute pass.
-    const briefs = setInterval(() => void service.kickBriefs().catch((error: unknown) => deps.log.warn({ err: error }, "Security Copilot brief kick failed")), 60_000);
+    // Queue item 33: a waiting brief is typed when the pane frees, not at the next 30-minute pass.
+    startPaneWorkTrigger(app, { eventBus, store, mode: "SECURITY_COPILOT", updated: "SECURITY_COPILOT_UPDATED", run: service.kickBriefs, warn: (error) => deps.log.warn({ err: error }, "Security Copilot brief kick failed") });
     first.unref();
     timer.unref();
-    briefs.unref();
-    app.addHook("onClose", async () => { clearTimeout(first); clearInterval(timer); clearInterval(briefs); });
+    app.addHook("onClose", async () => { clearTimeout(first); clearInterval(timer); });
   }
   return service;
 }

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nousGoalsSettingsSchema, nousLowSpendSettingsSchema, nousModelsSettingsSchema, nousPaneBoardSettingsSchema, nousStandingOrdersSettingsSchema, type Artifact, type NousState } from "@space/contracts";
 import { NousDock } from "../src/features/nous/NousDock.js";
+import { NousShared } from "../src/features/nous/NousShared.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 
@@ -59,4 +60,12 @@ it("lists the shared files (no count on the tab, operator 15/12), opens one in t
   expect(await screen.findByText("Nothing shared")).toBeTruthy();
   expect(calls.filter((call) => call.method === "DELETE").map((call) => call.url)).toEqual([`/api/nous/shared-files/${encodeURIComponent(share.shareId)}`]);
   expect(within(screen.getByRole("group", { name: "Nous views" })).getByRole("button", { name: "Shared" })).toBeTruthy();
+});
+
+it("shows a shared image as the server's small thumbnail, not the whole file, and its icon when there is none", () => {
+  const { container } = render(<NousShared files={[{ ...share, name: "icon.png", mime: "image/png" }]} error={null} onRetry={() => undefined} onRemoved={() => undefined} />);
+  const image = container.querySelector<HTMLImageElement>(".nous-shared-icon img")!;
+  expect(image.getAttribute("src")).toBe(`/api/artifacts/${encodeURIComponent(icons.id)}/preview?thumb=1`);
+  fireEvent.error(image);
+  expect(image.hidden).toBe(true);
 });

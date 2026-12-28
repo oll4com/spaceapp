@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JobApplyEvent, NousJobApplicationRow, NousJobCompany, NousJobMail, NousJobReport } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatAppDate, formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
 import { Briefcase, ChevronDown, ChevronRight, ExternalLink } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Job applications (operator 3/11 22:33 WIB, nous_msg:e734994004dd): the funnel on top, every application below; a row opens its company's
@@ -16,14 +18,14 @@ const PAGE = 100;
 const POLL_MS = 300_000;
 const SENT = new Set(["SUBMITTED", "VERIFIED"]);
 const OUTCOMES: Record<NousJobCompany["outcome"], string> = { OFFER: "Offer", IN_PROCESS: "Test or interview open", INVITED: "Invited", REJECTED: "Rejected", NO_REPLY: "No reply" };
-const STATUSES: Record<string, string> = { VERIFIED: "Confirmed", SUBMITTED: "Sent, not confirmed", FAILED: "Not sent (failed)", QUEUED: "Queued", FILLING: "Filling in", NEEDS_USER: "Needs you" };
+const STATUSES: Record<string, string> = { VERIFIED: "Confirmed", SUBMITTED: "Sent, not confirmed", FAILED: "Not sent (failed)", QUEUED: "Queued", FILLING: "Started, not finished", NEEDS_USER: "Needs you" };
 const KINDS: Record<NousJobMail["kind"], string> = { REJECTION: "Rejection", TEST: "Test", INTERVIEW: "Interview", OFFER: "Offer", ACTION_NEEDED: "Action needed (no test or interview)" };
 const percent = (part: number, whole: number) => (whole ? `${(Math.round((part / whole) * 1000) / 10).toLocaleString()}%` : "–");
 
 export function NousJobs({ active }: { active: boolean }) {
   const language = useUiLanguage();
   const t: T = (text, vars) => uiText(language, text, vars);
-  const [report, setReport] = useState<NousJobReport | null>(null);
+  const [report, setReport] = useKeptState<NousJobReport>("jobs");
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("sent");
   const [query, setQuery] = useState("");
@@ -31,12 +33,11 @@ export function NousJobs({ active }: { active: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const load = useCallback(async () => {
     try { setReport((await api.nousJobReport()).report); setError(null); } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : "The applications could not be loaded."); }
-  }, []);
+  }, [setReport]);
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
   const companyOf = useMemo(() => new Map((report?.companies ?? []).flatMap((company) => company.applicationIds.map((id) => [id, company] as const))), [report]);
   const zone = report?.timeZone;

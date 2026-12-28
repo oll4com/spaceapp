@@ -1,12 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { NOUS_CONTACT_CATEGORIES, type NousContactAddress, type NousContactCategory, type NousContactCompany, type NousContactCompanyView, type NousContactMessage,
   type NousContactsListing, type NousContactSource } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockSearch, DockState, useDockConfirm } from "../dock-kit/DockKit.js";
 import type { MailThreadRef } from "../mail-copilot-pane/MailThreadDialog.js";
 import { ArrowLeft, ChevronRight, Mail, Pin, PinOff, Plus, RefreshCw } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Contacts (operator 3/12, nous_msg:928678b24d964c59ac46a899, plan clipboard:D-VJNPQKyV41): the companies we had mail with, then a company's
@@ -46,11 +48,12 @@ export function NousContacts({ active }: { active: boolean }) {
 }
 
 function CompanyList({ active, t, onOpen }: { active: boolean; t: T; onOpen(id: string): void }) {
-  const [listing, setListing] = useState<NousContactsListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<NousContactCategory | "">("");
   const [adding, setAdding] = useState(false);
+  const filtered = Boolean(query.trim() || category);
+  const [listing, setListing] = useKeptState<NousContactsListing>(filtered ? null : "contacts");
   const asked = useRef(0);
   const load = useCallback(async () => {
     const ask = ++asked.current;
@@ -58,18 +61,17 @@ function CompanyList({ active, t, onOpen }: { active: boolean; t: T; onOpen(id: 
       const next = await api.nousContacts({ q: query.trim(), ...(category ? { category } : {}) });
       if (ask === asked.current) { setListing(next); setError(null); }
     } catch (problem) { if (ask === asked.current) setError(failure(problem, "Contacts could not be loaded.")); }
-  }, [query, category]);
+  }, [query, category, setListing]);
   const catchingUp = Boolean(listing && (listing.sync.running || listing.sync.accounts.some((account) => account.catchingUp)));
   useEffect(() => {
     if (!active) return;
-    const first = window.setTimeout(() => void load(), 250);
-    const timer = window.setInterval(() => void load(), catchingUp ? CATCH_UP_POLL_MS : POLL_MS);
-    return () => { window.clearTimeout(first); window.clearInterval(timer); };
-  }, [active, load, catchingUp]);
+    const first = window.setTimeout(() => void load(), filtered ? 250 : 0);
+    const stopPoll = startVisiblePoll(() => void load(), catchingUp ? CATCH_UP_POLL_MS : POLL_MS);
+    return () => { window.clearTimeout(first); stopPoll(); };
+  }, [active, load, catchingUp, filtered]);
 
   if (error && !listing) return <><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></>;
   if (!listing) return <DockState kind="loading" title={t("Loading contacts")} />;
-  const filtered = Boolean(query.trim() || category);
   return (
     <>
       <SyncLine sync={listing.sync} t={t} onSync={async () => { await api.syncNousContacts().catch(() => undefined); await load(); }} />
@@ -113,6 +115,7 @@ function CompanyRow({ company, t, onOpen }: { company: NousContactCompany; t: T;
   return (
     <li className="nous-program">
       <button type="button" className="nous-program-head" onClick={onOpen}>
+        <span className="nous-contacts-avatar" aria-hidden="true">{[...company.name][0]}</span>
         <span className="nous-program-name">{company.pinned ? <Pin className="nous-contacts-pin" aria-label={t("Pinned")} /> : null}{company.name}
           <small>{company.domains.slice(0, 3).join(", ")}{company.domains.length > 3 ? ` +${company.domains.length - 3}` : ""}</small></span>
         <span className="nous-program-tag">{t(CONTACT_CATEGORIES[company.category])}</span>
@@ -151,11 +154,13 @@ function AddCompany({ t, onAdded }: { t: T; onAdded(company: NousContactCompany)
 
 function CompanyView({ id, t, confirm, onBack, onGone, onOpen }: { id: string; t: T; confirm(options: { title: string; message?: string; confirmLabel?: string }): Promise<boolean>;
   onBack(): void; onGone(): void; onOpen(address: NousContactAddress): void }) {
-  const [data, setData] = useState<NousContactCompanyView | null>(null);
+  const [data, setData] = useKeptState<NousContactCompanyView>(`contacts.company.${id}`);
   const [others, setOthers] = useState<NousContactCompany[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
+  // null: not edited, so the box shows the saved note, also from the kept copy.
+  const [edited, setNote] = useState<string | null>(null);
+  const note = edited ?? data?.company.note ?? "";
   const [domain, setDomain] = useState("");
   const [mergeFrom, setMergeFrom] = useState("");
   const [person, setPerson] = useState({ address: "", name: "", role: "" });
@@ -164,16 +169,16 @@ function CompanyView({ id, t, confirm, onBack, onGone, onOpen }: { id: string; t
   const load = useCallback(async () => {
     try {
       const next = await api.nousContactCompany(id);
-      setData(next); setNote(next.company.note ?? ""); setError(null);
+      setData(next); setError(null);
     } catch (problem) {
       if ((problem as { status?: number }).status === 404) gone.current(); else setError(failure(problem, "The company could not be loaded."));
     }
-  }, [id]);
+  }, [id, setData]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void api.nousContacts().then((listing) => setOthers(listing.companies.filter((company) => company.id !== id))).catch(() => undefined); }, [id]);
   const act = async (work: () => Promise<unknown>, fallback: string) => {
     setBusy(true);
-    try { await work(); await load(); } catch (problem) { setError(failure(problem, fallback)); } finally { setBusy(false); }
+    try { await work(); await load(); setNote(null); } catch (problem) { setError(failure(problem, fallback)); } finally { setBusy(false); }
   };
   if (!data) return <>
     <DockButton icon={ArrowLeft} onClick={onBack}>{t("Companies")}</DockButton>
@@ -249,6 +254,7 @@ function AddressRow({ address, t, onOpen }: { address: NousContactAddress; t: T;
   return (
     <li className="nous-program">
       <button type="button" className="nous-program-head" onClick={onOpen}>
+        <span className="nous-contacts-avatar" aria-hidden="true">{[...(address.name ?? address.address)][0]}</span>
         <span className="nous-program-name">{address.name ?? address.address}{address.name ? <small>{address.address}</small> : null}
           {address.role ? <small>{address.role}</small> : null}</span>
         <span className="nous-contacts-counts">{t("{in} in · {out} sent", { in: address.messagesIn, out: address.messagesOut })}</span>
@@ -261,7 +267,7 @@ function AddressRow({ address, t, onOpen }: { address: NousContactAddress; t: T;
 
 function AddressView({ initial, t, onBack, onOpenMail }: { initial: NousContactAddress; t: T; onBack(): void; onOpenMail(message: NousContactMessage): void }) {
   const address = initial.address;
-  const [messages, setMessages] = useState<NousContactMessage[] | null>(null);
+  const [messages, setMessages] = useKeptState<NousContactMessage[]>(`contacts.mail.${address}`);
   const [next, setNext] = useState<string | null>(null);
   const [info, setInfo] = useState<NousContactAddress>(initial);
   const [note, setNote] = useState(initial.note ?? "");
@@ -274,7 +280,7 @@ function AddressView({ initial, t, onBack, onOpenMail }: { initial: NousContactA
       setMessages((current) => (before && current ? [...current, ...result.messages] : result.messages));
       setNext(result.next); setError(null);
     } catch (problem) { setError(failure(problem, "The mail could not be loaded.")); } finally { setBusy(false); }
-  }, [address]);
+  }, [address, setMessages]);
   useEffect(() => { void page(); }, [page]);
   return (
     <>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
 import test from "node:test";
 import {
@@ -45,7 +45,8 @@ test("Windows PowerShell operations use fixed scripts and reject arbitrary comma
     "install-docker-desktop",
     "start-docker-desktop",
     "open-spaceapp-browser",
-    "unregister-spaceapp-resume"
+    "unregister-spaceapp-resume",
+    "spaceapp-resume-scheduled"
   ];
 
   for (const operation of operations) {
@@ -323,7 +324,7 @@ test("Windows schedules the same install to resume after the WSL2 restart", asyn
     confirmRestart: async () => true
   });
 
-  assert.deepEqual(result, { code: 0, reexecuted: true });
+  assert.deepEqual(result, { code: 3010, reexecuted: true });
   assert.equal(downloaded, false);
   assert.equal(scheduled.length, 1);
   assert.equal(scheduled[0].root, "C:\\Users\\Admin\\AppData\\Roaming\\SpaceApp");
@@ -341,6 +342,25 @@ test("Windows schedules the same install to resume after the WSL2 restart", asyn
   ));
   assert.match(stdout.value(), /resume automatically after you sign in/i);
   assert.equal(stderr.value(), "");
+});
+
+test("a declined or timed-out WSL2 UAC prompt says so and asks to rerun, not for an Administrator Command Prompt (rc6f #2)", async () => {
+  assert.match(windowsPowerShellArgs("install-wsl")[4], /NativeErrorCode -eq 1223\) \{ exit 1223 \}/);
+  assert.doesNotMatch(windowsPowerShellArgs("install-wsl")[4], /Start-Process/); // Windows PowerShell 5.1 drops the 1223 there
+  const stderr = capture();
+  const result = await ensureDockerAvailable({
+    platform: "win32", arch: "x64", env: { LOCALAPPDATA: "C:\\Users\\Admin\\AppData\\Local" },
+    stdin: Readable.from([]), stdout: capture().stream, stderr: stderr.stream,
+    execute: async (spec) => {
+      if (spec.command === "docker" || spec.command === "wsl.exe") return 1;
+      return spec.operation === "install-wsl" ? 1223 : 0;
+    },
+    launch: async () => 0, pathExists: async () => false, sleep: async () => {},
+    installArgs: { autoConfirm: true }
+  });
+  assert.deepEqual(result, { code: 1223, reexecuted: false });
+  assert.match(stderr.value(), /declined or timed out/);
+  assert.doesNotMatch(stderr.value(), /Administrator Command Prompt/);
 });
 
 test("Windows prefers hash-verified winget Docker Desktop installation over the direct downloader", async () => {
@@ -599,7 +619,9 @@ test("Windows with installed WSL and a pending restart schedules resume before D
     confirmRestart: async () => false
   });
 
-  assert.deepEqual(result, { code: 0, reexecuted: true });
+  assert.deepEqual(result, { code: 3010, reexecuted: true });
+  assert.match(stdout.value(), /another restart is pending/);
+  assert.doesNotMatch(stdout.value(), /enabling WSL2/);
   assert.equal(wslChecks, 1);
   assert.equal(downloaded, false);
   assert.equal(scheduled.length, 1);
@@ -612,6 +634,29 @@ test("Windows with installed WSL and a pending restart schedules resume before D
   );
   assert.match(stdout.value(), /Restart Windows when ready/i);
   assert.equal(stderr.value(), "");
+});
+
+test("Windows starts an installed Docker Desktop despite a restart pending for another reason, no false WSL2 restart (rc8 W1)", async () => {
+  const stdout = capture();
+  const scheduled = [];
+  let dockerInfoChecks = 0;
+  const result = await ensureDockerAvailable({
+    platform: "win32", arch: "x64", env: { LOCALAPPDATA: "C:\\Users\\Admin\\AppData\\Local" },
+    stdin: Readable.from([]), stdout: stdout.stream, stderr: capture().stream,
+    execute: async (spec) => {
+      if (spec.command === "docker" && spec.args[0] === "info") return ++dockerInfoChecks >= 3 ? 0 : 1;
+      return 0; // wsl.exe ready, windows-restart-pending says a restart is pending
+    },
+    launch: async () => 0,
+    pathExists: async (path) => path.endsWith("Docker Desktop.exe") || path.endsWith("resources\\bin"),
+    sleep: async () => {},
+    scheduleResume: async (options) => { scheduled.push(options); return 0; },
+    confirmRestart: async () => { throw new Error("must not ask to restart"); }
+  });
+  assert.deepEqual(result, { code: 0, reexecuted: false });
+  assert.equal(scheduled.length, 0);
+  assert.doesNotMatch(stdout.value(), /must restart/i);
+  assert.match(stdout.value(), /Docker Desktop is ready/i);
 });
 
 test("--non-interactive declines the Windows restart question instead of waiting on the console (rc3 lab 17/12)", async () => {
@@ -638,7 +683,7 @@ test("--non-interactive declines the Windows restart question instead of waiting
     scheduleResume: async () => 0
   });
 
-  assert.deepEqual(result, { code: 0, reexecuted: true });
+  assert.deepEqual(result, { code: 3010, reexecuted: true });
   assert.match(stdout.value(), /\[y\/N\] n \(non-interactive default\)/);
   assert.match(stdout.value(), /Restart Windows when ready/i);
   assert.equal(calls.some((spec) => spec.command === "shutdown.exe"), false);
@@ -1278,19 +1323,45 @@ test("a Docker Desktop engine that never starts names Docker's most recent cause
   assert.match(unknown, /docker-cannot-start/);
 });
 
-test("a successful install clears a RunOnce resume left by an earlier run, never the one it was started by (rc5 Windows 19/12)", async () => {
+test("a successful install clears a RunOnce resume left by an earlier run, never the one it was started by (rc5 Windows 19/12, W4)", async () => {
   assert.match(windowsPowerShellArgs("unregister-spaceapp-resume")[4], /Remove-ItemProperty .*'SpaceAppResumeInstall'/);
-  for (const [result, cleared] of [[0, true], [1, false], [new Error("powershell missing"), false]]) {
+  assert.match(windowsResumeScript({ executable: "C:\\node\\node.exe", entrypoint: "C:\\pkg\\bin\\spaceapp.mjs" }), /setlocal\r\nset "SPACEAPP_FROM_RESUME=1"\r\n/);
+  const fromResume = { SPACEAPP_FROM_RESUME: "1" };
+  // [unregister result, env, cleared]: a manual rerun (no resume env) removes a failed resume's files even when Windows already dropped the value.
+  for (const [result, env, cleared] of [[0, fromResume, true], [1, fromResume, false], [new Error("powershell missing"), fromResume, false], [1, {}, true], [new Error("powershell missing"), {}, true]]) {
     const root = await mkdtemp(join(tmpdir(), "spaceapp-resume-clear-"));
     await writeFile(join(root, "resume-install.cmd"), "@echo off\r\n");
     await writeFile(join(root, "resume-answers.json"), "{}");
     const ops = [];
     const execute = async (spec) => { ops.push(spec.operation); if (result instanceof Error) throw result; return result; };
-    assert.equal(await clearWindowsInstallResume({ root, execute }), cleared);
+    assert.equal(await clearWindowsInstallResume({ root, execute, env }), cleared);
     assert.deepEqual(ops, ["unregister-spaceapp-resume"]);
     for (const name of ["resume-install.cmd", "resume-answers.json"]) {
       const left = await readFile(join(root, name), "utf8").then(() => true, () => false);
       assert.equal(left, !cleared, `${name} after exit ${result}`);
     }
+  }
+});
+
+test("the Windows resume runs a copy of the launcher in the installation root, not npm's cache", async () => {
+  // win32 paths are plain file names on Linux, so the files land in the current directory.
+  const cwd = process.cwd();
+  process.chdir(await mkdtemp(join(tmpdir(), "spaceapp-resume-copy-")));
+  try {
+    const root = process.platform === "win32" ? process.cwd() : "C:\\SpaceApp";
+    const result = await ensureDockerAvailable({
+      platform: "win32", arch: "x64", env: { LOCALAPPDATA: "C:\\Users\\Admin\\AppData\\Local" },
+      stdin: Readable.from([]), stdout: capture().stream, stderr: capture().stream,
+      execute: async (spec) => spec.command === "docker" ? 127 : 0,
+      download: async () => {}, launch: async () => 0, pathExists: async () => false, sleep: async () => {},
+      installArgs: { root, autoConfirm: true }, confirmRestart: async () => false
+    });
+    assert.equal(result.code, 3010);
+    const launcher = win32.join(root, "launcher");
+    const script = await readFile(win32.join(root, "resume-install.cmd"), "utf8");
+    assert.ok(script.includes(`"${win32.join(launcher, "bin", "spaceapp.mjs")}" install`), script);
+    for (const file of ["package.json", "bin/spaceapp.mjs", "templates/seccomp-cli.json"]) await access(join(launcher, file));
+  } finally {
+    process.chdir(cwd);
   }
 });

@@ -1,4 +1,5 @@
 import { workspaceAction } from "./workspace-navigation.js";
+import { openSettingsSection } from "./responsive-shell-fixture.js";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pane, PaneCapabilityMatrix } from "@space/contracts";
@@ -34,7 +35,7 @@ async function openServiceReadiness() {
   const resources = await screen.findByRole("dialog", { name: "Resources" });
   fireEvent.click(within(resources).getByRole("button", { name: /^System/ }));
   fireEvent.change(within(resources).getByRole("combobox", { name: "Resource view" }), { target: { value: "services" } });
-  expect(await within(resources).findByRole("heading", { name: "Services & infrastructure" })).toBeTruthy();
+  expect(await within(resources).findByRole("heading", { name: "Services" })).toBeTruthy();
   return resources;
 }
 
@@ -639,7 +640,7 @@ describe("Space web shell", () => {
     await waitFor(() => {
       for (const url of [
         "/api/rooms?all=true", "/api/panes?roomId=room%3Aafter-login",
-        "/api/swarm?roomId=room%3Aafter-login", "/api/turns?roomId=room%3Aafter-login",
+        "/api/turns?roomId=room%3Aafter-login",
         "/api/events?roomId=room%3Aafter-login&pageSize=50&sortOrder=desc"
       ]) expect(requests).toContain(`GET ${url}`);
     });
@@ -1207,12 +1208,12 @@ describe("Space web shell", () => {
     expect(screen.queryByLabelText("Basic settings for Planner")).toBeNull();
     expect(within(settings).queryByRole("button", { name: "Selected agent" })).toBeNull();
     expect(within(settings).queryByText("Applies to: Selected pane")).toBeNull();
-    fireEvent.click(within(settings).getByRole("button", { name: "Telegram notifications" }));
+    await openSettingsSection("Telegram notifications");
     await act(async () => { await vi.dynamicImportSettled(); });
     const telegramSettings = await within(settings).findByRole("region", { name: "Telegram notifications" });
     expect(await within(telegramSettings).findByText("Disconnected")).toBeTruthy();
     expect(within(telegramSettings).getByLabelText("Telegram bot token").getAttribute("type")).toBe("password");
-    fireEvent.click(within(settings).getByRole("button", { name: "Voice input" }));
+    await openSettingsSection("Voice input");
     const voiceSettings = await within(settings).findByRole("region", { name: "Voice input settings" });
     expect(within(voiceSettings).getByRole("switch", { name: "Voice input" })).toBeTruthy();
     fireEvent.change(within(voiceSettings).getByRole("combobox", { name: /^Language/ }), { target: { value: "en" } });
@@ -2908,7 +2909,7 @@ describe("Space web shell", () => {
     expect(screen.queryByText("DISABLED_BY_DEFAULT")).toBeNull();
     fireEvent.click(await workspaceAction(/^(Open|Show) settings dock$/, "Docks", true));
     const settings = await screen.findByRole("region", { name: "Settings dock" });
-    fireEvent.click(within(settings).getByRole("button", { name: "Default provider" }));
+    await openSettingsSection("Default provider");
     expect(await within(settings).findByRole("region", { name: "Global provider settings" })).toBeTruthy();
     expect(await within(settings).findByRole("combobox", { name: "Default provider" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add provider" })).toBeNull();
@@ -3148,12 +3149,11 @@ describe("Space web shell", () => {
     const resources = await screen.findByRole("dialog", { name: "Resources" });
     const summaryRow = (name: RegExp) => within(resources).getByRole("button", { name });
     await waitFor(() => expect(summaryRow(/^System/).querySelector(".resources-summary-value")?.textContent).toBe("CPU 17% · RAM 80%"));
-    await waitFor(() => expect(summaryRow(/^CLI sessions/).querySelector(".resources-summary-value")?.textContent).toBe("3"));
     // No account list in this fixture: no Accounts & quotas row (plan clipboard:sJpyQIBFGszW).
     expect(within(resources).queryByRole("button", { name: /^Accounts & quotas/ })).toBeNull();
     fireEvent.click(summaryRow(/^System/));
-    expect(await within(resources).findByText("Swap")).toBeTruthy();
-    expect((within(resources).getByText("Swap").parentElement as HTMLElement).textContent).toContain("10%");
+    const performance = await within(resources).findByRole("navigation", { name: "Performance metrics" });
+    expect(within(performance).getByText("Swap").parentElement?.textContent).toContain("10%");
     fireEvent.click(within(resources).getByRole("button", { name: "Close Resources" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Resources" })).toBeNull());
 

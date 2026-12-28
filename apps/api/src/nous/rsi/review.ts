@@ -1,5 +1,5 @@
 import type { NousChange, NousLessonStat, NousNote } from "@space/db";
-import { NOUS_CHANGE_WINDOW_MS, NOUS_PREDICTIONS_METRIC } from "./changes.js";
+import { lineMetric, NOUS_CHANGE_WINDOW_MS, NOUS_PREDICTIONS_METRIC } from "./changes.js";
 import type { NousEvalSplit } from "./eval-cases.js";
 
 // Nous RSI in the daily review (plan clipboard:CCIzkVBIbPpG steps 5 and 12): what the ledger measured, said in the review's own lines.
@@ -20,6 +20,7 @@ export interface RsiReviewInput {
 
 /** The "## Self-improvement, measured" lines; empty when nothing was ever measured (a fresh instance). */
 export function renderRsiReview({ changes, notes, stats, cases, now }: RsiReviewInput): string[] {
+  // format: id-prefix
   const lessons = notes.filter((note) => /^lessons(?:-|$)/.test(note.key));
   if (!changes.length && !lessons.length) return [];
   const recent = changes.filter((change) => change.measuredAt !== null && now - Date.parse(change.measuredAt) < NOUS_CHANGE_WINDOW_MS);
@@ -31,12 +32,14 @@ export function renderRsiReview({ changes, notes, stats, cases, now }: RsiReview
   const current = new Set([...lessons, ...skills].map((note) => `${note.key}@${note.updatedAt}`));
   const worse = changes.filter((change) => change.kind === "LESSON" && change.verdict === "WORSE" && current.has(change.ref));
   const [worseSkills, worseLessons] = [worse.filter((change) => change.cause.startsWith("skills-")), worse.filter((change) => !change.cause.startsWith("skills-"))];
+  const unmetered = lessons.filter((note) => !lineMetric(note.text));
   const shownAt = new Map(stats.map((stat) => [stat.key, Date.parse(stat.lastShownAt)]));
   const unshown = lessons.filter((note) => now - Date.parse(note.updatedAt) >= NOUS_LESSON_UNSHOWN_MS && now - (shownAt.get(note.key) ?? 0) >= NOUS_LESSON_UNSHOWN_MS).map((note) => note.key);
   // PROMPT rows are two things (plan steps 8 and 9): the gate's runs (`gate:`) and the texts that went live (`module:`).
   const gates = recent.filter((change) => change.ref.startsWith("gate:"));
   const modules = changes.filter((change) => change.ref.startsWith("module:"));
   return [line("CODE", "Fixes"), line("LESSON", "Lessons"),
+    ...(unmetered.length ? [`- ${unmetered.length} of ${lessons.length} lessons name no tool and no metric: they are notes, never counted as improvements. A lesson about a call that goes wrong ends with metric:tool:<that tool>.`] : []),
     ...(gates.length ? [`- Prompt search: the gate judged ${gates.length} candidate text${gates.length === 1 ? "" : "s"} in the last 7 days and accepted ${gates.filter((change) => change.verdict === "KEPT").length} (each a replay of the validation and held-out cases, twice).`] : []),
     ...modules.map((change) => `- Prompt text ${change.ref}, live since ${change.deployedAt.slice(0, 10)}: ${change.verdict ?? "still inside its week"} on your live predictions${change.before ? ` (${counts(change)})` : ""}.`),
     ...of("CODE", "WORSE").map((change) => `  - WORSE ${causeOf(change)} (${counts(change)}): unless an OPEN line in nous/upgrades/queue.md already names ${change.ref} (Space appends one itself while the RSI standing order is on), append it there as OPEN again with those words.`),

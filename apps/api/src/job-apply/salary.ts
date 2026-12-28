@@ -2,7 +2,9 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { SpaceConflictError } from "@space/runtime";
+import { jsonLdNodes } from "../json-ld.js";
 import { fetchPublicUrl } from "../public-url-fetch.js";
+import type { TextRead } from "../text-classifier.js";
 
 // Salary research for Job Copilot (operator rule 2026-10-25: research what each position pays, answer below the market
 // average). The server reads public pages only, with no cookies, logins or CAPTCHA; a walled source is skipped. Only
@@ -30,7 +32,7 @@ export interface MarketRow {
   source: "payscale" | "paylab"; url: string; scope: "city" | "country"; matched: string; fetchedAt: string;
   currency: string; period: SalaryPeriod; figures: Figures; medianEstimated?: boolean; sampleCount: number | null;
 }
-export interface SkippedSource { source: string; url: string | null; reason: string }
+export interface SkippedSource { source: string; url: string | null; reason: string; missing?: true }
 type Yearly = { p25: number | null; median: number; p75: number | null };
 export interface SalaryResearchResult {
   query: { title: string; seniority: string | null; city: string; country: string; currency: string; paymentsPerYear: number };
@@ -68,16 +70,18 @@ const COUNTRY_CURRENCY = new Map<string, string>([
 
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+// Intl names a retired code (DD, YU, SU) after today's country; CLDR's canonical locale gives today's code (codes Intl cannot name, like CT and NT, stay unknown).
+const currentCode = (code: string) => Intl.getCanonicalLocales(`und-${code}`)[0]!.slice(4);
 const COUNTRY_BY_NAME = new Map<string, string>([["uk", "GB"], ["usa", "US"], ["united states of america", "US"], ["hellas", "GR"], ["ελλαδα", "GR"]]);
 for (let first = 65; first <= 90; first += 1) for (let second = 65; second <= 90; second += 1) {
-  const code = String.fromCharCode(first, second);
+  const code = currentCode(String.fromCharCode(first, second));
   const name = regionNames.of(code);
   if (name && name !== code && !COUNTRY_BY_NAME.has(fold(name))) COUNTRY_BY_NAME.set(fold(name), code);
 }
 export function countryCode(input: string): string | null {
   const upper = input.trim().toUpperCase();
   if (upper === "UK") return "GB";
-  if (/^[A-Z]{2}$/.test(upper) && regionNames.of(upper) !== upper) return upper;
+  if (/^[A-Z]{2}$/.test(upper) && regionNames.of(upper) !== upper) return currentCode(upper);
   return COUNTRY_BY_NAME.get(fold(input)) ?? null;
 }
 
@@ -120,48 +124,37 @@ function amount(digits: string, thousands: string | undefined): number {
   if (/^\d{1,3}(?: \d{3})+(?:\.\d{1,2})?$/.test(digits)) return Number(digits.replace(/ /g, ""));
   return Number(digits);
 }
-function periodNear(unit: string | undefined, around: string): SalaryPeriod | null {
-  if (unit) return /^y/i.test(unit) ? "YEAR" : /^h/i.test(unit) ? "HOUR" : "MONTH";
-  if (/\b(per (year|annum)|annual(ly)?|yearly|a year|p\.a)\b|\/year/i.test(around)) return "YEAR";
-  if (/\b(per month|monthly|a month)\b|\/month/i.test(around)) return "MONTH";
-  if (/\b(per hour|hourly|an hour)\b|\/hour/i.test(around)) return "HOUR";
-  return null;
-}
-/** The first plausible pay range written in a job description ("$192,000 — $216,000 USD", "€60k-80k per year"); with `level` (senior),
- * the first one that word comes just before, when a posting prices several levels. */
-const LEVELS = /\b(senior|junior|lead|principal|staff|mid)\b/gi;
-export function salaryRangeFromText(text: string, level?: string): SalaryRange | null {
-  let first: SalaryRange | null = null;
-  for (const match of text.matchAll(RANGE_PATTERN)) {
+const unitPeriod = (unit: string): SalaryPeriod => unit[0]!.toLowerCase() === "y" ? "YEAR" : unit[0]!.toLowerCase() === "h" ? "HOUR" : "MONTH";
+
+const PAY_QUESTION = "The text is a job title and numbered passages of its posting, each with one range of amounts in double brackets. "
+  + "line: the number of the passage whose range is the base pay for this job at the level its title names; the first such one when several places or levels fit equally; null when no range is base pay (bonus, on-target earnings with commission, equity, funding, revenue, users). "
+  + "period: what the range is paid for, YEAR, MONTH or HOUR, by its words or, when they do not say, by its size; null with a null line.";
+const payAnswer = z.object({ line: z.number().int().nullable(), period: z.enum(["YEAR", "MONTH", "HOUR"]).nullable() });
+/** The base pay range written in a job description ("$192,000 — $216,000 USD", "€60k-80k per year") at the level of `job`, its title. The amounts
+ * come from the text itself; the model only says which range is this job's pay. Unread: the only range there is, never a pick among several. */
+export async function salaryRangeFromText(text: string, job: string, read: TextRead | undefined): Promise<SalaryRange | null> {
+  const ranges = [...text.matchAll(RANGE_PATTERN)].flatMap((match) => {
     let min = amount(match[3]!, match[4]);
     const max = amount(match[8]!, match[9] ?? match[4]);
     if (match[9] && !match[4] && min < 1000) min *= 1000; // "€50-60k"
     const symbol = match[2] ?? match[7];
     const currency = (match[1] ?? match[6] ?? match[11])?.toUpperCase() ?? (symbol ? SYMBOLS[symbol] : undefined);
-    const around = text.slice(Math.max(0, match.index! - 80), match.index! + match[0].length + 80);
-    const period = periodNear(match[5] ?? match[10] ?? match[12], around) ?? (min >= 15_000 ? "YEAR" : null);
-    if (!currency || !period || !plausible(period, min, max)) continue;
-    // The level word nearest before the range is its tier (a "Senior Backend" heading can sit just before the Mid range).
-    if (!level || [...fold(text.slice(Math.max(0, match.index! - 60), match.index!)).matchAll(LEVELS)].pop()?.[1] === fold(level)) return { currency, period, min, max };
-    first ??= { currency, period, min, max };
-  }
-  return first;
+    const unit = match[5] ?? match[10] ?? match[12];
+    const end = match.index + match[0].length;
+    return currency ? [{ currency, min, max, period: unit ? unitPeriod(unit) : null, passage: `${text.slice(Math.max(0, match.index - 120), match.index)}[[${match[0].trim()}]]${text.slice(end, end + 80)}` }] : [];
+  });
+  if (!ranges.length) return null;
+  const answer = await read?.({ question: PAY_QUESTION, name: "posting_pay", parse: payAnswer, text: `JOB: ${job}\n${ranges.map((range, index) => `${index + 1}. ${range.passage}`).join("\n")}`,
+    schema: { type: "object", additionalProperties: false, required: ["line", "period"], properties: { line: { type: ["integer", "null"] }, period: { type: ["string", "null"], enum: ["YEAR", "MONTH", "HOUR", null] } } } });
+  const range = answer ? ranges[(answer.line ?? 0) - 1] : ranges.length === 1 ? ranges[0] : undefined;
+  const period = range?.period ?? answer?.period ?? (range && range.min >= 15_000 ? "YEAR" : null);
+  return range && period && plausible(period, range.min, range.max) ? { currency: range.currency, period, min: range.min, max: range.max } : null;
 }
 
 const UNIT_TEXT: Record<string, SalaryPeriod> = { YEAR: "YEAR", MONTH: "MONTH", WEEK: "WEEK", DAY: "DAY", HOUR: "HOUR" };
 /** schema.org JobPosting.baseSalary (Ashby, Lever, Workday and most career sites), else a range in its description. */
-export function salaryRangeFromJsonLd(html: string, level?: string): SalaryRange | null {
-  const nodes: Array<Record<string, unknown>> = [];
-  const visit = (value: unknown): void => {
-    if (Array.isArray(value)) { value.forEach(visit); return; }
-    if (!value || typeof value !== "object") return;
-    const node = value as Record<string, unknown>;
-    if (node["@type"] === "JobPosting" || (Array.isArray(node["@type"]) && node["@type"].includes("JobPosting"))) nodes.push(node);
-    if (node["@graph"]) visit(node["@graph"]);
-  };
-  for (const block of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
-    try { visit(JSON.parse(block[1]!)); } catch { /* a broken block is no data */ }
-  }
+export async function salaryRangeFromJsonLd(html: string, job: string, read: TextRead | undefined): Promise<SalaryRange | null> {
+  const nodes = jsonLdNodes(html, "JobPosting");
   for (const node of nodes) {
     const salary = node.baseSalary as { currency?: unknown; value?: unknown } | undefined;
     const value = (salary?.value && typeof salary.value === "object" ? salary.value : { value: salary?.value }) as Record<string, unknown>;
@@ -170,27 +163,28 @@ export function salaryRangeFromJsonLd(html: string, level?: string): SalaryRange
     const currency = String(salary?.currency ?? "").toUpperCase();
     if (min && max && period && /^[A-Z]{3}$/.test(currency) && plausible(period, min, max)) return { currency, period, min, max };
   }
-  for (const node of nodes) if (typeof node.description === "string") { const range = salaryRangeFromText(plainText(node.description), level); if (range) return range; }
+  for (const node of nodes) if (typeof node.description === "string") { const range = await salaryRangeFromText(plainText(node.description), job, read); if (range) return range; }
   // BlueSlate 16/11: a career page with no JobPosting data still writes its range on the page.
-  return salaryRangeFromText(plainText(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")), level);
+  return salaryRangeFromText(plainText(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")), job, read); // format: html
 }
 
 /** Greenhouse's job API with pay_transparency=true: pay_input_ranges, else a range in the content. */
-export function greenhouseSalaryRange(payload: unknown): SalaryRange | null {
+export async function greenhouseSalaryRange(payload: unknown, title: string, read: TextRead | undefined): Promise<SalaryRange | null> {
   const job = (payload ?? {}) as { pay_input_ranges?: unknown; content?: unknown };
   for (const raw of Array.isArray(job.pay_input_ranges) ? job.pay_input_ranges : []) {
-    const range = raw as { min_cents?: unknown; max_cents?: unknown; currency_type?: unknown; title?: unknown };
+    const range = raw as { min_cents?: unknown; max_cents?: unknown; currency_type?: unknown };
     const min = (number(range.min_cents) ?? 0) / 100; const max = (number(range.max_cents) ?? 0) / 100;
     const currency = String(range.currency_type ?? "").toUpperCase();
-    const period: SalaryPeriod = /hour/i.test(String(range.title ?? "")) ? "HOUR" : "YEAR";
-    if (/^[A-Z]{3}$/.test(currency) && plausible(period, min, max)) return { currency, period, min, max };
+    // Greenhouse gives no period: a range too low for a year is an hourly one.
+    const period = (["YEAR", "HOUR"] as const).find((each) => plausible(each, min, max));
+    if (/^[A-Z]{3}$/.test(currency) && period) return { currency, period, min, max };
   }
-  return typeof job.content === "string" ? salaryRangeFromText(plainText(job.content)) : null;
+  return typeof job.content === "string" ? salaryRangeFromText(plainText(job.content), title, read) : null;
 }
 
 /** Payscale research pages (Next.js data): base salary percentiles, the page's job title and its city pages. */
 export function parsePayscale(html: string): { currency: string; figures: Figures; sampleCount: number | null; matched: string; cities: Array<{ name: string; url: string }> } | null {
-  const script = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
+  const script = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1]; // format: html
   if (!script) return null;
   let data: { compensation?: { salary?: Record<string, unknown> }; currencyCode?: unknown; byDimension?: Record<string, { rows?: unknown[] } | undefined>; dimensions?: { job?: unknown } };
   try { data = JSON.parse(script)?.props?.pageProps?.pageData ?? {}; } catch { return null; }
@@ -209,7 +203,7 @@ export function parsePayscale(html: string): { currency: string; figures: Figure
 /** Paylab's Information Technology category page: every position with its p10-p90 monthly gross range. */
 export function parsePaylabCategory(html: string): Array<{ slug: string; name: string; currency: string; p10: number; p90: number }> {
   return [...html.matchAll(/<a href="https:\/\/www\.paylab\.com\/[a-z]{2}\/salaryinfo\/information-technology\/([a-z0-9-]+)\?lang=en"[^>]*>([\s\S]*?)<\/a>/g)].flatMap((match) => {
-    const name = label(plainText(/<div class="col">([\s\S]*?)<\/div>/.exec(match[2]!)?.[1] ?? ""));
+    const name = label(plainText(/<div class="col">([\s\S]*?)<\/div>/.exec(match[2]!)?.[1] ?? "")); // format: html
     const range = /([\d,]+)\s*-\s*([\d,]+)\s*([A-Z]{3})\s*$/.exec(plainText(match[2]!).trim());
     const p10 = range ? amount(range[1]!, undefined) : 0; const p90 = range ? amount(range[2]!, undefined) : 0;
     return name && range && plausible("MONTH", p10, p90) ? [{ slug: match[1]!, name, currency: range[3]!, p10, p90 }] : [];
@@ -223,19 +217,16 @@ export function parseEcbRates(xml: string): Map<string, number> {
   return rates;
 }
 
-const SENIORITY = /\b(senior|sr|junior|jr|lead|principal|staff|mid|entry|intern|graduate|i{1,3}|iv)\b\.?/gi;
 const cleanTitle = (title: string) => title.replace(/\([^)]*\)/g, " ").replace(/[^\p{L}\p{N}+#&\- ]/gu, " ").replace(/\s+/g, " ").trim();
-const bareTitle = (title: string) => cleanTitle(title).replace(SENIORITY, " ").replace(/-level\b/gi, " ").replace(/\s+/g, " ").trim();
-const titleTokens = (text: string) => fold(text).split(/[^\p{L}\p{N}+#.]+/u).filter(Boolean).map((word) => /^(developer|engineer|programmer|dev)$/.test(word) ? "dev" : word);
-/** The Paylab position whose every word is in the title (developer, engineer and programmer count as one word); the longest wins. */
-export function matchPosition<T extends { name: string }>(title: string, positions: T[]): T | null {
-  const wanted = new Set(titleTokens(bareTitle(title)));
-  let best: T | null = null; let bestSize = 0;
-  for (const position of positions) {
-    const words = new Set(titleTokens(position.name));
-    if (words.size > bestSize && [...words].every((word) => wanted.has(word))) { best = position; bestSize = words.size; }
-  }
-  return best;
+
+const JOB_QUESTION = "A text is a job title and a numbered list of positions of a salary site. line: the number of the position that is the same kind of work as the job, the most specific one that fits, whatever the seniority; null when none is. "
+  + "title: the job's plain title in English as a salary site would list it, without seniority or level words, team, product, place, contract or language (\"Senior Backend Engineer II, Payments (Remote)\" is Backend Engineer).";
+const jobAnswer = z.object({ line: z.number().int().nullable(), title: z.string().trim().min(1).max(120) });
+/** The position that is the same work as the job, and its plain title; both null when unread. */
+export async function readJob<T extends { name: string }>(title: string, positions: T[], read: TextRead | undefined): Promise<{ position: T | null; title: string | null }> {
+  const answer = await read?.({ question: JOB_QUESTION, name: "salary_job", parse: jobAnswer, text: `JOB: ${title}\n${positions.map((position, index) => `${index + 1}. ${position.name}`).join("\n")}`,
+    schema: { type: "object", additionalProperties: false, required: ["line", "title"], properties: { line: { type: ["integer", "null"] }, title: { type: "string" } } } });
+  return { position: answer ? positions[(answer.line ?? 0) - 1] ?? null : null, title: answer ? cleanTitle(answer.title) : null };
 }
 
 /** A clean figure at or below the value: two significant digits (2.5 for values starting with 1). */
@@ -247,7 +238,9 @@ function cleanDown(value: number): number {
 const amountText = (value: number) => Math.round(value).toLocaleString("en-US");
 const money = (currency: string, value: number) => `${currency} ${amountText(value)}`;
 
-export interface SalaryResearchOptions { cacheFile: string; fetch?: SalaryFetch; now?: () => Date }
+export interface SalaryResearchOptions { cacheFile: string; fetch?: SalaryFetch; now?: () => Date;
+  /** Reads which range is the job's pay and which market position it is. */
+  read?: TextRead }
 type CacheEntry = { fetchedAt: string; rows: MarketRow[]; skipped: SkippedSource[] };
 
 export function createSalaryResearch(options: SalaryResearchOptions) {
@@ -258,7 +251,7 @@ export function createSalaryResearch(options: SalaryResearchOptions) {
   async function get(source: string, url: string): Promise<{ text: string } | SkippedSource> {
     try {
       const response = await fetchText(url);
-      if (response.status === 404 || response.status === 410) return { source, url, reason: "no page for this query" };
+      if (response.status === 404 || response.status === 410) return { source, url, reason: "no page for this query", missing: true };
       if (response.status < 200 || response.status >= 300) return { source, url, reason: `blocked or unavailable (HTTP ${response.status})` };
       return { text: response.text };
     } catch (error) {
@@ -267,8 +260,9 @@ export function createSalaryResearch(options: SalaryResearchOptions) {
   }
   const failed = (value: { text: string } | SkippedSource): value is SkippedSource => "reason" in value;
 
-  async function postingRange(url: string, level?: string): Promise<{ range: PostingRange } | SkippedSource> {
+  async function postingRange(url: string, job: string): Promise<{ range: PostingRange } | SkippedSource> {
     const parsed = new URL(url);
+    // format: url
     const greenhouse = /^(?:job-boards|boards)(\.eu)?\.greenhouse\.io$/.exec(parsed.hostname);
     const greenhousePath = /^\/([A-Za-z0-9_-]+)\/jobs\/(\d+)/.exec(parsed.pathname);
     const greenhouseEmbed = parsed.searchParams.get("for") && /^\d+$/.test(parsed.searchParams.get("token") ?? "") ? [parsed.searchParams.get("for")!, parsed.searchParams.get("token")!] as const : null;
@@ -280,22 +274,26 @@ export function createSalaryResearch(options: SalaryResearchOptions) {
       if (failed(page)) return page;
       let payload: unknown = null;
       try { payload = JSON.parse(page.text); } catch { /* no data */ }
-      const range = greenhouseSalaryRange(payload);
-      return range ? { range: { ...range, source: "greenhouse", url } } : { source: "posting", url, reason: "the posting states no pay range" };
+      const range = await greenhouseSalaryRange(payload, job, options.read);
+      return range ? { range: { ...range, source: "greenhouse", url } } : { source: "posting", url, reason: "no pay range could be read in the posting" };
     }
     const target = linkedin && /^\d{6,}$/.test(linkedin) ? `https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${linkedin}` : url;
     const page = await get("posting", target);
     if (failed(page)) return { ...page, url };
-    const range = linkedin ? salaryRangeFromText(plainText(page.text), level) : salaryRangeFromJsonLd(page.text, level);
-    return range ? { range: { ...range, source: linkedin ? "linkedin" : "page", url } } : { source: "posting", url, reason: "the posting states no pay range" };
+    const range = await (linkedin ? salaryRangeFromText(plainText(page.text), job, options.read) : salaryRangeFromJsonLd(page.text, job, options.read));
+    return range ? { range: { ...range, source: linkedin ? "linkedin" : "page", url } } : { source: "posting", url, reason: "no pay range could be read in the posting" };
   }
 
-  async function payscale(titles: string[], city: string, country: string): Promise<MarketRow | SkippedSource> {
+  async function payscale(titles: Array<string | Promise<string | null>>, city: string, country: string): Promise<MarketRow | SkippedSource> {
     let last: SkippedSource = { source: "payscale", url: null, reason: "no page for this title" };
-    for (const title of titles) {
+    const tried = new Set<string>();
+    for (const wanted of titles) {
+      const title = await wanted;
+      if (!title || tried.has(title)) continue;
+      tried.add(title);
       const url = `https://www.payscale.com/research/${country}/Job=${encodeURIComponent(title.replace(/(^| )(\p{Ll})/gu, (_, space: string, letter: string) => space + letter.toUpperCase()).replace(/ /g, "_"))}/Salary`;
       const page = await get("payscale", url);
-      if (failed(page)) { last = page; if (!page.reason.startsWith("no page")) return page; continue; }
+      if (failed(page)) { last = page; if (!page.missing) return page; continue; }
       const data = parsePayscale(page.text);
       if (!data) { last = { source: "payscale", url, reason: "no salary figures on the page" }; continue; }
       const row = (pageUrl: string, scope: MarketRow["scope"], parsed: NonNullable<ReturnType<typeof parsePayscale>>, place = ""): MarketRow => ({
@@ -313,14 +311,18 @@ export function createSalaryResearch(options: SalaryResearchOptions) {
     return last;
   }
 
-  async function paylab(title: string, country: string): Promise<MarketRow | SkippedSource> {
-    // shortcut: only Paylab's Information Technology category is searched; other fields need their category pages.
-    // Paylab shows some countries (the US) annual figures unless asked for monthly ones.
-    const url = `https://www.paylab.com/${country.toLowerCase()}/salaryinfo/information-technology?lang=en&global_salary_period=monthly`;
-    const page = await get("paylab", url);
-    if (failed(page)) return page;
-    const position = matchPosition(title, parsePaylabCategory(page.text));
-    if (!position) return { source: "paylab", url, reason: "no matching position" };
+  // shortcut: only Paylab's Information Technology category is searched; other fields need their category pages.
+  // Paylab shows some countries (the US) annual figures unless asked for monthly ones.
+  const paylabUrl = (country: string) => `https://www.paylab.com/${country.toLowerCase()}/salaryinfo/information-technology?lang=en&global_salary_period=monthly`;
+  /** Payscale (the title as given, then its plain form) and Paylab; one reading answers both. */
+  async function marketRows(title: string, city: string, country: string): Promise<Array<MarketRow | SkippedSource>> {
+    const page = get("paylab", paylabUrl(country));
+    const job = page.then((answer) => readJob(title, failed(answer) ? [] : parsePaylabCategory(answer.text), options.read));
+    return Promise.all([payscale([cleanTitle(title), job.then((read) => read.title)], city, country),
+      page.then(async (answer) => failed(answer) ? answer : paylabRow((await job).position, country))]);
+  }
+  function paylabRow(position: ReturnType<typeof parsePaylabCategory>[number] | null, country: string): MarketRow | SkippedSource {
+    if (!position) return { source: "paylab", url: paylabUrl(country), reason: "no matching position" };
     // Paylab publishes the 10th and 90th percentiles only; their geometric mean estimates a log-normal median.
     const figures = figuresOf({ p10: position.p10, median: Math.round(Math.sqrt(position.p10 * position.p90)), p90: position.p90 })!;
     return { source: "paylab", url: `https://www.paylab.com/${country.toLowerCase()}/salaryinfo/information-technology/${position.slug}`, scope: "country",
@@ -357,14 +359,13 @@ export function createSalaryResearch(options: SalaryResearchOptions) {
       const currency = input.currency ?? COUNTRY_CURRENCY.get(country) ?? "USD";
       const paymentsPerYear = FOURTEEN_PAYMENTS.has(country) ? 14 : 12;
       const seniorTitle = input.seniority && !fold(input.title).includes(fold(input.seniority)) ? `${input.seniority} ${input.title}` : input.title;
-      const titles = [...new Set([cleanTitle(seniorTitle), bareTitle(seniorTitle)].filter(Boolean))];
       const cacheKey = [fold(cleanTitle(seniorTitle)), fold(input.city), country].join("|");
 
       const cached = input.refresh ? undefined : (await readCache())[cacheKey];
       const fresh = cached && now().getTime() - Date.parse(cached.fetchedAt) <= CACHE_TTL_MS ? cached : null;
       const [posting, market] = await Promise.all([
-        input.postingUrl ? postingRange(input.postingUrl, [...seniorTitle.matchAll(LEVELS)][0]?.[1]) : Promise.resolve(null),
-        fresh ?? Promise.all([payscale(titles, input.city, country), paylab(seniorTitle, country)]).then((results): CacheEntry => ({
+        input.postingUrl ? postingRange(input.postingUrl, seniorTitle) : Promise.resolve(null),
+        fresh ?? marketRows(seniorTitle, input.city, country).then((results): CacheEntry => ({
           fetchedAt: now().toISOString(),
           rows: results.filter((result): result is MarketRow => "figures" in result),
           skipped: results.filter((result): result is SkippedSource => "reason" in result)

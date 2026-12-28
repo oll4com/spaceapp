@@ -37,12 +37,12 @@ export const CLI_MOCK_DEFINITIONS: Record<string, CliMockDefinition> = {
     displayName: "Claude Code CLI",
     model: "Sonnet 5 · Claude Max",
     modelId: "claude-3-7-sonnet",
-    cwd: "~/Projects/bridgemind/bridgemind-api",
+    cwd: "~/Projects/acme/billing-api",
     version: "v2.4.1",
     transcript:
       `\x1b[38;5;209m  ▄▀▄  ▄▀▄\x1b[0m   \x1b[1mClaude Code\x1b[0m \x1b[2mv2.4.1\x1b[0m\r\n` +
       `\x1b[38;5;209m █ █ █ █ █\x1b[0m  \x1b[2mSonnet 5 · Claude Max\x1b[0m\r\n` +
-      `\x1b[38;5;209m █▀▀▀▀▀▀▀█\x1b[0m  \x1b[2m~/Projects/bridgemind/bridgemind-api\x1b[0m\r\n` +
+      `\x1b[38;5;209m █▀▀▀▀▀▀▀█\x1b[0m  \x1b[2m~/Projects/acme/billing-api\x1b[0m\r\n` +
       `\x1b[38;5;209m █ █   █ █\x1b[0m\r\n\r\n` +
       `\x1b[1m> tighten the subscription guard so a cancelled tier cannot reach a PRO route\x1b[0m\r\n\r\n` +
       `\x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m(src/common/guards/subscription.guard.ts)\r\n` +
@@ -67,7 +67,7 @@ export const CLI_MOCK_DEFINITIONS: Record<string, CliMockDefinition> = {
       diffLine("+", 41, "if (!subscription || subscription.status !== 'active') {") +
       diffLine("+", 42, "  throw new ForbiddenException('Subscription inactive');"),
     testOutput:
-      `\x1b[1m> bridgemind-api@2.4.1 test\x1b[0m\r\n` +
+      `\x1b[1m> billing-api@2.4.1 test\x1b[0m\r\n` +
       `\x1b[2m> jest --testPathPattern=subscription\x1b[0m\r\n\r\n` +
       `\x1b[32m\x1b[1mPASS\x1b[0m test/subscription.guard.spec.ts\r\n` +
       `  \x1b[32m✓\x1b[0m \x1b[2mallows active subscription to proceed\x1b[0m (18 ms)\r\n` +

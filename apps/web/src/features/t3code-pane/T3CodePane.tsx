@@ -160,7 +160,7 @@ export function T3CodePane({ pane, isVisible = true }: T3CodePaneProps) {
                   ? "T3 Code is available to the Space owner account."
                   : state === "workspace"
                     ? "This pane's folder is outside the T3 Code workspace. Clear the pane folder to start with its own T3 Code project."
-                    : "The T3 Code service is not responding. An ADMIN can start it in Settings → CLI Tools → T3 Code."}
+                    : "The T3 Code service is not responding. An ADMIN can start it in the CLI tools dock → T3 Code."}
           </p>
           {state === "unavailable" ? (
             <button type="button" className="t3code-pane-retry" onClick={retry}>Retry</button>

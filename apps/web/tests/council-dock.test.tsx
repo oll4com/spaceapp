@@ -54,6 +54,17 @@ describe("Council dock", () => {
     expect(screen.getByText("The Council is available to administrators and operators")).toBeTruthy();
   });
 
+  it("offers no model and no question when none can run on this installation", async () => {
+    serve(null);
+    const served = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input) === "/api/council/models"
+      ? Response.json({ ...catalog, models: catalog.models.map((model) => ({ ...model, available: false })) }) : served(input, init));
+    render(<CouncilDock canRun />);
+    expect(await screen.findByRole("option", { name: "No model available" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "How do I start?" } });
+    expect((screen.getByRole("button", { name: "Ask the council" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("turns the Council's notifications off and back on from its settings", async () => {
     serve(null);
     const served = vi.mocked(fetch).getMockImplementation()!;
@@ -80,7 +91,7 @@ describe("Council dock", () => {
   it("asks a question with the default coordinator", async () => {
     const posts = serve(null, (_url, body) => ({ ...base, status: "PLANNING", plan: null, estimate: null, question: body.question }));
     render(<CouncilDock canRun />);
-    await screen.findByText(/No questions yet/);
+    await screen.findByText(/No questions in your history period/);
     fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "How can I make 100 euros in one day?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask the council" }));
     await screen.findByText(/is preparing the plan/);

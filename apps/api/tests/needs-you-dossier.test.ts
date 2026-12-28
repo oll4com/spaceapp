@@ -54,7 +54,7 @@ describe("needs-you dossier", () => {
     expect(section(dossier, "CHECKED").entries[0]!.text).toBe("- The shop's config names no region");
     expect(section(dossier, "RECALL").entries[0]!.text).toBe("- The operator chose EU for the last shop");
     expect(section(dossier, "WHAT_WHY").entries.map((entry) => entry.text)).toEqual(["The region, step 2", "Step 2 cannot go on without it"]);
-    expect(section(dossier, "PLAN").entries.map((entry) => entry.text)).toEqual([`Launch the test shop (${PLAN})`, "step 2 of 2 \"DNS record\"", "1. Buy the domain ✓\n2. DNS record"]);
+    expect(section(dossier, "PLAN").entries.map((entry) => entry.text)).toEqual([`Launch the test shop (${PLAN})`, "2/2 \"DNS record\"", "1. Buy the domain ✓\n2. DNS record"]);
     expect(section(dossier, "MAIL").entries[0]!.text).toContain("**Invoice 4411 for hosting** · Billing Example");
     expect(section(dossier, "THREAD").entries.map((entry) => entry.text)).toEqual(["**Event 1**\n\nBody 1", "**Event 2**\n\nBody 2"]);
     expect(section(dossier, "EARLIER").entries).toEqual([{ at: earlier.createdAt, label: "Answered", text: "**Which region should the test shop use?**\n\n«EU»\n\nanswered in the pane" }]);

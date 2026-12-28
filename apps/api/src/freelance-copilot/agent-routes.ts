@@ -78,7 +78,7 @@ export function registerFreelanceCopilotAgentRoutes(app: FastifyInstance, servic
   const askChoices = { options: z.array(z.string().trim().min(1).max(80)).min(2).max(6).optional(), recommended: z.string().trim().min(1).max(80).optional(), ...needsYouAboutWhy };
   handle("post", "report", async ({ owner, pane }, request) => {
     const given = body(z.object({
-      eventId: freelanceEventIdSchema, outcome: z.enum(["done", "needs_user", "skipped"]), summary: z.string().trim().min(1).max(1000), memoryIds: z.array(freelanceMemoryIdSchema).max(20).default([]),
+      eventId: freelanceEventIdSchema, outcome: z.enum(["done", "needs_user", "skipped"]), summary: z.string().trim().min(1).max(1000), memoryIds: z.array(freelanceMemoryIdSchema).default([]),
       ask: z.string().trim().min(1).max(300).optional(), ...askChoices
     }).strict()
       // Stable 30/11 card c3e253b4: a needs_user report re-raised the pane's card with its run summary as heading, as the note did before.

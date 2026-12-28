@@ -530,6 +530,18 @@ describe("Space control",()=>{
   }
   expect(c.controller.resume).not.toHaveBeenCalled();expect(c.controller.start).toHaveBeenCalledTimes(2);
  });
+ it("a pane the operator opened stops showing them as its opener once a Task or Nous reopens it (operator 23/12, Jack)",async()=>{
+  const c=fixture(),id=c.panes[0]!.id;
+  for(const [before,requestId,after] of [["yellow","task_reopen:one","purple"],["yellow","nous:turn:call","blue"],["blue","task_reopen:two","blue"],["red","task_reopen:three","red"]] as const){
+   c.store.updatePane(id,{isClosed:true,status:"CLOSED",categoryColor:before});
+   await c.execute([{kind:"pane",operation:"reopen",target:{paneIds:[id],state:"ALL"}}],requestId);
+   expect(c.store.getPane(id)).toMatchObject({isClosed:false,categoryColor:after});
+  }
+  // A restart of an open pane opens nothing, so its color stays.
+  c.store.updatePane(id,{categoryColor:"yellow"});
+  await c.execute([{kind:"pane",operation:"restart",target:{paneIds:[id]}}],"task_reopen:four");
+  expect(c.store.getPane(id).categoryColor).toBe("yellow");
+ });
  it("a pane restart relaunches the pane's Chrome when it stopped answering (operator order 20/11, Job Copilot hung 1 h 40)",async()=>{
   const c=fixture(),pane=c.store.createPane({roomId:c.room.id,title:"Job",mode:"JOB_APPLY"});
   const relaunchHungBrowser=vi.fn(async()=>true);
@@ -753,10 +765,14 @@ describe("Space control",()=>{
    c.store.updatePane(pane.id, { taskMetadata: { taskKey: `cli:${sessionId}`, version: 1, description: "", steps: [], earlierWork: "",
     source: "local", generationStatus: "pending", nativeSyncStatus: "unsupported", providerId: null, modelId: null, topics: [], updatedAt: now } });
   }
+  // A name the operator gave is theirs, also when it reads like a CLI's default title.
+  const named = c.store.createPane({ roomId: c.room.id, title: "New", mode: "TERMINAL", terminalRuntimeId: "cli:codex" });
+  c.store.updatePane(named.id, { title: "Codex CLI", titleSource: "manual" });
   const state = await c.service.inspect(actor, { roomId: c.room.id, section: "STATE" }) as { panes: Array<{ id: string; hasUserInput: boolean; isUnused: boolean }> };
   const entry = (id: string) => state.panes.find((p) => p.id === id);
   expect(entry(prompted!.id)).toMatchObject({ hasUserInput: true, isUnused: false });
   expect(entry(fresh!.id)).toMatchObject({ hasUserInput: false, isUnused: true });
+  expect(entry(named.id)).toMatchObject({ isUnused: false });
  });
  it("STATE shows an OpenCode pane's nativeTaskRef from its task revision (run-spaceapp 1.2.7 left it null)", async () => {
   const c = fixture();
@@ -790,9 +806,9 @@ describe("Space control",()=>{
   expect(c.controller.start).not.toHaveBeenCalled();
   // A CLI that even a forced restart did not replace is no restart: UNKNOWN, named so Nous refuses with the way out (nous/pane-restart.ts).
   startRailCli.mockResolvedValueOnce({ status: "COMPLETED", detail: "Pane session is already active." } as never);
-  expect((await run("restart", studio.id, "rail-restart-stuck")).results[0]).toMatchObject({ status: "UNKNOWN", detail: expect.stringMatching(/^The CLI did not restart even when forced: it still runs/) });
+  expect((await run("restart", studio.id, "rail-restart-stuck")).results[0]).toMatchObject({ status: "UNKNOWN", detail: expect.stringMatching(/even when forced: it still runs/), evidence: { code: "CLI_NOT_REPLACED" } });
   startRailCli.mockRejectedValueOnce(new Error("Cancel or complete CLI login before starting a normal CLI session in this pane."));
-  expect((await run("restart", studio.id, "rail-restart-throws")).results[0]).toMatchObject({ status: "UNKNOWN", detail: expect.stringMatching(/even when forced: Cancel or complete CLI login/) });
+  expect((await run("restart", studio.id, "rail-restart-throws")).results[0]).toMatchObject({ status: "UNKNOWN", detail: expect.stringMatching(/even when forced: Cancel or complete CLI login/), evidence: { code: "CLI_NOT_REPLACED" } });
   // A plain start that fails still fails as before.
   startRailCli.mockRejectedValueOnce(new Error("start broke"));
   expect((await run("start", studio.id, "rail-start-throws")).results[0]).toMatchObject({ status: "FAILED" });

@@ -1,15 +1,15 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NEEDS_YOU_ANSWERED_SHOW_MS, type InboxEvent, type InboxPage, type InboxThreadView } from "@space/contracts";
+import type { InboxEvent, InboxPage, InboxThreadView } from "@space/contracts";
 import { NousInbox } from "../src/features/nous/NousInbox.js";
 import { resetNotificationStore } from "../src/features/notifications/notification-store.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 
 const apiMock = vi.hoisted(() => ({
-  inbox: vi.fn(), inboxThread: vi.fn(async () => ({ thread: null, events: [] })), actInbox: vi.fn(),
+  inbox: vi.fn(), inboxThread: vi.fn(async () => ({ thread: {}, events: [] })), actInbox: vi.fn(),
   notificationsPending: vi.fn(async () => ({ total: 0, bySource: {}, byRoom: {}, byPane: {}, latest: [] })), notifications: vi.fn(async () => ({ notifications: [] })),
-  nousPaneBoard: vi.fn(async () => ({ board: { rooms: [], settings: {} } })), nousRequests: vi.fn(async () => ({ requests: [], hasMore: false, counts: {} })),
+  nousPaneBoard: vi.fn(async () => ({ board: { rooms: [], settings: {} } })),
   // Pane-report text renders AgentFileMentions, which reads the Agent Files index.
   artifacts: vi.fn(async () => ({ data: [], pagination: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 } }))
 }));
@@ -64,20 +64,15 @@ describe("Nous › Inbox: held items and short cards (plan clipboard:LkwKdOOh2mX
     expect(screen.getByRole("article", { name: "Build the inbox" }).querySelector(".inbox-thread-now")!.textContent).toBe("Step 3 of 5");
   });
 
-  it("operator nous_msg:4035f0c5: a card he answered stays in Needs you as Answered with his answer and who it went to, then leaves when its window ends", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      resetNotificationStore("user:me");
-      const answer: InboxEvent = { id: "inbox_event:a", threadId: "inbox_thread:done", at: new Date().toISOString(), type: "ANSWER", actor: "You", title: "Use the blue one", body: "", priority: "ATTENTION", ref: "notification:a" };
-      const done = thread("done", { title: "Pick a colour", originLabel: "Iris", closedAt: answer.at, answered: [answer] });
-      apiMock.inbox.mockResolvedValue({ ...page, threads: [card], answered: [done] });
-      render(<NousInbox active focus={null} sources={{ decisions: [], needs: [], renderDecision: () => null, onOpenPlan: () => undefined }} />);
-      const row = await screen.findByRole("article", { name: "Pick a colour" });
-      expect(row.querySelector(".inbox-thread-who")!.textContent).toBe("Answered");
-      expect(row.textContent).toContain("Your answer: Use the blue one");
-      expect(row.textContent).toContain("It went to Iris, who takes it from here.");
-      await vi.advanceTimersByTimeAsync(NEEDS_YOU_ANSWERED_SHOW_MS + 1_000);
-      expect(screen.queryByRole("article", { name: "Pick a colour" })).toBeNull();
-    } finally { vi.useRealTimers(); }
+  // Operator 22/12, over nous_msg:4035f0c5: Needs you holds only what still waits on him; an answered card's Thread keeps his answer, under Archived.
+  it("a card he answered leaves Needs you and stays under Archived", async () => {
+    resetNotificationStore("user:me");
+    const done = thread("done", { title: "Pick a colour", originLabel: "Iris", closedAt: "2026-12-22T06:00:00.000Z" });
+    apiMock.inbox.mockResolvedValue({ ...page, threads: [card, done] });
+    render(<NousInbox active focus={null} sources={{ decisions: [], needs: [], renderDecision: () => null, onOpenPlan: () => undefined }} />);
+    await screen.findByRole("article", { name: "Gateway key" });
+    expect(screen.queryByRole("article", { name: "Pick a colour" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "Inbox tabs" })).getByRole("button", { name: /^Archived/ }));
+    expect(screen.getByRole("article", { name: "Pick a colour" })).toBeTruthy();
   });
 });

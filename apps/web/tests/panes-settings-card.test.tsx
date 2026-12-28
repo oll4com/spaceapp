@@ -103,7 +103,7 @@ describe("PanesSettingsCard", () => {
     }) as HTMLInputElement;
     expect(harnessToggle.disabled).toBe(true);
     expect(harnessToggle.checked).toBe(false);
-    expect(screen.getByText("Harness disabled")).toBeTruthy();
+    expect(screen.getByText("Default hidden: DeepSeek Harness is not enabled in settings.")).toBeTruthy();
   });
 
   it("enables DeepSeek Harness toggle when harness is enabled", () => {
@@ -114,7 +114,7 @@ describe("PanesSettingsCard", () => {
     }) as HTMLInputElement;
     expect(harnessToggle.disabled).toBe(false);
     expect(harnessToggle.checked).toBe(true);
-    expect(screen.queryByText("Harness disabled")).toBeNull();
+    expect(screen.queryByText("Default hidden: DeepSeek Harness is not enabled in settings.")).toBeNull();
   });
 
   it("offers only the copilots whose module this server runs, as Create does", () => {

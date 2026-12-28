@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
+import type { WaitHold } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 
 // Nous's follow-ups (migration 0216, plan clipboard:8s0ZNiO3q5ZT S3): reminders back into its inbox on a time, a
 // merge-queue ticket's end or a pane's finished turn. The API's Nous service is the only writer; rows stay as the audit.
 
 export type NousFollowupTrigger = { kind: "TIME"; dueAt: string } | { kind: "TICKET"; ticketId: string } | { kind: "PANE"; paneId: string; paneLabel: string };
+/** What Nous declared when it set one (migration 0506): never read from the note's words. */
+export interface NousFollowupFacts { waitsOn?: WaitHold; about?: "UTILIZATION"; afterReboot?: boolean }
 export interface NousFollowup {
-  id: string; ownerUserId: string; note: string; trigger: NousFollowupTrigger;
+  id: string; ownerUserId: string; note: string; trigger: NousFollowupTrigger; facts?: NousFollowupFacts;
   status: "OPEN" | "FIRED" | "CANCELLED"; outcome: string | null; createdAt: string; closedAt: string | null;
 }
 
 export interface NousFollowupsRepository {
-  add(input: { ownerUserId: string; note: string; trigger: NousFollowupTrigger }): Promise<NousFollowup>;
+  add(input: { ownerUserId: string; note: string; trigger: NousFollowupTrigger; facts?: NousFollowupFacts }): Promise<NousFollowup>;
   /** Every open follow-up of the owner, newest first, then the newest `closedLimit` closed ones (operator 2026-10-27: no limit on open ones). */
   list(owner: string, closedLimit: number): Promise<NousFollowup[]>;
   /** One of the owner's follow-ups by id, open or closed; null when it is not the owner's. */
@@ -22,6 +25,8 @@ export interface NousFollowupsRepository {
   close(owner: string, id: string, status: "FIRED" | "CANCELLED", outcome: string): Promise<NousFollowup | null>;
   /** R23-4: adds a note to an open follow-up (one follow-up per ticket); null when it is not open. */
   appendNote(owner: string, id: string, note: string): Promise<NousFollowup | null>;
+  /** An open follow-up no turn acted on waits until `dueAt`, still open, with why as its outcome (only such a row is OPEN with one); null when it is not open. */
+  leave(owner: string, id: string, dueAt: string, outcome: string): Promise<NousFollowup | null>;
   dispose(): Promise<void>;
 }
 
@@ -32,7 +37,7 @@ const order = (left: NousFollowup, right: NousFollowup) =>
 
 export class InMemoryNousFollowupsRepository implements NousFollowupsRepository {
   private readonly rows: NousFollowup[] = [];
-  async add(input: { ownerUserId: string; note: string; trigger: NousFollowupTrigger }) {
+  async add(input: { ownerUserId: string; note: string; trigger: NousFollowupTrigger; facts?: NousFollowupFacts }) {
     const row: NousFollowup = { id: newId(), ...input, status: "OPEN", outcome: null, createdAt: new Date().toISOString(), closedAt: null };
     this.rows.push(row);
     return structuredClone(row);
@@ -60,19 +65,25 @@ export class InMemoryNousFollowupsRepository implements NousFollowupsRepository 
     row.note = `${row.note}\n${note}`;
     return structuredClone(row);
   }
+  async leave(owner: string, id: string, dueAt: string, outcome: string) {
+    const row = this.rows.find((entry) => entry.id === id && entry.ownerUserId === owner && entry.status === "OPEN");
+    if (!row) return null;
+    Object.assign(row, { trigger: { kind: "TIME", dueAt }, outcome });
+    return structuredClone(row);
+  }
   async dispose() {}
 }
 
 interface Row {
   id: string; ownerUserId: string; note: string; kind: NousFollowupTrigger["kind"]; dueAt: Date | string | null; ticketId: string | null;
-  paneId: string | null; paneLabel: string | null; status: NousFollowup["status"]; outcome: string | null; createdAt: Date | string; closedAt: Date | string | null;
+  paneId: string | null; paneLabel: string | null; facts: NousFollowupFacts; status: NousFollowup["status"]; outcome: string | null; createdAt: Date | string; closedAt: Date | string | null;
 }
 const columns = `id, owner_user_id AS "ownerUserId", note, trigger_kind AS kind, due_at AS "dueAt", ticket_id AS "ticketId", pane_id AS "paneId",
-  pane_label AS "paneLabel", status, outcome, created_at AS "createdAt", closed_at AS "closedAt"`;
+  pane_label AS "paneLabel", facts, status, outcome, created_at AS "createdAt", closed_at AS "closedAt"`;
 function followupOf(row: Row): NousFollowup {
   const trigger: NousFollowupTrigger = row.kind === "TIME" ? { kind: "TIME", dueAt: iso(row.dueAt!) }
     : row.kind === "TICKET" ? { kind: "TICKET", ticketId: row.ticketId! } : { kind: "PANE", paneId: row.paneId!, paneLabel: row.paneLabel ?? row.paneId! };
-  return { id: row.id, ownerUserId: row.ownerUserId, note: row.note, trigger, status: row.status, outcome: row.outcome,
+  return { id: row.id, ownerUserId: row.ownerUserId, note: row.note, trigger, facts: row.facts, status: row.status, outcome: row.outcome,
     createdAt: iso(row.createdAt), closedAt: row.closedAt === null ? null : iso(row.closedAt) };
 }
 
@@ -80,12 +91,12 @@ export class PostgresNousFollowupsRepository implements NousFollowupsRepository 
   constructor(private readonly pool: PgPoolLike) {}
   static fromConnectionString(url: string) { return new PostgresNousFollowupsRepository(createSpacePgPool(url, { max: 1 })); }
 
-  async add(input: { ownerUserId: string; note: string; trigger: NousFollowupTrigger }) {
+  async add(input: { ownerUserId: string; note: string; trigger: NousFollowupTrigger; facts?: NousFollowupFacts }) {
     const { trigger } = input;
-    const result = await this.pool.query<Row>(`INSERT INTO nous_followups (id, owner_user_id, note, trigger_kind, due_at, ticket_id, pane_id, pane_label, status)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'OPEN') RETURNING ${columns}`,
+    const result = await this.pool.query<Row>(`INSERT INTO nous_followups (id, owner_user_id, note, trigger_kind, due_at, ticket_id, pane_id, pane_label, facts, status)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'OPEN') RETURNING ${columns}`,
     [newId(), input.ownerUserId, input.note, trigger.kind, trigger.kind === "TIME" ? trigger.dueAt : null, trigger.kind === "TICKET" ? trigger.ticketId : null,
-      trigger.kind === "PANE" ? trigger.paneId : null, trigger.kind === "PANE" ? trigger.paneLabel : null]);
+      trigger.kind === "PANE" ? trigger.paneId : null, trigger.kind === "PANE" ? trigger.paneLabel : null, JSON.stringify(input.facts ?? {})]);
     return followupOf(result.rows[0]!);
   }
   async list(owner: string, closedLimit: number) {
@@ -111,6 +122,11 @@ export class PostgresNousFollowupsRepository implements NousFollowupsRepository 
   async appendNote(owner: string, id: string, note: string) {
     const result = await this.pool.query<Row>(`UPDATE nous_followups SET note = note || E'\\n' || $3
       WHERE owner_user_id = $1 AND id = $2 AND status = 'OPEN' RETURNING ${columns}`, [owner, id, note]);
+    return result.rows[0] ? followupOf(result.rows[0]) : null;
+  }
+  async leave(owner: string, id: string, dueAt: string, outcome: string) {
+    const result = await this.pool.query<Row>(`UPDATE nous_followups SET trigger_kind = 'TIME', due_at = $3, outcome = $4
+      WHERE owner_user_id = $1 AND id = $2 AND status = 'OPEN' RETURNING ${columns}`, [owner, id, dueAt, outcome]);
     return result.rows[0] ? followupOf(result.rows[0]) : null;
   }
   async dispose() { await (this.pool as PgPoolLike & { end?: () => Promise<void> }).end?.(); }

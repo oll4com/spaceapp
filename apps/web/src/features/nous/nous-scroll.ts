@@ -1,6 +1,6 @@
 /** The nearest ancestor that scrolls (overflow-y auto or scroll), or null. */
 export const scrollerOf = (target: Element): HTMLElement | null => {
-  for (let element = target.parentElement; element; element = element.parentElement) if (/auto|scroll/.test(getComputedStyle(element).overflowY)) return element;
+  for (let element = target.parentElement; element; element = element.parentElement) if (["auto", "scroll"].includes(getComputedStyle(element).overflowY)) return element;
   return null;
 };
 

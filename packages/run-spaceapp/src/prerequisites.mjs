@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import process from "node:process";
@@ -62,15 +62,19 @@ const WINDOWS_DOCKER_WINGET_ARGS = Object.freeze([
   "--disable-interactivity"
 ]);
 
+const WINDOWS_UAC_CANCELLED = 1223;
+// ERROR_SUCCESS_REBOOT_REQUIRED: nothing is installed yet, so a script must not read exit 0.
+const WINDOWS_RESTART_REQUIRED = 3010;
+
 export function windowsPowerShellArgs(operation) {
   const scripts = {
     "install-wsl": [
       "$ErrorActionPreference = 'Stop'; try {",
-      "$process = Start-Process -FilePath 'wsl.exe'",
-      "-ArgumentList @('--install','--no-distribution')",
-      "-Verb RunAs -Wait -PassThru",
-      "; exit $process.ExitCode",
-      "} catch { exit 1 }"
+      "$info = New-Object Diagnostics.ProcessStartInfo 'wsl.exe','--install --no-distribution';",
+      "$info.Verb = 'runas'; $info.UseShellExecute = $true;",
+      "$process = [Diagnostics.Process]::Start($info); $process.WaitForExit(); exit $process.ExitCode",
+      // ERROR_CANCELLED (1223): the UAC prompt was declined or timed out; Start-Process in Windows PowerShell 5.1 drops this code.
+      "} catch { $e = $_.Exception; while ($e) { if ($e.NativeErrorCode -eq 1223) { exit 1223 }; $e = $e.InnerException }; exit 1 }"
     ].join(" "),
     "windows-restart-pending": [
       "$pending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')",
@@ -92,6 +96,7 @@ export function windowsPowerShellArgs(operation) {
       "if ($null -eq (Get-ItemProperty -Path $runOnce -Name 'SpaceAppResumeInstall' -ErrorAction SilentlyContinue)) { exit 1 }",
       "Remove-ItemProperty -Path $runOnce -Name 'SpaceAppResumeInstall' -ErrorAction Stop"
     ].join("; "),
+    "spaceapp-resume-scheduled": "if ($null -eq (Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name 'SpaceAppResumeInstall' -ErrorAction SilentlyContinue)) { exit 1 }; exit 0",
     "verify-docker-installer": [
       "$path = $env:SPACEAPP_DOCKER_INSTALLER_PATH",
       "if ([string]::IsNullOrWhiteSpace($path)) { exit 1 }",
@@ -287,6 +292,12 @@ async function ensureWindowsDocker({
       },
       { stdin, stdout, stderr }
     );
+    if (installWslCode === WINDOWS_UAC_CANCELLED) {
+      stderr.write(
+        `Windows did not get administrator approval to enable WSL2: the prompt was declined or timed out (it closes after about 2 minutes). Run "${UNIVERSAL_INSTALL_COMMAND}" again and select Yes when Windows asks.\n`
+      );
+      return { code: installWslCode, reexecuted: false };
+    }
     if (installWslCode !== 0) {
       stderr.write(
         `Windows could not enable WSL2 automatically. Run "${UNIVERSAL_INSTALL_COMMAND}" from an Administrator Command Prompt, restart Windows if requested, and run it again.\n`
@@ -296,11 +307,15 @@ async function ensureWindowsDocker({
     wslInstalledNow = true;
   }
 
-  const restartPendingCode = await execute(
+  // A restart pending for another reason (Windows Update) must not stop an installed Docker Desktop from starting (rc8 W1).
+  const restartPending = installingDocker && await execute(
     { command: "powershell.exe", operation: "windows-restart-pending" },
     { stdin, stdout: null, stderr: null }
-  );
-  if (wslInstalledNow || restartPendingCode === 0) {
+  ) === 0;
+  if (wslInstalledNow || restartPending) {
+    const restartReason = wslInstalledNow
+      ? "to finish enabling WSL2"
+      : "before Docker Desktop is installed, because another restart is pending (for example from Windows Update)";
     const scheduleCode = await scheduleResume({
       ...installArgs,
       execute,
@@ -310,13 +325,13 @@ async function ensureWindowsDocker({
     });
     if (scheduleCode !== 0) {
       stderr.write(
-        "Windows must restart to finish WSL2, but SpaceApp could not schedule automatic continuation.\n" +
+        `Windows must restart ${restartReason}, but SpaceApp could not schedule automatic continuation.\n` +
         `Restart Windows, then run "${UNIVERSAL_INSTALL_COMMAND}" again.\n`
       );
       return { code: scheduleCode, reexecuted: false };
     }
     stdout.write(
-      "Windows must restart to finish enabling WSL2.\n" +
+      `Windows must restart ${restartReason}.\n` +
       "SpaceApp is scheduled to resume automatically after you sign in.\n"
     );
     const restartNow = await confirmRestart({
@@ -328,7 +343,7 @@ async function ensureWindowsDocker({
       stdout.write(
         "Restart Windows when ready. SpaceApp will resume automatically the next time you sign in.\n"
       );
-      return { code: 0, reexecuted: true };
+      return { code: WINDOWS_RESTART_REQUIRED, reexecuted: true };
     }
     const restartCode = await execute(
       {
@@ -350,7 +365,7 @@ async function ensureWindowsDocker({
     stdout.write(
       "Windows will restart in 15 seconds. Save your work; run \"shutdown /a\" to cancel the countdown.\n"
     );
-    return { code: 0, reexecuted: true };
+    return { code: WINDOWS_RESTART_REQUIRED, reexecuted: true };
   }
 
   if (!application) {
@@ -1113,6 +1128,8 @@ export function windowsResumeScript({
   return [
     "@echo off",
     "setlocal",
+    // The install this script starts must leave the script alone (it deletes itself below); a manual rerun cleans it up (W4).
+    'set "SPACEAPP_FROM_RESUME=1"',
     command,
     'set "SPACEAPP_RESUME_EXIT=%ERRORLEVEL%"',
     ...(answersPath ? [`if "%SPACEAPP_RESUME_EXIT%"=="0" del /f /q ${windowsBatchQuote(answersPath)}`] : []),
@@ -1148,6 +1165,12 @@ async function scheduleWindowsInstallResume({
   }
   const resumePath = win32.join(root, "resume-install.cmd");
   await mkdir(root, { recursive: true, mode: 0o700 });
+  // This launcher often runs from npm's npx cache, which can be cleaned before the next sign-in.
+  const launcher = win32.join(root, "launcher");
+  await cp(fileURLToPath(new URL("..", import.meta.url)), launcher, { recursive: true }).catch((error) => {
+    // A resumed run that needs one more restart already runs from this copy.
+    if (error?.code !== "ERR_FS_CP_EINVAL") throw error;
+  });
   // As Linux re-entry: an approved unattended run stays unattended, an interactive one keeps the plan its owner approved.
   const controller = stdin?._spaceappPromptController;
   const unattended = controller?.nonInteractive === true && controller.answers?.confirm === true;
@@ -1156,7 +1179,7 @@ async function scheduleWindowsInstallResume({
   if (answersPath) await writeFile(answersPath, JSON.stringify(answers), { encoding: "utf8", mode: 0o600 });
   await writeFile(
     resumePath,
-    windowsResumeScript({ requestedProfile, requestedAccessMode, noOpen, noWebRelay, localImages, companionsEnabled, answersPath, unattended }),
+    windowsResumeScript({ entrypoint: win32.join(launcher, "bin", "spaceapp.mjs"), requestedProfile, requestedAccessMode, noOpen, noWebRelay, localImages, companionsEnabled, answersPath, unattended }),
     { encoding: "utf8", mode: 0o600 }
   );
   const code = await execute(
@@ -1176,13 +1199,15 @@ async function scheduleWindowsInstallResume({
 /**
  * After a successful install: a resume an earlier run scheduled, but a manual rerun made needless, would reopen the
  * doctor/Repair/Cancel menu at the next sign-in (rc5 Windows 19/12). A run started by that resume finds no value and
- * leaves its script, which deletes itself.
+ * leaves its script, which deletes itself. A manual rerun after a failed resume (Windows already dropped the RunOnce
+ * value) also finds none, yet the failed resume's files are its own to remove (W4, Windows rc8).
  */
-export async function clearWindowsInstallResume({ root, execute }) {
+export async function clearWindowsInstallResume({ root, execute, env = process.env }) {
   const code = await Promise.resolve()
     .then(() => execute({ command: "powershell.exe", operation: "unregister-spaceapp-resume" }, { stdin: null, stdout: null, stderr: null }))
     .catch(() => 1);
-  if (code !== 0) return false;
+  await rm(join(root, "launcher"), { recursive: true, force: true }).catch(() => {});
+  if (code !== 0 && env.SPACEAPP_FROM_RESUME === "1") return false;
   await rm(join(root, "resume-install.cmd"), { force: true });
   await rm(join(root, "resume-answers.json"), { force: true });
   return true;

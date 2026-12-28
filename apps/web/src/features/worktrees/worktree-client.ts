@@ -6,6 +6,7 @@ import type {
   WorktreeReview
 } from "@space/contracts";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { hasOwnProject } from "../pane-visibility/server-modules.js";
 
 let csrfCache: { token: string; headerName: string; expiresAt: number } | null = null;
 
@@ -38,6 +39,8 @@ export async function fetchWorktrees(repoPath = SPACE_INSTALL_ROOT): Promise<Spa
 export const listWorktrees = fetchWorktrees;
 
 export async function createWorktree(input: CreateWorktreeInput): Promise<SpaceWorktree> {
+  // Callers open the pane in the room's folder when this throws, as after the server's 400.
+  if (!hasOwnProject(input.repoPath)) throw new Error("This room has no project of its own.");
   const csrf = await getCsrfHeader();
   const res = await fetch("/api/worktrees", {
     method: "POST",

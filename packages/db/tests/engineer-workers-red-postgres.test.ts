@@ -1,3 +1,4 @@
+import { engineerCopilotPaneMetadataSchema } from "@space/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyPendingMigrations } from "../src/migration-runner.js";
 import { loadMigrations } from "../src/migrations.js";
@@ -61,6 +62,28 @@ describe.skipIf(unavailable !== null)(`0483 Engineer workers red and 0484 every 
     await pool.query(migrations[index]!.sql);
     const colors = new Map((await pool.query<{ id: string; color: string | null }>("SELECT id, category_color AS color FROM panes")).rows.map((row) => [row.id, row.color]));
     expect([nous, task, worker, operator, chosen, closed].map((pane) => colors.get(pane!.id))).toEqual(["blue", "purple", "red", "yellow", "green", null]);
+  }, 120_000);
+
+  // Operator 23/12: workers are CLI tabs inside the Engineer Copilot, so no list, count or order of a room has them.
+  it("keeps an Engineer CLI tab out of its room's list, cap, order and overview, and finds it by id", async () => {
+    await server.createDatabase("engineer_tabs");
+    const pool = server.pool("engineer_tabs");
+    const client = await pool.connect();
+    try { await applyPendingMigrations(client, await loadMigrations()); } finally { client.release(); }
+    const store = new PostgresSpaceStore(pool);
+    const room = await store.createRoom({ kind: "AGENT_PROOF", name: "AGENT_PROOF tabs", initialPaneCount: 0 });
+    const open = (title: string) => store.createPane({ roomId: room.id, title, mode: "TERMINAL" });
+    const first = await open("One");
+    const tabs = [];
+    for (let n = 0; n < room.paneCap; n += 1) tabs.push(await store.createPane({ roomId: room.id, title: `Tab ${n}`, mode: "TERMINAL",
+      engineerCopilotMetadata: engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: `engproj:tab${String(n).padStart(5, "0")}` }) }));
+    expect(tabs[0]!.engineerCopilotMetadata).toMatchObject({ role: "WORKER", projectId: "engproj:tab00000" });
+    const second = await open("Two");
+    expect((await store.listPanes(room.id)).map((pane) => pane.id)).toEqual([first.id, second.id]);
+    expect(await store.listPanes(room.id, false, true)).toHaveLength(room.paneCap + 2);
+    expect((await store.getPane(tabs[0]!.id)).id).toBe(tabs[0]!.id);
+    expect((await store.reorderPanes(room.id, [second.id, first.id])).map((pane) => pane.id)).toEqual([second.id, first.id]);
+    expect((await store.listPanes(room.id)).map((pane) => pane.id)).toEqual([second.id, first.id]);
   }, 120_000);
 
   it("0485 colors the closed uncolored panes too, so one reopened later keeps a color", async () => {

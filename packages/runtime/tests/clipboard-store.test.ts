@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, SpaceConflictError, SpaceNotFoundError } from "../src/index.js";
 
 describe("clipboard store", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it("deduplicates exact text per user, moves it to the top, and updates occurrence metadata", () => {
     const store = new InMemorySpaceStore();
     const first = store.upsertClipboardItem({ ownerUserId: "user:one", text: "same text", source: "COPY" });
@@ -54,19 +56,39 @@ describe("clipboard store", () => {
     ]);
   });
 
-  it("prunes each user's history to the 100 most recently used unique clips", () => {
+  it("keeps every clip of the last 90 days and prunes older ones past the 100 most recently used (operator history period)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-09-01T00:00:00.000Z");
     const store = new InMemorySpaceStore();
-    for (let index = 0; index < 101; index += 1) {
+    for (let index = 0; index < 150; index += 1) {
       store.upsertClipboardItem({ ownerUserId: "user:one", text: `clip ${index}`, source: "COPY" });
     }
+    expect(store.listClipboardItems("user:one", { page: 1, pageSize: 100 }).total).toBe(150);
+
+    vi.setSystemTime("2026-12-01T00:00:00.000Z");
+    store.upsertClipboardItem({ ownerUserId: "user:one", text: "clip new", source: "COPY" });
 
     const page = store.listClipboardItems("user:one", { page: 1, pageSize: 100 });
     expect(page.total).toBe(100);
-    expect(page.items[0]?.text).toBe("clip 100");
-    expect(page.items.some((item) => item.text === "clip 0")).toBe(false);
+    expect(page.items[0]?.text).toBe("clip new");
+    expect(page.items.some((item) => item.text === "clip 50")).toBe(false);
+  });
+
+  it("drops a clip with a credential as soon as it falls past the newest 100, never a plan or an ordinary clip", () => {
+    const store = new InMemorySpaceStore();
+    const plan = store.upsertClipboardItem({ ownerUserId: "user:one", text: "plan with sk-fake0000fake", source: "PLAN", title: "Plan", minimumModel: "claude-opus-5-5" });
+    const secret = store.upsertClipboardItem({ ownerUserId: "user:one", text: "key sk-fake1111fake", source: "COPY" });
+    for (let index = 0; index < 99; index += 1) store.upsertClipboardItem({ ownerUserId: "user:one", text: `clip ${index}`, source: "COPY" });
+    expect(store.getClipboardItem("user:one", secret.id)).not.toBeNull();
+    for (let index = 99; index < 110; index += 1) store.upsertClipboardItem({ ownerUserId: "user:one", text: `clip ${index}`, source: "COPY" });
+    expect(store.getClipboardItem("user:one", secret.id)).toBeNull();
+    expect(store.getClipboardItem("user:one", plan.id)).not.toBeNull();
+    expect(store.listClipboardItems("user:one", { page: 1, pageSize: 100, source: "COPY" }).total).toBe(110);
   });
 
   it("prunes only COPY/PASTE: plans and notes survive the cap and a paste of their text (clipboard loss 2026-10-19)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-09-01T00:00:00.000Z");
     const store = new InMemorySpaceStore();
     const kept = [
       store.upsertClipboardItem({ ownerUserId: "user:one", text: "plan body", source: "PLAN", title: "Plan", minimumModel: "claude-opus-5-5" }),
@@ -80,6 +102,8 @@ describe("clipboard store", () => {
     for (let index = 150; index < 300; index += 1) {
       store.upsertClipboardItem({ ownerUserId: "user:one", text: `clip ${index}`, source: "COPY" });
     }
+    vi.setSystemTime("2026-12-01T00:00:00.000Z");
+    store.upsertClipboardItem({ ownerUserId: "user:one", text: "clip new", source: "COPY" });
 
     for (const item of kept) {
       expect(store.getClipboardItem("user:one", item.id)).toMatchObject({ source: item.source, title: item.title });
@@ -161,6 +185,18 @@ describe("clipboard store", () => {
     expect(store.listClipboardItems("user:one", { unfinished: true, page: 1, pageSize: 25 }).items.map((item) => item.id)).toEqual([left.id]);
   });
 
+  it("closes a plan at 100% once its last open step is CANCELLED, and keeps that step cancelled", () => {
+    const store = new InMemorySpaceStore();
+    const step = (order: number, status: "COMPLETED" | "PENDING") =>
+      ({ id: `s${order}`, order, title: `Step ${order}`, status, progress: 0, agent: null, notes: null, proof: null, startedAt: null, completedAt: null });
+    const plan = store.upsertClipboardItem({ ownerUserId: "user:one", text: "dropped work", source: "PLAN", title: "dropped work", minimumModel: "gpt-5.6-sol" });
+    store.updateClipboardItemProgress("user:one", plan.id, { steps: [step(1, "COMPLETED"), step(2, "PENDING")] });
+    const closed = store.updateClipboardItemProgress("user:one", plan.id, { stepUpdate: { stepIdOrOrder: 2, status: "CANCELLED", notes: "superseded" } });
+    expect(closed).toMatchObject({ isCompleted: true, progressPercentage: 100, executionStatus: "COMPLETED" });
+    expect(closed.steps?.[1]).toMatchObject({ status: "CANCELLED", progress: 0, notes: "superseded", completedAt: null });
+    expect(store.listClipboardItems("user:one", { unfinished: true, page: 1, pageSize: 25 }).items).toEqual([]);
+  });
+
   it("refuses an unknown step reference instead of appending a junk step (plan clipboard:8KybGR6f9Ms5, 10/12)", () => {
     const store = new InMemorySpaceStore();
     const steps = [1, 2, 3, 4, 5].map((order) => ({ id: `s${order}`, order, title: `Step ${order}`, status: "PENDING" as const, progress: 0, agent: null, notes: null, proof: null, startedAt: null, completedAt: null }));
@@ -193,6 +229,31 @@ describe("clipboard store", () => {
     expect(store.setClipboardItemCompleted("user:one", parked.id, true).steps?.[0]?.status).toBe("PENDING");
     const updatedParked = store.updateClipboardItemProgress("user:one", parked.id, { executionStatus: "COMPLETED", progressPercentage: 100 });
     expect(updatedParked.progressPercentage).toBe(0);
+  });
+
+  it("operator 23/12: a plan with a dated check ahead stays open and names its task, until the task is over", () => {
+    const store = new InMemorySpaceStore(), owner = "user:one";
+    const plan = store.upsertClipboardItem({ ownerUserId: owner, text: "the plan", source: "PLAN", title: "Plan", minimumModel: "gpt-5.6-sol" });
+    const at = new Date(Date.now() + 86_400_000).toISOString();
+    const task = store.upsertTaskItem({ ownerUserId: owner, title: "Check the refresh", objective: "check", status: "OPEN", source: "AGENT", planId: plan.id, schedule: { recurrence: { kind: "ONCE", at }, timeZone: "UTC" } });
+    // Without a date, or of another plan: it holds nothing.
+    store.upsertTaskItem({ ownerUserId: owner, title: "No date", objective: "no date", status: "OPEN", source: "AGENT", planId: plan.id });
+    const step = { id: "s1", order: 1, title: "Build", status: "COMPLETED" as const, progress: 100, agent: null, notes: null, proof: null, startedAt: null, completedAt: null };
+    const held = store.updateClipboardItemProgress(owner, plan.id, { steps: [step], progressPercentage: 100, executionStatus: "COMPLETED" });
+    expect(held).toMatchObject({ isCompleted: false, executionStatus: "IN_PROGRESS", progressPercentage: 50, waitsOn: { kind: "DATE", until: at } });
+    expect(held.steps).toMatchObject([{ id: "s1", status: "COMPLETED" }, { id: task.id, order: 2, status: "BLOCKED", title: expect.stringContaining(task.id) }]);
+    // Closing its step early, or the plan's checkbox, does not get around the date; the step is not added twice.
+    expect(store.updateClipboardItemProgress(owner, plan.id, { stepUpdate: { stepIdOrOrder: 2, status: "COMPLETED" } }).steps).toMatchObject([{ status: "COMPLETED" }, { status: "BLOCKED", progress: 0 }]);
+    expect(() => store.setClipboardItemCompleted(owner, plan.id, true)).toThrow(task.id);
+    // Space parks a plan that waits on a date: parked, it is held the same and stays parked.
+    store.updateClipboardItemProgress(owner, plan.id, { parked: { reason: "Waits on date", since: at, resumedAt: null, conditions: [{ who: "DATE", what: "the check", check: { kind: "DATE", at } }] } as never });
+    expect(store.updateClipboardItemProgress(owner, plan.id, { stepUpdate: { stepIdOrOrder: 2, status: "COMPLETED" } })).toMatchObject({ isCompleted: false, executionStatus: "IN_PROGRESS", parked: { reason: "Waits on date", resumedAt: null } });
+    // The same task started by a trigger instead of a date: held until it has run.
+    store.updateTaskItem(owner, task.id, { schedule: null });
+    store.setTaskWebhookTokenHash(owner, task.id, "hash");
+    expect(store.updateClipboardItemProgress(owner, plan.id, { executionStatus: "COMPLETED" })).toMatchObject({ isCompleted: false, waitsOn: { kind: "SERVER", what: expect.stringContaining(task.id), until: null } });
+    store.updateTaskItem(owner, task.id, { status: "DONE" });
+    expect(store.updateClipboardItemProgress(owner, plan.id, { stepUpdate: { stepIdOrOrder: 2, status: "COMPLETED" } })).toMatchObject({ isCompleted: true, progressPercentage: 100 });
   });
 
   it("marks plans completed, hides them by request, and keeps the flag on re-save", () => {

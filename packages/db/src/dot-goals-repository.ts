@@ -83,7 +83,7 @@ export class PostgresDotGoalsRepository implements DotGoalsRepository {
   async addSteering(goalId: string, text: string) {
     const entry = { id: `steer_${randomUUID().slice(0, 8)}`, text: text.slice(0, 4000), createdAt: new Date().toISOString(), deliveredAt: null };
     const row = (await this.pool.query(`UPDATE dot_goals SET steering = (steering || $2::jsonb)
-      WHERE goal_id=$1 AND status IN ('ACTIVE','PAUSED','BLOCKED') AND jsonb_array_length(steering) < 50 RETURNING goal_id`, [goalId, JSON.stringify([entry])])).rows[0];
+      WHERE goal_id=$1 AND status IN ('ACTIVE','PAUSED','BLOCKED') RETURNING goal_id`, [goalId, JSON.stringify([entry])])).rows[0];
     return row ? this.get(goalId) : null;
   }
   async markSteeringDelivered(goalId: string, ids: string[]) {

@@ -346,7 +346,7 @@ export class CliRuntimeVisibilityPolicy {
 
   private async collectImpact(runtimeId: CliToggleRuntimeId): Promise<CliRuntimeImpact> {
     const rooms = await this.options.store.listRooms();
-    const panes = (await Promise.all(rooms.map((room) => this.options.store.listPanes(room.id, true)))).flat();
+    const panes = (await Promise.all(rooms.map((room) => this.options.store.listPanes(room.id, true, true)))).flat();
     const paneIds = panes
       .filter((pane) => pane.mode === "TERMINAL" && pane.terminalRuntimeId === runtimeId && !pane.isClosed)
       .map((pane) => pane.id)

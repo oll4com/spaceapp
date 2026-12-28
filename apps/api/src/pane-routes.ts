@@ -10,7 +10,7 @@ import {
   type AuthUser, cliToggleRuntimeIdSchema, createPaneInputSchema, createRoomPanesRequestSchema, eventSchema,
   type HarnessMaintenanceStatus, listPanesQuerySchema, movePaneInputSchema, type Pane, type PaneCliSession,
   type PaneBrowserSessionResponse, type PaneCapabilityGroup, type PaneCapabilityItem, type PaneCapabilityMatrix,
-  paneCapabilityMatrixSchema, type Room, roomCommandSchema, roomPanesResultSchema, taskTitleSettingsSchema,
+  paneCapabilityMatrixSchema, panesTowardCap, type Room, roomCommandSchema, roomPanesResultSchema, taskTitleSettingsSchema,
   updatePaneInputSchema
 } from "@space/contracts";
 import type { InMemoryTaskTitleRepository, PostgresTaskTitleRepository } from "@space/db";
@@ -27,7 +27,7 @@ import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
 import { publishHarnessAgentTokens } from "./harness-agent-tokens.js";
 import { sendApiError } from "./http-errors.js";
-import { getLatestRoomEvent, getPaneById, isBrowserPane, isCliPane, operatorForce, operatorHands } from "./pane-guards.js";
+import { getLatestRoomEvent, getPaneById, isBrowserPane, isCliPane, operatorForce, operatorHands, reopenedColor } from "./pane-guards.js";
 import { isFanoutPromptPane, promptWhenReady, type FanoutPromptDeps } from "./pane-fanout-prompt.js";
 import { mayCreatePaneDirectory } from "./project-paths.js";
 import { recordAudit } from "./request-audit.js";
@@ -188,7 +188,10 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
   app.get("/api/panes", defaultRouteRateLimitOptions, async (request) => {
     const query = parseQuery(listPanesQuerySchema, request.query);
     const enabledRuntimeIds = new Set(await cliRuntimeVisibility.enabledRuntimeIds());
+    // "New Chat" reopens the room's first closed Chat, and the Room Agent's hidden pane must never be it.
+    const roomAgentPaneId = query.includeClosed ? await store.getRoomAgentPaneId(query.roomId) : null;
     const panes = (await store.listPanes(query.roomId, query.includeClosed)).filter((pane) => {
+      if (pane.id === roomAgentPaneId) return false;
       if (!isCliPane(pane) || !pane.terminalRuntimeId) return true;
       const toggleRuntimeId = cliToggleRuntimeIdSchema.safeParse(pane.terminalRuntimeId);
       return !toggleRuntimeId.success || enabledRuntimeIds.has(toggleRuntimeId.data);
@@ -208,7 +211,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     const params = parseQuery(idParamSchema, request.params);
     const room = await store.getRoom(params.id);
     const panes = await store.listPanes(params.id);
-    return { version: roomPaneCommands.version, availableSlots: Math.max(0, room.paneCap - panes.filter(pane => !pane.isClosed).length),
+    return { version: roomPaneCommands.version, availableSlots: Math.max(0, room.paneCap - panesTowardCap(panes.filter(pane => !pane.isClosed))),
       data: await roomPaneCommands.catalog() };
   });
   app.post("/api/rooms/:id/commands", defaultRouteRateLimitOptions, async (request) => {
@@ -304,6 +307,12 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
   });
   app.post("/api/panes", defaultRouteRateLimitOptions, async (request) => {
     const input = parseBody(createPaneInputSchema, request.body);
+    // "Open CLI" names no CLI, and the store's default is Codex: a new install has no Codex sign-in, but OpenCode is ready.
+    if (input.mode === "TERMINAL" && !input.terminalRuntimeId) {
+      const ready = (await roomPaneCommands.catalog({ needGemini: false, needHarness: false }).catch(() => []))
+        .flatMap(({ definition, available }) => available && definition.runtimeId ? [definition.runtimeId] : []);
+      if (!ready.includes("cli:codex")) input.terminalRuntimeId = ready[0];
+    }
     assertRootAdmin(request, input.terminalRuntimeId);
     if (isCliPane(input) && input.terminalRuntimeId) {
       await cliRuntimeVisibility.assertEnabled(input.terminalRuntimeId);
@@ -375,6 +384,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
       }
     }
     if (input.cwd !== undefined) input.cwd = await filesPaneCwd(targetMode, input.cwd, existingPane.roomId);
+    if (input.isClosed === false && existingPane.isClosed) input.categoryColor ??= reopenedColor(existingPane.categoryColor, request.requestIdForSpace, operatorHands(request));
     // Task metadata is server-owned. Manual naming remains available while a CLI is offline.
     const { taskMetadata: _ignoredMetadata, ...editable } = input;
     const update = () => store.updatePane(params.id,

@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { withHoldCode, type BrowserControlLease, type PaneBrowserSession } from "@space/contracts";
 import { InMemorySpaceStore, SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
+import type { PageAsk } from "../src/browser-page-readout.js";
+import type { TextClassify } from "../src/text-classifier.js";
 import { createApp } from "../src/app.js";
 import { browserAccountTabsFile, googleBrowserProfilePathFor, type BrowserSessionManager } from "../src/browser-sessions.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
@@ -72,7 +74,7 @@ function fakeManager(store: InMemorySpaceStore, session: PaneBrowserSession): Br
   } as unknown as BrowserSessionManager;
 }
 
-async function fixture(chromePort: number, options: { vault?: Parameters<typeof createApp>[0]["vault"] } = {}) {
+async function fixture(chromePort: number, options: Pick<Parameters<typeof createApp>[0], "vault" | "browserPageClassify"> = {}) {
   const root = await mkdtemp(join(tmpdir(), "space-cli-cdp-"));
   temporaryRoots.push(root);
   const wrapper = join(root, "codex-vscode-parity");
@@ -108,7 +110,7 @@ async function fixture(chromePort: number, options: { vault?: Parameters<typeof 
     browserSessionManager: manager,
     config,
     auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false },
-    ...(options.vault ? { vault: options.vault } : {})
+    ...options
   });
   const token = issueCliBrowserBridgeToken(config, { roomId: room.id, paneId: cliPane.id, cliSessionId: cliSession.sessionId })!;
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
@@ -367,6 +369,9 @@ describe("CLI browser CDP proxy", () => {
       store.createPane = createPane;
       expect(full.statusCode).toBe(409);
       expect(full.body).toMatch(/capped at 3 active panes\. No browser pane was opened\. .*targetPaneId/);
+      const command = (type: string) => app.inject({ method: "POST", url: "/api/cli/browser/commands", headers, payload: { targetPaneId: slots[0]!.paneId, command: { type } } });
+      expect((await command("LIST_ARTIFACTS")).body).not.toContain("Subagent Browser");
+      expect((await command("PAGE_READOUT")).body).toContain("Subagent Browser");
     } finally {
       await app.close();
       await chrome.close();
@@ -453,6 +458,45 @@ describe("CLI browser CDP proxy", () => {
         expect((await act(token, target)).json().results[0]).toMatchObject({ status: "FAILED",
           statusReason: `Browser pane ${target} is closed; call space_browser_start without targetPaneId to open a fresh browser pane. Do not retry on ${target}.` });
       }
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("restores a copilot's own ended browser for a command, and lets an agent reopen only the pane the idle reaper closed (22/12)", async () => {
+    const chrome = await fakeChrome();
+    const { app, store, manager, config, room, token } = await fixture(chrome.port);
+    try {
+      const copilot = store.createPane({ roomId: room.id, title: "Mia", mode: "MARKETING_COPILOT", terminalRuntimeId: "cli:codex" });
+      const cli = store.createPaneCliSession({ paneId: copilot.id, roomId: room.id, runtimeId: "cli:codex", providerId: "codex", agentId: "codex", status: "RUNNING", purpose: "NORMAL" });
+      const own = issueCliBrowserBridgeToken(config, { roomId: room.id, paneId: copilot.id, cliSessionId: cli.sessionId })!;
+      const start = vi.fn(async (input: { pane: { id: string } }) => ({ frame: null, session: store.createPaneBrowserSession({
+        paneId: input.pane.id, roomId: room.id, agentNumber: 1, profileId: "profile:own", profilePath: "/tmp/own", viewport: "desktop" }) }));
+      Object.assign(manager, { startOrRestore: start, listPages: async () => ({ sessionId: "s", activePageId: "p", pages: [{ pageId: "p", isActive: true }] }) });
+      const post = (auth: string, route: string, payload: Record<string, unknown>) => app.inject({ method: "POST", url: `/api/cli/browser/${route}`,
+        headers: { [cliBrowserBridgeTokenHeader]: auth, "content-type": "application/json" }, payload });
+
+      // A handoff read starts no Chrome; the tab list brings the copilot's own browser back.
+      expect((await post(own, "commands", { targetPaneId: copilot.id, command: { type: "HANDOFF_STATUS" } })).statusCode).toBe(404);
+      expect(start).not.toHaveBeenCalled();
+      expect((await post(own, "commands", { targetPaneId: copilot.id, command: { type: "LIST_PAGES" } })).statusCode).toBe(200);
+      expect(start).toHaveBeenCalledTimes(1);
+
+      const browser = store.createPane({ roomId: room.id, title: "CLI Browser", mode: "BROWSER" });
+      const close = async (closedBy: string) => {
+        store.updatePane(browser.id, { isClosed: true, status: "CLOSED" });
+        await store.recordAuditEvent({ actorUserId: null, traceId: "trace:close", action: "pane.close", targetType: "pane", targetId: browser.id, metadata: { closedBy } });
+      };
+      await close("OPERATOR_UI");
+      expect((await post(token, "commands", { targetPaneId: browser.id, command: { type: "PAGE_READOUT" } })).json().error.message).toContain("without targetPaneId");
+      expect((await post(token, "session", { targetPaneId: browser.id })).statusCode).toBe(404);
+      expect(store.getPane(browser.id).isClosed).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await close("BROWSER_REAPER");
+      expect((await post(token, "commands", { targetPaneId: browser.id, command: { type: "PAGE_READOUT" } })).json().error.message).toContain(`with targetPaneId ${browser.id} to reopen it`);
+      expect((await post(token, "session", { targetPaneId: browser.id })).statusCode).toBe(200);
+      expect(store.getPane(browser.id).isClosed).toBe(false);
     } finally {
       await app.close();
       await chrome.close();
@@ -1492,15 +1536,17 @@ describe("CLI browser CDP proxy", () => {
 
   // Operator nous_msg:243370cb (7/11 20:27 WIB): "Solve the check on hub.upcloud.com" reached the operator for an e-mailed code.
   const handoffOnPage = async (page: { host: string; url?: string; text: string; widget: boolean; kinds?: string[] },
-    ask: { kind: string; reason: string; triedStored?: boolean; currentUrl?: string } = { kind: "CAPTCHA", reason: "hub.upcloud.com: solve the check to continue" }) => {
+    ask: { kind: string; reason: string; triedStored?: boolean; mailboxRead?: boolean; currentUrl?: string; ran?: string; asks?: PageAsk } = { kind: "CAPTCHA", reason: "hub.upcloud.com: solve the check to continue" }) => {
     const chrome = await fakeChrome((message) => ({ "Target.attachToTarget": { sessionId: "s1" }, "Page.getFrameTree": { frameTree: { frame: { id: "f1" } } },
       "Page.createIsolatedWorld": { executionContextId: 1 }, "Runtime.evaluate": { result: { value: page } } } as Record<string, unknown>)[message.method] ?? {});
-    const { app, store, room, token, jobPane, session } = await fixture(chrome.port);
+    const { app, store, room, token, jobPane, session } = await fixture(chrome.port, { browserPageClassify: (async () => ask.asks ? { kind: ask.asks, confidence: 0.95 } : null) as unknown as TextClassify });
     try {
       store.updatePaneBrowserSession(session.sessionId, { currentUrl: ask.currentUrl ?? `https://${page.host}/verify`, activePageId: "p1", pages: [{ pageId: "p1", kind: "PAGE", url: `https://${page.host}/verify`,
         title: "UpCloud", isActive: true, openerPageId: null, canGoBack: false, canGoForward: false }] });
+      if (ask.ran) store.recordAuditEvent({ actorUserId: null, traceId: "req:solver-first", action: "browser.challenge.attempt", targetType: "pane", targetId: jobPane.id,
+        metadata: { solver: ask.ran, status: "UNSUPPORTED_CHALLENGE", pageId: "p1", url: `https://${page.host}/verify` } });
       const reply = await app.inject({ method: "POST", url: "/api/cli/browser/commands", headers: { [cliBrowserBridgeTokenHeader]: token, "content-type": "application/json" },
-        payload: { targetPaneId: jobPane.id, command: { type: "REQUEST_HANDOFF", kind: ask.kind, reason: ask.reason, purpose: "create the synthetic account", ...(ask.triedStored ? { triedStored: true } : {}) } } });
+        payload: { targetPaneId: jobPane.id, command: { type: "REQUEST_HANDOFF", kind: ask.kind, reason: ask.reason, purpose: "create the synthetic account", ...(ask.triedStored ? { triedStored: true } : {}), ...(ask.mailboxRead ? { mailboxRead: true } : {}) } } });
       return { reply: reply.json(), handoffs: await store.listBrowserHandoffRequests(room.id),
         raised: (await store.listEvents(room.id)).filter((event) => event.type === "BROWSER_HANDOFF_REQUESTED") };
     } finally {
@@ -1512,18 +1558,23 @@ describe("CLI browser CDP proxy", () => {
   // nous_msg:2b5890bf (5/12 20:24 WIB): Leo's SaaSHub hCaptcha handoff reached the operator with only a Cloudflare run on that tab.
   it("answers a CAPTCHA handoff with the page's own solver to run first and raises nothing (SaaSHub hCaptcha)", async () => {
     const { reply, handoffs, raised } = await handoffOnPage({ host: "www.saashub.com", url: "https://www.saashub.com/register", widget: true, kinds: ["hcaptcha"],
-      text: "Register\nEmail\nPassword\nRegister" }, { kind: "CAPTCHA", reason: "SaaSHub: image puzzle on the Register page, solve it and click Register." });
+      text: "Register\nEmail\nPassword\nRegister" }, { kind: "CAPTCHA", reason: "SaaSHub: image puzzle on the Register page, solve it and click Register.", ran: "Cloudflare" });
     expect(reply).toMatchObject({ status: "RUN_SOLVER_FIRST", tool: "space_browser_hcaptcha", message: expect.stringContaining("run space_browser_hcaptcha on this page first") });
     expect(handoffs).toEqual([]);
     expect(raised).toEqual([]);
   });
 
   it("sends an e-mailed code page back to the agent with the mail route: no hands item (UpCloud)", async () => {
-    const { reply, handoffs, raised } = await handoffOnPage({ host: "hub.upcloud.com", widget: false,
-      text: "Verify your email\nWe have sent a verification code to a•••@example.invalid. Enter the code below to continue.\nVerification code\nResend code" });
+    const page = { host: "hub.upcloud.com", widget: false,
+      text: "Verify your email\nWe have sent a verification code to a•••@example.invalid. Enter the code below to continue.\nVerification code\nResend code" };
+    const ask = { kind: "MFA", reason: "hub.upcloud.com: solve the check to continue", triedStored: true };
+    const { reply, handoffs, raised } = await handoffOnPage(page, { ...ask, asks: "MAIL_CODE" });
     expect(reply).toMatchObject({ status: "MAIL_CODE", message: expect.stringContaining("space_mail_search from:upcloud.com") });
     expect(handoffs).toEqual([]);
     expect(raised).toEqual([]);
+    // The agent read the mailbox and no code came, or nobody could say what the page asks for: the operator's.
+    expect((await handoffOnPage(page, { ...ask, asks: "MAIL_CODE", mailboxRead: true })).handoffs).toHaveLength(1);
+    expect((await handoffOnPage(page, ask)).handoffs).toHaveLength(1);
   });
 
   // 19/11 Braintrust (browser_handoff:tFFAGPQrr8bX): the tab had moved into another account's browser, the session still read google.com, and
@@ -1531,7 +1582,7 @@ describe("CLI browser CDP proxy", () => {
   it("hands an authenticator code to the operator, naming the live page's site and the app (Braintrust)", async () => {
     const { reply, handoffs } = await handoffOnPage({ host: "app.usebraintrust.com", url: "https://app.usebraintrust.com/auth/login/", widget: false,
       text: "Sign in\nEmail\nPassword\n2-step authentication\nEnter the 6-digit code generated by your authenticator app.\nUse backup code instead\nCancel\nVerify" },
-    { kind: "MFA", reason: "Braintrust: one code from your phone.", triedStored: true, currentUrl: "https://www.google.com/" });
+    { kind: "MFA", reason: "Braintrust: one code from your phone.", triedStored: true, currentUrl: "https://www.google.com/", asks: "DEVICE_CODE" });
     expect(reply.handoff?.reason).toMatch(/^MFA: \[site:usebraintrust\.com\] The page asks for the code from your authenticator app or MFA device\. Braintrust: one code/);
     expect(reply.handoff.reason).not.toContain("google.com");
     expect(handoffs).toHaveLength(1);
@@ -1541,15 +1592,20 @@ describe("CLI browser CDP proxy", () => {
   it("hands an AWS MFA-device code to the operator, never sends it to the mailbox", async () => {
     const { reply, handoffs } = await handoffOnPage({ host: "us-east-2.signin.aws.amazon.com", url: "https://us-east-2.signin.aws.amazon.com/oauth", widget: false,
       text: "Multi-factor authentication\nYour account is secured using multi-factor authentication (MFA). To finish signing in, enter the code from your MFA device.\nMFA code\nSubmit" },
-    { kind: "MFA", reason: "AWS root sign-in: the code from the phone's authenticator.", triedStored: true });
+    { kind: "MFA", reason: "AWS root sign-in: the code from the phone's authenticator.", triedStored: true, asks: "DEVICE_CODE" });
     expect(reply.status).not.toBe("MAIL_CODE");
     expect(reply.handoff?.reason).toContain("The page asks for the code from your authenticator app or MFA device. AWS root sign-in");
     expect(handoffs).toHaveLength(1);
   });
 
-  it("hands a real Turnstile check to the operator", async () => {
-    const { reply, handoffs, raised } = await handoffOnPage({ host: "hub.upcloud.com", widget: true,
-      text: "hub.upcloud.com\nVerify you are human by completing the action below.\nhub.upcloud.com needs to review the security of your connection before proceeding." });
+  it("hands a real Turnstile check, or one the page does not name, to the operator once a solver ran on it", async () => {
+    const page = { host: "hub.upcloud.com", widget: true,
+      text: "hub.upcloud.com\nVerify you are human by completing the action below.\nhub.upcloud.com needs to review the security of your connection before proceeding." };
+    const ask = { kind: "CAPTCHA", reason: "hub.upcloud.com: solve the check to continue" };
+    expect((await handoffOnPage({ ...page, kinds: ["turnstile"] }, ask)).reply).toMatchObject({ status: "RUN_SOLVER_FIRST", tool: "space_browser_cloudflare" });
+    expect((await handoffOnPage({ ...page, kinds: [] }, ask)).reply).toMatchObject({ status: "RUN_SOLVER_FIRST", message: expect.stringContaining("the one for the check it shows") });
+    expect((await handoffOnPage({ ...page, kinds: [] }, { ...ask, ran: "Slider CAPTCHA" })).handoffs).toHaveLength(1);
+    const { reply, handoffs, raised } = await handoffOnPage({ ...page, kinds: ["turnstile"] }, { ...ask, ran: "Cloudflare" });
     expect(reply.handoff).toMatchObject({ status: "REQUESTED", reason: expect.stringMatching(/^CAPTCHA: /) });
     expect(handoffs).toHaveLength(1);
     expect(raised).toHaveLength(1);

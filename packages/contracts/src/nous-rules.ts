@@ -13,10 +13,11 @@ export const NOUS_RULE_AGENT_KINDS: ReadonlySet<NousRuleFindingKind> = new Set([
  * until the review writes it in the rule format (or keeps it as a record, or asks the operator).
  */
 export const NOUS_RULE_PENDING_TAG = "operator-rule-pending";
-const RULE_TAG = /^operator-(?:rules?|orders?)$/i;
+const RULE_TAGS: ReadonlySet<string> = new Set(["operator-rule", "operator-rules", "operator-order", "operator-orders"]);
+export const isNousRuleTag = (tag: string): boolean => RULE_TAGS.has(tag.toLowerCase());
 /** The tags a save outside the rule review keeps: its rule tags become the pending tag. */
 export const pendingRuleTags = (tags: readonly string[]): string[] =>
-  tags.some((tag) => RULE_TAG.test(tag)) ? [...new Set(tags.map((tag) => (RULE_TAG.test(tag) ? NOUS_RULE_PENDING_TAG : tag)))] : [...tags];
+  tags.some((tag) => isNousRuleTag(tag)) ? [...new Set(tags.map((tag) => (isNousRuleTag(tag) ? NOUS_RULE_PENDING_TAG : tag)))] : [...tags];
 
 export const nousRuleFindingSchema = z.object({
   id: z.string(), at: z.string(), kind: z.enum(NOUS_RULE_FINDING_KINDS), ruleIds: z.array(z.string()).min(1),

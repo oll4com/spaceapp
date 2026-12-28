@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import { siteSigninKeySchema, siteSigninRecordSchema, updateUserSettingsInputSchema, type SiteSignin, type UpdateUserSettingsInput, type UserSettings } from "@space/contracts";
 import type { InstanceLinkRecord, InstanceLinkRepository, SiteSigninsRepository } from "@space/db";
-import { appendCanonicalMemoryBlocks, canonicalMemoryBlocks, MONTHLY_MEMORY_FILE_PATTERN, SPACE_MEMORY_DIRECTORY, spaceMemoryMonthlyPath } from "@space/runtime";
+import { appendCanonicalMemoryBlocks, canonicalMemoryBlocks, MONTHLY_MEMORY_FILE_PATTERN, readMemoryFile, SPACE_MEMORY_DIRECTORY, spaceMemoryMonthlyPath } from "@space/runtime";
 import { sendApiError } from "../http-errors.js";
 import type { InstanceLinkReply } from "./client.js";
 
@@ -17,14 +17,16 @@ import type { InstanceLinkReply } from "./client.js";
 // first account), never a browser profile or its cookies, which stay on their host; on B the recipe names the account to sign in to once.
 
 /** Never carried: this host's own addresses, resource limits and room-local state (rule d46b9e48: each side keeps its own). */
-const HOST_KEYS = ["warmRoomEnabled", "warmRoomConnectedPaneLimit", "roomLimit", "paneHibernate", "browserIdle", "vibeMusicPlaylistLinkId", "roomExtraEmptySlots",
+const HOST_KEYS = ["warmRoomEnabled", "warmRoomConnectedPaneLimit", "roomLimit", "cliPanesAtOnce", "paneHibernate", "browserIdle", "engineerCopilotEnabled", "vibeMusicPlaylistLinkId", "roomExtraEmptySlots",
   "roomWorktreeOverrides", "updatedAt", "optionalModules",
   // Host paths, and free-text values people fill with tokens (secrets travel only Vault to Vault; security review 15/11).
   "projectPresets", "promptVariables"] as const;
 /** Nous's operator allowances and this host's own loops: the link never decides them, B's person does. */
-const HOST_NOUS_KEYS = ["enabled", "maxTurnsPerHour", "mayPromote", "mayApproveWarm", "maySecurityHotfix", "askOwnHostChanges", "autoResetCredits", "maySend",
+export const HOST_NOUS_KEYS = ["enabled", "maxTurnsPerHour", "mayPromote", "mayApproveWarm", "maySecurityHotfix", "askOwnHostChanges", "autoResetCredits", "maySend",
   "mayDeleteOwn", "mayPublish", "mayRestartHosts", "neverBuy", "learnedApprovePercent", "mayCleanSystem", "neverRefuse", "shell", "alwaysApprove", "telegramInbound", "standingOrders", "goals",
-  "copilotQuestionsNousFirst", "turboMode", "turboSince"] as const;
+  "copilotQuestionsNousFirst", "turboMode", "turboSince",
+  // Raised by a person only (security review 23/12): A's level replaced the observe or propose B's person chose.
+  "autonomy"] as const;
 /** Technical: how often A looks for a change (one stat per month file and one small read per link). */
 const KEEP_MS = 30_000;
 /** Technical: a month A confirmed is asked again after an hour, so a block B lost comes back without A's file changing. */
@@ -115,7 +117,7 @@ export function registerLinkSettingsSync(app: FastifyInstance, options: {
 }) {
   const directory = options.memoryDirectory ?? SPACE_MEMORY_DIRECTORY;
   const months = async () => [...new Set((await readdir(directory).catch(() => [])).flatMap((name) => MONTHLY_MEMORY_FILE_PATTERN.exec(name)?.[1] ?? []))].sort();
-  const read = async (month: string) => canonicalMemoryBlocks(await readFile(spaceMemoryMonthlyPath(month, directory), "utf8").catch(() => ""));
+  const read = async (month: string) => canonicalMemoryBlocks(await readMemoryFile(spaceMemoryMonthlyPath(month, directory)).catch(() => ""));
 
   // B's side. Only a link this SpaceApp's person granted "Settings and memory", and only in the sync format this SpaceApp speaks.
   const linked = (request: FastifyRequest, reply: FastifyReply) => {

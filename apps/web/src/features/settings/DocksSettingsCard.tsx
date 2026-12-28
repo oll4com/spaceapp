@@ -13,19 +13,18 @@ import {
   sourceControlClient,
   SOURCE_CONTROL_CONNECTION_EVENT
 } from "../source-control/client.js";
+import { openSettingsSection } from "./settings-section-request.js";
 import "./flat-settings.css";
 import "./docks-settings.css";
 
 export interface DocksSettingsCardProps {
   gitPluginsActive?: boolean;
   isAdmin?: boolean;
-  onNavigateToPlugins?: () => void;
 }
 
 export function DocksSettingsCard({
   gitPluginsActive,
-  isAdmin = false,
-  onNavigateToPlugins
+  isAdmin = false
 }: DocksSettingsCardProps) {
   const { isDockVisible, showDock, hideDock, resetDocks, dockOrder, setDockOrder } = useDocksVisibility();
   const language = useUiLanguage();
@@ -122,21 +121,6 @@ export function DocksSettingsCard({
     }).length;
   }, [displayedDocks, internalGitActive, isDockVisible]);
 
-  const handleOpenPlugins = () => {
-    if (onNavigateToPlugins) {
-      onNavigateToPlugins();
-      return;
-    }
-    // The Plugins section's button is named in the operator's language too.
-    const pluginsBtn = document.querySelector<HTMLButtonElement>(
-      `button[aria-label="Plugins"], button[aria-label="Plugins settings"], button[aria-label="${t("Plugins")}"]`
-    );
-    if (pluginsBtn) {
-      pluginsBtn.click();
-      pluginsBtn.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-  };
-
   return (
     <section
       className="agent-settings-card settings-flat-card docks-settings-card"
@@ -146,7 +130,7 @@ export function DocksSettingsCard({
         <Grid2X2 aria-hidden="true" />
         <span>
           <strong>{t("Workspace docks")}</strong>
-          <small>{t("Choose which docks appear in your workspace navigation and toolbar. Drag a dock to change its place.")}</small>
+          <small>{t("{count} of {total} docks visible.", { count: visibleCount, total: displayedDocks.length })}</small>
         </span>
         <div className="settings-flat-heading-actions">
           <button
@@ -170,20 +154,15 @@ export function DocksSettingsCard({
           let isChecked = isDockVisible(dock.id);
           let isDisabled = false;
           let title: string | undefined;
-          let badge = null;
 
           if (isLocked) {
             isChecked = true;
             isDisabled = true;
             title = t("Always visible. Settings dock cannot be hidden.");
-            badge = <span className="dock-status-badge is-muted">{t("Always visible")}</span>;
           } else if (isGitDisabled) {
             isChecked = false;
             isDisabled = true;
             title = t("Default hidden because the required plugin is not active. Cannot be enabled until it is activated.");
-            badge = <span className="dock-status-badge is-warning">{t("Default hidden")}</span>;
-          } else if (isGitDock && internalGitActive) {
-            badge = <span className="dock-status-badge is-success">{t("Plugin active")}</span>;
           }
 
           return (
@@ -211,9 +190,9 @@ export function DocksSettingsCard({
                   <span className="docks-toggle-label-wrap">
                     <dock.icon className="dock-toggle-icon" aria-hidden="true" />
                     <span>{t(dock.label)}</span>
-                    {badge}
                   </span>
                 }
+                detail={isLocked ? t("Always visible") : undefined}
                 checked={isChecked}
                 disabled={isDisabled}
                 title={title}
@@ -234,7 +213,7 @@ export function DocksSettingsCard({
                     <button
                       type="button"
                       className="docks-plugin-link"
-                      onClick={handleOpenPlugins}
+                      onClick={() => openSettingsSection("plugins")}
                     >
                       {t("Configure Plugins")}
                     </button>
@@ -245,13 +224,6 @@ export function DocksSettingsCard({
           );
         })}
       </div>
-
-      <p className="docks-summary-note">
-        {t("{count} of {total} docks visible.", { count: visibleCount, total: displayedDocks.length })}
-      </p>
-      <p className="docks-summary-note">
-        {t("Source control, worktrees and Demo Projects come with the Developer set: in Admin mode, open Accounts & connections → Setup wizard.")}
-      </p>
     </section>
   );
 }

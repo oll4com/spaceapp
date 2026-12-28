@@ -154,48 +154,53 @@ export function AccountQuotaCard({ entry, clock, settings, atReset }: {
   const pill = state === "offline" ? entry.offlineLabel ?? "Offline" : availabilityLabel(entry.availability, clock, settings);
   return (
     <li className={`toolbar-metric-account-card account-quota-card is-${state}`} data-availability={state}>
-      <div className="account-quota-head">
-        <strong className="account-quota-title">{entry.title}</strong>
-        <span className={`account-availability-pill is-${state}`}>{pill}</span>
-      </div>
-      {entry.details.length || entry.action ? (
-        <div className="account-quota-meta">
-          <small>{entry.details.join(" · ")}</small>
-          {entry.action}
+      <div className="account-quota-id">
+        <div className="account-quota-head">
+          <strong className="account-quota-title" title={entry.title}>{entry.title}</strong>
+          {/* Only what needs attention gets a pill (operator 23/12: "Available" is redundant beside the bars). */}
+          {state === "available" ? null : <span className={`account-availability-pill is-${state}`}>{pill}</span>}
         </div>
-      ) : null}
-      {entry.rows.length ? entry.rows.map((row) => (
-        <div key={row.key} className="account-quota-row">
-          {row.label ? <span className="account-quota-row-label">{row.label}</span> : null}
-          <div className="account-quota-cells">
-            {/* A known week without a 5h figure: the account has no 5h limit (Codex Prolite). */}
-            {row.quota.fiveHourRemainingPercent == null && row.quota.weeklyRemainingPercent != null ? null : (
+        {entry.details.length || entry.action ? (
+          <div className="account-quota-meta">
+            <small>{entry.details.join(" · ")}</small>
+            {entry.action}
+          </div>
+        ) : null}
+      </div>
+      <div className="account-quota-body">
+        {entry.rows.length ? entry.rows.map((row) => (
+          <div key={row.key} className="account-quota-row">
+            {row.label ? <span className="account-quota-row-label">{row.label}</span> : null}
+            <div className="account-quota-cells">
+              {/* A known week without a 5h figure: the account has no 5h limit (Codex Prolite). */}
+              {row.quota.fiveHourRemainingPercent == null && row.quota.weeklyRemainingPercent != null ? null : (
+                <QuotaCell
+                  label="5h"
+                  remaining={row.quota.fiveHourRemainingPercent}
+                  resetAt={row.quota.fiveHourResetAt}
+                  threshold={row.threshold}
+                  clock={clock}
+                  settings={settings}
+                />
+              )}
               <QuotaCell
-                label="5h"
-                remaining={row.quota.fiveHourRemainingPercent}
-                resetAt={row.quota.fiveHourResetAt}
+                label={row.weeklyScope ? `Week · ${row.weeklyScope}` : "Week"}
+                remaining={row.quota.weeklyRemainingPercent}
+                resetAt={row.quota.weeklyResetAt}
                 threshold={row.threshold}
                 clock={clock}
                 settings={settings}
               />
-            )}
-            <QuotaCell
-              label={row.weeklyScope ? `Week · ${row.weeklyScope}` : "Week"}
-              remaining={row.quota.weeklyRemainingPercent}
-              resetAt={row.quota.weeklyResetAt}
-              threshold={row.threshold}
-              clock={clock}
-              settings={settings}
-            />
+            </div>
+            {atReset?.([row.quota], "no current weekly figure")}
           </div>
-          {atReset?.([row.quota], "no current weekly figure")}
-        </div>
-      )) : entry.hint ? <span className="toolbar-metric-dim">{entry.hint}</span> : null}
-      {entry.rows.length ? null : atReset?.(
-        entry.atReset ?? [],
-        entry.atResetWhy ?? (state === "offline" ? lowerFirst(entry.offlineLabel ?? "offline") : "no current weekly figure"),
-      )}
-      {entry.notes?.map((note) => <span key={note} className="account-quota-note">{note}</span>)}
+        )) : entry.hint ? <span className="toolbar-metric-dim">{entry.hint}</span> : null}
+        {entry.rows.length ? null : atReset?.(
+          entry.atReset ?? [],
+          entry.atResetWhy ?? (state === "offline" ? lowerFirst(entry.offlineLabel ?? "offline") : "no current weekly figure"),
+        )}
+        {entry.notes?.map((note) => <span key={note} className="account-quota-note">{note}</span>)}
+      </div>
     </li>
   );
 }
@@ -266,14 +271,19 @@ function PooledAccountCredits({ accounts }: { accounts: NonNullable<ApiProviderA
   );
 }
 
-/** API providers in the Accounts & quotas card look: the balance up front, a meter when the provider reports its credit share. */
-export function ApiProviderCard({ account, atReset }: { account: ApiProviderAccount; atReset?: AtResetRender }) {
+/** "$10000.00" and "15000000 tokens" with thousands separators. */
+const grouped = (value: string) => value.replace(/\d{4,}/, (digits) => Number(digits).toLocaleString("en-US"));
+
+/** API providers in the Accounts & quotas card look: the one figure that matters up front, a meter when the provider reports its credit share. */
+export function ApiProviderCard({ account }: { account: ApiProviderAccount }) {
   const { state, pill } = apiProviderStates[account.status];
-  // Providers without a balance (the Claude API) report this month's spend as usage.
-  const balance = usd(account.balance);
-  const headline = balance ?? usd(account.usage);
-  const limit = usd(account.limit);
-  const remaining = limit && usd(account.usage) ? account.remainingPercent : null;
+  // Google's limit is a period ("December MTD"), not an amount.
+  const limit = account.limit && !Number.isNaN(Number.parseFloat(account.limit.replace("$", ""))) ? grouped(account.limit) : null;
+  // Providers without a balance (the Claude API) report this month's spend as usage; a grant without a cost report shows its size, a free tier its use.
+  const [caption, headline] = usd(account.balance) ? ["Balance", account.balance!]
+    : usd(account.usage) ? ["Spent this month", account.usage!]
+      : limit ? ["Granted", limit] : ["Used", account.usage];
+  const remaining = limit ? account.remainingPercent : null;
   const facts = account.detail?.split(" · ").filter(Boolean) ?? [];
   return (
     <li className={`toolbar-metric-account-card account-quota-card api-provider-card is-${state}`} data-availability={state} data-provider={account.providerId}>
@@ -283,8 +293,8 @@ export function ApiProviderCard({ account, atReset }: { account: ApiProviderAcco
       </div>
       {headline ? (
         <div className="api-provider-value">
-          <small>{balance ? "Balance" : "Spent this month"}</small>
-          <strong>{headline}</strong>
+          <small>{caption}</small>
+          <strong>{grouped(headline)}</strong>
         </div>
       ) : null}
       {remaining != null ? (
@@ -295,9 +305,12 @@ export function ApiProviderCard({ account, atReset }: { account: ApiProviderAcco
       {account.providerId === "anthropic" && limit ? (
         <small className="api-provider-note">Budget set by you in Space Gateway › Settings › Anthropic billing; Anthropic does not report top-ups</small>
       ) : null}
-      {facts.length ? <div className="api-provider-facts">{facts.map((fact) => <span key={fact}>{fact}</span>)}</div> : null}
-      {/* Make's monthly reset date is already one of its facts. */}
-      {account.providerId === "make" ? null : atReset?.([], account.status === "UNCONFIGURED" ? "not set up" : account.status === "ERROR" ? "the balance could not be read" : "paid per token, the provider reports no reset")}
+      {facts.length ? (
+        <details className="api-provider-details" open={account.status === "ERROR"}>
+          <summary>Details</summary>
+          <div className="api-provider-facts">{facts.map((fact) => <span key={fact}>{fact}</span>)}</div>
+        </details>
+      ) : null}
     </li>
   );
 }

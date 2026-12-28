@@ -47,6 +47,11 @@ describe("narrow copilot panes", () => {
     expect(css).toMatch(/@container jc-pane \(max-width: 900px\) \{[^@]*\.jc-rail\[data-collapsed="true"\] \.jc-rail-tabs \{ flex-direction: row; \}/);
   });
 
+  it("keeps the browser toolbar and the open More tabs inside a phone pane (22/12)", () => {
+    expect(readFileSync(resolve(src, "../styles.css"), "utf8")).toContain(".browser-pane-toolbar.browser-toolbar-narrow { gap: 0.125rem; }");
+    expect(css).toMatch(/\.jc-rail-tabs:has\(> \[aria-expanded="true"\]\) \{ grid-auto-flow: row;/);
+  });
+
   it("puts a narrow Setup's step labels under their discs", () => {
     expect(css).toMatch(/@container jc-steps \(max-width: 520px\) \{[^}]*\.jc-step \{ flex-direction: column;/);
   });

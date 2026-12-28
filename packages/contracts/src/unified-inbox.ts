@@ -35,6 +35,7 @@ export interface UnifiedNoticeItem {
 export const UNIFIED_INBOX_FILTERS = ["ALL", "ACTION", "COMPLETED", "UPDATES", "IN_PROGRESS", "ARCHIVE"] as const;
 export type UnifiedInboxFilter = typeof UNIFIED_INBOX_FILTERS[number];
 
+// format: id-prefix
 export const unifiedNoticeIdSchema = z.string().regex(/^(notification|decision|inbox|request):\S{1,400}$/);
 export const unifiedInboxQuerySchema = z.object({
   filter: z.enum(UNIFIED_INBOX_FILTERS).default("ALL"),

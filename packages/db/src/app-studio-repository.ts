@@ -34,7 +34,7 @@ function withoutOwner(row: AppStudioPreview & { ownerUserId: string }): AppStudi
   delete preview.ownerUserId;
   return preview;
 }
-const byNewest = (left: AppStudioEvent, right: AppStudioEvent) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id);
+const byNewest = (left: AppStudioEvent, right: AppStudioEvent) => right.createdAt.localeCompare(left.createdAt);
 
 export class InMemoryAppStudioRepository implements AppStudioRepository {
   private events = new Map<string, AppStudioEvent>();
@@ -49,7 +49,8 @@ export class InMemoryAppStudioRepository implements AppStudioRepository {
   }
   async getEvent(owner: string, id: string) { const row = this.events.get(id); return row && row.ownerUserId === owner ? copy(row) : null; }
   async listEvents(owner: string, paneId: string, filter: AppStudioEventFilter) {
-    return [...this.events.values()].filter((row) => row.ownerUserId === owner && row.paneId === paneId
+    // Reversed: of two events in the same millisecond the later one is the newest (ids are random).
+    return [...this.events.values()].reverse().filter((row) => row.ownerUserId === owner && row.paneId === paneId
       && (!filter.types?.length || filter.types.includes(row.type)) && (!filter.status?.length || (row.status !== null && filter.status.includes(row.status))))
       .sort(byNewest).slice(0, filter.limit).map(copy);
   }

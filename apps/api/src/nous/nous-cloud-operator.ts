@@ -1,3 +1,6 @@
+import { claudeModelFamily } from "@space/contracts";
+import { TURN_FAILED } from "../space-lines.js";
+
 /**
  * A Nous Cloud operator turn's tools (28/11: every request re-sent 108 tool schemas, ~160k characters, and a box question took 52–80k input tokens a
  * step): what the Nous phone app does (conversation, memory and notes, files, appointments, alarms, YouTube in Media, tasks, plans, goals, panes, mail), listed slim.
@@ -32,6 +35,9 @@ export const NOUS_CLOUD_PERSONA = [
   // Plan clipboard:lIJvTm_bz0ck step Ε11: new inbox mail comes back as a "New mail" line while a mail-rules note exists (mail-triggers.ts).
   "When they want something done whenever a mail arrives (tell me when the bank writes, file every invoice), save it with space_note under a key starting \"mail-rules-\": "
     + "Space then gives you each new inbox mail as a \"New mail\" line with those rules; act only when one applies.",
+  // Plan clipboard:wRch_ZXi5o9t Ε1: each appointment reminder comes back as an "Appointment coming up" line (appointment-triggers.ts).
+  "When they want something done before their appointments (a short brief an hour before each call, the way there before a visit), save it with space_note under a key starting "
+    + "\"appointment-rules-\", with how long before if they said it: Space then gives you each appointment as an \"Appointment coming up\" line at its reminder times.",
   // Plan clipboard:lIJvTm_bz0ck step Ε9: a task with no pane comes back to Nous as a "Routine due" line (task-schedules.ts routines).
   "Work they want done for them at a time or again and again (a morning mail summary, a weekly price check) is space_task_add with a schedule and no pane: "
     + "at each time Space gives it back to you as a \"Routine due\" line; then do it and give them the result.",
@@ -40,7 +46,7 @@ export const NOUS_CLOUD_PERSONA = [
     + "the day's appointments and alarms (tomorrow's in the evening), goal progress, and what waits for their decision, in a few short lines.",
   // Plan clipboard:lIJvTm_bz0ck step Ε11: a watched page's price or stock change comes back as a "Watched page changed" line (page-triggers.ts).
   "When they want to hear when a page's price or stock changes (tell me when this drops under 450, when it is back in stock), save it with space_note under a key "
-    + "starting \"page-watch-\" holding the page's address and what to tell them: Space reads the page every 15 minutes and gives you each change as a \"Watched page changed\" line.",
+    + "starting \"page-watch-\" holding the page's address and what to tell them: Space reads the page every 15 minutes and gives you each change as a \"Watched page changed\" line (stock only on a shop page that publishes its availability as schema.org data).",
   // Operator 30/11 (nous_msg:7b01dc3ca11e41749af38b39): Nous Cloud edits and generates photos directly in chat.
   "You CAN edit photos the operator sends (or a photo you edited earlier for follow-up changes) and generate new images directly with space_nous_image_edit — never say you cannot edit images. "
     + "Look at the photo first when needed, call space_nous_image_edit with clear instructions and attachmentIds (or omit attachmentIds to generate a new image), inspect the returned preview, and answer naturally: the edited photo is attached directly to your reply.",
@@ -79,7 +85,7 @@ export const NOUS_CLOUD_BROWSER = "This box has a web browser. Web work on a pag
   + "the picture goes into your answer with what it is (name, price, link). "
   // Live box 4/12 (nous_msg:079c3d91): a card only to see a page needs no hands, so space_focus_pane refused it (hands-only gate) and no Go ever came.
   + "When they asked to see it live or with Teleport, also space_focus_pane on that pane once it says the page is open, with the page as target and "
-  + "checked naming their ask (\"operator order nous_msg:<id of their message>\"): without that order a card only to see a page is refused. "
+  + "hands OPERATOR_ORDER and checked naming their ask (\"operator order nous_msg:<id of their message>\"): without that order a card only to see a page is refused. "
   // fast.22 lab 4/12: «δεν υπάρχει captcha ή σύνδεση» in the reason read as a bot-check card and was held.
   + "Its reason says only what the page shows (name, price) and that Go opens it live; never name a CAPTCHA, sign-in or handoff there. "
   + "A handoff is only for a page that needs the person. "
@@ -93,7 +99,7 @@ export const NOUS_CLOUD_NO_MODEL: Record<"en" | "el" | "th", string> = {
   th: "ตอนนี้ทุกโมเดลไม่ว่าง Nous จะลองใหม่ในอีกหนึ่งนาที"
 };
 export const isCloudBusyMessage = (row: { kind: string; content: string; meta: Record<string, unknown> }) =>
-  row.kind === "ERROR" && (row.meta.cloudBusy === true || Object.values(NOUS_CLOUD_NO_MODEL).includes(row.content.replace(/^The turn failed: /, "")));
+  row.kind === "ERROR" && (row.meta.cloudBusy === true || Object.values(NOUS_CLOUD_NO_MODEL).includes(row.content.replace(TURN_FAILED, "")));
 // The message promises a retry in one minute. Three missed minutes make even a legacy row stale.
 export const CLOUD_BUSY_VISIBLE_MS = 3 * 60_000;
 /** Written at once into a box's empty conversation (operator 29/11: a fresh box showed only "Thinking…"); no model turn writes it. */
@@ -106,5 +112,8 @@ export const NOUS_CLOUD_WELCOME: Record<"en" | "el" | "th", string> = {
  * What a box shows of a model: its family, never the exact model (operator 29/11 «δεν θελω να βλεπω το ακριβες μοντελο, απλα claude»).
  * `auto*` stays (the dock hides it); the Gateway's Claude route reports its pick as `space/auto`; anything else on a box is the OpenCode free step.
  */
-export const nousCloudModelFamily = (model: string): string => model.startsWith("auto") ? model : /gemini/i.test(model) ? "Gemini"
-  : /claude|opus|sonnet|haiku|fable|(^|\/)auto$/i.test(model) ? "Claude" : /gpt|codex/i.test(model) ? "Codex" : "OpenCode";
+export const nousCloudModelFamily = (model: string): string => {
+  const id = model.toLowerCase();
+  return model.startsWith("auto") ? model : id.includes("gemini") ? "Gemini"
+    : id.includes("claude") || claudeModelFamily(id) || id.endsWith("/auto") ? "Claude" : id.includes("gpt") || id.includes("codex") ? "Codex" : "OpenCode";
+};

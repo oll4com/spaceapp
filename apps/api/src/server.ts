@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { initNodeSentry, flushSentry } from "@space/contracts/sentry-node";
 import { assertDevInstanceIsolated } from "@space/contracts";
 import { hideNestedCodexSkills } from "./agent-tools.js";
@@ -7,6 +8,7 @@ import { CELLS_TICK_MS, nousComputerFromEnv } from "./computer/provisioning.js";
 import { getApiConfig } from "./config.js";
 import { reportEventLoopLoad } from "./event-loop-report.js";
 import { sampleApiMemory } from "./memory-sampler.js";
+import { nativeDatabaseReady, startsServicesOnDemand } from "./native-demand.js";
 import { loadOwnerSetupBootstrap } from "./owner-setup.js";
 import { pluginsService } from "./plugins-service.js";
 import { seedStarterSpaceMemory } from "@space/runtime";
@@ -14,9 +16,12 @@ import { startExecHelper } from "./safe-child-process.js";
 import { installProcessGuards } from "./process-guards.js";
 
 assertDevInstanceIsolated(process.env, "api");
+// Without it nobody can sign in: say so at start, not at the first sign-in (EXT121-M3).
+if ((process.env.SPACE_SESSION_SECRET ?? "").length < 16) throw new Error("SPACE_SESSION_SECRET must be at least 16 characters.");
 startExecHelper();
 initNodeSentry("api");
 const config = getApiConfig(process.env);
+await nativeDatabaseReady();
 const setup = await loadOwnerSetupBootstrap(process.env);
 // Nous Computer (plan clipboard:ZGz1LnD51ELH step 7): cells and the account lifecycle exist only headless, with SPACE_CELLS_* set.
 const computer = config.headless && config.databaseUrl ? await nousComputerFromEnv(process.env, createSpacePgPool(config.databaseUrl)) : null;
@@ -26,6 +31,7 @@ const app = await createApp({
   agentToolsOptions: {
     rootWriterCommand: config.agentToolsWriterCommand
   },
+  memoryParseCacheDir: join(config.browserEvidenceArtifactRoot, "space-memory-parse-cache"),
   resumeChessTournament: config.instanceJobs["chess-tournament-resume"],
   accountLifecycle: computer?.lifecycle,
   accountAiKeys: computer?.aiKeys,
@@ -40,7 +46,8 @@ if (computer) {
 installProcessGuards({ log: app.log, shutdown: async () => { await flushSentry(); await app.close(); } });
 
 await app.listen({ host: config.host, port: config.port });
-reportEventLoopLoad(app.log);
+// The desktop starts at every opening: there the start profile blocked the first page and kept the processor busy for five minutes.
+reportEventLoopLoad(app.log, undefined, { profileAtStart: !startsServicesOnDemand() });
 sampleApiMemory(app.log, app.server);
 // Starter Space Memory (operator 27/11): a new public install (Nous Cloud) starts with generic help; never on the operator's own server.
 if (config.publicDistribution) {
@@ -52,5 +59,5 @@ if (config.instanceJobs["plugin-skill-links"]) {
   // After each sync (start, connect, disconnect) Codex sees only the bundle indexes.
   pluginsService.onSkillsSynced = () => hideNestedCodexSkills({ rootWriterCommand: config.agentToolsWriterCommand })
     .catch((error: unknown) => app.log.warn({ err: error }, "Hiding nested bundle skills from Codex failed"));
-  void pluginsService.syncSkillSymlinks().catch(() => {});
+  void pluginsService.syncSkillSymlinks().catch((error: unknown) => app.log.warn({ err: error }, "Linking plugin skills failed"));
 }

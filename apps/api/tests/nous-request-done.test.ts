@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { unfinishedRead } from "./support/text-read-fake.js";
+import type { TextRead } from "../src/text-classifier.js";
 import { needsYou, notificationListQuerySchema, nousTurnOutcomeSchema, type ClipboardItem, type NousRequestStatus } from "@space/contracts";
 import { InMemoryNousRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceEventBus } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
 import { createNousRequests, deriveNousRequests } from "../src/nous/requests.js";
-import { boxImageProofMissing, releaseOnlyProof, reportedTickets, checkableEvidence, createNousRequestDone, createReleaseShipped, uiProofMissing, unfinishedLine, requestDoneReceiptKey, dispatchedAnswerOnly, priorityPanesOf, quietRequestsOf } from "../src/nous/request-done.js";
+import { reportedTickets, savedAnswerOnly, checkableEvidence, createNousRequestDone, createReleaseShipped, requestMessageIds, unfinishedLine, requestDoneReceiptKey, dispatchedAnswerOnly, priorityPanesOf, quietRequestsOf, sweptRequestsOf } from "../src/nous/request-done.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
 import { nousSubagentTools } from "../src/nous/subagents.js";
 import { itemActed } from "../src/nous/turn-items.js";
@@ -20,7 +22,7 @@ import { DONE_WAITS_ON_OPERATOR, paneProgressSchema } from "../src/pane-reports.
 
 const owner = "user:operator";
 const ctx = { owner, turnId: "turn:operator001", callId: "call:done0001", traceId: "trace:done0001", turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:operator001", content: "Build a Done tab", person: true } } };
-const args = { plan: "clipboard:done0001", request: "Πρόσθεσε Done στο Nous", summary: "Προστέθηκε η καρτέλα Done με επιβεβαίωση.", where: "dev" as const, verified: "Read the Done tab /nous/done on dev: the record shows", tickets: ["q-20261029-060000-abcd"] };
+const args = { plan: "clipboard:done0001", request: "Πρόσθεσε Done στο Nous", summary: "Προστέθηκε η καρτέλα Done με επιβεβαίωση.", where: "dev" as const, proof: [{ kind: "OTHER" as const }], verified: "Read the Done tab /nous/done on dev: the record shows", tickets: ["q-20261029-060000-abcd"] };
 
 const PROMOTE_TICKET = "q-20261030-203351-eb04";
 function fixture(quiet = false, evidence: { pane?: (since: string) => string | null; ticket?: (id: string) => boolean; statuses?: Record<string, NousRequestStatus>; open?: (paneId: string) => boolean | null; derived?: boolean; sessions?: Record<string, string>; reports?: Record<string, { at: string; status: string }>; paneTickets?: Record<string, Array<{ at: string; ticket: string }>>; projects?: Array<{ sourceRef: string | null; tickets: string[] }> } = {}) {
@@ -36,9 +38,9 @@ function fixture(quiet = false, evidence: { pane?: (since: string) => string | n
   // The repository stamps records at 29/10 12:00; the 24 h window is read on this clock.
   const clock = { now: Date.parse("2026-10-29T12:30:00.000Z") };
   // derived: the Requests tab's own derivation judges the messages and feeds space_open_requests' notDone.
-  const requests = evidence.derived ? createNousRequests({ repository: notes, notifications, plan: async () => null }) : undefined;
+  const requests = evidence.derived ? createNousRequests({ repository: notes, notifications, plans: async () => [] }) : undefined;
   const done = createNousRequestDone({ notes, notifications, plan: async (who, id) => who === owner && id === plan.id ? plan : null, notice, now: () => clock.now,
-    ticketSummary: async (id) => id === PROMOTE_TICKET ? "Promote dev a6a234ec0d to stable" : "Nous: a Done tab beside Needs you",
+    isPromotion: async (id) => id === PROMOTE_TICKET,
     paneFinished: async (_who, _pane, since) => evidence.pane?.(since) ?? null, paneOpen: async (paneId) => evidence.open?.(paneId) ?? true,
     paneLastReport: async (_who, paneId) => evidence.reports?.[paneId] ?? null,
     ...(evidence.paneTickets ? { paneTickets: async (_who: string, paneId: string, since: string) => (evidence.paneTickets![paneId] ?? []).filter((report) => report.at >= since).map((report) => report.ticket) } : {}),
@@ -145,7 +147,7 @@ describe("Nous Done", () => {
     // Background turns are not checked.
     expect(await f.tools.execute("space_nous_outcome", { requests }, { ...ctx, turn: { reason: "INBOX", operatorMessage: null } })).toMatchObject({ ok: true });
     // Recorded with words that share 60 % of the outcome's: it passes, and the outcomes keep answerOnly for the Requests tab (plan clipboard:2NOOFNJDUIMO).
-    await f.tools.execute("space_request_done", { request: "φτιάξε το vault", summary: "Fixed the Vault inbox import: every waiting login imports on its own.", where: "stable", verified: "Checked /nous/done on the surface the operator uses" }, ctx);
+    await f.tools.execute("space_request_done", { request: "φτιάξε το vault", summary: "Fixed the Vault inbox import: every waiting login imports on its own.", where: "stable", proof: [{ kind: "OTHER" as const }], verified: "Checked /nous/done on the surface the operator uses" }, ctx);
     const passed = await f.tools.execute("space_nous_outcome", { requests }, ctx);
     expect(passed).toMatchObject({ ok: true });
     expect(passed.outcomes).toEqual(requests);
@@ -241,6 +243,9 @@ describe("Nous Done", () => {
     expect(dispatchedAnswerOnly(requests, sent("space_world", {}), [m1, m2])).toEqual([]);
     // One message in the turn: any dispatch is its own.
     expect(dispatchedAnswerOnly([{ summary: "Only", answerOnly: true }], sent("space_send_to_pane", { text: "do it" }), [m1])).toEqual(["Only"]);
+    // 23/12 nous_msg:f357dc15: a proposal saved as a new note is not an answered question; changing a note is no new proposal.
+    expect(savedAnswerOnly(requests, sent("space_clipboard_note", { text: "Proposal" }))).toEqual(["Background", "Question"]);
+    expect(savedAnswerOnly(requests, sent("space_clipboard_note", { item: "clipboard:x", text: "Proposal" }))).toEqual([]);
   });
 
   describe("open requests", () => {
@@ -260,7 +265,7 @@ describe("Nous Done", () => {
       // Reported again in a later turn: the same open request, refreshed, never a second one.
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator: tests left", outcome: "PENDING", pane: "pane:bob0000001" }] }, turnCtx);
       expect((await byMessage()).map((entry) => entry.summary)).toEqual(["Build the Requests tab for the operator: tests left", "Move the Telegram buttons"]);
-      await f.tools.execute("space_request_done", { request: "tab με τα μηνύματα", summary: "Requests tab for the operator: built, the tests left are written.", where: "dev", verified: "Checked /nous/done on the surface the operator uses" }, turnCtx);
+      await f.tools.execute("space_request_done", { request: "tab με τα μηνύματα", summary: "Requests tab for the operator: built, the tests left are written.", where: "dev", proof: [{ kind: "OTHER" as const }], verified: "Checked /nous/done on the surface the operator uses" }, turnCtx);
       expect((await f.done.openList(owner)).map((entry) => entry.messageId)).toEqual([m2]);
       // Operator 7/12 (nous_msg:04acac63): OPERATOR or an answer is no end; the request stays open (Waits for you / In progress).
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Move the Telegram buttons", outcome: "OPERATOR", id: `${m2}-2` }] }, turnCtx);
@@ -268,6 +273,88 @@ describe("Nous Done", () => {
       expect((await f.done.openList(owner)).map((entry) => entry.messageId)).toEqual([m2]);
       expect(await f.done.closeMany(owner, [{ messageId: m2, outcome: "OPERATOR", note: "waits on the operator's phone test" }])).toMatchObject({ closed: 0, counts: { errors: [expect.stringContaining("OPERATOR does not close")] } });
       expect((await f.done.openList(owner)).map((entry) => entry.messageId)).toEqual([m2]);
+    });
+
+    describe("a request several messages merged into (22/12: 13 messages in 7 days, all by a shared plan)", () => {
+      const m3 = "nous_msg:open00000003";
+      const plan = args.plan;
+      const turnOf = (id: string, reason = "OPERATOR") => ({ ...ctx, turnId: `turn:${id.slice(-8)}`, turn: { ...ctx.turn, reason, replyTo: [id], operatorMessage: { ...ctx.turn.operatorMessage, id } } });
+      const ids = async (f: ReturnType<typeof fixture>) => (await f.done.openList(owner)).map(requestMessageIds);
+      const statuses = async (f: ReturnType<typeof fixture>) => Object.fromEntries((await f.notes.listNotes(owner)).filter((note) => note.key.startsWith("request-done:open:"))
+        .map((note) => JSON.parse(note.text) as { messageId: string; messageIds?: string[]; status: string }).flatMap((entry) => requestMessageIds(entry).map((id) => [id, entry.status])));
+      const merged = async (evidence: Parameters<typeof fixture>[1] = {}) => {
+        const f = fixture(false, evidence);
+        await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab", outcome: "PENDING", plan }] }, turnOf(m1));
+        await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Send the supplier his password", outcome: "PENDING", plan }] }, turnOf(m2));
+        return f;
+      };
+      const proof = { where: "dev" as const, proof: [{ kind: "OTHER" as const }], verified: "Checked /nous/done on dev: the record shows there" };
+
+      it("keeps every message's id; another turn's bare outcome adds none, and an old note with one id merges as well", async () => {
+        const f = await merged();
+        expect(await ids(f)).toEqual([[m1, m2]]);
+        await f.done.reported(owner, "turn:inbox", [{ summary: "Next step sent", outcome: "PENDING", plan, messageIds: [m3] }], "INBOX");
+        expect(await ids(f)).toEqual([[m1, m2]]);
+        await f.done.reported(owner, "turn:inbox", [{ summary: "Next step sent", outcome: "PENDING", plan, id: m3, messageIds: [m3] }], "INBOX");
+        expect(await ids(f)).toEqual([[m1, m2, m3]]);
+        const old = fixture();
+        await old.notes.setNote(owner, `request-done:open:${"a".repeat(24)}`, JSON.stringify({ messageId: m1, summary: "Old", plan, turnId: "t", openedAt: "2026-10-29T10:00:00.000Z", reportedAt: "2026-10-29T10:00:00.000Z" }));
+        expect(await ids(old)).toEqual([[m1]]);
+        await old.tools.execute("space_nous_outcome", { requests: [{ summary: "More of it", outcome: "PENDING", plan }] }, turnOf(m2));
+        expect(await ids(old)).toEqual([[m1, m2]]);
+      });
+
+      it("a message's own work on another plan opens its own request instead of replacing the shared one's plan", async () => {
+        const f = await merged();
+        await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Order the domain", outcome: "PENDING", id: m2, plan: "clipboard:other001" }] }, turnOf(m2));
+        expect((await f.done.openList(owner)).map((entry) => entry.plan).sort()).toEqual([plan, "clipboard:other001"].sort());
+      });
+
+      it("one message's Done and outcome on the unfinished plan leave the other's work open and name it; the completed plan ends all", async () => {
+        const f = await merged();
+        // 23/12: on an open plan a Done is refused; that one message closes by its id.
+        expect((await f.tools.execute("space_request_done", args, turnOf(m1))).result).toContain(`${m1}, ${m2} is on ${plan}, open at 70%`);
+        expect(await ids(f)).toEqual([[m1, m2]]);
+        await f.done.closeMany(owner, [{ messageId: m1, outcome: "SELF", note: "The Requests tab is live on dev.", ...proof }]);
+        await f.done.reported(owner, "turn:1", [{ summary: "Build the Requests tab", outcome: "SELF", plan, messageIds: [m1] }], "OPERATOR");
+        expect(await ids(f)).toEqual([[m2]]);
+        expect(await statuses(f)).toEqual({ [m1]: "DONE", [m2]: "OPEN" });
+        await f.done.closeMany(owner, [{ messageId: m2, outcome: "SELF", note: "The supplier has his password", ...proof }]);
+        expect(await ids(f)).toEqual([]);
+
+        const whole = await merged();
+        whole.complete();
+        expect(await whole.tools.execute("space_request_done", args, turnOf(m1))).toMatchObject({ ok: true, result: expect.stringContaining(`also closed: ${m2}`) });
+        expect(await ids(whole)).toEqual([]);
+        expect(await statuses(whole)).toEqual({ [m1]: "DONE", [m2]: "DONE" });
+      });
+
+      it("one message's DONE project names the other message as open work, and its tickets do not bind to a merged request", async () => {
+        const f = await merged({ projects: [{ id: "engproj:one", sourceRef: `${m1}#api`, tickets: ["q-20261222-000000-0000"] }] });
+        const [entry] = await f.done.openList(owner);
+        expect(await f.done.evidence(owner, entry!)).toContain(`${m2} may still be open work`);
+        await f.notes.setNote(owner, entry!.key, JSON.stringify({ ...entry, plan: undefined }));
+        await f.done.tick(owner);
+        expect((await f.done.openList(owner))[0]?.tickets).toBeUndefined();
+      });
+
+      it("space_open_requests closes one message's part by messageId and all of it by key; reopening one leaves the others closed", async () => {
+        const f = await merged();
+        const first = await f.done.closeMany(owner, [{ messageId: m1, outcome: "SELF", note: "The Requests tab is live on dev.", ...proof }]);
+        expect(first).toMatchObject({ closed: 1, done: 1 });
+        expect(first.lines.join("\n")).toContain(`stays open for ${m2}`);
+        expect(await ids(f)).toEqual([[m2]]);
+
+        const byKey = await merged({ statuses: { [m2]: "ANSWERED" } });
+        const [entry] = await byKey.done.openList(owner);
+        const later = await byKey.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Άφησέ τα και τα δύο" });
+        const both = await byKey.done.closeMany(owner, [{ key: entry!.key, outcome: "DROPPED", note: "The operator withdrew both in a later message", byMessageId: later.id }]);
+        expect(both.lines.join("\n")).toContain(`every message in it: ${m1}, ${m2}`);
+        expect(await statuses(byKey)).toEqual({ [m1]: "CLOSED", [m2]: "CLOSED" });
+        expect(await byKey.done.reopen(owner, m2, "It is wanted again")).toMatchObject({ ok: true });
+        expect(await ids(byKey)).toEqual([[m2]]);
+        expect(await statuses(byKey)).toMatchObject({ [m1]: "CLOSED" });
+      });
     });
 
     // 1/12 (stable, 3× "Cannot read properties of undefined (reading 'has')"): service.ts names the model's raw requests before validation.
@@ -283,7 +370,7 @@ describe("Nous Done", () => {
     // 20/11 sixth pass (16/11 1a3e96a0 → 66ac312a): a second complaint while the first correction's work runs names it in repeats.
     it("marks a request a correction opened, and holds a later correction without repeats once while it is open", async () => {
       const f = fixture();
-      const correct = (request: object) => f.tools.execute("space_nous_outcome", { requests: [{ outcome: "PENDING", correction: true, pane: "pane:finn000001", ...request }] }, turnCtx);
+      const correct = (request: object) => f.tools.execute("space_nous_outcome", { requests: [{ outcome: "PENDING", correction: true, repeats: "NEW", pane: "pane:finn000001", ...request }] }, turnCtx);
       expect(await correct({ summary: "Only very big free programs", id: m1 })).toMatchObject({ ok: true });
       expect((await f.done.openList(owner)).map((entry) => [entry.messageId, entry.correction])).toEqual([[m1, true]]);
       const held = await correct({ summary: "Small programs still in Finn's list", id: m2 }) as { ok: boolean; result: string };
@@ -299,12 +386,20 @@ describe("Nous Done", () => {
       const requests = [{ summary: "LiveKit voice for the Nous dock works on stable", outcome: "SELF" as const }];
       const held = await f.tools.execute("space_nous_outcome", { requests }, later);
       expect(held.result).toContain(`"id":"${m1}"`);
-      await f.tools.execute("space_request_done", { request: "LiveKit", summary: "LiveKit voice for the Nous dock works on stable.", where: "stable", id: m1, verified: "Checked /nous/done on the surface the operator uses" }, later);
+      await f.tools.execute("space_request_done", { request: "LiveKit", summary: "LiveKit voice for the Nous dock works on stable.", where: "stable", id: m1, proof: [{ kind: "OTHER" as const }], verified: "Checked /nous/done on the surface the operator uses" }, later);
       expect(await f.tools.execute("space_nous_outcome", { requests }, later)).toMatchObject({ ok: true, outcomes: [{ id: m1, messageIds: [m1] }] });
       expect(await f.done.openList(owner)).toEqual([]);
       // A request no open one matches still answers this turn's message.
       expect(await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Answered which panes are open", outcome: "SELF", answerOnly: true }] }, later))
         .toMatchObject({ outcomes: [{ messageIds: [m2] }] });
+    });
+
+    it("23/12 (nous_msg:e5dcac0f): a Done naming its own plan or message leaves another message's request open when only a ticket is shared", async () => {
+      const f = fixture();
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "AMD access expired, points pending", outcome: "PENDING", id: m1, tickets: args.tickets }] }, turnCtx);
+      const other = { ...ctx, turn: { ...ctx.turn, operatorMessage: undefined, replyTo: [] } } as never;
+      expect(await f.tools.execute("space_request_done", args, other)).toMatchObject({ ok: true, result: expect.stringContaining(`sharing its ticket: ${m1}`) });
+      expect((await f.done.openList(owner)).map((entry) => entry.messageId)).toEqual([m1]);
     });
 
     it("brings an open request back once when its plan, pane or ticket finishes, and the quiet ones in one line a day", async () => {
@@ -461,7 +556,7 @@ describe("Nous Done", () => {
       // B2 (plan clipboard:ctLH0WLP19Wf, 30/11 4e9fee56 pushed 3 times): after an API restart the check finds a newer message from the same
       // release; that is the evidence Nous handled, not a new line. A newer release is new.
       const later = (version: string) => createNousRequestDone({ notes: f.notes, notifications: f.notifications, plan: async () => null, notice: f.notice, now: () => f.clock.now,
-        requestStatus: async () => new Map(), releaseShipped: async () => `the operator wrote from NOUS_ANDROID ${version} at 2026-10-29 13:05 UTC (nous_msg:later000000000000000001)` });
+        requestStatus: async () => new Map(), releaseShipped: async () => ({ client: `NOUS_ANDROID ${version}`, text: `the operator wrote from NOUS_ANDROID ${version} at 2026-10-29 13:05 UTC (nous_msg:later000000000000000001)` }) });
       f.clock.now += 10 * 60_000;
       await later("0.5.1").tick(owner);
       expect(lines(f)).toHaveLength(1);
@@ -485,7 +580,7 @@ describe("Nous Done", () => {
       expect(await f.done.run(owner, done)).toMatchObject({ ok: false, refused: true, held: true, display: "Not Done: NOUS_ANDROID 0.5.0 has not reached the operator",
         result: expect.stringContaining(`${m2} waits on NOUS_ANDROID 0.5.0`) });
       // The close path too: the request it closed comes back open.
-      const closed = await f.tools.execute("space_open_requests", { close: [{ messageId: m2, outcome: "SELF", done: true, where: "stable", note: done.summary, verified: done.verified }] }, turnCtx);
+      const closed = await f.tools.execute("space_open_requests", { close: [{ messageId: m2, outcome: "SELF", done: true, where: "stable", note: done.summary, proof: [{ kind: "OTHER" as const }], verified: done.verified }] }, turnCtx);
       expect(closed.result).toMatch(/^Closed 0\.\n.*waits on NOUS_ANDROID 0\.5\.0/);
       expect(await f.done.openList(owner)).toHaveLength(1);
       expect(await f.notifications.list(owner, { status: "ALL", kind: "REQUEST_DONE", limit: 5 })).toEqual([]);
@@ -536,6 +631,19 @@ describe("Nous Done", () => {
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Bob fixes the pane board", outcome: "PENDING", pane: "pane:cody000001", id: m2 }] }, turnCtx);
       await f.done.tick(owner);
       expect(gone().map(([, , line]) => String(line).match(/pane:\w+ is closed/)?.[0])).toEqual(["pane:bob0000001 is closed", "pane:cody000001 is closed"]);
+      // 22/12 (nous_msg:9a735683, d6c86b47: told once, left by that turn, open for days): a day with no report, act or send brings it back, once a day.
+      f.clock.now += 23 * 3_600_000;
+      await f.done.tick(owner);
+      expect(gone()).toHaveLength(2);
+      await f.done.acted(owner, [bob.key]);
+      f.clock.now += 2 * 3_600_000;
+      await f.done.tick(owner);
+      expect(gone()).toHaveLength(2);
+      f.clock.now += 22 * 3_600_000;
+      await f.done.tick(owner);
+      await f.done.tick(owner);
+      expect(gone()).toHaveLength(3);
+      expect(gone()[2]![2]).toContain("pane:cody000001 is closed or gone");
       // A reopen naming the pane is the act that moves the item.
       expect(itemActed({ key: "k", kind: "REQUEST", line: "", pane: "pane:cody000001" }, [{ name: "space_execute", ok: true, subjects: [],
         args: { room: "Alex", actions: [{ kind: "pane", operation: "reopen", target: { paneIds: ["pane:cody000001"] } }] } }])).toBe(true);
@@ -663,6 +771,28 @@ describe("Nous Done", () => {
       expect((await f.done.openList(owner))[0]).toMatchObject({ pane: "pane:dana000001" });
     });
 
+    it("22/12 (nous_msg:ff74db6e, briefed to three panes and never followed): a send naming a Not done message with no open request opens it on that pane", async () => {
+      const id = "nous_msg:ff74db6ec43346d7a2723913", done = "nous_msg:aa74db6ec43346d7a2723913";
+      const f = fixture(false, { open: () => true, statuses: { [id]: "NOT_DONE", [done]: "DONE" } });
+      const send = [{ paneId: "pane:dana000001", text: `Work on ${id}, after ${done}.` }];
+      const asked = [{ messageId: id, text: "Fix the dock", createdAt: "2026-10-28T10:00:00.000Z" }];
+      const swept = async (at: string) => sweptRequestsOf(await f.notes.listNotes(owner), asked, Date.parse(at));
+      expect(await swept("2026-10-28T15:59:00.000Z")).toEqual([]);
+      expect(await swept("2026-10-28T16:00:00.000Z")).toMatchObject([{ messageId: id, summary: "Fix the dock" }]);
+      await f.done.rebound(owner, send);
+      await f.done.rebound(owner, send);
+      expect((await f.done.openList(owner)).map((entry) => [entry.messageId, entry.pane])).toEqual([[id, "pane:dana000001"]]);
+    });
+
+    it("22/12 (nous_msg:0045070c, Space's reopen note quoted to a pane as the operator's words): a request a send reopens reads as the operator's message", async () => {
+      const statuses: Record<string, NousRequestStatus> = {};
+      const f = fixture(false, { open: () => true, statuses });
+      const asked = await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Find 200 jobs a day" });
+      statuses[asked.id] = "NOT_DONE";
+      await f.done.rebound(owner, [{ paneId: "pane:dana000001", text: `Work on ${asked.id}.` }]);
+      expect((await f.done.openList(owner)).map((entry) => [entry.messageId, entry.summary])).toEqual([[asked.id, "Find 200 jobs a day"]]);
+    });
+
     it("backfills once the last 7 days' PENDING outcomes that have no Done record, bound to their turn's oldest message", async () => {
       const f = fixture();
       const asked = await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Telegram και vault" });
@@ -678,7 +808,7 @@ describe("Nous Done", () => {
       for (const reason of ["DECISION", "INBOX", "STANDING"] as const) await f.notes.addTurnFacts({ turnId: `nous_turn:${reason.toLowerCase()}01`, ownerUserId: owner, reason, status: "DONE", tools: {},
         planPoints: 0, outcomes: [{ summary: `Inbox round: no action (${reason})`, outcome: "PENDING", messageIds: [asked.id] }], startedAt: "2026-10-28T08:00:00.000Z",
         endedAt: "2026-10-28T08:00:00.000Z", model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null });
-      await f.tools.execute("space_request_done", { request: "vault", summary: "Fixed the Vault inbox import: every waiting login imports.", where: "stable", verified: "Checked /nous/done on the surface the operator uses" }, ctx);
+      await f.tools.execute("space_request_done", { request: "vault", summary: "Fixed the Vault inbox import: every waiting login imports.", where: "stable", proof: [{ kind: "OTHER" as const }], verified: "Checked /nous/done on the surface the operator uses" }, ctx);
       await f.done.tick(owner);
       expect((await f.done.openList(owner)).map((entry) => [entry.messageId, entry.summary, entry.turnId])).toEqual([[asked.id, "Telegram buttons on decisions", "nous_turn:back001"]]);
       await facts("nous_turn:back002", "2026-10-28T11:00:00.000Z", [{ summary: "Another one after the backfill", outcome: "PENDING" }]);
@@ -701,7 +831,7 @@ describe("Nous Done", () => {
       const [still] = await f.done.openList(owner);
       expect(still).toMatchObject({ messageId: m1, reportedDone: expect.stringMatching(/^SELF at /) });
       expect(await f.done.evidence(owner, still!)).toMatch(/^you reported it SELF at .* but no Done record names it/);
-      await f.tools.execute("space_request_done", { request: "Build the Requests tab for the operator", summary: "Built the Requests tab: tests pass.", where: "dev", id: m1,
+      await f.tools.execute("space_request_done", { request: "Build the Requests tab for the operator", summary: "Built the Requests tab: tests pass.", where: "dev", id: m1, proof: [{ kind: "OTHER" }],
         verified: "Checked /nous/requests on dev: the tab lists every message" }, inbox);
       expect(await f.done.openList(owner)).toEqual([]);
       // Closed, never deleted (nous_notes is class A): the note keeps its data with why it closed.
@@ -799,13 +929,13 @@ describe("Nous Done", () => {
       expect(await one({ messageId: "nous_msg:bulk00000058", outcome: "SELF", note: "Done long ago: q-20261029-060000-abcd is live on stable" })).toMatch(/^Closed 0\.\n.*needs where/);
       expect(await one({ messageId: "nous_msg:bulk00000057", outcome: "OPERATOR", note: "x", done: true })).toContain("nous_msg:bulk00000057: done takes SELF or HELPER");
       expect(await one({ key: "request-done:open:000000000000000000000056", outcome: "SELF", note: "/nous/requests", done: true })).toContain("needs where");
-      expect(await one({ key: "000000000000000000000056", outcome: "SELF", note: "/nous/requests", done: true, where: "dev", verified: "looked at it" })).toContain("done needs verified");
-      expect(await one({ key: "000000000000000000000056", outcome: "SELF", note: "/nous/requests", done: true, where: "dev" })).toContain("done needs verified");
+      expect(await one({ key: "000000000000000000000056", outcome: "SELF", note: "/nous/requests", done: true, where: "dev", proof: [{ kind: "OTHER" as const }], verified: "looked at it" })).toContain("done needs verified");
+      expect(await one({ key: "000000000000000000000056", outcome: "SELF", note: "/nous/requests", done: true, where: "dev", proof: [{ kind: "OTHER" }] })).toContain("done needs verified");
       expect(await one({ messageId: "nous_msg:missing00001", outcome: "DROPPED", note: drop })).toContain("nous_msg:missing00001: no open request");
       expect((await read({})).list).toMatchObject({ total: 59 });
       expect(await f.notifications.list(owner, { status: "ALL", limit: 50 })).toEqual([]);
       // done: its Done record, bound to its operator message.
-      const done = await read({ close: [{ key: "000000000000000000000057", outcome: "SELF", note: "Το bulk 57 έγινε.", done: true, where: "dev", verified: "Checked /nous/done on the surface the operator uses" }] });
+      const done = await read({ close: [{ key: "000000000000000000000057", outcome: "SELF", note: "Το bulk 57 έγινε.", done: true, where: "dev", proof: [{ kind: "OTHER" as const }], verified: "Checked /nous/done on the surface the operator uses" }] });
       expect(done.result.result).toMatch(/^Closed 1, 1 recorded in Done\./);
       const records = await f.notifications.list(owner, { status: "ALL", limit: 50 });
       expect(records).toEqual([expect.objectContaining({ kind: "REQUEST_DONE", dedupeKey: "nous:done:nous_msg:bulk00000057", body: "Το bulk 57 έγινε.\nChecked: Checked /nous/done on the surface the operator uses", payload: expect.objectContaining({ verified: "Checked /nous/done on the surface the operator uses" }) })]);
@@ -820,8 +950,8 @@ describe("Nous Done", () => {
       const drop = "Ερώτηση, απαντήθηκε στο chat";
       const close = async (item: Record<string, unknown>) => (await f.tools.execute("space_open_requests", { close: [item] }, ctx)).result;
       expect(await close({ messageId: ids[0], outcome: "DROPPED", note: drop })).toMatch(/^Closed 1\./);
-      expect(await close({ messageId: ids[1], outcome: "SELF", note: "Έγινε, commit abc1234 στο stable", done: true, where: "stable", verified: "commit abc1234 on main" })).toMatch(/^Closed 1, 1 recorded in Done\./);
-      const result = [await close({ messageId: ids[1], outcome: "SELF", note: "Έγινε, commit abc1234 στο stable", done: true, where: "stable", verified: "commit abc1234 on main" }),
+      expect(await close({ messageId: ids[1], outcome: "SELF", note: "Έγινε, commit abc1234 στο stable", done: true, where: "stable", proof: [{ kind: "OTHER" as const }], verified: "commit abc1234 on main" })).toMatch(/^Closed 1, 1 recorded in Done\./);
+      const result = [await close({ messageId: ids[1], outcome: "SELF", note: "Έγινε, commit abc1234 στο stable", done: true, where: "stable", proof: [{ kind: "OTHER" as const }], verified: "commit abc1234 on main" }),
         await close({ messageId: ids[2], outcome: "DROPPED", note: drop }), await close({ messageId: "nous_msg:missing00001", outcome: "DROPPED", note: drop })].join("\n");
       expect(result).toContain(`${ids[1]}: already done`);
       expect(result).toContain(`${ids[2]}: already done`);
@@ -851,7 +981,7 @@ describe("Nous Done", () => {
       expect(list).toMatchObject({ total: 0, notDone: { total: 2, items: [{ messageId: b.id, createdAt: b.createdAt, text: "Τρέξε το backup" }, { messageId: a.id }] } });
       expect(list.notDone.items[1]!.text).toHaveLength(300);
       await f.tools.execute("space_open_requests", { close: [{ messageId: a.id, outcome: "DROPPED", note: "Ο operator το άφησε, δεν το θέλει πια" }] }, ctx);
-      await f.tools.execute("space_open_requests", { close: [{ messageId: b.id, outcome: "SELF", note: "Το backup έτρεξε.", done: true, where: "dev", verified: "Read /var/log/space-backup.log on dev" }] }, ctx);
+      await f.tools.execute("space_open_requests", { close: [{ messageId: b.id, outcome: "SELF", note: "Το backup έτρεξε.", done: true, where: "dev", proof: [{ kind: "OTHER" as const }], verified: "Read /var/log/space-backup.log on dev" }] }, ctx);
       expect(await read()).toBe("No open requests.");
     });
 
@@ -871,7 +1001,7 @@ describe("Nous Done", () => {
       await symlink(join(base, "outside.jsonl"), join(root, "audit", "link.jsonl"));
       await writeFile(join(root, "audit", "many.jsonl"), [line({ messageId: ids[0], outcome: "DROPPED", note: drop }), "", line({ messageId: ids[1], outcome: "DROPPED", note: drop }), "{not json"].join("\n"));
       await writeFile(join(root, "audit", "unverified.jsonl"), line({ messageId: ids[1], outcome: "SELF", done: true, where: "stable", note: "Έγινε στο stable" }));
-      await writeFile(join(root, "audit", "one.jsonl"), `${line({ messageId: ids[2], outcome: "HELPER", done: false, where: "dev", note: "n".repeat(900), verified: "Read /nous/requests on dev" })}\n`);
+      await writeFile(join(root, "audit", "one.jsonl"), `${line({ messageId: ids[2], outcome: "HELPER", done: false, where: "dev", note: "n".repeat(900), proof: [{ kind: "OTHER" as const }], verified: "Read /nous/requests on dev" })}\n`);
       const files = createNousFiles({ root, artifactRoot: base, rooms: async () => [], listArtifacts: async () => [], getArtifact: async () => { throw new Error("none"); } });
       const tools = createNousTools({ requestDone: f.done, files } as unknown as NousToolDeps);
       const run = async (closeFile: string, context = ctx) => tools.execute("space_open_requests", { closeFile }, context);
@@ -909,12 +1039,12 @@ describe("Nous Done", () => {
       await f.notes.addTurnFacts({ turnId: "nous_turn:re000001", ownerUserId: owner, reason: "OPERATOR", status: "DONE", tools: {}, planPoints: 0, startedAt: at, endedAt: at,
         outcomes: [{ summary: "Vault", outcome: "PENDING", messageIds: [a.id] }, { summary: "Backup", outcome: "PENDING", messageIds: [b.id] }],
         model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null });
-      const requests = createNousRequests({ repository: f.notes, notifications: f.notifications, plan: async () => null });
+      const requests = createNousRequests({ repository: f.notes, notifications: f.notifications, plans: async () => [] });
       const status = async (id: string) => (await requests.page(owner, { limit: 50 })).requests.find((row) => row.messageId === id)?.status;
       const call = (args: Record<string, unknown>) => f.tools.execute("space_open_requests", args, ctx);
       const drop = "Ο operator το άφησε, δεν το θέλει πια";
       await call({ close: [{ messageId: a.id, outcome: "DROPPED", note: drop }] });
-      await call({ close: [{ messageId: b.id, outcome: "SELF", note: "Το backup έτρεξε.", done: true, where: "dev", verified: "Read /var/log/space-backup.log on dev" }] });
+      await call({ close: [{ messageId: b.id, outcome: "SELF", note: "Το backup έτρεξε.", done: true, where: "dev", proof: [{ kind: "OTHER" as const }], verified: "Read /var/log/space-backup.log on dev" }] });
       expect(await status(a.id)).toBe("ANSWERED");
       expect(await status(b.id)).toBe("DONE");
       const notesBefore = (await f.notes.listNotes(owner)).filter((note) => note.key.startsWith("request-done:sent:")).map((note) => note.key);
@@ -935,8 +1065,100 @@ describe("Nous Done", () => {
       f.clock.now += 60_000;
 
       // It closes again, one at a time, with this turn's evidence.
-      expect((await call({ close: [{ messageId: a.id, outcome: "SELF", note: "Το Vault ανοίγει.", done: true, where: "stable", verified: "Opened http://127.0.0.1:4911/vault and read an item" }] })).result).toMatch(/^Closed 1, 1 recorded in Done\./);
+      expect((await call({ close: [{ messageId: a.id, outcome: "SELF", note: "Το Vault ανοίγει.", done: true, where: "stable", proof: [{ kind: "OTHER" as const }], verified: "Opened http://127.0.0.1:4911/vault and read an item" }] })).result).toMatch(/^Closed 1, 1 recorded in Done\./);
       expect(await status(a.id)).toBe("DONE");
+    });
+
+    describe("a short id names its message (22/12 14:04Z: \"99930fb0\" recorded a Done and its request stayed open)", () => {
+      const full = "nous_msg:99930fb0aaaaaaaaaaaaaaaa", other = "nous_msg:99930fb1bbbbbbbbbbbbbbbb";
+      const done = { request: "Διόρθωσε το ημερολόγιο", summary: "Calendar sync repaired.", where: "stable" as const, proof: [{ kind: "OTHER" as const }], verified: "commit abc1234 on main" };
+      const setup = async (...summaries: string[]) => {
+        const f = fixture();
+        // The Requests tab's own statuses judge the ids; only the two messages' ids are fixed here.
+        const messages = [full, other].map((id) => ({ id, ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Κάνε κάτι", meta: {}, createdAt: "2026-10-29T10:00:00.000Z", updatedAt: "2026-10-29T10:00:00.000Z" }));
+        vi.spyOn(f.notes, "listOperatorMessages").mockResolvedValue(messages as never);
+        const requests = createNousRequests({ repository: f.notes, notifications: f.notifications, plans: async () => [] });
+        const requestDone = createNousRequestDone({ notes: f.notes, notifications: f.notifications, plan: async () => null, notice: f.notice, now: () => f.clock.now, requestStatus: requests.statuses });
+        await requestDone.reported(owner, "turn:short0001", summaries.map((summary, index) => ({ summary, outcome: "PENDING" as const, id: index ? `${full}-${index + 1}` : full, messageIds: [full] })), "OPERATOR");
+        const receipt = async (id: string) => (await f.notes.listNotes(owner)).some((note) => note.key === requestDoneReceiptKey(id));
+        const tools = createNousTools({ requestDone, requests } as unknown as NousToolDeps);
+        return { f, requestDone, tools, receipt, open: async () => (await requestDone.openList(owner)).map((entry) => entry.summary) };
+      };
+
+      it.each(["nous_msg:99930fb0", "99930fb0"])("%s closes the open request and writes the receipt on the full id", async (id) => {
+        const t = await setup("Fix something else entirely");
+        expect(await t.requestDone.run(owner, { ...done, id })).toMatchObject({ ok: true });
+        expect(await t.open()).toEqual([]);
+        expect([await t.receipt(full), await t.receipt(id), await t.requestDone.recorded(owner, { id })]).toEqual([true, false, true]);
+        expect((await t.f.notifications.list(owner, { status: "ALL", limit: 50 }))[0]).toMatchObject({ dedupeKey: `nous:done:${full}` });
+      });
+
+      it("closes it when a twin already records the work", async () => {
+        const t = await setup("Fix something else entirely");
+        await t.requestDone.run(owner, { ...done, id: other });
+        expect(await t.requestDone.run(owner, { ...done, id: "99930fb0" })).toMatchObject({ ok: false, display: "Already in Done" });
+        expect(await t.open()).toEqual([]);
+        expect(await t.receipt(full)).toBe(true);
+      });
+
+      it("keeps the -N part and binds a reported outcome to the full id", async () => {
+        const t = await setup("Fix something else entirely", "Move the backup window");
+        expect(await t.requestDone.run(owner, { ...done, id: "nous_msg:99930fb0-2" })).toMatchObject({ ok: true });
+        expect(await t.receipt(`${full}-2`)).toBe(true);
+        expect(await t.requestDone.named(owner, [{ summary: "Move it", id: "99930fb0-2" }, { summary: "Unknown", id: "nous_msg:77777777" }], []))
+          .toEqual([{ summary: "Move it", id: `${full}-2` }, { summary: "Unknown", id: "nous_msg:77777777" }]);
+      });
+
+      it("space_open_requests closes by a short messageId, with the tool's one-request and proof kind holds", async () => {
+        const close = { close: [{ messageId: "nous_msg:99930fb0", outcome: "SELF", note: "Repaired, commit abc1234", where: "stable", proof: [{ kind: "OTHER" as const }], verified: "commit abc1234 on main" }] };
+        const run = async (call: unknown, ...summaries: string[]) => { const t = await setup(...summaries); return { t, result: await t.tools.execute("space_open_requests", structuredClone(call), ctx) }; };
+        const one = await run(close, "Fix something else entirely");
+        expect(one.result.result).toMatch(/^Closed 1, 1 recorded in Done\./);
+        expect([await one.t.open(), await one.t.receipt(full)]).toEqual([[], true]);
+        const two = await run(close, "Fix something else entirely", "Move the backup window");
+        expect(two.result).toMatchObject({ ok: false, display: `Not closed: 2 open requests of ${full}` });
+        expect(await two.t.open()).toHaveLength(2);
+        const { proof: _kind, ...unsaid } = close.close[0]!;
+        const ui = await run({ close: [unsaid] }, "Fix the product page");
+        expect(ui.result).toMatchObject({ ok: false, display: "Not closed: no proof kind" });
+        expect(await ui.t.open()).toHaveLength(1);
+      });
+
+      it("resolves against the Requests tab's own statuses, through the tool", async () => {
+        const f = fixture(false, { derived: true });
+        const asked = await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Διόρθωσε το ημερολόγιο" });
+        await f.done.reported(owner, "turn:short0002", [{ summary: "Fix something else entirely", outcome: "PENDING", id: asked.id, messageIds: [asked.id] }], "OPERATOR");
+        expect(await f.tools.execute("space_request_done", { ...done, id: asked.id.slice("nous_msg:".length, "nous_msg:".length + 8) }, ctx)).toMatchObject({ ok: true });
+        expect(await f.done.openList(owner)).toEqual([]);
+        expect((await f.notes.listNotes(owner)).some((note) => note.key === requestDoneReceiptKey(asked.id))).toBe(true);
+      });
+
+      it("a full id and an id that names no message behave as before", async () => {
+        const close = { outcome: "SELF" as const, note: "Repaired the product page, commit abc1234", where: "stable" as const, proof: [{ kind: "OTHER" as const }], verified: "commit abc1234 on main" };
+        const t = await setup("Fix something else entirely", "Move the backup window");
+        expect(await t.requestDone.closeMany(owner, [{ ...close, messageId: "nous_msg:77777777" }])).toMatchObject({ closed: 0, counts: { notOpen: 1, errors: [] } });
+        expect(await t.requestDone.run(owner, { ...done, summary: "Unrelated words here", id: "nous_msg:77777777" })).toMatchObject({ ok: true });
+        expect([await t.receipt("nous_msg:77777777"), (await t.open()).length]).toEqual([true, 2]);
+        expect(await t.requestDone.named(owner, [{ summary: "Same", id: full }], [])).toEqual([{ summary: "Same", id: full }]);
+        expect(await t.requestDone.closeMany(owner, [{ ...close, messageId: full }])).toMatchObject({ closed: 2 });
+        const one = await setup("Fix something else entirely");
+        expect(await one.requestDone.run(owner, { ...done, id: full })).toMatchObject({ ok: true });
+        expect([await one.open(), await one.receipt(full)]).toEqual([[], true]);
+      });
+
+      it("an ambiguous short id closes and records nothing on any path, and says which messages it names", async () => {
+        const t = await setup("Fix something else entirely");
+        const id = "nous_msg:99930fb", before = await t.f.notes.listNotes(owner);
+        for (const [tool, call] of [["space_request_done", { ...done, id }],
+          ["space_open_requests", { close: [{ messageId: id, outcome: "DROPPED", note: "The operator no longer wants this one" }] }],
+          ["space_nous_outcome", { requests: [{ summary: "Fix something else entirely", outcome: "PENDING", pane: "pane:bob0000001", id }] }]] as const) {
+          const refused = await t.tools.execute(tool, call, turnCtx);
+          expect(refused, tool).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("names 2 operator messages") });
+          expect(refused.result).toContain(other);
+        }
+        expect(await t.f.notes.listNotes(owner)).toEqual(before);
+        expect(await t.f.notifications.list(owner, { status: "ALL", limit: 50 })).toEqual([]);
+      });
     });
 
     it("reopen of a message that reads Done quotes its Done record and reopens only with a note naming it (Daily Nous errors 28/11 nous_msg:e1cf06a2, 230fce7c)", async () => {
@@ -948,7 +1170,7 @@ describe("Nous Done", () => {
       await f.notes.addMessage({ ownerUserId: owner, turnId: "nous_turn:plan0001", kind: "ANSWER", status: "DONE", content: "ok", meta: { reason: "OPERATOR", startedAt: asked.createdAt, replyTo: [asked.id] } });
       await f.notes.addTurnFacts({ turnId: "nous_turn:plan0001", ownerUserId: owner, reason: "OPERATOR", status: "DONE", tools: {}, planPoints: 0, startedAt: at, endedAt: at,
         outcomes: [{ summary: "Infra plan", outcome: "PENDING", messageIds: [asked.id] }], model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null });
-      const requests = createNousRequests({ repository: f.notes, notifications: f.notifications, plan: async () => null });
+      const requests = createNousRequests({ repository: f.notes, notifications: f.notifications, plans: async () => [] });
       const status = async () => (await requests.page(owner, { limit: 50 })).requests.find((row) => row.messageId === asked.id)?.status;
       const call = (args: Record<string, unknown>) => f.tools.execute("space_open_requests", args, ctx);
       await f.done.run(owner, { request: "Συνολικό πλάνο Civo, E2B, Azure", summary: "Γράφτηκε το συνολικό πλάνο.", where: "no code", id: asked.id,
@@ -966,6 +1188,17 @@ describe("Nous Done", () => {
       expect(["IN_PROGRESS", "NOT_DONE"]).toContain(await status());
     });
 
+    it("reopen of a request already open is a refusal; an unknown message stays a failure (Daily Nous errors 22/12 14:02Z)", async () => {
+      const f = fixture(false, { derived: true });
+      const asked = await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Φτιάξε το Inbox thread" });
+      const reopen = (messageId: string) => f.tools.execute("space_open_requests", { reopen: { messageId, note: "The Inbox thread was never delivered" } }, ctx);
+      expect(await reopen(asked.id)).toMatchObject({ ok: true });
+      expect(await reopen(asked.id)).toMatchObject({ ok: false, refused: true, display: "Not reopened: already open", result: expect.stringContaining("already open since") });
+      const unknown = await reopen("nous_msg:ffffffffffffffffffffffff");
+      expect(unknown).toMatchObject({ ok: false, display: "Not reopened", result: expect.stringContaining("no such operator message") });
+      expect(unknown.refused).not.toBe(true);
+    });
+
     it("plan g4ym6_9tFv5J: the operator's Inbox follow-up reopens a Done request without the hold, and its next Done is a new record", async () => {
       const f = fixture(false, { derived: true });
       await f.notes.setNote(owner, "request-done:open-backfill", "2026-10-28T00:00:00.000Z");
@@ -975,7 +1208,7 @@ describe("Nous Done", () => {
       await f.notes.addMessage({ ownerUserId: owner, turnId: "nous_turn:fu000001", kind: "ANSWER", status: "DONE", content: "ok", meta: { reason: "OPERATOR", startedAt: asked.createdAt, replyTo: [asked.id] } });
       await f.notes.addTurnFacts({ turnId: "nous_turn:fu000001", ownerUserId: owner, reason: "OPERATOR", status: "DONE", tools: {}, planPoints: 0, startedAt: at, endedAt: at,
         outcomes: [{ summary: "Inbox thread", outcome: "PENDING", messageIds: [asked.id] }], model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null });
-      const done = { request: "Inbox thread", summary: "Το Inbox thread δείχνει το Done.", where: "dev" as const, id: asked.id, verified: "Read /nous/inbox on dev: the thread shows the Done" };
+      const done = { request: "Inbox thread", summary: "Το Inbox thread δείχνει το Done.", where: "dev" as const, id: asked.id, proof: [{ kind: "OTHER" as const }], verified: "Read /nous/inbox on dev: the thread shows the Done" };
       await f.done.run(owner, done);
       const [record] = await f.notifications.list(owner, notificationListQuerySchema.parse({ status: "ALL", source: "NOUS", kind: "REQUEST_DONE" }));
       f.clock.now += 60_000;
@@ -993,6 +1226,11 @@ describe("Nous Done", () => {
       expect(again.display).not.toBe("This request is already in Done");
       const records = await f.notifications.list(owner, notificationListQuerySchema.parse({ status: "ALL", source: "NOUS", kind: "REQUEST_DONE" }));
       expect(records).toHaveLength(2);
+      // Φ1.4: each request note holds its status and the coded changes that led there (request-status.ts).
+      const trail = (await f.notes.listNotes(owner)).filter((note) => note.key.startsWith("request-done:open:")).map((note) => JSON.parse(note.text) as { status: string; transitions: Array<{ from: string | null; to: string; code: string }> })
+        .map((entry) => [entry.status, entry.transitions.map((step) => `${step.from}>${step.to}:${step.code}`).join(" ")]).sort();
+      // The first Done closed no note (none was open); the reopen's fresh note opened, then its Done closed it.
+      expect(trail).toEqual([["DONE", "null>OPEN:REOPENED_BY_NOUS OPEN>DONE:RECORDED_IN_DONE"]]);
       expect(records.find((item) => item.id !== record!.id)).toMatchObject({ status: "OPEN", dedupeKey: `nous:done:${asked.id}` });
     });
   });
@@ -1037,11 +1275,11 @@ describe("Done never carries what waits on the operator (operator 13/11 14:39 WI
   });
 
   it("refuses a pane's done report that leaves decisions to the operator; needs-you and a plain done pass", () => {
-    const refused = paneProgressSchema.safeParse({ status: "done", summary: "Plan finished", report: bob.summary });
+    const refused = paneProgressSchema.safeParse({ status: "done", left: [], summary: "Plan finished", report: bob.summary });
     expect(refused.success ? null : refused.error.issues[0]?.message).toBe(DONE_WAITS_ON_OPERATOR);
-    expect(paneProgressSchema.safeParse({ status: "done", summary: "Done; two operator decisions pending in §7" }).success).toBe(false);
+    expect(paneProgressSchema.safeParse({ status: "done", left: [], summary: "Done; two operator decisions pending in §7" }).success).toBe(false);
     expect(paneProgressSchema.safeParse({ status: "needs-you", summary: bob.summary, needs: "Αποφάσεις Α–ΣΤ", checked: ["file §7: the six decisions"] }).success).toBe(true);
-    expect(paneProgressSchema.safeParse({ status: "done", summary: "Deployed; δεν υπάρχουν αποφάσεις δικές σου." }).success).toBe(true);
+    expect(paneProgressSchema.safeParse({ status: "done", left: [], summary: "Deployed; δεν υπάρχουν αποφάσεις δικές σου." }).success).toBe(true);
   });
 });
 
@@ -1049,8 +1287,8 @@ describe("Done never carries what waits on the operator (operator 13/11 14:39 WI
 describe("close proof guard", () => {
   it("knows checkable evidence from a claim", () => {
     for (const text of ["q-20261114-142554-2a63 DEPLOYED on stable", "artifact:Ab12Cd34", "nous_msg:5d3c312e25ad", "http://127.0.0.1:4911/nous", "GET /api/nous/requests on stable: 11",
-      "commit fd52739ba6 on main", "screenshot of the Done tab", "reports/done.png"]) expect(checkableEvidence(text), text).toBe(true);
-    for (const text of ["Done long ago", "Checked on the surface the operator uses", "already done, verified", "stable: it works", "dev/stable both fine"]) expect(checkableEvidence(text), text).toBe(false);
+      "commit fd52739ba6 on main", "reports/done.png"]) expect(checkableEvidence(text), text).toBe(true);
+    for (const text of ["Done long ago", "screenshot of the Done tab", "Checked on the surface the operator uses", "already done, verified", "stable: it works", "dev/stable both fine"]) expect(checkableEvidence(text), text).toBe(false);
   });
 
   it("holds a Done with nothing checkable, and a messageId close that would close several requests under one reason", async () => {
@@ -1071,80 +1309,57 @@ describe("close proof guard", () => {
   });
 });
 
-describe("A Nous Cloud feature with server routes needs the live box image (Daily Nous errors 30/11)", () => {
-  it("knows box work and its proof", () => {
-    expect(boxImageProofMissing("Character save on Nous Cloud: new /api/characters route", "q-20261130-120000-abcd live on stable, emulator saves")).toBe(true);
-    expect(boxImageProofMissing("APK photo edit needs the server endpoint", "Proved on the APK emulator against stable")).toBe(true);
-    expect(boxImageProofMissing("Character save on Nous Cloud: new /api/characters route", "rollout.line: target fast.12, 3/3 boxes on it; POST /api/characters 200")).toBe(false);
-    expect(boxImageProofMissing("Box photo edit route", "The operator's box sandbox.version 71522a99ee carries the route; edit returns 200")).toBe(false);
-    // No server route, or not box work: the guard says nothing.
-    expect(boxImageProofMissing("Nous Cloud APK: alarm rings when the app is closed", "emulator: the alarm rang offline")).toBe(false);
-    expect(boxImageProofMissing("New /api/requests route for the Requests tab", "q-20261130-120000-abcd live on stable")).toBe(false);
-  });
-
-  it("refuses the Done and records nothing; the same Done with box proof is recorded", async () => {
-    const f = fixture();
-    const box = { ...args, plan: undefined, id: "nous_msg:box000000001", where: "stable" as const, request: "Character save fails on the operator's Nous Cloud box",
-      summary: "Added the /api/characters server route and the save works.", verified: "q-20261130-120000-abcd live on stable; the APK emulator saved a character" };
-    expect(await f.done.run(owner, box)).toMatchObject({ ok: false, refused: true, display: "Done needs the box image", result: expect.stringContaining("rollout.line") });
-    expect(await f.notifications.list(owner, { status: "ALL", limit: 50 })).toEqual([]);
-    expect(await f.done.run(owner, { ...box, verified: "rollout.line: 3/3 boxes on fast.12 (q-20261130-120000-abcd); the box saved a character" })).toMatchObject({ ok: true });
-  });
-});
-
-describe("An app release is not proof its feature is in it (operator 7/12, nous_msg:2a248577)", () => {
-  const real = "Andy (Alex) report 20:15: v0.6.11 tag on 0672754, APK sha 8c8fbbc5 in artifact:DW0Q-bASg05J, update-check offers 0.6.11 (611)";
-  it("knows release-only proof", () => {
-    expect(releaseOnlyProof("Rooms/panes step 6 Ship waits on the 0.6.11 APK", real)).toBe(true);
-    expect(releaseOnlyProof("Rooms/panes in the nous-app", "v0.6.11 contains cfe006a (git tag --contains); APK sha 8c8fbbc5")).toBe(false);
-    expect(releaseOnlyProof("Rooms/panes in the nous-app", "screenshot artifact:abcdef12 of 0.6.11: Delete room shows")).toBe(false);
-    expect(releaseOnlyProof("New /api/requests route", real)).toBe(false);
-  });
-
-  it("refuses the Done with release-only proof; the same Done naming the feature commit in the tag is recorded", async () => {
-    const f = fixture();
-    const ship = { ...args, plan: undefined, id: "nous_msg:rel000000001", where: "stable" as const, request: "Rooms/panes step 6 Ship waits on the 0.6.11 APK and release approval",
-      summary: "nous-app 0.6.11 with Rooms & panes published", verified: real };
-    expect(await f.done.run(owner, ship)).toMatchObject({ ok: false, refused: true, held: true, display: "Done needs the feature in the build" });
-    expect(await f.notifications.list(owner, { status: "ALL", limit: 50 })).toEqual([]);
-    expect(await f.done.run(owner, { ...ship, verified: `${real}; v0.6.11 contains cfe006a` })).toMatchObject({ ok: true });
-  });
-});
-
-describe("UI work needs its screenshot (Daily Nous errors 14/11, nous_msg:53161b99)", () => {
-  it("knows UI work and its proof", () => {
-    expect(uiProofMissing("Fix the examplestore product page", "q-20261114-142554-2a63 DEPLOYED")).toBe(true);
-    expect(uiProofMissing("Διόρθωσε τη σελίδα προϊόντος", "space_look https://examplestore.example/p/1: the price shows")).toBe(false);
-    expect(uiProofMissing("Fix the product page", "screenshot reports/p.png: the gallery loads")).toBe(false);
-    expect(uiProofMissing("Πρόσθεσε Done στο Nous", "q-20261114-142554-2a63 DEPLOYED")).toBe(false);
-  });
-
-  it("holds a UI Done and a UI close without a screenshot or space_look, and closes nothing", async () => {
-    const f = fixture();
-    const ui = { ...args, plan: undefined, request: "Fix the examplestore product page", summary: "The product page shows its gallery again." };
-    expect(await f.tools.execute("space_request_done", ui, ctx)).toMatchObject({ ok: false, refused: true, display: "Done needs a screenshot", result: expect.stringContaining("space_look") });
-    expect(await f.notifications.list(owner, { status: "ALL", limit: 50 })).toEqual([]);
-    await f.notes.setNote(owner, `request-done:open:${"5".repeat(24)}`, JSON.stringify({ messageId: "nous_msg:53161b99aaaa", summary: "Fix the examplestore product page",
-      turnId: "nous_turn:oper0001", openedAt: "2026-10-29T10:00:00.000Z", reportedAt: "2026-10-29T10:00:00.000Z" }));
+describe("A Done names its kinds of work, each with its proof (Φ6 (40))", () => {
+  const ticket = "q-20261130-120000-abcd live on stable";
+  const base = { ...args, plan: undefined, tickets: undefined, proof: undefined, where: "stable" as const, verified: ticket };
+  async function open(f: ReturnType<typeof fixture>, key: string, messageId: string, summary: string) {
+    await f.notes.setNote(owner, `request-done:open:${key.repeat(24)}`, JSON.stringify({ messageId, summary, turnId: "nous_turn:oper0001", openedAt: "2026-10-29T10:00:00.000Z", reportedAt: "2026-10-29T10:00:00.000Z" }));
     await f.notes.setNote(owner, "request-done:open-backfill", "2026-10-28T00:00:00.000Z");
     await f.notes.setNote(owner, "request-done:open-cleanup", "2026-10-28T00:00:00.000Z");
-    const close = { key: "5".repeat(24), outcome: "SELF" as const, note: "Fixed in q-20261114-142554-2a63", done: true, where: "dev" as const, verified: "q-20261114-142554-2a63 DEPLOYED on dev" };
-    expect(await f.tools.execute("space_open_requests", { close: [close] }, ctx)).toMatchObject({ ok: false, refused: true, display: "Not closed: no screenshot" });
+  }
+
+  // 14/11 nous_msg:53161b99 (a page nobody looked at), 30/11 (routes the operator's box did not carry), 7/12 nous_msg:2a248577 (a release, not its feature).
+  it.each([
+    ["SCREEN", { kind: "SCREEN" }, { kind: "SCREEN", look: "https://examplestore.example/p/1" }],
+    ["SCREEN with a ticket for a look", { kind: "SCREEN", look: "q-20261114-142554-2a63" }, { kind: "SCREEN", look: "artifact:abcdef12" }],
+    ["BOX_ROUTES", { kind: "BOX_ROUTES", image: "stable" }, { kind: "BOX_ROUTES", image: "fast.12" }],
+    ["APP_RELEASE", { kind: "APP_RELEASE", commit: "v0.6.11" }, { kind: "APP_RELEASE", commit: "cfe006a" }]
+  ])("%s without its proof records nothing; with it the same Done is recorded", async (_name, bare, proven) => {
+    const f = fixture();
+    const done = { ...base, id: "nous_msg:kind00000001", request: "Διόρθωσέ το", summary: "Διορθώθηκε." };
+    expect(await f.tools.execute("space_request_done", { ...done, proof: [{ kind: "OTHER" }, bare] }, ctx)).toMatchObject({ ok: false, refused: true });
+    expect(await f.notifications.list(owner, { status: "ALL", limit: 50 })).toEqual([]);
+    expect(await f.tools.execute("space_request_done", { ...done, proof: [{ kind: "OTHER" }, proven] }, ctx)).toMatchObject({ ok: true });
+    // The kinds are the check's, never the record's: its strict payload stays what every client reads.
+    expect((await f.notifications.list(owner, { status: "ALL", limit: 50 }))[0]!.payload).not.toHaveProperty("proof");
+  });
+
+  it("asks for the kinds whatever the words of the request are, and for none with no code", async () => {
+    for (const request of ["Fix the examplestore product page", "Μετέφερε το αντίγραφο"]) {
+      const f = fixture();
+      const done = { ...base, id: "nous_msg:kind00000002", request, summary: "Έγινε." };
+      expect(await f.tools.execute("space_request_done", done, ctx), request).toMatchObject({ ok: false, refused: true, display: "Done needs its proof kind", result: expect.stringContaining("SCREEN with look") });
+      expect(await f.tools.execute("space_request_done", { ...done, where: "no code" }, ctx), request).toMatchObject({ ok: true });
+    }
+  });
+
+  it("holds a close with no kinds and closes nothing; the look itself is checkable evidence", async () => {
+    const f = fixture();
+    await open(f, "5", "nous_msg:53161b99aaaa", "Fix the examplestore product page");
+    const close = { key: "5".repeat(24), outcome: "SELF" as const, note: "Fixed", done: true, where: "dev" as const, verified: "the gallery and the price show" };
+    expect(await f.tools.execute("space_open_requests", { close: [{ ...close, verified: ticket }] }, ctx)).toMatchObject({ ok: false, refused: true, display: "Not closed: no proof kind" });
     expect(await f.done.openList(owner)).toHaveLength(1);
-    expect((await f.tools.execute("space_open_requests", { close: [{ ...close, verified: "space_look https://examplestore.example/p/1: the gallery and price show" }] }, ctx)).result).toMatch(/^Closed 1, 1 recorded in Done\./);
-    expect((await f.tools.execute("space_request_done", { ...ui, verified: "screenshot of https://examplestore.example/p/1: the gallery shows" }, ctx)).ok).toBe(true);
+    expect(await f.tools.execute("space_open_requests", { close: [{ ...close, proof: [{ kind: "OTHER" }] }] }, ctx)).toMatchObject({ ok: false, display: "Not closed: no proof" });
+    expect((await f.tools.execute("space_open_requests", { close: [{ ...close, proof: [{ kind: "SCREEN", look: "https://examplestore.example/p/1" }] }] }, ctx)).result).toMatch(/^Closed 1, 1 recorded in Done\./);
   });
 
   // Slice 35: ×19 REFUSED in 7 days were requests no page work finished ("AWS sign-in shows a white page", no longer needed); the hold names their close.
-  it("names the DROPPED close for a UI request no page work finished, which closes with no screenshot", async () => {
+  it("names the DROPPED close for a request no work finished, which closes with no proof", async () => {
     const f = fixture();
-    await f.notes.setNote(owner, `request-done:open:${"6".repeat(24)}`, JSON.stringify({ messageId: "nous_msg:c2cec98248d1", summary: "AWS root sign-in shows a white page",
-      turnId: "nous_turn:oper0001", openedAt: "2026-10-29T10:00:00.000Z", reportedAt: "2026-10-29T10:00:00.000Z" }));
-    await f.notes.setNote(owner, "request-done:open-backfill", "2026-10-28T00:00:00.000Z");
-    await f.notes.setNote(owner, "request-done:open-cleanup", "2026-10-28T00:00:00.000Z");
-    const held = await f.tools.execute("space_request_done", { ...args, plan: undefined, id: "nous_msg:c2cec98248d1", request: "AWS root sign-in: white page",
+    await open(f, "6", "nous_msg:c2cec98248d1", "AWS root sign-in shows a white page");
+    const held = await f.tools.execute("space_request_done", { ...base, id: "nous_msg:c2cec98248d1", request: "AWS root sign-in: white page",
       summary: "AWS rejected the Bedrock request, so the sign-in is no longer needed." }, ctx);
-    expect(held).toMatchObject({ ok: false, refused: true, display: "Done needs a screenshot" });
+    expect(held).toMatchObject({ ok: false, refused: true, display: "Done needs its proof kind" });
     expect(held.result).toContain('space_open_requests {close: [{messageId: "nous_msg:c2cec98248d1", outcome: "DROPPED"');
     expect((await f.tools.execute("space_open_requests", { close: [{ messageId: "nous_msg:c2cec98248d1", outcome: "DROPPED",
       note: "AWS rejected the Bedrock request; the sign-in is no longer wanted." }] }, ctx)).ok).toBe(true);
@@ -1156,27 +1371,33 @@ describe("Unfinished work is a Needs you, never Done (operator 26/11, nous_msg:3
   // notification:91b298a0 reached Done at 05:39 UTC with this summary while its draft held [CONFIRM month/year].
   const incident = "Γράφτηκε η απάντηση στον Michael. Μένει να συμπληρώσεις από πότε χρησιμοποιείς Claude Code στο example.invalid και να τη στείλεις από το Upwork.";
   const draft = "Hi Michael,\n\nI have used Claude Code at example.invalid since [CONFIRM month/year].\n\nBest";
-  function asking(files: Record<string, string> = {}) {
+  const LEFT = "Μένει να συμπληρώσεις από πότε χρησιμοποιείς Claude Code στο example.invalid και να τη στείλεις από το Upwork.";
+  const PLACEHOLDER = "I have used Claude Code at example.invalid since [CONFIRM month/year].";
+  function asking(files: Record<string, string> = {}, read: TextRead = unfinishedRead(LEFT, PLACEHOLDER)) {
     const f = fixture();
     const asks: Array<{ title: string; refs: { files?: string[]; notificationId?: string } }> = [];
     const titles = new Map<string, string>();
     const done = createNousRequestDone({ notes: f.notes, notifications: f.notifications, plan: async () => null, notice: f.notice, now: () => f.clock.now,
-      fileTexts: async (_who, refs) => refs.map((ref) => files[ref] ?? null),
+      read, fileTexts: async (_who, refs) => refs.map((ref) => files[ref] ?? null),
       // The wiring's ask returns the open decision with the same title: one item however often it is asked.
       askOperator: async (_who, ask) => { asks.push(ask); if (!titles.has(ask.title)) titles.set(ask.title, `nous_decision:${titles.size + 1}`.padEnd(20, "0")); return titles.get(ask.title)!; } });
     return { ...f, done, asks, titles };
   }
   const reply = { id: "nous_msg:luchetta0001", request: "Reply to Michael Luchetta on Upwork", where: "no code" as const, verified: "artifact:3qJ0xCk09Pop holds the reply" };
 
-  it("knows an unfilled placeholder and a step left to the operator from finished text", () => {
-    expect(unfinishedLine(incident)).toContain("Μένει να συμπληρώσεις");
-    expect(unfinishedLine(draft, true)).toContain("[CONFIRM month/year]");
-    expect(unfinishedLine("Reply drafted; send it yourself from Upwork.")).not.toBeNull();
-    expect(unfinishedLine("The release notes still say TODO in §2.")).not.toBeNull();
-    for (const text of ["Το κενό [CONFIRM month/year] το συμπλήρωσα με «Μάρτιο 2025».", "Δεν στάλθηκε τίποτα, σταμάτησα όπως ζήτησες.", "Sent; no [CONFIRM] placeholder is left.",
-      "Ο πελάτης έγραψε «todo bien, gracias».", "Deployed q-20261126-071634-06bc on dev.", "Δεν μένει να στείλεις τίποτα."]) expect(unfinishedLine(text), text).toBeNull();
-    // A file has no "filled" exemption: its placeholder is there.
-    expect(unfinishedLine("Replaced the [CONFIRM] later.", true)).not.toBeNull();
+  it("asks the model for the unfinished line, of a note and of a file apart, and tells an unread text from a finished one", async () => {
+    const read = vi.fn(unfinishedRead(LEFT, PLACEHOLDER));
+    expect(await unfinishedLine(read as TextRead, incident)).toBe(LEFT);
+    expect(await unfinishedLine(read as TextRead, draft, true)).toBe(PLACEHOLDER);
+    expect(await unfinishedLine(read as TextRead, "Το κενό [CONFIRM month/year] το συμπλήρωσα με «Μάρτιο 2025».")).toBeNull();
+    expect(new Set(read.mock.calls.map(([input]) => input.question)).size).toBe(2);
+    for (const unread of [undefined, async () => null, async () => { throw new Error("no gateway"); }]) expect(await unfinishedLine(unread, incident)).toBeUndefined();
+  });
+
+  it("records a Done the model could not read: it can be reopened", async () => {
+    const f = asking({}, async () => null);
+    expect(await f.done.run(owner, { ...reply, summary: incident })).toMatchObject({ ok: true });
+    expect(f.asks).toEqual([]);
   });
 
   it("refuses the Done, asks ONE Needs you instead, and records a finished one", async () => {
@@ -1188,6 +1409,27 @@ describe("Unfinished work is a Needs you, never Done (operator 26/11, nous_msg:3
     expect(f.titles.size).toBe(1);
     expect(await f.notifications.list(owner, notificationListQuerySchema.parse({ kind: "REQUEST_DONE" }))).toEqual([]);
     expect(await f.done.run(owner, { ...reply, summary: "Sent the reply to Michael on Upwork with the start date filled in." })).toMatchObject({ ok: true });
+  });
+
+  // nous_decision:004a5f08 rose beside the open f3f58c86 its message answered; 14944066 beside the open card its own note named; 79fe4aa9 named none.
+  it("raises no second Needs you while the one the Done or its message names, or one asking the same, is open", async () => {
+    const f = asking();
+    const [decision, card] = ["nous_decision:f3f58c863c3a45ea9634c667", "notification:a87159e107664f15bf523b4b"];
+    let open = [decision, card], same: string[] = [];
+    const read = (async (input: { name: string }) => input.name === "same_question" ? { same } : unfinishedRead(LEFT)(input as never)) as TextRead;
+    const done = createNousRequestDone({ notes: f.notes, notifications: f.notifications, plan: async () => null, notice: f.notice, now: () => f.clock.now, read,
+      askOperator: async (_who, ask) => { f.asks.push(ask); return "nous_decision:asked0001"; }, openQuestions: async () => open.map((id) => ({ id, title: "Publish", text: "", askedAt: "2026-12-23T14:00:00.000Z" })) });
+    const message = await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: `Answer to decision ${decision} "Publish":\nGive me a file` });
+    const waitsIn = async (id: string, extra: Record<string, string>) => expect(await done.run(owner, { ...reply, ...extra })).toMatchObject({ refused: true, result: expect.stringContaining(`Needs you (${id})`) });
+    await waitsIn(decision, { id: message.id, summary: incident });
+    await waitsIn(decision, { summary: `${incident} (f3f58c86)` });
+    await waitsIn(card, { summary: `${incident} ${card}` });
+    same = [card];
+    await waitsIn(card, { summary: incident });
+    expect(f.asks).toEqual([]);
+    [open, same] = [[], []];
+    await waitsIn("nous_decision:asked0001", { id: message.id, summary: incident });
+    expect(f.asks).toHaveLength(1);
   });
 
   it("reads the draft a Done names and refuses its unfilled placeholder", async () => {
@@ -1221,7 +1463,7 @@ describe("Unfinished work is a Needs you, never Done (operator 26/11, nous_msg:3
     await f.notes.setNote(owner, requestDoneReceiptKey(reply.id), bad.id);
     const asks: string[] = [];
     const done = createNousRequestDone({ notes: f.notes, notifications: f.notifications, plan: async () => null, notice: f.notice, now: () => f.clock.now,
-      requestStatus: async (_who, ids) => new Map(ids.map((id) => [id, "DONE" as const])), askOperator: async (_who, ask) => { asks.push(ask.refs.notificationId!); return "nous_decision:asked0001"; } });
+      read: unfinishedRead(LEFT), requestStatus: async (_who, ids) => new Map(ids.map((id) => [id, "DONE" as const])), askOperator: async (_who, ask) => { asks.push(ask.refs.notificationId!); return "nous_decision:asked0001"; } });
     await f.notes.setNote(owner, "request-done:open-backfill", "2026-10-28T00:00:00.000Z");
     await f.notes.setNote(owner, "request-done:open-cleanup", "2026-10-28T00:00:00.000Z");
     await done.tick(owner);
@@ -1232,5 +1474,75 @@ describe("Unfinished work is a Needs you, never Done (operator 26/11, nous_msg:3
     expect(asks).toEqual([bad.id]);
     expect((await f.notes.listNotes(owner)).some((note) => note.key === requestDoneReceiptKey(reply.id))).toBe(false);
     expect((await done.openList(owner)).map((entry) => entry.messageId)).toEqual([reply.id]);
+  });
+});
+
+// Operator 23/12: six requests on open plans were closed as "not an operator request", judged on Nous's own summary of a later turn.
+describe("dropping a request whose plan is open", () => {
+  it("shows the operator's words, and closes only by another operator message or once the plan ended", async () => {
+    const f = fixture();
+    const say = (kind: "OPERATOR" | "ANSWER", content: string) => f.notes.addMessage({ ownerUserId: owner, turnId: null, kind, status: "DONE", content });
+    const [asked, answer, later] = [await say("OPERATOR", "Κάνε ένα πλήρες πλάνο"), await say("ANSWER", "ok"), await say("OPERATOR", "Άφησέ το")];
+    for (const key of ["request-done:open-backfill", "request-done:open-cleanup"]) await f.notes.setNote(owner, key, "2026-10-28T00:00:00.000Z");
+    const open = () => f.notes.setNote(owner, `request-done:open:${"a".repeat(24)}`, JSON.stringify({ messageId: asked.id, summary: "Inbox turn: no operator request", plan: args.plan,
+      turnId: "nous_turn:oper0001", openedAt: "2026-10-29T10:00:00.000Z", reportedAt: "2026-10-29T10:00:00.000Z" }));
+    await open();
+    expect(JSON.parse((await f.tools.execute("space_open_requests", {}, ctx)).result).requests[0]).toMatchObject({ words: "Κάνε ένα πλήρες πλάνο", summary: "Inbox turn: no operator request" });
+    const drop = async (byMessageId?: string) => (await f.tools.execute("space_open_requests", { close: [{ messageId: asked.id, outcome: "DROPPED", note: "Not an operator request, my own summary", ...(byMessageId ? { byMessageId } : {}) }] }, ctx)).result;
+    for (const by of [undefined, asked.id, answer.id]) {
+      const held = await drop(by);
+      expect(held).toMatch(/^Closed 0\./);
+      expect(held).toContain("is open (70%) and the operator wrote «Κάνε ένα πλήρες πλάνο»");
+    }
+    expect(await f.done.openList(owner)).toHaveLength(1);
+    expect(await drop(later.id)).toMatch(/^Closed 1\./);
+    await open();
+    f.complete();
+    expect(await drop()).toMatch(/^Closed 1\./);
+  });
+});
+
+describe("recording Done while the plan is open", () => {
+  it("refuses a step's Done by ticket, id or plan; an explicit close ends that message alone and the plan's own Done still records", async () => {
+    const statuses: Record<string, NousRequestStatus> = {};
+    const f = fixture(false, { statuses });
+    const say = (content: string) => f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content });
+    const [library, small] = [await say("Φτιάξε βιβλιοθήκη συνδέσμων"), await say("Στείλε μου τον κωδικό")];
+    for (const key of ["request-done:open-backfill", "request-done:open-cleanup"]) await f.notes.setNote(owner, key, "2026-10-28T00:00:00.000Z");
+    const ticket = "q-20261223-082448-9471";
+    for (const [key, message, tickets] of [["a", library, [ticket]], ["b", small, []]] as const) await f.notes.setNote(owner, `request-done:open:${key.repeat(24)}`, JSON.stringify({ messageId: message.id,
+      summary: `State line ${key}`, plan: args.plan, tickets, turnId: "nous_turn:oper0001", openedAt: "2026-10-29T10:00:00.000Z", reportedAt: "2026-10-29T10:00:00.000Z" }));
+    const open = async () => (await f.done.openList(owner)).map((entry) => entry.messageId).sort();
+    const step = { request: "Links library, step 2", summary: "Storing links is live", where: "stable" as const, verified: "GET /nous/links on stable answered 200" };
+    for (const ref of [{ tickets: [ticket] }, { id: library.id }, { plan: args.plan }]) {
+      const held = await f.done.run(owner, { ...step, ...ref }, "nous_turn:inbox001");
+      expect(held).toMatchObject({ ok: false, refused: true });
+      expect(held.result).toContain("open at 70%");
+    }
+    expect((await f.done.run(owner, { ...step, id: library.id })).result).toContain("«Φτιάξε βιβλιοθήκη συνδέσμων»");
+    expect(await f.notifications.list(owner, notificationListQuerySchema.parse({ source: "NOUS", kind: "REQUEST_DONE" }))).toEqual([]);
+    expect(await open()).toEqual([library.id, small.id].sort());
+    expect(await f.done.closeMany(owner, [{ messageId: small.id, outcome: "SELF", note: "The code was sent in chat", where: "no code", verified: "Read the sent message nous_msg:sent0001 in the chat" }])).toMatchObject({ closed: 1, done: 1 });
+    expect(await open()).toEqual([library.id]);
+    // Reopened, a request keeps its open plan, from the newest close that has one.
+    const drop = async () => f.done.closeMany(owner, [{ messageId: library.id, outcome: "DROPPED", note: "Withdrawn by the operator's later message", byMessageId: small.id }]);
+    statuses[library.id] = "ANSWERED";
+    for (let round = 0; round < 2; round += 1) {
+      f.clock.now += 60_000;
+      expect(await drop()).toMatchObject({ closed: 1 });
+      expect(await f.done.reopen(owner, library.id, "Dropped by mistake")).toMatchObject({ ok: true });
+      expect((await f.done.openList(owner)).map((entry) => entry.plan)).toEqual([args.plan]);
+      expect(await f.done.run(owner, { ...step, id: library.id })).toMatchObject({ ok: false, refused: true });
+    }
+    // The real case (nous_msg:129d9673): its newest close lost the plan; the earlier, already reopened one still has it.
+    const [last] = await f.done.openList(owner);
+    f.clock.now += 60_000;
+    await f.notes.setNote(owner, last!.key, JSON.stringify({ ...last, plan: undefined, status: "DONE", closedAt: new Date(f.clock.now).toISOString(), closedReason: "recorded in Done" }));
+    f.clock.now += 60_000;
+    expect(await f.done.reopen(owner, library.id, "Not finished")).toMatchObject({ ok: true });
+    expect((await f.done.openList(owner)).map((entry) => entry.plan)).toEqual([args.plan]);
+    f.complete();
+    expect(await f.done.run(owner, { ...step, plan: args.plan, summary: "The whole links library is live" })).toMatchObject({ ok: true });
+    expect(await open()).toEqual([]);
   });
 });

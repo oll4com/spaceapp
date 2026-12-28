@@ -1,35 +1,25 @@
 import type {} from "./request-context.js";
 import type { FastifyInstance, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
-import {
-  type AuthUser, type RoomAgentEvent, type RoomAgentSession, roomAgentControlInputSchema, roomAgentMessageInputSchema, roomAgentStartMissionInputSchema,
-  roomAgentStopInputSchema
-} from "@space/contracts";
-import type { InMemoryControlRepository, PostgresControlRepository, RoomAgentMonitorRepository } from "@space/db";
+import type { RoomAgentEvent, RoomAgentSession } from "@space/contracts";
+import type { RoomAgentMonitorRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
-import { operatorBrowserActor } from "./browser-actors.js";
 import { recordAudit } from "./request-audit.js";
 import type { RoomAgentService } from "./room-agent.js";
-import type { RoomAgentChat } from "./room-agent-chat.js";
-import { formatSseHeartbeat } from "./sse.js";
 import { idParamSchema, parseBody, parseQuery } from "./route-parsing.js";
 import { handsCountsIn, hasWaitingEvents, markSentToNous, roomsSentToNous, withoutNousRooms } from "./room-agent-event-routing.js";
 
 /**
- * Room Agent session, missions, messages, command acknowledgements, stop, control and transcript; the parent
- * retains authentication, CSRF, errors and rate limits.
+ * The Room Agent's feed: what the room monitor saw, its switches, answers and dismissals; the parent retains
+ * authentication, CSRF, errors and rate limits.
  */
 export function registerRoomAgentRoutes(app: FastifyInstance, options: {
   store: SpaceStore;
-  controlRepository: PostgresControlRepository | InMemoryControlRepository;
-  controlUser: (id: string, verifiedEmail?: string) => Promise<AuthUser>;
   roomAgentService: RoomAgentService;
-  /** Frames of the answer being written, for the dock's stream. */
-  chat?: Pick<RoomAgentChat, "subscribe">;
   routeOptions: Pick<RouteShorthandOptions, "config">;
   /** Room monitor switch and feed acknowledgements. */
   monitor?: {
-    repository: Pick<RoomAgentMonitorRepository, "listEvents" | "setMonitorEnabled" | "setAutopilotEnabled" | "monitorEnabled" | "getEvent" | "updateEvent" | "pendingCounts" | "latestPending">;
+    repository: Pick<RoomAgentMonitorRepository, "listEvents" | "setMonitorEnabled" | "setAutopilotEnabled" | "monitorEnabled" | "getEvent" | "updateEvent" | "ackFinished" | "pendingCounts" | "latestPending">;
     forget(roomId: string): void;
     /** While the owner's Nous works on their behalf the monitor events are its own (room-agent-event-routing.ts). */
     sentToNous?(roomId: string): Promise<boolean>;
@@ -38,127 +28,13 @@ export function registerRoomAgentRoutes(app: FastifyInstance, options: {
     answer(event: RoomAgentEvent, input: { answer?: string; submit: boolean; decline: boolean }): Promise<void>;
   };
 }) {
-  const { store, controlRepository, controlUser, roomAgentService, routeOptions: defaultRouteRateLimitOptions } = options;
-  // Pause, resume and stop are operator controls; other viewers never see buttons the API would refuse.
-  const forViewer = async (loaded: RoomAgentSession, user: AuthUser | null | undefined): Promise<RoomAgentSession> => {
-    const session = await withNous(loaded);
-    return user?.role === "ADMIN" && !user.automationScope ? session
-      : { ...session, capabilities: { ...session.capabilities, canPause: false, canResume: false, canStop: false } };
-  };
+  const { store, roomAgentService, routeOptions: defaultRouteRateLimitOptions } = options;
   const withNous = async (session: RoomAgentSession): Promise<RoomAgentSession> =>
     hasWaitingEvents(session) && await options.monitor?.sentToNous?.(session.roomId) ? markSentToNous(session) : session;
   app.get("/api/rooms/:id/room-agent", defaultRouteRateLimitOptions, async (request) => {
     const params = parseQuery(idParamSchema, request.params);
-    return forViewer(await roomAgentService.load(params.id), request.user);
-  });
-  // The dock's own stream (open only while the dock is visible); room ownership is checked by the shared preHandler.
-  app.get("/api/rooms/:id/room-agent/stream", { config: { rateLimit: defaultRouteRateLimitOptions.config?.rateLimit }, compress: false }, async (request, reply) => {
-    const params = parseQuery(idParamSchema, request.params);
-    await store.getRoom(params.id);
-    if (!options.chat) throw new SpaceConflictError("The Room Agent stream is unavailable.");
-    reply.raw.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no"
-    });
-    reply.raw.write(": connected\n\n");
-    let closed = false;
-    const unsubscribe = options.chat.subscribe(params.id, (frame) => {
-      if (!closed) reply.raw.write(`data: ${JSON.stringify(frame)}\n\n`);
-    });
-    const heartbeat = setInterval(() => { if (!closed) reply.raw.write(formatSseHeartbeat()); }, 15_000);
-    const close = () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(heartbeat);
-      unsubscribe();
-    };
-    reply.raw.once("close", close);
-    request.raw.once("aborted", close);
-  });
-  app.get("/api/rooms/:id/room-agent/missions", defaultRouteRateLimitOptions, async (request) => {
-    const params = parseQuery(idParamSchema, request.params);
-    return roomAgentService.inspectMission(params.id);
-  });
-  app.post("/api/rooms/:id/room-agent/missions", defaultRouteRateLimitOptions, async (request, reply) => {
-    if (!request.user || request.user.role !== "ADMIN" || request.user.automationScope) {
-      throw new SpaceConflictError("Only an authenticated operator may start a Live mission.");
-    }
-    const params = parseQuery(idParamSchema, request.params);
-    const input = parseBody(roomAgentStartMissionInputSchema, request.body);
-    await store.getRoom(params.id);
-    const actor = await controlUser(request.user.id, request.user.email);
-    const key = `room-agent:${params.id}`;
-    const previous = await controlRepository.get("grant", "shared", key);
-    const previousGrant = z.object({ actorId: z.string().nullable() }).safeParse(previous?.value);
-    if (previous && !previousGrant.success) throw new SpaceConflictError("Room Agent control grant is invalid.");
-    if (previousGrant.success && previousGrant.data.actorId && previousGrant.data.actorId !== actor.id &&
-      (await store.listRoomAgentMissions(params.id)).some(mission => ["QUEUED", "RUNNING", "PAUSED"].includes(mission.status))) {
-      throw new SpaceConflictError("This room already has an active mission for another operator.");
-    }
-    if (!await controlRepository.write({ kind: "grant", actorId: "shared", key, roomId: params.id,
-      version: (previous?.version ?? 0) + 1, value: { actorId: actor.id } }, previous?.version ?? 0)) {
-      throw new SpaceConflictError("Room Agent control grant changed. Retry the same request.");
-    }
-    const session = await roomAgentService.startMission(params.id, input.objective, input.clientRequestId,
-      request.requestIdForSpace, { holderType: "OPERATOR", holderId: actor.id });
-    await recordAudit(store, request, { action: "room.agent.mission.start", targetType: "room", targetId: params.id,
-      metadata: { sessionId: session.sessionId, missionId: session.missionSnapshot?.mission.id ?? null } });
-    return reply.code(202).send(session);
-  });
-  app.post("/api/rooms/:id/room-agent/messages", defaultRouteRateLimitOptions, async (request, reply) => {
-    const params = parseQuery(idParamSchema, request.params);
-    if(request.user?.role==="ADMIN"&&!request.user.automationScope){
-      const actor=await controlUser(request.user.id,request.user.email);
-      const key=`room-agent:${params.id}`,previous=await controlRepository.get("grant","shared",key);
-      if (!await controlRepository.write({kind:"grant",actorId:"shared",key,roomId:params.id,version:(previous?.version??0)+1,value:{actorId:actor.id}},previous?.version??0)) {
-        throw new SpaceConflictError("Room Agent control grant changed. Retry the same request.");
-      }
-    }
-    const input = parseBody(roomAgentMessageInputSchema, request.body);
-    const session = await roomAgentService.send(params.id, input.content, input.clientRequestId, request.requestIdForSpace, operatorBrowserActor(request), input.selectedBrowserPaneId);
-    await recordAudit(store, request, {
-      action: "room.agent.message",
-      targetType: "room",
-      targetId: params.id,
-      metadata: { sessionId: session.sessionId, queuedMissionCount: session.queuedMissionCount }
-    });
-    return reply.code(202).send(await forViewer(session, request.user));
-  });
-  app.post("/api/rooms/:id/room-agent/commands/:clientRequestId/ack", defaultRouteRateLimitOptions, async (request) => {
-    const params = parseQuery(z.object({ id: z.string().min(1), clientRequestId: z.string().min(1).max(200) }), request.params);
-    const input = parseBody(z.object({ ok: z.boolean() }).strict(), request.body);
-    return forViewer(await roomAgentService.acknowledgeCommand(params.id, params.clientRequestId, input.ok, operatorBrowserActor(request)), request.user);
-  });
-  app.post("/api/rooms/:id/room-agent/stop", defaultRouteRateLimitOptions, async (request) => {
-    if (!request.user || request.user.role !== "ADMIN" || request.user.automationScope) throw new SpaceConflictError("Only an authenticated operator may stop a mission.");
-    const params = parseQuery(idParamSchema, request.params);
-    const input = parseBody(roomAgentStopInputSchema, request.body ?? {});
-    const actor = await controlUser(request.user.id, request.user.email);
-    const session = await roomAgentService.stop(params.id, input.reason, request.requestIdForSpace, { expectedMissionId: input.expectedMissionId, actorId: actor.id });
-    await recordAudit(store, request, {
-      action: "room.agent.stop",
-      targetType: "room",
-      targetId: params.id,
-      metadata: { sessionId: session.sessionId, expectedMissionId: input.expectedMissionId ?? null }
-    });
-    return session;
-  });
-  app.post("/api/rooms/:id/room-agent/control", defaultRouteRateLimitOptions, async (request) => {
-    if (!request.user || request.user.role !== "ADMIN" || request.user.automationScope) throw new SpaceConflictError("Only an authenticated operator may control a mission.");
-    const params = parseQuery(idParamSchema, request.params);
-    const input = parseBody(roomAgentControlInputSchema, request.body ?? {});
-    const actor = await controlUser(request.user.id, request.user.email);
-    const session = await roomAgentService.control(params.id, input.action, "reason" in input ? input.reason : undefined, request.requestIdForSpace,
-      { expectedMissionId: input.expectedMissionId, actorId: actor.id });
-    await recordAudit(store, request, {
-      action: `room.agent.${input.action.toLowerCase()}`,
-      targetType: "room",
-      targetId: params.id,
-      metadata: { sessionId: session.sessionId, missionId: session.missionSnapshot?.mission.id ?? null, expectedMissionId: input.expectedMissionId ?? null }
-    });
-    return session;
+    const query = parseQuery(z.object({ events: z.coerce.number().int().min(1).optional() }), request.query);
+    return withNous(await roomAgentService.load(params.id, query.events));
   });
   app.patch("/api/rooms/:id/room-agent/monitor", defaultRouteRateLimitOptions, async (request) => {
     if (!options.monitor) throw new SpaceConflictError("The room monitor is unavailable.");
@@ -173,9 +49,9 @@ export function registerRoomAgentRoutes(app: FastifyInstance, options: {
     }
     if (input.autopilot !== undefined) await options.monitor.repository.setAutopilotEnabled(params.id, input.autopilot);
     await recordAudit(store, request, { action: "room.agent.monitor", targetType: "room", targetId: params.id, metadata: input });
-    return forViewer(await roomAgentService.load(params.id), request.user);
+    return withNous(await roomAgentService.load(params.id));
   });
-  // The monitor's feed alone, never the conversation: what the Room Agent saw and decided (read only, for agents too).
+  // Every event as stored, without the dock's paging: what the Room Agent saw and decided (read only, for agents too).
   app.get("/api/rooms/:id/room-agent/events", defaultRouteRateLimitOptions, async (request) => {
     if (!options.monitor) return { events: [] };
     const params = parseQuery(idParamSchema, request.params);
@@ -186,11 +62,14 @@ export function registerRoomAgentRoutes(app: FastifyInstance, options: {
   app.post("/api/rooms/:id/room-agent/events/:eventId/ack", defaultRouteRateLimitOptions, async (request) => {
     if (!options.monitor) throw new SpaceConflictError("The room monitor is unavailable.");
     const params = parseQuery(z.object({ id: z.string().min(1), eventId: z.string().min(1).max(200) }), request.params);
+    const input = parseBody(z.object({ allFinished: z.boolean().default(false) }).strict(), request.body ?? {});
     const event = await options.monitor.repository.getEvent(params.eventId);
     if (!event || event.roomId !== params.id) throw new SpaceNotFoundError("Room Agent event was not found.");
     const updated = await options.monitor.repository.updateEvent(event.eventId, { status: "ACKED" }, ["OPEN", "ESCALATED", "HANDLED", "RESOLVED"]);
+    // A "finished" card stands for its pane's earlier ones too, so they leave with it.
+    if (event.kind === "FINISHED") await options.monitor.repository.ackFinished(event, input.allFinished);
     if (updated) await options.monitor.changed(updated);
-    return forViewer(await roomAgentService.load(params.id), request.user);
+    return withNous(await roomAgentService.load(params.id));
   });
   app.post("/api/rooms/:id/room-agent/events/:eventId/answer", defaultRouteRateLimitOptions, async (request) => {
     if (!options.monitor) throw new SpaceConflictError("The room monitor is unavailable.");
@@ -208,11 +87,11 @@ export function registerRoomAgentRoutes(app: FastifyInstance, options: {
     if (event.status !== "OPEN" && event.status !== "ESCALATED") throw new SpaceConflictError("This question was already handled.");
     await options.monitor.answer(event, input);
     const decision = input.decline ? "You declined in the Room Agent." : `You answered "${input.answer!.trim().slice(0, 80)}" in the Room Agent.`;
-    const updated = await options.monitor.repository.updateEvent(event.eventId, { status: "HANDLED", decision }, ["OPEN", "ESCALATED"]);
+    const updated = await options.monitor.repository.updateEvent(event.eventId, { status: "HANDLED", decision, outcome: "OPERATOR" }, ["OPEN", "ESCALATED"]);
     if (updated) await options.monitor.changed(updated);
     await recordAudit(store, request, { action: "room.agent.event.answer", targetType: "room", targetId: params.id,
       metadata: { eventId: event.eventId, paneId: event.paneId, decline: input.decline } });
-    return forViewer(await roomAgentService.load(params.id), request.user);
+    return withNous(await roomAgentService.load(params.id));
   });
   app.get("/api/room-agent/pending", defaultRouteRateLimitOptions, async (request) => {
     if (!options.monitor) return { rooms: {}, latest: [] };
@@ -231,9 +110,8 @@ export function registerRoomAgentRoutes(app: FastifyInstance, options: {
     await recordAudit(store, request, {
       action: "room.agent.transcript.clear",
       targetType: "room",
-      targetId: params.id,
-      metadata: { sessionId: session.sessionId }
+      targetId: params.id
     });
-    return forViewer(session, request.user);
+    return withNous(session);
   });
 }

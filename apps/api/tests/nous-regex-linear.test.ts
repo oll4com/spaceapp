@@ -1,47 +1,47 @@
-// Operator 18/12 «διόρθωσε όλα»: Semgrep regex_dos on the slice-36 ticket; the prediction regexes that backtracked are read linearly, same answers.
+// Operator 18/12 «διόρθωσε όλα»: Semgrep regex_dos on the slice-36 ticket. Φ1.3 (3b): no prediction is read from text any more; what is left
+// of the old lines is the eval cases' redaction of cards stored with them, which must stay linear.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { decisionPredictedOption, PREDICTION_TEXT, predictionLine } from "../src/nous/predictions.js";
+import type { NousDecision } from "@space/contracts";
+import { decisionPredictedOptionId } from "../src/nous/predictions.js";
+import { decisionCase } from "../src/nous/rsi/eval-cases.js";
+import { saveRepeatLines } from "../src/nous/save-repeat-lines.js";
+import { CLOSEOUT_NEXT, SAVED_CLOSE_IT } from "../src/nous/save-request.js";
+import { schemas } from "../src/nous/tool-definitions.js";
 
-const OLD_LINE = /^\s*(?:(?:Πρόβλεψη|Prediction)\s*:\s*)?(.*?)\s*\(?\s*(\d{1,3})\s*%\s*\)?[\s.]*$/isu;
-const OLD_TEXT = /\s*(?:Πρόβλεψη|Prediction)\s*:[^\n]*/giu;
-const OLD_OPTION = /(?:Πρόβλεψη|Prediction)\s*:\s*([^\n]+?)\s*(?:\(\s*\d{1,3}\s*%\s*\)|$)/imu;
 const samples = ["yes (90%)", "Πρόβλεψη: ναι (90%)", "Prediction: no (75 %).", "  yes, but by Friday 60%  ", "option B (1234%)", "maybe (70%) .. ", "line\nnext (5%)",
   "no percent here", "Prediction:  (80%)", "(80%)", "yes ( 9 % )", "x %", "Fix it first.\nΠρόβλεψη: ναι (90%)", "Do X.  Prediction: option B (60%) then", "a\n\n  Prediction: c", ""];
 const timed = (run: () => unknown) => { const at = performance.now(); run(); return performance.now() - at; };
+const decision = (recommendation: string, body = ""): NousDecision => ({ id: "nous_decision:r1", ownerUserId: "user:operator", category: "DIRECTION", title: "Which?", body,
+  options: ["option B", "c"], recommendation, refs: {}, action: null, status: "ANSWERED", answer: "c", outcome: null, createdAt: "2026-12-01T00:00:00.000Z", answeredAt: "2026-12-01T01:00:00.000Z" });
 
 describe("prediction regexes read linearly", () => {
   it("predictionLine gives the old one-regex answers", () => {
-    for (const text of samples) {
-      const old = OLD_LINE.exec(text);
-      expect(predictionLine(text), text).toEqual(old ? { answer: old[1], confidence: Number(old[2]) } : null);
-    }
+    // The line given as the prediction is no answer id: every old form is refused.
+    for (const text of samples) expect(schemas.space_ask_operator.safeParse({ category: "DIRECTION", title: "t", body: "b", recommendation: "r", prediction: text,
+      checked: ["Space Memory: nothing on it"] }).success, text).toBe(false);
   });
 
   it("PREDICTION_TEXT strips what the old pattern stripped", () => {
-    for (const text of samples) expect(text.replace(PREDICTION_TEXT, ""), text).toBe(text.replace(OLD_TEXT, ""));
+    // A case cut from a card stored with the old line shows a candidate no «Prediction:» of Nous's.
+    for (const text of samples) expect(decisionCase(decision(text, text))!.input.recommendation, text).not.toMatch(/(?:Πρόβλεψη|Prediction)\s*:/u);
   });
 
   it("decisionPredictedOption reads the option the old lazy capture read", () => {
-    for (const text of samples.filter((sample) => !/\b(?:yes|no)\b/i.test(sample) && !sample.includes("ναι") && sample !== "Prediction:  (80%)")) {
-      const old = OLD_OPTION.exec(text)?.[1]?.trim();
-      expect(decisionPredictedOption({ recommendation: text, body: "" }), text).toBe(old ? old.replace(/[.…]+$/u, "").trim().slice(0, 200) || null : null);
-    }
-    // The one change: a line with only "(N %)" names no option (the lazy capture read "(80%)" as one).
-    expect(decisionPredictedOption({ recommendation: "Prediction:  (80%)", body: "" })).toBeNull();
+    // Words in the recommendation or body name no option: only refs.prediction does.
+    for (const text of samples) expect(decisionPredictedOptionId(decision(text, text)), text).toBeNull();
   });
 
   it("stays fast on long runs of spaces and brackets (the old forms hung or took seconds)", () => {
     const spaces = " ".repeat(20_000);
-    expect(timed(() => predictionLine(`a${spaces}(${spaces}1 %${spaces}x`))).toBeLessThan(200);
-    expect(timed(() => predictionLine(`a${spaces}(${spaces}`))).toBeLessThan(200);
-    expect(timed(() => `x${spaces}y`.replace(PREDICTION_TEXT, ""))).toBeLessThan(200);
-    expect(timed(() => decisionPredictedOption({ recommendation: `Prediction: a${spaces}(`, body: `Prediction: b${spaces}x` }))).toBeLessThan(200);
+    expect(timed(() => decisionCase(decision(`Prediction: a${spaces}(${spaces}1 %${spaces}x`, `Prediction: b${spaces}x`)))).toBeLessThan(200);
+    expect(timed(() => decisionCase(decision(`a${spaces}(${spaces}`, `x${spaces}y`)))).toBeLessThan(200);
   });
 });
 
-it("slice 36's save-repeat-lines.ts reads the exact close advice standing-orders.ts writes (else its hold line falls back to «close it» silently)", () => {
-  const orders = readFileSync(new URL("../src/nous/standing-orders.ts", import.meta.url), "utf8");
-  expect(orders).toContain(": close it (space_close_pane) or give it its next work`");
-  expect(readFileSync(new URL("../src/nous/save-repeat-lines.ts", import.meta.url), "utf8")).toContain(String.raw`/: close it \(space_close_pane\) or give it its next work$/`);
+it("slice 36's save-repeat-lines.ts reads the exact close advice standing-orders.ts writes (else its hold line falls back to «close it» silently)", async () => {
+  expect(readFileSync(new URL("../src/nous/standing-orders.ts", import.meta.url), "utf8")).toContain("${SAVED_CLOSE_IT}`");
+  const lines = await saveRepeatLines({ saveRepeats: async () => new Map([["pane:a", `saved already (x)${SAVED_CLOSE_IT}`], ["pane:b", `saved already (y)${SAVED_CLOSE_IT}`]]),
+    roomCloseouts: async () => [{ pane: { id: "pane:a" }, closable: false, skip: "plan-open" }] } as never, "user:operator", "room:r", ["pane:a", "pane:b"]);
+  expect([...lines.values()]).toEqual([`saved already (x); space_close_pane holds it (plan-open): ${CLOSEOUT_NEXT["plan-open"]}`, `saved already (y)${SAVED_CLOSE_IT}`]);
 });

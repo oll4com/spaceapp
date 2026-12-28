@@ -16,7 +16,7 @@ export const NOUS_GOAL_WORK_TOOLS: Readonly<Record<string, NousGoalHistoryKind>>
   space_open_panes: "PANE", space_close_pane: "PANE", space_restart_pane: "PANE", space_stop_pane: "PANE", space_execute: "PANE", space_create_room: "PANE",
   space_copilot_control: "PANE", space_set_pane_model: "PANE",
   space_plan_create: "PLAN", space_plan_update: "PLAN", space_task_add: "PLAN", space_task_update: "PLAN",
-  space_ask_operator: "DECISION", space_withdraw_decision: "DECISION", space_settle_decision: "DECISION",
+  space_ask_operator: "DECISION", space_withdraw_decision: "DECISION", space_settle_decision: "DECISION", space_record_operator_answer: "DECISION",
   space_notify_operator: "CARD", space_focus_pane: "CARD",
   space_request_done: "DONE"
 };
@@ -67,7 +67,8 @@ export function buildGoalHistory(sources: GoalHistorySources): NousGoalHistoryEn
     if (text !== lastWait) changedWaits.add(event.id);
     lastWait = text;
   }
-  const waitTitle = (text: string) => /^waits on/i.test(text) ? text : `Waits on ${text}`;
+  const WAITS_ON = "Waits on ";
+  const waitTitle = (text: string) => text.toLowerCase().startsWith(WAITS_ON.toLowerCase()) ? text : `${WAITS_ON}${text}`;
 
   // The goal's turns: from their facts, or the answer alone when a turn left no facts.
   const turns = new Map<string, { turnId: string; startedAt: string; endedAt: string; status: NousTurnFacts["status"]; costUsd: number | null }>();

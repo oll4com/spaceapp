@@ -1,5 +1,9 @@
 import { categorizeFailureCode, isSafeErrorCode, type FailureCategory } from "@space/contracts";
 import { MetricsRegistry } from "@space/runtime";
+import { ServiceError } from "@temporalio/client";
+
+const GRPC_DEADLINE_EXCEEDED = 4;
+const GRPC_UNAVAILABLE = 14;
 
 /**
  * Process-wide API domain metrics that services record without access to the
@@ -27,10 +31,9 @@ export type WorkflowStartOutcome = "STARTED" | "SIGNALED" | "ALREADY_STARTED" | 
 export function workflowStartErrorCode(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   if (isSafeErrorCode(code)) return code;
-  const name = error instanceof Error ? error.name : "";
-  const message = error instanceof Error ? error.message : "";
-  if (/timeout|deadline/i.test(name) || /deadline exceeded|timed out|timeout/i.test(message)) return "TEMPORAL_START_TIMEOUT";
-  if (/Transport|Connection|ServiceError/i.test(name) || /ECONNREFUSED|UNAVAILABLE|connect/i.test(message)) return "TEMPORAL_UNAVAILABLE";
+  const grpc = code ?? (error as { cause?: { code?: unknown } } | null)?.cause?.code;
+  if (grpc === GRPC_DEADLINE_EXCEEDED) return "TEMPORAL_START_TIMEOUT";
+  if (grpc === GRPC_UNAVAILABLE || error instanceof ServiceError) return "TEMPORAL_UNAVAILABLE";
   return "TURN_START_FAILED";
 }
 

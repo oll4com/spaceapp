@@ -259,7 +259,7 @@ export class PostgresDotHomeRepository implements DotHomeRepository {
     const rows = await this.pool.query<{ calledAt: string; dotId: string | null; model: string; status: "COMPLETED" | "FAILED"; candidates: number;
       notices: number; usage: unknown; cost: unknown }>(`SELECT called_at AS "calledAt", dot_id AS "dotId", model, status, candidates, notices, usage, cost
       FROM dot_proactive_usage WHERE owner_user_id=$1 AND called_at > $2::timestamptz - make_interval(days => $3) AND called_at <= $2::timestamptz
-      ORDER BY called_at DESC LIMIT 5000`, [owner, now, window]);
+      ORDER BY called_at DESC`, [owner, now, window]);
     // A row this build cannot read counts as a call with unknown usage and cost, never as zero.
     const unknownCost = { status: "UNKNOWN" as const, amountUsd: null, source: null, observedAt: null, priceCatalogVersion: null, reason: "The recorded cost could not be read." };
     return summarizeDotProactiveUsage(rows.rows.map((row) => ({ ...row, calledAt: new Date(row.calledAt).toISOString(),

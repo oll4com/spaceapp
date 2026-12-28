@@ -9,12 +9,15 @@ export const REOPEN_ALL_NOTE = "reopen-all-plans";
 
 export interface ReopenAllOrder { order: string; at: string; planIds: string[] }
 
+const ORDER = "Operator order";
+const REOPENED = "every closed plan with work left was reopened: ";
+const NOTE_HEAD = new RegExp(`^${ORDER} (\\S+) \\(([^)]+)\\): ${REOPENED}([^.]*)\\.`);
 /** The note's text names the order, its time and the plans, readable by Nous and parsed back here. */
-export const reopenAllNoteText = (entry: ReopenAllOrder) => `Operator order ${entry.order} (${entry.at}): every closed plan with work left was reopened: ${entry.planIds.join(", ")}. `
+export const reopenAllNoteText = (entry: ReopenAllOrder) => `${ORDER} ${entry.order} (${entry.at}): ${REOPENED}${entry.planIds.join(", ")}. `
   + "Do not park them or close them with work left without a newer operator message (space_plan_update order).";
 
 export function parseReopenAll(text: string | undefined): ReopenAllOrder | null {
-  const match = /^Operator order (\S+) \(([^)]+)\): every closed plan with work left was reopened: ([^.]*)\./.exec(text ?? "");
+  const match = NOTE_HEAD.exec(text ?? "");
   return match ? { order: match[1]!, at: match[2]!, planIds: match[3]!.split(/,\s*/).filter(Boolean) } : null;
 }
 
@@ -64,7 +67,7 @@ export function planCloseCheck(input: { plan: ClipboardItem | null; planRef: str
   if (input.reopened && (input.park || (closing && openSteps.length))) return { hold: ["The operator reopened it", input.reopened], parkedOpen: false };
   const parkedOpen = closing && openSteps.length > 0 && !ordered && willBeParked;
   if (closing && openSteps.length && !ordered && !willBeParked) return { parkedOpen, hold: ["Park it or drop its steps", `${openSteps.length} step(s) are still open (${openSteps.map((step) => `step ${step.order}`).join(", ")}). `
-    + "A plan with work left stays open: give park {reason, conditions} to hold it open until they are met, or mark each open step FAILED with the reason it is dropped and close it at 100%."] };
+    + "A plan with work left stays open: give park {reason, conditions} to hold it open until they are met, or mark each open step CANCELLED with the reason it is dropped and close it at 100%."] };
   // A plan closed while it waits on the operator drops the wait and its Needs you card (plan-needs-you.ts reads open plans only) (nous_msg:f7b5fb39).
   if (closing && input.waitsOperator !== null && !willBeParked) return { parkedOpen, hold: ["It still waits on the operator", `${input.planRef} waits on the operator: "${input.waitsOperator}". Closing it drops that wait and its Needs you card. `
     + "If the operator answered, clear it in the same call (waitsOn: null); if the answer is still due, park it with a condition who OPERATOR so the card stays."] };

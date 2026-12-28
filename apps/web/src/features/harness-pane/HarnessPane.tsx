@@ -141,13 +141,11 @@ export function HarnessPane({ pane, workspaceTextSize, isVisible = true }: Harne
             __SPACE_HARNESS_DEBUG__?: { failedResources?: string[]; errors?: unknown[] };
           })
         | null;
-      const frameDocument = iframeRef.current?.contentDocument;
-      const loaderLive = frameWindow?.__ModuleLoader__?.mode === "live";
-      const loadingPlugins =
-        frameDocument?.body?.innerText.includes("Loading plugins...") === true;
+      const loaderMode = frameWindow?.__ModuleLoader__?.mode;
+      const loadingPlugins = loaderMode !== undefined && loaderMode !== "live";
       const hasFailedResources =
         (frameWindow?.__SPACE_HARNESS_DEBUG__?.failedResources?.length ?? 0) > 0;
-      if (((!loaderLive && loadingPlugins) || hasFailedResources) && frameRevision < 3) {
+      if ((loadingPlugins || hasFailedResources) && frameRevision < 3) {
         setFrameRevision((revision) => revision + 1);
       }
     }, 10_000);

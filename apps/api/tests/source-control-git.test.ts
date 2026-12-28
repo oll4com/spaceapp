@@ -207,7 +207,7 @@ describe("native source control", () => {
     await writeFile(join(root, "file.txt"), "staged\n"); git("add", ".");
     const hook = join(root, ".git/hooks/pre-commit"); await writeFile(hook, "#!/bin/sh\nexit 1\n"); await chmod(hook, 0o755);
     const status = await engine.status(root);
-    await expect(engine.operate(root, { operation: "commit", expectedVersion: status.version, message: "blocked" })).rejects.toThrow();
+    await expect(engine.operate(root, { operation: "commit", expectedVersion: status.version, message: "blocked" })).rejects.toThrow(/commit hooks/);
     expect((await engine.status(root)).staged).toHaveLength(1);
   });
   it("reports a completed commit when push fails, allowing Push to be retried", async () => {
@@ -216,6 +216,8 @@ describe("native source control", () => {
     const result = await engine.operate(root, { operation: "commit-push", expectedVersion: status.version, message: "persisted", remoteUrl: "https://127.0.0.1:1/proof.git" });
     expect(result).toMatchObject({ ok: false, committed: true, pushed: false });
     expect(git("log", "-1", "--format=%s").trim()).toBe("persisted");
+    // An unreachable remote refused no ref, whatever words the failure carries.
+    await expect(runGit(root, ["push", "--porcelain", "--", "https://127.0.0.1:1/rejected-conflict.git", "HEAD:refs/heads/main"])).rejects.toThrow(/Git operation failed/);
     expect(result.snapshot.staged).toHaveLength(0);
   });
   it("rejects stage selections that include clean files outside the displayed snapshot", async () => {

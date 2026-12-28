@@ -1,3 +1,4 @@
+import { providerNoticeKind } from "../cli-adapters/notices.js";
 import { randomBytes } from "node:crypto";
 import {
   AgentArena,
@@ -33,7 +34,6 @@ import {
   CLAUDE_ACCOUNT_PATTERN,
   ProviderFailure,
   providerForModel,
-  providerNoticeKind,
   requestAgentReply,
   type AgentRequester,
   type ArenaProviderId

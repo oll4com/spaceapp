@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CredentialHost } from "../cli-auth-transfer.js";
+import { saysInstallRunning } from "../cli-adapters/notices.js";
 import type { NousRunResult } from "./service.js";
 import { nousCloudModelFamily } from "./nous-cloud-operator.js";
 import { NOUS_CLOUD_BUILT_IN_ROUTES } from "./nous-cloud-policy.js";
@@ -28,9 +29,10 @@ export function nousCloudGatewaySteps(gateway: { baseUrl: string; apiKey: string
     // An unreachable Gateway (no route, blackholed) would hang the step to its end: any HTTP answer within the probe's time means it is there.
     reached ??= fetch(`${gateway.baseUrl.replace(/\/$/, "")}/models`, { headers: { authorization: `Bearer ${gateway.apiKey}` }, signal: AbortSignal.any([step, AbortSignal.timeout(NOUS_CLOUD_PROBE_MS)]) })
       .then(async (answer) => { await answer.body?.cancel(); return true; }, () => false);
-    if (!await reached) throw new Error(NOUS_GATEWAY_UNREACHABLE_STEP);
+    if (!await reached) throw Object.assign(new Error(NOUS_GATEWAY_UNREACHABLE_STEP), { code: "GATEWAY_UNREACHABLE" });
     const r = await openCode({ ...tools, system: withModelNote(tools.system, route === "auto" ? AUTO_ROUTE_MODEL : route), gateway: { ...gateway, route } }, step, onText);
     const used = Object.keys(r.tokens ?? {})[0] ?? route;
+    // format: id-prefix
     const model = route === "auto" && /^(space\/)?auto$/.test(used) ? AUTO_ROUTE_MODEL : used;
     // A CLI container older than the Gateway turn (run-spaceapp 1.2.4) ignores `gateway` and answers on OpenCode's free model: never on a box (operator 29/11).
     if (model.startsWith("opencode/")) throw new Error(NOUS_FREE_MODEL_REFUSED);
@@ -39,7 +41,6 @@ export function nousCloudGatewaySteps(gateway: { baseUrl: string; apiKey: string
 }
 
 
-const INSTALL_RUNNING = /installation is already running/;
 const INSTALL_POLL_MS = 2_000;
 /**
  * A box's Claude Code step waits out an install another turn started (30/11 lab, reset box: a background turn installed Claude Code, the operator's
@@ -47,8 +48,8 @@ const INSTALL_POLL_MS = 2_000;
  */
 export async function afterRunningInstall(run: () => Promise<NousRunResult>, step: AbortSignal, poll = INSTALL_POLL_MS): Promise<NousRunResult> {
   for (;;) {
-    const result = await run().catch((error: unknown) => { if (!INSTALL_RUNNING.test(error instanceof Error ? error.message : String(error))) throw error; return null; });
-    if (result && !(result.isError && INSTALL_RUNNING.test(result.text))) return result;
+    const result = await run().catch((error: unknown) => { if (!saysInstallRunning(error instanceof Error ? error.message : String(error))) throw error; return null; });
+    if (result && !(result.isError && saysInstallRunning(result.text))) return result;
     await delay(poll, undefined, { signal: step });
   }
 }

@@ -5,3 +5,5 @@ await Promise.all([import("./worker.js"), import("./memory-mutation-worker.js"),
   console.error(JSON.stringify({ service: "space-native-workers", status: "failed", error: error instanceof Error ? error.message : String(error) }));
   process.exit(1);
 });
+// Each import ends when its worker has drained; open sockets then kept the process up until the supervisor's SIGKILL, 10 s into every quit (23/12).
+process.exit();

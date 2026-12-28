@@ -26,6 +26,8 @@ export interface MarketingCopilotSchedulerDeps {
 
 // Once a minute, like the Mail Copilot: 27/10 four Reddit replies approved in the rail at 11:53 UTC (no schedule) waited 3 hours.
 const DEFAULT_INTERVAL_MS = 60_000;
+/** Readings due at different hours share one run started for them alone; any other run reads them too. In memory: an API restart allows one more. */
+const MEASURE_GAP_MS = 12 * 3_600_000;
 
 /**
  * Approved posts whose time has come (an approved post without a schedule at once) get published without the operator pressing
@@ -41,6 +43,7 @@ export function createMarketingCopilotScheduler(deps: MarketingCopilotSchedulerD
   let timer: NodeJS.Timeout | null = null;
   let first: NodeJS.Timeout | null = null;
   let running = false;
+  const measuredAt = new Map<string, number>();
   async function tick(): Promise<{ started: number; notified: number }> {
     if (running) return { started: 0, notified: 0 };
     running = true;
@@ -56,32 +59,46 @@ export function createMarketingCopilotScheduler(deps: MarketingCopilotSchedulerD
         for (const pane of marketing) panes.add(room.ownerUserId, room, pane);
         listed.push({ room, owner: room.ownerUserId, open: marketing.filter((candidate) => !candidate.isClosed) });
       }
-      const active = new Set<string>();
       const measuring = new Set<string>();
-      for (const { owner, open } of listed) for (const pane of open) if (await deps.hasActiveRun(pane)) { active.add(pane.id); measuring.add(owner); }
-      for (const { room, owner, open } of listed) {
-        for (const pane of open) {
-          try {
-            if (deps.version) await deps.service.proposeReleaseCampaign(owner, pane, deps.version);
-            if (deps.service.settingsOf(pane).paused) continue;
-            await reopener.briefsWait(owner, "Marketing Copilot", room, pane, await deps.service.pendingBriefs(owner, pane));
-            if (active.has(pane.id)) continue;
-            const due = await deps.service.duePosts(owner, pane);
-            const measure = !due.length && !measuring.has(owner) && (await deps.service.postsToMeasure(owner)).length > 0;
-            // 31/10 (operator: idle panes with waiting briefs): a brief waiting after the agent ended its run starts one too, not only due posts.
-            if (!due.length && !measure && !await deps.service.pendingBriefs(owner, pane)) continue;
-            if (!(await deps.hasAgent(pane))) {
-              if (!due.length) continue;
-              await deps.notifyDue(owner, room, pane, due);
-              notified += 1;
-            } else if (!deps.ready || await deps.ready(pane)) {
-              await deps.startRun(owner, pane);
-              measuring.add(owner);
-              started += 1;
-            }
-          } catch (error) {
-            deps.log.warn({ err: error, paneId: pane.id }, "Marketing Copilot scheduler could not handle a pane");
+      // Posts are owner-wide: one a running pane serves (or a pane started this tick) starts no second run (14 days: 26 of 86 runs took nothing).
+      const claimed = new Set<string>();
+      const idle: Array<{ room: Room; owner: string; pane: Pane; due: MarketingPost[]; agent: boolean }> = [];
+      for (const { room, owner, open } of listed) for (const pane of open) {
+        try {
+          const active = await deps.hasActiveRun(pane);
+          if (active) measuring.add(owner);
+          if (deps.version) await deps.service.proposeReleaseCampaign(owner, pane, deps.version);
+          if (deps.service.settingsOf(pane).paused) continue;
+          await reopener.briefsWait(owner, "Marketing Copilot", room, pane, await deps.service.pendingBriefs(owner, pane));
+          const due = await deps.service.duePosts(owner, pane), agent = await deps.hasAgent(pane);
+          if (!active) idle.push({ room, owner, pane, due, agent });
+          else if (agent) for (const post of due) claimed.add(post.id);
+        } catch (error) {
+          deps.log.warn({ err: error, paneId: pane.id }, "Marketing Copilot scheduler could not handle a pane");
+        }
+      }
+      // A pane with an agent before one that can only notify, and the pane that drafted a due post (its browser holds the account) before the others.
+      const rank = (entry: (typeof idle)[number]) => (entry.agent ? 0 : 2) + (entry.due.some((post) => post.paneId === entry.pane.id) ? 0 : 1);
+      for (const { room, owner, pane, due: all, agent } of idle.sort((left, right) => rank(left) - rank(right))) {
+        try {
+          const due = all.filter((post) => !claimed.has(post.id));
+          const measure = !due.length && !measuring.has(owner) && Date.now() - (measuredAt.get(owner) ?? 0) >= MEASURE_GAP_MS && (await deps.service.postsToMeasure(owner)).length > 0;
+          // 31/10 (operator: idle panes with waiting briefs): a brief waiting after the agent ended its run starts one too, not only due posts.
+          const briefs = await deps.service.pendingBriefs(owner, pane);
+          if (!due.length && !measure && !briefs) continue;
+          if (!agent) {
+            if (!due.length) continue;
+            await deps.notifyDue(owner, room, pane, due);
+            notified += 1;
+          } else if (!deps.ready || await deps.ready(pane)) {
+            await deps.startRun(owner, pane);
+            for (const post of due) claimed.add(post.id);
+            measuring.add(owner);
+            if (measure && !briefs) measuredAt.set(owner, Date.now());
+            started += 1;
           }
+        } catch (error) {
+          deps.log.warn({ err: error, paneId: pane.id }, "Marketing Copilot scheduler could not handle a pane");
         }
       }
       // Queue item 44: due posts or waiting briefs and no open Marketing pane: the owner's newest closed one reopens (its run starts on a later tick).

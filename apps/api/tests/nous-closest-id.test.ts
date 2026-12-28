@@ -57,7 +57,7 @@ describe("stale ids in tool calls (the reviewed slips, end to end)", () => {
   });
 
   it("a pane id with a dropped character names the pane it meant", async () => {
-    const sent = await f.execute("space_notify_operator", { room: "Bruno", pane: "pane:jbmOGsRVVd9", title: "Sign-in", items: [{ text: "Approve" }], checked: ["Vault: none"] } as never, ctx);
+    const sent = await f.execute("space_notify_operator", { room: "Bruno", pane: "pane:jbmOGsRVVd9", title: "Sign-in", items: [{ hands: "SIGN_IN", text: "Approve" }], checked: ["Vault: none"] } as never, ctx);
     expect(sent).toMatchObject({ ok: false, result: expect.stringContaining("No room of yours holds a pane pane:jbmOGsRVVd9, open or closed: did you mean Hugo (pane:jfbmOGsRVVd9) in Bruno?") });
   });
 });

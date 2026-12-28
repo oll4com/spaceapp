@@ -136,6 +136,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
       const models = string(payload?.models).split("\n").flatMap((line) => {
         const [id, label] = line.split("\t").map((part) => part.trim());
         // This native runner targets Gemini and Antigravity's Claude models. Thinking variants are encoded in the native model id.
+        // format: id-prefix
         return id && /^(?:gemini|claude)-/.test(id) ? [{ id, label: label || id, efforts: ["none"] }] : [];
       });
       if (!models.length) {
@@ -183,12 +184,12 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
   }
 
   // The Gemini provider itself offers Gemini models only; Antigravity's Claude models are its own Space route (`antigravityClaude`).
-  async function providerOption({ id, name, gateway: provider }: typeof PROVIDERS[number] | typeof AZURE, { accounts, accountsAvailable }: Awaited<ReturnType<typeof accountState>>, antigravityClaude = false, apiKey = false): Promise<NousProviderOption> {
+  async function providerOption({ id, name, gateway: provider }: typeof PROVIDERS[number] | typeof AZURE, { accounts, accountsAvailable }: Awaited<ReturnType<typeof accountState>>, antigravityClaude = false, apiKey = false): Promise<NousProviderOption & { code?: string }> {
     const base = { id, name, available: false, models: [] as NousProviderModel[] };
     if (options.publicCredentialHost && id !== "claude") {
       return { ...base, reason: "This installation's credential container does not support this Nous provider yet." };
     }
-    if (!accountsAvailable) return { ...base, reason: "The active provider accounts could not be checked." };
+    if (!accountsAvailable) return { ...base, reason: "The active provider accounts could not be checked.", code: "GATEWAY_UNREACHABLE" };
     const pace = (id === "claude" && apiKey && options.apiBudget) ? await options.apiBudget().catch(() => null) : null;
     const keyBlocked = Boolean(pace?.stop || (typeof pace?.remainingUsd === "number" && pace.remainingUsd <= 0));
     // The key route counts only the API-key account: its Gateway key ("Claude API credits (CLIs)") is scoped to it, so a Max account never serves it (12-10: QUOTA_EXCEEDED key, route still tried).
@@ -197,17 +198,19 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     const catalog = async () => (await modelsFor(id as CatalogProvider)).filter((model) => antigravityClaude || id !== "gemini" || model.id.startsWith("gemini-"));
     // A provider out of quota keeps its models here so a saved choice on a Space route still validates; `list` hides them (operator rule 4/12).
     const listed = !active && accounts.some((account) => account.provider === provider) ? await catalog().catch(() => []) : [];
-    if (!active) return { ...base, models: listed, reason: id === "claude"
-      ? (apiKey ? (keyBlocked ? "Claude API monthly budget reached." : "The Claude API key is paused or out of quota.") : options.publicCredentialHost ? (options.nousCloudBox ? NOUS_CLOUD_NO_CLAUDE : NOUS_PUBLIC_NO_CLAUDE)
+    const pooled = id === "claude" || accounts.some((account) => account.provider === provider);
+    if (!active) return { ...base, models: listed, ...(pooled ? { code: "usage_limit_reached" } : {}), reason: id === "claude"
+      ? (apiKey ? (keyBlocked ? "Claude API monthly budget reached." : accounts.some((account) => account.provider === provider && account.planType?.toLowerCase() === "api")
+        ? "The Claude API key is paused or out of quota." : "No Claude API key is connected.") : options.publicCredentialHost ? (options.nousCloudBox ? NOUS_CLOUD_NO_CLAUDE : NOUS_PUBLIC_NO_CLAUDE)
         : "No active Claude subscription account. Claude API credits do not serve Nous.")
-      : accounts.some((account) => account.provider === provider) ? `Its Space Gateway accounts are paused or out of quota.`
+      : pooled ? `Its Space Gateway accounts are paused or out of quota.`
       : `No active ${name} account in Space Gateway. Add one under Space Gateway → Accounts.` };
     try {
       const models = await catalog();
       return models.length ? { ...base, models, available: true, reason: null }
         : { ...base, reason: "The provider did not advertise a supported Nous model." };
     } catch {
-      return { ...base, reason: "The provider model catalog is unavailable." };
+      return { ...base, reason: "The provider model catalog is unavailable.", code: "GATEWAY_UNREACHABLE" };
     }
   }
 
@@ -254,7 +257,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
       const view = antigravityView(accounts, route);
       // Operator 17/11 (nous_msg:35d3e36f8d414784bde8e43f): CLAUDE_OPENCODE is a normal route again; only an active key account keeps it available.
       const definition = own === "azure" ? AZURE : PROVIDERS.find((item) => item.id === own)!;
-      let option: Pick<NousProviderOption, "available" | "reason" | "models"> = await providerOption(definition, view, true, route === "CLAUDE_OPENCODE");
+      let option: Pick<NousProviderOption, "available" | "reason" | "models"> & { code?: string } = await providerOption(definition, view, true, route === "CLAUDE_OPENCODE");
       let capResetAt: string | null = null;
       // "No … model" only when the provider itself is up: an unavailable one keeps its own reason (no account, quota, catalog down).
       if (route === "ANTIGRAVITY") {
@@ -283,6 +286,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
         const millions = (tokens: number) => `${(tokens / 1e6).toFixed(1)}M`;
         if (spent) { const day = new Date(now()); capResetAt = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1)).toISOString(); }
         option = { ...option, models: BEDROCK_NOUS_MODELS, available: bedrockActive && !spent,
+          code: spent || (!bedrockActive && accounts.accounts.some((a) => a.provider === "BEDROCK")) ? "usage_limit_reached" : undefined,
           reason: !bedrockActive
             ? (accounts.accounts.some((a) => a.provider === "BEDROCK") ? "Its Space Gateway accounts are paused or out of quota."
               : "No active Bedrock account in Space Gateway. Add one under Space Gateway → Accounts.")
@@ -339,15 +343,15 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     const state = await accountState();
     // Operator rule 4/12 (space_memory:88f3f39e): a provider no account can serve lists no model; a saved choice shows as "(unavailable)".
     return Promise.all(PROVIDERS.map(async (provider) => provider.id === "space" ? spaceOption(state)
-      : providerOption(provider, state).then((option) => option.available ? option : { ...option, models: [] })));
+      : providerOption(provider, state).then(({ code: _code, ...option }) => option.available ? option : { ...option, models: [] })));
   }
 
   async function validate(choice: { provider: string; model: string; effort: string }): Promise<void> {
     // A slow unrelated model catalog must never delay an otherwise valid turn.
     const definition = PROVIDERS.find((item) => item.id === choice.provider);
-    const provider = !definition ? undefined : definition.id === "space" ? await spaceOption(await accountState(), true) : await providerOption(definition, await accountState());
-    const reject = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 400 }); };
-    if (!provider?.available) reject(provider?.reason ?? "This Nous provider is not available.");
+    const provider: (NousProviderOption & { code?: string }) | undefined = !definition ? undefined : definition.id === "space" ? await spaceOption(await accountState(), true) : await providerOption(definition, await accountState());
+    const reject = (message: string, code?: string): never => { throw Object.assign(new Error(message), { statusCode: 400, ...(code ? { code } : {}) }); };
+    if (!provider?.available) reject(provider?.reason ?? "This Nous provider is not available.", provider?.code);
     const model = provider!.models.find((item) => item.id === choice.model);
     if (!model) reject("The selected model is not available from this Nous provider.");
     const effort = (model!.efforts.length === 1 && model!.efforts[0] === "none") ? "none" : choice.effort;

@@ -13,7 +13,7 @@ async function openCopilotPanes(rooms: Rooms, listPanes: ListPanes): Promise<Arr
 
 /** 6-7/12: 4 GOAL turns called space_copilot_state bare after space_copilot_items (Mail/Marketing/Job items carry no pane): the refusal names the copilot panes. */
 export async function copilotPanesHint(tool: string, rooms: Rooms, listPanes: ListPanes): Promise<string> {
-  if (!/^space_copilot_(state|control|brief)$/.test(tool)) return "";
+  if (!["space_copilot_state", "space_copilot_control", "space_copilot_brief"].includes(tool)) return "";
   const lines = (await openCopilotPanes(rooms, listPanes)).map(({ room, pane }) => `{room: "${room.name}", pane: "${paneLabel(pane)}"} (${pane.mode})`);
   return lines.length ? ` Copilot panes: ${lines.join(", ")}.` : "";
 }

@@ -168,7 +168,7 @@ describe("Google account management and SSO", () => {
   it("clears all transaction cookies on provider cancellation", async () => {
     const u = user(), flow = await start(u.cookie);
     const res = await app.inject({ method: "GET", url: `/api/auth/google/callback?error=access_denied&state=${encodeURIComponent(flow.state!)}`, headers: { cookie: flow.cookies.join("; ") } });
-    for (const name of ["space_oauth_state", "space_oauth_pkce", "space_oauth_link_user", "space_oauth_mobile", "space_oauth_desktop_handoff"]) expect(res.cookies.find(c => c.name === name)?.value).toBe("");
+    for (const name of ["space_oauth_state", "space_oauth_pkce", "space_oauth_link_user", "space_oauth_desktop_handoff"]) expect(res.cookies.find(c => c.name === name)?.value).toBe("");
     expect(res.headers.location).toContain("googleLinkError");
   });
   it("scopes list/primary/delete to the owner and guards the final login including legacy unlink", async () => {

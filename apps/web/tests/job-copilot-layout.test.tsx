@@ -87,12 +87,12 @@ describe("job copilot rail", () => {
     const aside = stacked.container.querySelector(".jc-rail");
     expect(aside?.getAttribute("data-layout")).toBe("stacked");
     expect(aside?.getAttribute("data-collapsed")).toBeNull();
-    expect(stacked.container.querySelector(".jc-rail-tabs")?.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(stacked.container.querySelector('[role="tablist"]')?.getAttribute("aria-orientation")).toBe("horizontal");
     fireEvent.click(screen.getByRole("tab", { name: /browser/ }));
     expect(onSelect).toHaveBeenCalledWith("browser");
     cleanup();
     const split = render(<CopilotRail tabs={tabs} active="activity" collapsed layout="split" onSelect={onSelect}><div>body</div></CopilotRail>);
     expect(split.container.querySelector(".jc-rail")?.getAttribute("data-collapsed")).toBe("true");
-    expect(split.container.querySelector(".jc-rail-tabs")?.getAttribute("aria-orientation")).toBe("vertical");
+    expect(split.container.querySelector('[role="tablist"]')?.getAttribute("aria-orientation")).toBe("vertical");
   });
 });
