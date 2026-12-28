@@ -21,7 +21,7 @@ function wire() {
     store: { upsertUser: async (user: { id: string }) => ({ id: `${user.id}:stored` }), recordAuditEvent: async (event: unknown) => { audits.push(event); } },
     memoryGraphService: "graph", canonicalMemory: "canonical", memoryConsolidationCoordinator: "consolidation", memoryMutationCoordinator: "mutation", apiStartedAt: "2026-11-01T00:00:00Z",
     auth: { sessionSecret: "s".repeat(32) }, observability: "observability", workerReadinessChecker: "worker-ready", storageReadinessChecker: "storage-ready",
-    cliRuntimeVisibility: "visibility", healthMonitor: "health", systemTopologyService: "topology", serviceRestarter: "restarter",
+    cliRuntimeVisibility: "visibility", healthMonitor: "health", serviceRestarter: "restarter",
     serviceRestartCooldownPath: "/var/space/restart-cooldown.json"
   };
   const result = registerAdminRoutes(app as never, deps as never);
@@ -42,8 +42,7 @@ describe("admin routes wiring (ARCH-001 step 83)", () => {
     expect(arg("integration")).toEqual({ config: deps.config, store: deps.store, spaceCapabilityInventoryCollector: "inventory",
       routeOptions: deps.defaultRouteRateLimitOptions });
     expect(arg("operations")).toEqual({ apiStartedAt: "2026-11-01T00:00:00Z", config: deps.config, auth: deps.auth, store: deps.store, observability: "observability",
-      workerReadinessChecker: "worker-ready", storageReadinessChecker: "storage-ready", cliRuntimeVisibility: "visibility", healthMonitor: "health",
-      systemTopologyService: "topology", serviceRestarter: "restarter", serviceRestartCooldownPath: "/var/space/restart-cooldown.json",
+      workerReadinessChecker: "worker-ready", storageReadinessChecker: "storage-ready", cliRuntimeVisibility: "visibility", healthMonitor: "health", serviceRestarter: "restarter", serviceRestartCooldownPath: "/var/space/restart-cooldown.json",
       routeOptions: deps.defaultRouteRateLimitOptions });
   });
 

@@ -30,7 +30,6 @@ import type { CliAccountBalancer } from "./cli-account-balancer.js";
 import type { SourceControlService } from "./source-control/service.js";
 import type { VaultOverrides } from "./vault/wiring.js";
 import type { SystemHealthMonitor } from "./system-health-service.js";
-import type { SystemTopologyService } from "./system-topology-service.js";
 import type { MemoryEmbeddingBackfill } from "./memory-embedding-backfill.js";
 import type { CodexAppServerSocketControlService } from "@space/codex-app-server";
 import type {
@@ -86,7 +85,6 @@ import type { SystemServicesRunner } from "./service-services.js";
 import type { InvalidatableProvider, KernelCacheReclaimResult } from "./toolbar-system-services.js";
 import type { ToolbarModelStatsCollector } from "./toolbar-model-stats.js";
 import type { SystemAnalyticsService } from "./system-analytics-service.js";
-import type { OpencodeModelBenchService } from "./opencode-model-bench.js";
 import type { StreamingService } from "./streaming-service.js";
 import type { StreamingBotService } from "./streaming-bot-service.js";
 import type { CoreServiceRestarter, DeepSeekHarnessServiceController } from "./service-restarts.js";
@@ -98,7 +96,6 @@ import type { MemoryMutationCoordinator } from "./memory-mutation-coordinator.js
 import type { SpaceCapabilityInventoryCollector } from "./space-capability-inventory.js";
 import type { SpaceAgentAdapter, SpaceAgentControl } from "./space-agent.js";
 import type { RoomAgentWorkflowCoordinator } from "./room-agent.js";
-import type { RoomAgentChatModel } from "./room-agent-chat.js";
 import type { RoomActionExecutor } from "./room-actions.js";
 import type { RoomPlanInventoryProvider } from "./room-plan-inventory.js";
 import type { RoomTaskEvaluator } from "./room-task-evaluator.js";
@@ -124,6 +121,8 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   store?: SpaceStore;
   t3CodeServiceController?: T3CodeServiceController;
   agentFileDocxNormalizer?: AgentFileDocxNormalizer;
+  browserPageClassify?: import("./text-classifier.js").TextClassify;
+  copilotWordingRead?: import("./text-classifier.js").TextRead;
   appDiagnosticsService?: AppDiagnosticsService;
   activityLogService?: ActivityLogService;
   eventBus?: SpaceEventBus;
@@ -143,8 +142,6 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   dotEvalsRepository?: DotEvalsRepository;
   /** Stage 6 tests: Slack and Teams threads without a database. */
   channelsRepository?: ChannelsRepository;
-  /** Room Agent conversation model; tests inject a scripted stream. */
-  roomAgentChatModel?: RoomAgentChatModel;
   nousRunner?: NousRunner;
   /** Nous Computer's headless hub: Nous turns run in the owner's tenant cell (server.ts gives it with SPACE_CELLS_* set). */
   nousComputer?: NousWiringOptions["computer"];
@@ -247,9 +244,7 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   mailCopilotKickoff?: (pane: Pane, run: MailCopilotRun) => Promise<void>;
   /** false: no Gmail history polling (tests call the sync themselves). */
   mailCopilotSync?: boolean;
-  opencodeModelBenchService?: OpencodeModelBenchService | null;
   healthMonitor?: SystemHealthMonitor;
-  systemTopologyService?: SystemTopologyService;
   streamingService?: StreamingService;
   streamingBotService?: StreamingBotService;
   toolbarCliSessionReaper?: () => Promise<CliHostReapAggregate>;

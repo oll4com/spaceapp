@@ -7,7 +7,7 @@ const holdEvidence = (error: unknown): Record<string, unknown> => { const code =
 import { liveWatchedTask, liveWatchSubmission } from "./live-watch-identity.js";
 import { terminalRenderAuditEvidenceSchema, terminalRenderBatchSchema, terminalRenderFreshnessMs, type TerminalRenderObservation, type controlScreenshotViewports, controlCaptureAspects } from "@space/contracts";
 import { createHash } from "node:crypto";
-import { appendFileSync, promises as fsPromises } from "node:fs";
+import { appendFileSync, mkdirSync, promises as fsPromises } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { controlExecuteSchema, controlLayoutSchema, controlOperationSchema, controlScheduleSchema, controlWatchSchema, controlToolSchemas, controlToolDescriptions, controlResourceOperations, controlInspectSections, SPACE_CONTROL_VERSION, cliToggleRuntimeIds,
@@ -18,7 +18,7 @@ import { controlExecuteSchema, controlLayoutSchema, controlOperationSchema, cont
 import { LockTimeoutError, type ControlRecord, type ControlRepository } from "@space/db";
 import { makeSpaceId, nowIso, SpaceConflictError, SpaceNotFoundError, redactMemoryText, type SpaceStore } from "@space/runtime";
 import type { RoomPaneController, RoomPaneObservation } from "./room-pane-control.js";
-import { isCliPane, sameModelId } from "./pane-guards.js";
+import { isCliPane, reopenedColor, sameModelId } from "./pane-guards.js";
 import { CliTaskNotResumableError } from "./unified-cli-task-registry.js";
 import { type ControlActor, resolveControlSettingsAction, executeControlPluginAction, restoreControlSettingsSnapshot, executeControlAppearanceAction, ALLOWED_APPEARANCE_THEMES, controlPluginActionSchema, controlRollbackSchema } from "./space-control-settings.js";
 import type { DecisionsService } from "./decisions-service.js";
@@ -58,14 +58,9 @@ function assertControlRuntime(pane: Pane, p: 1 | 2 = 2) {
   if (!supportsControlRuntime(pane, p)) throw new SpaceConflictError("Native controls for this CLI runtime are not supported.");
 }
 
-const FORBIDDEN_SECURITY_PATTERNS = [
-  // format: secret-redaction
-  /password|secret|api[_-]?key|auth[_-]?token|bearer|credential|private[_-]?key/i,
-  /sudo/i,
-  /shadow/i,
-  /root/i,
-  /ssh/i
-];
+// Matched on an input's field names, never on its values: credentials and the host's own access.
+// format: secret-redaction
+const FORBIDDEN_KEY = /password|secret|api[_-]?key|auth[_-]?token|bearer|credential|private[_-]?key|sudo|shadow|root|ssh/i;
 export function assertSecurityPolicy(spec: ControlAction): void {
   if (spec.kind === "resource" && spec.input && typeof spec.input === "object") {
     const pending: unknown[] = [spec.input];
@@ -75,10 +70,8 @@ export function assertSecurityPolicy(spec: ControlAction): void {
      if (!value || typeof value !== "object" || visited.has(value)) continue;
      visited.add(value);
      for (const [key, child] of Object.entries(value)) {
-      for (const pattern of FORBIDDEN_SECURITY_PATTERNS) {
-        if (pattern.test(key)) {
-          throw new SpaceConflictError(`Security violation: Direct modification of '${key}' is forbidden. Credentials, secrets, and auth tokens cannot be modified via Space Control.`);
-        }
+      if (FORBIDDEN_KEY.test(key)) {
+        throw new SpaceConflictError(`Security violation: Direct modification of '${key}' is forbidden. Credentials, secrets, and auth tokens cannot be modified via Space Control.`);
       }
       pending.push(child);
      }
@@ -87,7 +80,11 @@ export function assertSecurityPolicy(spec: ControlAction): void {
 }
 /** A browser unseen this long no longer receives control commands; it heartbeats every CONTROL_CLIENT_HEARTBEAT_MS (web) and releases itself on blur. */
 export const CONTROL_CLIENT_LIVE_MS = 10_000;
-export function createSpaceControl(options:{store:SpaceStore;repository:ControlRepository;controller:RoomPaneController;
+const WATCH_PASSED = "SPACE_VERIFICATION=PASSED", WATCH_FAILED = "SPACE_VERIFICATION=FAILED";
+/** The agent's last verdict; Space's own request never spells one out, so its echo on the pane counts as none (not passed). */
+const watchVerificationPassed = (text: string) => text.lastIndexOf(WATCH_PASSED) > text.lastIndexOf(WATCH_FAILED);
+
+export function createSpaceControl(options:{installRoot?:string;store:SpaceStore;repository:ControlRepository;controller:RoomPaneController;
   phase?: 1 | 2;
   /** How long a watch or schedule tick waits for its pane's read before it tries again next tick (default 8 s, under the lock's 30 s). */
   observeBudgetMs?: number;
@@ -122,6 +119,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   pluginsService?: Pick<PluginsService, "getPlugins" | "connectPlugin" | "disconnectPlugin">;
 }) {
  const {store,controller}=options;
+ // This instance's own var: dev cannot write stable's.
+ const incidentDir=`${options.installRoot??SPACE_INSTALL_ROOT}/var/live-voice-logs`;
  // Watch, schedule and operation records are only written through this
  // wrapper, so an idle control loop can wake on the next 1 s tick after any
  // new or changed work instead of polling the table every second.
@@ -968,7 +967,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      }else if(spec.kind==="pane"&&["reopen","restart","resume","start"].includes(spec.operation)){
       const priorSession=pane.mode==="TERMINAL"?await lastCli(pane):null;
       let fresh=false;
-      if(pane.isClosed)pane=await store.updatePane(pane.id,{isClosed:false,status:"IDLE"},traceId);
+      if(pane.isClosed)pane=await store.updatePane(pane.id,{isClosed:false,status:"IDLE",categoryColor:reopenedColor(pane.categoryColor,traceId)},traceId);
       if(spec.operation==="restart")await options.relaunchHungBrowser?.(pane);
       // Only an explicit start starts a rail-tab CLI; opening such a pane never does (operator decision 2026-10-23).
       // 4/12: restart of a copilot pane relaunched only its Chrome yet read COMPLETED, so Nous restarted frozen Dino/Zoe and Bob hourly for days.
@@ -1729,7 +1728,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
        value.status="VERIFYING";value.updatedAt=nowIso();
        const traceId=makeSpaceId("trace_verification");
        const submittedAt = nowIso();
-       const receipt = await options.send(pane,value.verificationPrompt,traceId);
+       const receipt = await options.send(pane,`${value.verificationPrompt}\n\nEnd your answer with SPACE_VERIFICATION= and then PASSED or FAILED, as one word.`,traceId);
        value.submission = liveWatchSubmission(observed, receipt, submittedAt);
        value.targetTaskRef = value.submission.turnId;
        value.auditTrail.push({timestamp:nowIso(),status:"VERIFYING",detail:"Primary task completed. Running independent verification.",evidence:{traceId}});
@@ -1748,7 +1747,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      if(observed.state==="RUNNING")return;
      const verificationTask = liveWatchedTask(value, observed);
      if (!verificationTask || !["COMPLETED", "FAILED", "INTERRUPTED"].includes(verificationTask.status)) return;
-     const verificationFailed=verificationTask.status !== "COMPLETED" || observed.state==="ERROR"||observed.state==="EXITED"||/fail|error|mismatch/i.test((observed.text || "").slice(-1000));
+     const verificationFailed=verificationTask.status !== "COMPLETED" || observed.state==="ERROR"||observed.state==="EXITED"||!watchVerificationPassed(observed.text || "");
      if(verificationFailed){
       if(value.retriesCount<value.maxRetries&&value.remediationPrompt){
        value.retriesCount+=1;value.status="RUNNING";value.taskState="RUNNING";value.updatedAt=nowIso();
@@ -2108,7 +2107,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
           failedTools: failedTools.map(f => ({ tool: f.tool, error: f.error })),
           agentHandoffPrompt
         }) + "\n";
-        appendFileSync(`${SPACE_INSTALL_ROOT}/var/live-voice-logs/debug-incidents.jsonl`, line);
+        mkdirSync(incidentDir, { recursive: true });
+        appendFileSync(`${incidentDir}/debug-incidents.jsonl`, line);
       } catch { /* The incident log is best-effort; the tool test result is still returned. */ }
     }
 
@@ -2216,7 +2216,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
 
     let recentIncidents: unknown[] = [];
     try {
-      const content = await fsPromises.readFile(`${SPACE_INSTALL_ROOT}/var/live-voice-logs/debug-incidents.jsonl`, "utf8");
+      const content = await fsPromises.readFile(`${incidentDir}/debug-incidents.jsonl`, "utf8");
       recentIncidents = content.trim().split("\n").filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean).slice(-5);
     } catch { /* No incident log yet: the count stays 0. */ }
 

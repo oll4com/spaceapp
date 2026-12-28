@@ -1,4 +1,5 @@
 import type { Pane, Room } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { atEmptyPrompt } from "./room-agent-autopilot.js";
 import type { RoomPaneObservation } from "./room-pane-control.js";
 
@@ -88,7 +89,11 @@ export function createCopilotBriefWatch(deps: {
       const seen = new Set<string>();
       for (const room of await deps.store.listRooms()) {
         if (!room.ownerUserId) continue;
-        for (const pane of await deps.store.listPanes(room.id)) {
+        let panes: Pane[];
+        try { panes = await deps.store.listPanes(room.id); }
+        // A temporary room may be deleted between the two reads.
+        catch (error) { if (error instanceof SpaceNotFoundError) continue; throw error; }
+        for (const pane of panes) {
           const source = deps.sources[pane.mode];
           if (!source || pane.isClosed) continue;
           seen.add(pane.id);

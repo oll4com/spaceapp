@@ -5,6 +5,7 @@ import { AgentAccountField, useCopilotAccounts } from "../copilot-kit/AgentAccou
 import { copilotAgentLabel, loadPaneAccountProfileId, type CopilotRuntimeOption } from "../copilot-kit/copilot-runtimes.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { Bell, BellOff } from "../ui-theme/app-icons.js";
+import { CopilotStarters } from "../copilot-kit/CopilotCommandBar.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { GmailConsentActions, gmailAccessLabel } from "./AccountsView.js";
 import { senderHue, senderInitial } from "./MailClient.js";
@@ -158,6 +159,7 @@ export function SetupTab({ pane, settings, accounts, runtimeOptions, switching, 
               if ((value || null) !== settings.settings.signature) patch("Signature", { signature: value || null });
             }} /></label>
           <SpaceToggle label={t("Paused")} detail={t("The copilot opens no new work item while paused; the mailbox keeps working.")} checked={settings.settings.paused} disabled={busy} onChange={(checked) => patch("Paused", { paused: checked })} />
+          <CopilotStarters copilot="MAIL" />
           <SpaceToggle label={t("Needs-you notifications")} detail={t("Reviews, questions and rule proposals the copilot waits on.")} checked={settings.settings.notifications.needsYou} disabled={busy}
             onChange={(checked) => patch("Notifications", { notifications: { ...settings.settings.notifications, needsYou: checked } })} />
           <SpaceToggle label="Telegram" detail={t("Needs-you moments also go to the paired Telegram bot (Settings → Telegram).")} checked={settings.settings.notifications.telegram} disabled={busy}

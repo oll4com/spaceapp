@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NEEDS_YOU_GROUPS, needsYouGroup, type ClipboardItem, type NeedsYouGroup, type NousDecision,
   type NousOverview, type NousPaneBoard, type NousPlanHold, type SpaceNotification } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { DockIconButton, DockState } from "../dock-kit/DockKit.js";
 import { useNotificationStore } from "../notifications/notification-store.js";
@@ -30,13 +31,13 @@ async function allNeedsYou(): Promise<SpaceNotification[]> {
 
 export function useNeedsYouRequests(active: boolean): SpaceNotification[] | null {
   const { items } = useNotificationStore();
-  const [requests, setRequests] = useState<SpaceNotification[] | null>(null);
+  const [requests, setRequests] = useKeptState<SpaceNotification[]>("needsYou");
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
     void allNeedsYou().then((result) => { if (!cancelled) setRequests(result); }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [active, items]);
+  }, [active, items, setRequests]);
   return requests;
 }
 
@@ -81,7 +82,7 @@ export function NousNeedsYou({ requests, decisions = [], renderDecision, plans =
   requests: SpaceNotification[] | null; decisions?: NousDecision[]; renderDecision?(decision: NousDecision): ReactNode; onOpenPlan?(id: string): void;
   plans?: NousOverview["plans"]; part?: boolean; focus?: { id: string | null } | null;
 }) {
-  const [board, setBoard] = useState<NousPaneBoard | null>(null);
+  const [board, setBoard] = useKeptState<NousPaneBoard>("paneBoard");
   const [openId, setOpenId] = useState<string | null>(focus?.id ?? null);
   const scrollTo = useRef<string | null>(focus?.id ?? null);
   const language = useUiLanguage();
@@ -94,7 +95,7 @@ export function NousNeedsYou({ requests, decisions = [], renderDecision, plans =
     let cancelled = false;
     void api.nousPaneBoard().then((result: { board: NousPaneBoard }) => { if (!cancelled) setBoard(result.board); }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [requests, decisions.length]);
+  }, [requests, decisions.length, setBoard]);
   useEffect(() => { if (focus?.id) { setOpenId(focus.id); scrollTo.current = focus.id; } }, [focus]);
   // The clicked card is brought into view once the list holds it (the dock mounts, then loads).
   useEffect(() => {

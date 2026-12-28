@@ -17,6 +17,10 @@ describe("Nous Inbox scrolls in every layout", () => {
     expect(shared).toMatch(/flex: 1 1 auto;/);
     expect(shared).toMatch(/min-height: 0;/);
     expect(shared).toMatch(/overflow-y: auto;/);
+    // Token costs, Load and Score too (operator 23/12: Token costs could not scroll).
+    expect(css).toMatch(/\.nous-load,\s*\.nous-messages,\s*\.nous-decisions,/);
+    // Short, they keep their rows' own height (operator 23/12: the period chips stretched while Token costs read).
+    expect(css).toMatch(/:is\(\.nous-quotas, \.nous-load\) \{ align-content: start; \}/);
     // A view nested in another (the Inbox queue) must not become a second scroller squeezed to nothing.
     expect(css).toMatch(/\.nous-plan-view\) \.nous-decisions \{ flex: none; min-height: auto; overflow: visible;/);
     expect(source("nous-done.css")).not.toMatch(/\.nous-inbox \{[^}]*display: grid/);

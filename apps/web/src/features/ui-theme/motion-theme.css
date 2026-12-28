@@ -32,6 +32,9 @@
   --modern-shadow: 0 16px 48px rgba(0, 0, 0, 0.65);
   --modern-card-shadow: none;
   --room-accent: var(--modern-accent);
+  /* Green, because a yellow selected room reads as one that needs you. */
+  --room-selected: var(--modern-success);
+  --room-selected-soft: var(--modern-success-soft);
   color-scheme: dark;
 }
 

@@ -12,7 +12,7 @@ const HOLD_LABELS: Record<InboxTrackHold, string> = {
   NOT_CONFIRMED: "The work is done, Nous has not confirmed it yet", NO_OWNER: "Nous took it but gave it to no pane or plan", NOT_TRACKED: "Nous no longer follows it, and it is not done", NOT_TAKEN: "Nous has not taken it up yet"
 };
 const REPORT_LABELS: Record<string, string> = { STARTED: "Started", PROGRESS: "Progress", BLOCKED: "Blocked", NEEDS_DECISION: "Needs a decision", QUESTION: "Question", NEEDS_YOU: "Needs you", WAITING: "Waiting", DONE: "Done", FAILED: "Failed", TODO: "To do" };
-const PLAN_STEP_LABELS: Record<string, string> = { PENDING: "To do", IN_PROGRESS: "In progress", BLOCKED: "Blocked", COMPLETED: "Done", FAILED: "Failed" };
+const PLAN_STEP_LABELS: Record<string, string> = { PENDING: "To do", IN_PROGRESS: "In progress", BLOCKED: "Blocked", COMPLETED: "Done", FAILED: "Failed", CANCELLED: "Cancelled" };
 
 export function RequestProgress({ track, t }: { track: InboxTrack; t: Translate }) {
   const { hold } = track;
@@ -42,7 +42,7 @@ export function RequestProgress({ track, t }: { track: InboxTrack; t: Translate 
 export function RequestPlanSteps({ track, t }: { track: InboxTrack; t: Translate }) {
   return <>{track.plans?.filter((plan) => plan.steps.length).map((plan) => (
     <section key={plan.id} className="inbox-track-plan">
-      <h4>{plan.title} <span>{t("{done} of {count} steps done", { done: plan.steps.filter((step) => step.status === "COMPLETED").length, count: plan.steps.length })}</span></h4>
+      <h4>{plan.title} <span>{t("{done} of {count} steps done", { done: plan.steps.filter((step) => step.status === "COMPLETED").length, count: plan.steps.filter((step) => step.status !== "CANCELLED").length })}</span></h4>
       <ol>{plan.steps.map((step, index) => (
         <li key={index} className={`is-${step.status.toLowerCase()}`}>
           <span>{step.title}</span>

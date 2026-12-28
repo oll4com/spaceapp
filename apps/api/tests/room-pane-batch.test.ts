@@ -15,7 +15,7 @@ vi.setConfig({ testTimeout: 30_000 });
 const csrfHeaderName = "x-space-csrf-token";
 const temporaryRoots: string[] = [];
 
-async function enabledBatchConfig(options: { claudeReady?: boolean } = {}) {
+async function enabledBatchConfig(options: { claudeReady?: boolean; codexReady?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "space-pane-batch-"));
   temporaryRoots.push(root);
   for (const command of ["codex-vscode-parity", "opencode-vscode-parity", ...(options.claudeReady ? ["claude-vscode-parity"] : [])]) {
@@ -28,7 +28,7 @@ async function enabledBatchConfig(options: { claudeReady?: boolean } = {}) {
     SPACE_CLI_ENABLED: "true",
     SPACE_CLI_COMMAND_PATH: root,
     SPACE_CLI_HOST_SOCKET: join(root, "pane-host.sock"),
-    SPACE_CLI_CODEX_CREDENTIAL_SMOKE: "true",
+    SPACE_CLI_CODEX_CREDENTIAL_SMOKE: String(options.codexReady ?? true),
     SPACE_CLI_OPENCODE_CREDENTIAL_SMOKE: "true",
     ...(options.claudeReady ? { SPACE_CLI_CLAUDE_CREDENTIAL_SMOKE: "true" } : {}),
     SPACE_CLI_WORKSPACE_ROOT: join(root, "workspaces"),
@@ -37,8 +37,7 @@ async function enabledBatchConfig(options: { claudeReady?: boolean } = {}) {
   });
 }
 
-async function authedApp(store: InMemorySpaceStore, configOptions: { claudeReady?: boolean } = {}) {
-  const chatModel = { supportsTools: true, stream: vi.fn(async function* () { yield { content: "Ready." }; }) };
+async function authedApp(store: InMemorySpaceStore, configOptions: { claudeReady?: boolean; codexReady?: boolean } = {}) {
   const config = await enabledBatchConfig(configOptions);
   const app = await createApp({
     store,
@@ -48,7 +47,6 @@ async function authedApp(store: InMemorySpaceStore, configOptions: { claudeReady
     }),
     systemAnalyticsService: ownedSystemAnalytics(store, config.cliWorkspaceRoot),
     config,
-    roomAgentChatModel: chatModel,
     auth: {
       sessionSecret: "test-secret-with-enough-length",
       devLogin: true,
@@ -62,7 +60,7 @@ async function authedApp(store: InMemorySpaceStore, configOptions: { claudeReady
   });
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
   const csrf = await app.inject({ method: "GET", url: "/api/auth/csrf", headers: { cookie } });
-  return { app, cookie, csrfToken: csrf.json().csrfToken as string, chatModel };
+  return { app, cookie, csrfToken: csrf.json().csrfToken as string };
 }
 
 afterEach(async () => {
@@ -117,6 +115,16 @@ describe("room pane batch API", () => {
       targetId: room.id,
       metadata: expect.objectContaining({ paneCount: 8 })
     });
+    await app.close();
+  });
+
+  it.each([[true, "cli:codex"], [false, "cli:opencode"]])("opens a pane that names no CLI on one that can start (Codex ready: %s)", async (codexReady, runtime) => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Open CLI", projectPath: "/etc", initialPaneCount: 0 }, "trace:room");
+    const { app, cookie, csrfToken } = await authedApp(store, { codexReady });
+    const response = await app.inject({ method: "POST", url: "/api/panes", headers: { cookie, [csrfHeaderName]: csrfToken },
+      payload: { roomId: room.id, title: "CLI 1", mode: "TERMINAL" } });
+    expect(response.json()).toMatchObject({ mode: "TERMINAL", terminalRuntimeId: runtime });
     await app.close();
   });
 
@@ -397,27 +405,10 @@ describe("durable room pane command API", () => {
 });
 
 
-it("connects a complete pane phrase on the Room Agent message endpoint to the batch executor without a model", async () => {
-  const store = new InMemorySpaceStore();
-  const room = store.createRoom({ name: "Agent Proof direct endpoint", kind: "AGENT_PROOF", initialPaneCount: 0 });
-  const { app, cookie, csrfToken, chatModel } = await authedApp(store);
-  try {
-    const submit = (content: string) => app.inject({ method: "POST", url: `/api/rooms/${room.id}/room-agent/messages`,
-      headers: { cookie, [csrfHeaderName]: csrfToken }, payload: { content, clientRequestId: "direct:endpoint" } });
-    const first = await submit("/open 2 codex");
-    expect(first.statusCode).toBe(202);
-    expect(first.json().directCommand.status).toBe("COMPLETED");
-    expect(store.listPanes(room.id)).toHaveLength(2);
-    expect((await submit("/open 2 codex")).json().directCommand.status).toBe("REPLAYED");
-    expect((await submit("A different request")).statusCode).toBe(409);
-    expect(chatModel.stream).not.toHaveBeenCalled();
-  } finally { await app.close(); }
-});
-
 it("executes typed playback without the mini router and exposes authenticated acknowledgment", async () => {
   const store = new InMemorySpaceStore();
   const room = store.createRoom({ name: "Agent Proof typed commands", kind: "AGENT_PROOF", initialPaneCount: 0 });
-  const { app, cookie, csrfToken, chatModel } = await authedApp(store);
+  const { app, cookie, csrfToken } = await authedApp(store);
   try {
     const payload = { requestId: "command:playback", catalogVersion: PANE_CATALOG_VERSION,
       action: { type: "PLAYBACK", action: "NEXT", target: "AUTO" } };
@@ -429,8 +420,8 @@ it("executes typed playback without the mini router and exposes authenticated ac
     const ack = await app.inject({ method: "POST", url: `/api/rooms/${room.id}/commands/${payload.requestId}/ack`,
       headers: { cookie, [csrfHeaderName]: csrfToken }, payload: { ok: true } });
     expect(ack.statusCode).toBe(200);
-    expect(ack.json().messages.some((message: { content: string }) => message.content === "Playback control applied.")).toBe(true);
-    expect(chatModel.stream).not.toHaveBeenCalled();
+    const stored = store.getRoomAgentRequest(room.id, payload.requestId)!;
+    expect(store.listSpaceAgentMessages(stored.sessionId).find((message) => message.messageId === stored.responseMessageId)?.content).toBe("Playback control applied.");
     expect(store.listPanes(room.id)).toHaveLength(0);
   } finally { await app.close(); }
 });

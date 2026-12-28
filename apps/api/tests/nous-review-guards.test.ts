@@ -8,6 +8,7 @@ import { busyPaneGuard } from "../src/nous/busy-pane-guard.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { nousObservation, nousProtectedNote, operatorMemoryNoteKey } from "../src/nous/memory-authority.js";
 import { createNousFiles, NOUS_FILES_ROOT } from "../src/nous/files.js";
+import { kindRead } from "./support/text-read-fake.js";
 
 // A folder a pane owns: Space's chmod of it fails with EPERM, as on the host (2/12, nous/openrouter-referral 2755 spaceapp-user).
 vi.mock("node:fs/promises", async (original) => {
@@ -79,14 +80,15 @@ const oldLesson = "Nous observation (no authority to change user choices):\n12/1
 function noteFixture(text = oldLesson) {
   const setNote = vi.fn(async () => {});
   const listNotes = async () => [{ key: "lessons-refs-files-private-nous", text, updatedAt: "2026-11-12" }];
-  const tools = createNousTools({ setNote, listNotes } as unknown as NousToolDeps);
+  const classify = kindRead("RESTRICTION", "never to answer assessments", "never answer assessments", "να δώσει τα τεστ μόνος του");
+  const tools = createNousTools({ setNote, listNotes, classify } as unknown as NousToolDeps);
   return { setNote, tools };
 }
 
 describe("3 December review: factual notes", () => {
   it.each(calls.filter((call) => call.name === "space_note"))("saves the recorded technical observation at $at", async ({ args }) => {
     const f = noteFixture();
-    expect(nousProtectedNote("lessons-refs-files-private-nous", oldLesson)).toBe(false);
+    expect(await nousProtectedNote("lessons-refs-files-private-nous", oldLesson)).toBe(false);
     expect(await f.tools.execute("space_note", { ...args }, ctx)).toMatchObject({ ok: true });
     // An existing lesson is kept and the new text joins it as an incident (tools.ts space_note).
     expect(f.setNote).toHaveBeenCalledWith(ctx.owner, args.key, expect.stringContaining(nousObservation(args.text).trim()));
@@ -139,7 +141,8 @@ describe("4 December review: a sourced note keeps its factual text", () => {
   function fixture1204() {
     const setNote = vi.fn(async () => {});
     const listConversation = async () => [{ id: sourced.args.operatorMessageId, ownerUserId: ctx.owner, kind: "OPERATOR", content: "Never archive a mail you did not read.", meta: { person: true } }];
-    const tools = createNousTools({ setNote, listNotes: async () => [], listConversation } as unknown as NousToolDeps);
+    const classify = kindRead("CLAIM", "perator asked me", "operator asked that", "Operator asked to stop", "Operator asked if", "operator asked whether", "operator ordered never");
+    const tools = createNousTools({ setNote, listNotes: async () => [], listConversation, classify } as unknown as NousToolDeps);
     return { setNote, tools };
   }
 

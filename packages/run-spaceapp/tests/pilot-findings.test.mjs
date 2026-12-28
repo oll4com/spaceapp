@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
-import { run } from "../src/cli.mjs";
+import { run as launch } from "../src/cli.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 // Findings of the 2026-10-16 pilot rehearsal: workspace changes reach the running services (F1), Linux shows how
 // the CLIs get write access (F3), backups carry the workspace list and CLI settings (F8), purge runs unattended (F9).
@@ -101,6 +104,25 @@ test("a backup without CLI settings is still a backup", async () => {
   assert.equal(await run(["backup"], fixture.options), 0);
   await assert.rejects(stat(join(root, "backups", "spaceapp-backup-20261016T080000000Z", "cli-config.tar.gz")));
   assert.match(fixture.stderr.value(), /no CLI settings/);
+});
+
+test("a failed pause or Ctrl+C during a backup still resumes the writers (review 2026-12-24)", async () => {
+  for (const stop of ["pause", "signal"]) {
+    const calls = [];
+    const fixture = await installation(async (spec) => {
+      calls.push(...["pause", "unpause"].filter((action) => spec.args?.includes(action)));
+      if (stop === "pause" && spec.args?.includes("pause")) return 1;
+      if (spec.args?.includes("scripts/portable-backup.mjs")) {
+        process.emit("SIGINT", "SIGINT"); // process.kill ends the process on Windows
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return 130;
+      }
+      return 0;
+    });
+    assert.notEqual(await run(["backup"], fixture.options), 0);
+    assert.deepEqual(calls, ["pause", "unpause"]);
+    assert.equal(process.listenerCount("SIGINT"), 0);
+  }
 });
 
 test("uninstall --purge-data runs unattended with purgeConfirm", async () => {

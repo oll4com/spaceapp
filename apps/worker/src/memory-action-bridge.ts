@@ -10,6 +10,7 @@ import {
 } from "@space/contracts";
 import { redactMemoryText, type SpaceStore } from "@space/runtime";
 import type { CanonicalMemoryBridge } from "@space/runtime";
+import { bridgeOutput } from "./bridge-output.js";
 
 const memoryActionBlockPattern = /```space-memory-actions\s*([\s\S]*?)```/gi;
 
@@ -69,10 +70,11 @@ function memoryScopeRoomId(input: DummyTurnInput, scope: "ROOM" | "PROJECT" | "S
   return scope === "ROOM" ? input.roomId : undefined;
 }
 
-function formatMemoryEntry(entry: MemoryEntry): string {
+function formatMemoryEntry(entry: MemoryEntry, bodyCharacters = 700): string {
   const parts = [`id=${entry.id}`, `scope=${entry.scope}`, `title=${entry.title}`];
   if (entry.roomId) parts.push(`room=${entry.roomId}`);
-  parts.push(`body=${entry.body.slice(0, 700)}`);
+  if (entry.body.length > bodyCharacters) parts.push("bodyTruncated=true", `bodyCharacters=${entry.body.length}`);
+  parts.push(`body=${entry.body.slice(0, bodyCharacters)}`);
   return parts.join("; ");
 }
 
@@ -80,7 +82,9 @@ function formatSearchResult(query: string, entries: MemoryEntry[]): string {
   if (!entries.length) {
     return `EXECUTED memory:search; query=${query}; matches=0`;
   }
-  return [`EXECUTED memory:search; query=${query}; matches=${entries.length}`, ...entries.map((entry) => `  - ${formatMemoryEntry(entry)}`)].join(
+  // The matches share one message, so a search with pageSize 1 reads an entry (almost) whole.
+  const bodyCharacters = Math.floor(10_000 / entries.length);
+  return [`EXECUTED memory:search; query=${query}; matches=${entries.length}`, ...entries.map((entry) => `  - ${formatMemoryEntry(entry, bodyCharacters)}`)].join(
     "\n"
   );
 }
@@ -168,7 +172,7 @@ export async function executeMemoryActionBridge(input: {
 
   return {
     cleanedContent,
-    toolMessageContent: redactMemoryText(lines.join("\n")).slice(0, 12000),
+    toolMessageContent: bridgeOutput(lines),
     executedActionCount
   };
 }

@@ -155,8 +155,8 @@ describe("Space agent bootstrap", () => {
   it("tells the Job Copilot to pass a site's password rules and keep a sign-up page clean until the Vault fills it (28/10)", () => {
     expect(buildJobCopilotPersonaMarkdown()).toContain(VAULT_SIGNUP_RULE);
     expect(VAULT_SIGNUP_RULE).toContain("maxLength: 18");
-    const skill = readFileSync(new URL("../../../agent-skills/space-job-applications/SKILL.md", import.meta.url), "utf8");
-    expect(skill).toContain("## Candidate accounts (Vault sign-ups)");
+    expect(readFileSync(new URL("../../../agent-skills/space-job-applications/SKILL.md", import.meta.url), "utf8")).toContain("Read\n`references/candidate-accounts.md` before you open its sign-in or sign-up form");
+    const skill = readFileSync(new URL("../../../agent-skills/space-job-applications/references/candidate-accounts.md", import.meta.url), "utf8");
     expect(skill).toContain("`policy {minLength: <the stated minimum, else 8>, maxLength: 18}`");
     expect(skill).toContain("`BLOCKED POLICY_NEEDS_HOST_RESTART`");
   });

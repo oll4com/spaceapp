@@ -92,7 +92,10 @@ button:disabled {
   opacity: 0.46;
 }
 
-button:hover:not(:disabled),
+/* Hover styles wait for a real pointer: a tap leaves :hover behind, and the button stayed framed. */
+@media (hover: hover) {
+  button:hover:not(:disabled) { border-color: var(--room-accent, #8fabff); outline: none; }
+}
 button:focus-visible {
   border-color: var(--room-accent, #8fabff);
   outline: none;
@@ -518,7 +521,7 @@ button.topbar-meta-update {
 [data-suppress-notifications="true"] .server-restart-error,
 [data-suppress-notifications="true"] .pane-import-alert,
 [data-suppress-notifications="true"] .toolbar-metric-action-status,
-[data-suppress-notifications="true"] .terminal-alert,
+[data-suppress-notifications="true"] .terminal-alert:not(.has-action),
 [data-suppress-notifications="true"] .telegram-feedback,
 [data-suppress-notifications="true"] .validation-result.bad:has(.notice-close),
 [data-suppress-notifications="true"] .browser-pane-notice,
@@ -538,7 +541,7 @@ button.topbar-meta-update {
 :root[data-suppress-notifications="true"] .server-restart-error,
 :root[data-suppress-notifications="true"] .pane-import-alert,
 :root[data-suppress-notifications="true"] .toolbar-metric-action-status,
-:root[data-suppress-notifications="true"] .terminal-alert,
+:root[data-suppress-notifications="true"] .terminal-alert:not(.has-action),
 :root[data-suppress-notifications="true"] .telegram-feedback,
 :root[data-suppress-notifications="true"] .validation-result.bad:has(.notice-close),
 :root[data-suppress-notifications="true"] .browser-pane-notice,
@@ -2420,10 +2423,9 @@ button.topbar-meta-update {
 }
 
 /* The backdrops are a plain list, not :is(list): the same matching at about half the style work per terminal row repaint (22/11). */
-.space-shell:has(.side-surface-drawer) .room-toolbar-floating-controls,
+.space-shell:has(.side-surface-drawer[aria-modal]) .room-toolbar-floating-controls,
 .space-shell:has(.mobile-action-sheet-backdrop) .room-toolbar-floating-controls,
 .space-shell:has(.mobile-action-sheet) .room-toolbar-floating-controls,
-.space-shell:has(.surface-dismiss-layer) .room-toolbar-floating-controls,
 .space-shell:has(
   .admin-codex-tools-backdrop,
   .admin-operations-backdrop,
@@ -2594,9 +2596,10 @@ button.topbar-meta-update {
   padding: 0;
 }
 
-.room-title-nav button:hover:not(:disabled),
+@media (hover: hover) {
+  :is(.room-title-nav button, .room-title-edit):hover:not(:disabled) { color: #dbe4ff; background: rgba(143, 171, 255, 0.12); }
+}
 .room-title-nav button:focus-visible,
-.room-title-edit:hover:not(:disabled),
 .room-title-edit:focus-visible {
   color: #dbe4ff;
   background: rgba(143, 171, 255, 0.12);
@@ -3490,10 +3493,10 @@ body[data-color-mode="light"] .icon-action-manager {
 }
 
 .cli-launcher-status {
-  border: 1px solid #3f675d;
+  border: 1px solid color-mix(in srgb, var(--modern-accent, #bce7df) 45%, transparent);
   border-radius: 999px;
-  background: #14211f;
-  color: #bce7df;
+  background: var(--modern-accent-soft, #14211f);
+  color: var(--modern-accent, #bce7df);
   padding: 0.16rem 0.4rem;
   font-size: 0.58rem;
   font-weight: 700;
@@ -3502,9 +3505,9 @@ body[data-color-mode="light"] .icon-action-manager {
 }
 
 .cli-launcher-status.is-unavailable {
-  border-color: #614348;
-  background: #231719;
-  color: #e6a4ad;
+  border-color: color-mix(in srgb, var(--modern-warning, #e6a4ad) 45%, transparent);
+  background: var(--modern-warning-soft, #231719);
+  color: var(--modern-warning, #e6a4ad);
 }
 
 .cli-launcher-state,
@@ -11826,7 +11829,6 @@ svg.space-aurora-icon {
 }
 
 .codex-composer-toolbar > button.codex-layout-toggle.has-suggestion,
-.room-agent-composer-actions > button.codex-layout-toggle.has-suggestion,
 .terminal-layout-toggle.has-suggestion {
   border-color: #58af8a !important;
   color: #7ce3b6 !important;
@@ -11834,7 +11836,6 @@ svg.space-aurora-icon {
 }
 
 .codex-composer-toolbar > button.codex-layout-toggle.is-greek-active,
-.room-agent-composer-actions > button.codex-layout-toggle.is-greek-active,
 .terminal-layout-toggle.is-greek-active {
   border-color: #58af8a !important;
   color: #7ce3b6 !important;
@@ -11843,7 +11844,6 @@ svg.space-aurora-icon {
 }
 
 .codex-composer-toolbar > button.codex-layout-toggle.is-english-active,
-.room-agent-composer-actions > button.codex-layout-toggle.is-english-active,
 .terminal-layout-toggle.is-english-active {
   border-color: #588eaf !important;
   color: #7cc7e3 !important;
@@ -11882,31 +11882,6 @@ svg.space-aurora-icon {
   box-sizing: border-box;
   max-width: calc(100% - max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)));
   width: auto;
-}
-
-.room-agent-composer-actions > button.codex-layout-toggle {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  display: grid;
-  place-items: center;
-  border: 1px solid #424a46;
-  border-radius: var(--space-radius-sm);
-  background: #202422;
-  color: var(--codex-body, #d0d0d0);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.room-agent-composer-actions > button.codex-layout-toggle:hover:not(:disabled) {
-  border-color: #718079;
-  background: #292f2c;
-  color: #ffffff;
-}
-
-.room-agent-composer-actions > button.codex-layout-toggle:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
 }
 
 .codex-attachments {
@@ -12158,6 +12133,23 @@ svg.space-aurora-icon {
 
 .terminal-alert-close:hover {
   opacity: 0.8;
+}
+
+.terminal-alert-action {
+  flex: none;
+  min-height: 32px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  padding: 0 0.7rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.terminal-alert-action:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .terminal-alert.bad {
@@ -13960,7 +13952,9 @@ button:where(:is(.side-surface, .workspace-dock-detail, .dock-kit-confirm) *):wh
 }
 
 /* The Live orb is excluded: an accent border on it reads as a frame around the sphere. */
-.space-shell[data-room-theme] button:hover:not(:disabled):where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button, .ny-opt)):where(:not(.side-surface *, .workspace-dock-detail *, .dock-kit-confirm *)),
+@media (hover: hover) {
+  .space-shell[data-room-theme] button:hover:not(:disabled):where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button, .ny-opt)):where(:not(.side-surface *, .workspace-dock-detail *, .dock-kit-confirm *)) { border-color: var(--room-accent); }
+}
 .space-shell[data-room-theme] button:focus-visible:where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button, .ny-opt)):where(:not(.side-surface *, .workspace-dock-detail *, .dock-kit-confirm *)),
 .space-shell[data-room-theme] .pane-card.is-target {
   border-color: var(--room-accent);
@@ -14517,6 +14511,13 @@ button:where(:is(.side-surface, .workspace-dock-detail, .dock-kit-confirm) *):wh
   background: var(--room-surface, #141617);
 }
 
+/* Beside the right rail the drawer has the layer a dock has on desktop, so the rail's menus open above it. */
+.side-surface-drawer:not([aria-modal]) { z-index: 90; }
+.surface-dismiss-layer:has(+ .side-surface-drawer:not([aria-modal])) { z-index: 89; }
+.space-shell[data-workspace-rail="true"] .surface-dismiss-layer:has(+ .side-surface-drawer:not([aria-modal])) {
+  right: calc(var(--rail-width, 50px) + 2px + env(safe-area-inset-right));
+}
+
 /* The drawer covers the board: some themes paint docks translucent (room themes 92-96 %, Aurora 80 %), which let
    the terminal show through on phones. An underlay in the theme's opaque surface color hides it. */
 .side-surface-drawer::before {
@@ -14579,6 +14580,10 @@ button:where(:is(.side-surface, .workspace-dock-detail, .dock-kit-confirm) *):wh
     max-width: 100vw;
     inset: max(var(--desktop-titlebar-height, 0px), env(safe-area-inset-top)) 0 0 0;
     border-right: none;
+  }
+  .space-shell[data-workspace-rail="true"] .side-surface-drawer:not([aria-modal]) {
+    width: auto;
+    right: calc(var(--rail-width, 50px) + 2px + env(safe-area-inset-right));
   }
 }
 
@@ -14854,12 +14859,6 @@ button:where(:is(.side-surface, .workspace-dock-detail, .dock-kit-confirm) *):wh
   background: currentColor;
 }
 
-.room-agent-status.is-running,
-.room-agent-status.is-queued,
-.room-agent-status.is-recovering { color: var(--agent-accent); }
-.room-agent-status.is-paused,
-.room-agent-status.is-blocked { color: #e6bd77; }
-
 .room-agent-transcript {
   flex: 1 1 0;
   min-width: 0;
@@ -14873,93 +14872,7 @@ button:where(:is(.side-surface, .workspace-dock-detail, .dock-kit-confirm) *):wh
   padding: 0.25rem 0.25rem 0.25rem 0;
 }
 
-.room-agent-message {
-  width: min(92%, 22rem);
-  display: grid;
-  gap: 0.35rem;
-  border: 1px solid var(--room-border, #343738);
-  border-radius: var(--space-radius-md);
-  padding: 0.75rem 0.85rem;
-  background: var(--room-surface, #1b1d1e);
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.room-agent-message.is-user {
-  justify-self: end;
-  border-color: color-mix(in srgb, var(--room-accent, #8fabff) 45%, var(--room-border, #3f5f58));
-  background: color-mix(in srgb, var(--room-accent, #8fabff) 15%, var(--room-surface, #1b1d1e));
-}
-
-.room-agent-message.is-thinking {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--room-accent, #8fabff) 40%, var(--room-border, #343738));
-  background: color-mix(in srgb, var(--room-accent, #8fabff) 5%, var(--room-surface, #1b1d1e));
-}
-
-.room-agent-thinking {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--room-muted, #9c9a94);
-  font-style: italic;
-}
-
-.room-agent-thinking-dots {
-  display: inline-flex;
-  gap: 2px;
-}
-
-.room-agent-thinking-dots span {
-  animation: roomAgentDotPulse 1.4s infinite ease-in-out both;
-  font-weight: bold;
-}
-
-.room-agent-thinking-dots span:nth-child(1) {
-  animation-delay: -0.32s;
-}
-
-.room-agent-thinking-dots span:nth-child(2) {
-  animation-delay: -0.16s;
-}
-
-@keyframes roomAgentDotPulse {
-  0%, 80%, 100% {
-    opacity: 0.2;
-    transform: scale(0.8);
-  }
-  40% {
-    opacity: 1;
-    transform: scale(1.2);
-  }
-}
-
-.room-agent-message header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  color: var(--room-muted, #9c9a94);
-  font-size: var(--space-font-size-xs);
-}
-
-.room-agent-message header strong {
-  color: var(--room-text, #cfcac0);
-}
-
-.room-agent-message p {
-  margin: 0;
-  color: var(--room-text, #e0ddd5);
-  font-size: var(--space-font-size-sm);
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.room-agent-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 0.5rem; }
-.room-agent-suggestions button { min-height: 2.5rem; padding: 0.5rem 0.75rem; border-radius: var(--space-radius-md); font-size: var(--space-font-size-xs); }
-
-.room-agent-error,
-.room-agent-voice-status {
+.room-agent-error {
   margin: 0;
   border: 1px solid var(--agent-border);
   border-radius: var(--space-radius-md);
@@ -14972,67 +14885,6 @@ button:where(:is(.side-surface, .workspace-dock-detail, .dock-kit-confirm) *):wh
 }
 
 .room-agent-error { border-color: #7e3f49; background: #2b1f22; color: #ffbcc3; }
-.room-agent-voice-status { color: var(--agent-accent); }
-
-.room-agent-composer {
-  display: grid;
-  gap: 0.5rem;
-  border: 1px solid var(--agent-border);
-  border-radius: var(--space-radius-md);
-  padding: 0.6rem;
-  background: var(--agent-surface);
-}
-
-.room-agent-composer:focus-within { border-color: var(--agent-accent); }
-
-.room-agent-composer-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.room-agent-composer textarea {
-  width: 100%;
-  min-height: 4.5rem;
-  max-height: 9rem;
-  resize: vertical;
-  border: 0;
-  border-radius: var(--space-radius-sm);
-  padding: 0.35rem;
-  background: transparent;
-  color: var(--agent-text);
-  font: inherit;
-  font-size: var(--space-font-size-md);
-  line-height: 1.5;
-}
-
-.room-agent-composer textarea:focus { outline: none; }
-.room-agent-composer textarea::placeholder { color: var(--agent-muted); opacity: 1; }
-
-.room-agent-composer-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.room-agent-composer-actions button {
-  flex-shrink: 0;
-  min-height: 2.5rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  padding: 0.5rem 0.75rem;
-  border-radius: var(--space-radius-md);
-  font-size: var(--space-font-size-sm);
-}
-
-.room-agent-composer-actions .voice-input-control { width: 2.5rem; min-width: 2.5rem; padding: 0; }
-.room-agent-composer-actions svg { width: 1rem; height: 1rem; flex-shrink: 0; }
-.room-agent-composer-hint { flex: 1; min-width: 0; font-size: var(--space-font-size-xs); color: var(--agent-muted); }
 
 .room-agent-dock button:focus-visible { outline: 2px solid var(--agent-accent); outline-offset: 2px; }
 
@@ -16319,11 +16171,11 @@ button:where(:is(.side-surface, .workspace-dock-detail, .dock-kit-confirm) *):wh
   width: 100%;
 }
 
-.clipboard-plan-step-item.is-completed {
+.clipboard-plan-step-item:is(.is-completed, .is-cancelled) {
   color: var(--dock-muted, #7f8c8d);
 }
 
-.clipboard-plan-step-item.is-completed .clipboard-plan-step-title {
+.clipboard-plan-step-item:is(.is-completed, .is-cancelled) .clipboard-plan-step-title {
   text-decoration: line-through;
 }
 
@@ -20758,6 +20610,13 @@ label input:not([type="checkbox"]):not([type="radio"]):not([role="switch"]) {
   background: #eef3f6;
   border-color: #b7c6d1;
   color: #17232d;
+}
+/* Opaque: on the dark CLI bar the shared disabled opacity turns a white button dark grey. */
+:is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"]) .terminal-model-chip:disabled {
+  border-color: #e1e9ee;
+  background: #f7f9fb;
+  color: #8a9ba8;
+  opacity: 1;
 }
 :is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"]) .terminal-model-chip[data-effort="minimal"] {
   border-color: #0d9488;

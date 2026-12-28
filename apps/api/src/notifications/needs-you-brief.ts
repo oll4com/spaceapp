@@ -1,9 +1,9 @@
 import {
-  NEEDS_YOU_BRIEF_LINE_MAX, NEEDS_YOU_BRIEF_NAME_MAX, NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GENERIC_TITLE, needsYouAsk, needsYouBrief, needsYouBriefGaps, needsYouBriefSchema,
+  NEEDS_YOU_BRIEF_LINE_MAX, NEEDS_YOU_BRIEF_NAME_MAX, NEEDS_YOU_CHECKED_HEADER, needsYouAsk, needsYouBrief, needsYouBriefGaps, needsYouBriefSchema, needsYouHandoffPhrase,
   needsYouBrowserPage, needsYouMail, type ClipboardItem, type NeedsYouBrief, type NeedsYouTrigger, type NotificationRaiseInput, type SpaceNotification
 } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
-import { declaredHands, HANDS_LABEL } from "../nous/operator-hands.js";
+import { declaredHands, declaresNoHands, HANDS_LABEL, handsForYou } from "../nous/operator-hands.js";
 
 /**
  * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 2): a card's `payload.brief`, filled from what the server already knows at the one place
@@ -37,16 +37,14 @@ const clip = (value: unknown, max = NEEDS_YOU_BRIEF_LINE_MAX): string => {
   // Cut between words (audit 12/12: 34 titles cut inside a word).
   return line.length > max ? `${line.slice(0, max - 1).replace(/\s+\S*$/, "")}…` : line;
 };
-const firstSentence = (text: string) => text.split(NEEDS_YOU_CHECKED_HEADER)[0]!.split(/(?<=[.!?;·])\s|\n/).map((part) => part.replace(/^[•\-*\d.)\s]+/, "").trim()).find(Boolean) ?? "";
+export const firstSentence = (text: string) => text.split(NEEDS_YOU_CHECKED_HEADER)[0]!.split(/(?<=[.!?;·])\s|\n/).map((part) => part.replace(/^[•\-*\d.)\s]+/, "").trim()).find(Boolean) ?? "";
 const same = (left: string, right: string) => left.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === right.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const hostOf = (url: string | null | undefined) => url && URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : "";
-/** The plan's open step as "N/M "title"", the same in every language: the one the wait names, else its only blocked one, else the one in progress; never a guess (22/12: a card about the Shopflix reviews gave an unrelated first open step). */
-export function planStep(plan: Pick<ClipboardItem, "steps">, what: string): string {
+/** The plan's open step as "N/M "title"", the same in every language: the one the pane's report named (`payload.step`), else its only blocked one, else the one in progress; never a guess (22/12: a card about the Shopflix reviews gave an unrelated first open step). */
+export function planStep(plan: Pick<ClipboardItem, "steps">, named: unknown): string {
   const steps = plan.steps ?? [];
-  // A plan's wait is written in the operator's language: the Greek word for step too.
-  const named = /(?<!\p{L})(?:step|βήμα(?:τος)?)\s+(\d+)\b/iu.exec(what)?.[1];
   const blocked = steps.filter((step) => step.status === "BLOCKED");
-  const step = (named ? steps.find((entry) => entry.order === Number(named)) : undefined) ?? (blocked.length === 1 ? blocked[0] : undefined) ?? steps.find((entry) => entry.status === "IN_PROGRESS");
+  const step = steps.find((entry) => entry.order === named) ?? (blocked.length === 1 ? blocked[0] : undefined) ?? steps.find((entry) => entry.status === "IN_PROGRESS");
   return step ? `${step.order}/${steps.length} "${step.title}"` : "";
 }
 
@@ -98,7 +96,7 @@ export async function buildBrief(card: BriefCard, lookups: BriefLookups = {}): P
     const mailSubject = mail?.subject.trim() ? `"${mail.subject.trim()}"${mail.from?.trim() ? ` from ${mail.from.trim()}` : ""}` : "";
     if (named) add("MAIL", mailSubject ? `${mailSubject}${mail?.at ? `, ${mail.at.slice(0, 10)}` : ""}` : "A mail thread", named.target);
     const planTitle = plan ? clip(plan.title ?? plan.text.split("\n")[0], NEEDS_YOU_BRIEF_NAME_MAX) : "";
-    const step = plan ? planStep(plan, typeof payload.what === "string" ? payload.what : question) : "";
+    const step = plan ? planStep(plan, payload.step) : "";
     const planLine = planTitle ? `${planTitle}${step ? `: ${step}` : ""}` : "";
     if (planId) add("PLAN", planLine || "A plan", planId);
     const site = clip(payload.site, NEEDS_YOU_BRIEF_NAME_MAX) || hostOf(target.startsWith("url:") ? target.slice(4) : tab);
@@ -115,7 +113,7 @@ export async function buildBrief(card: BriefCard, lookups: BriefLookups = {}): P
 
     const text = [card.title, card.body.split(NEEDS_YOU_CHECKED_HEADER)[0]!, question].join("\n");
     const declared = declaredHands(payload)[0];
-    const hands = declared ? HANDS_LABEL[declared] : lookups.handsKind ? (() => { try { return lookups.handsKind!(text); } catch { return null; } })() : null;
+    const hands = declared ? HANDS_LABEL[declared] : lookups.handsKind && !declaresNoHands(payload) ? (() => { try { return lookups.handsKind!(text); } catch { return null; } })() : null;
     const review = payload.review as { text?: unknown } | undefined;
     // In order (stage 2 task 6); a candidate that only repeats the question is no subject.
     const pick = (values: unknown[]) => values.map((value) => clip(value)).find((value) => value && !same(value, question)) ?? "";
@@ -125,7 +123,7 @@ export async function buildBrief(card: BriefCard, lookups: BriefLookups = {}): P
     // Nothing stated it: the card's own first words stand in, flagged so that the builder still counts as not saying its subject.
     if (!subject && (subject = pick([typeof review?.text === "string" ? firstSentence(review.text) : "", firstSentence(card.body).replace(/^(?:CAPTCHA|LOGIN|MFA|OTHER):\s*/, "")]))) gaps.push("SUBJECT_FROM_BODY");
     // 12/12 (stage 6 review): a campaign review's producer (mail-campaigns/campaigns.ts) states no why; its rule is one (stable had 2 such cards without).
-    const why = clip(payload.why) || (card.kind === "CAMPAIGN_REVIEW" ? "No mail of a campaign is sent before you have read it and approved it yourself in Mail Copilot → Campaigns." : "") || (hands ? clip(`Only you can do this: it needs ${hands.replace(/\btheir\b/g, "your").replace(/\bthey hold\b/, "you hold")}.`) : "") || prior?.why || "";
+    const why = clip(payload.why) || (card.kind === "CAMPAIGN_REVIEW" ? "No mail of a campaign is sent before you have read it and approved it yourself in Mail Copilot → Campaigns." : "") || (hands ? clip(`Only you can do this: it needs ${handsForYou(hands)}.`) : "") || prior?.why || "";
     const own = (payload.ask as { options?: unknown } | undefined)?.options;
     const effects = Array.isArray(own) && prior?.effects?.length === own.length ? prior.effects : undefined;
     const name = (value: unknown) => clip(value, NEEDS_YOU_BRIEF_NAME_MAX) || undefined;
@@ -139,10 +137,16 @@ export async function buildBrief(card: BriefCard, lookups: BriefLookups = {}): P
   }
 }
 
-/** Task 8: a title that only names who asks becomes the subject before it is stored; `raisedTitle` keeps the producer's for its own compares. */
+/**
+ * Task 8: a title that only names who asks becomes the subject before it is stored; `raisedTitle` keeps the producer's for its own compares.
+ * Its producer says so with `payload.asker`: the pane the inbox names («Question from Mail 1»), or null when the inbox keeps the subject.
+ */
 export function withBriefTitle<T extends { title: string; payload: Record<string, unknown> }>(card: T): T {
   const subject = needsYouBriefSchema.safeParse(card.payload.brief).data?.subject;
-  return subject && NEEDS_YOU_GENERIC_TITLE.test(card.title) ? { ...card, title: clip(subject, NEEDS_YOU_BRIEF_NAME_MAX), payload: { ...card.payload, raisedTitle: card.title } } : card;
+  const { asker, raisedTitle } = card.payload;
+  // A card made again or carried brings its `raisedTitle`: another title on it is already its subject.
+  const generic = raisedTitle === undefined ? asker !== undefined || card.title === needsYouHandoffPhrase("OTHER", null) : raisedTitle === card.title;
+  return subject && generic ? { ...card, title: clip(subject, NEEDS_YOU_BRIEF_NAME_MAX), payload: { ...card.payload, raisedTitle: card.title } } : card;
 }
 
 /** The store's side of the lookups (Nous wiring adds the request, the report and the hands kinds). */

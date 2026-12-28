@@ -288,7 +288,7 @@ describe("the Load monitor", () => {
     const findings = registryOpen(JSON.stringify({ findings: [
       { id: "API-007", status: "confirmed", resolution: "partial", severity: "P2", owner: "Codex" }, { id: "FS-001", status: "confirmed", resolution: "open", severity: "P1" },
       { id: "CORE-002", status: "confirmed", resolution: "fixed", severity: "P0" }, { id: "UI-009", status: "product-decision", resolution: "open", severity: "P2" },
-      { id: "PERF-002", status: "confirmed", resolution: "partial", severity: "P3", owner: "Warm owners (hidden-pane polling is part of the user-protected Warm baseline, item 4)" },
+      { id: "PERF-002", status: "confirmed", resolution: "partial", severity: "P3", protectedBy: "WARM" },
       { id: "SEC-001", status: "already-fixed", resolution: "fixed", severity: "P0" },
       { id: "SEC-014", status: "confirmed", resolution: "partial", severity: "P2", waitsOn: "release: the next public export" }] }));
     expect(findings.map((f) => f.id)).toEqual(["FS-001", "API-007"]);

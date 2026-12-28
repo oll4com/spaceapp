@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type { PlanStep } from "./schemas.js";
 
+/** The words a managed plan's text uses for a stage heading and for its criteria line. */
+const STAGE_WORDS = new Set(["stage", "στάδιο"]);
+const CRITERIA_LABELS = new Set(["checks", "completion criteria", "acceptance criteria", "έλεγχοι", "ολοκλήρωση", "ολοκλήρωση μόνο"]);
+
 export const stageModelSelectionSchema = z
   .object({
     modelId: z
@@ -236,16 +240,16 @@ export function preparePlanStages(plan: { text: string; steps?: PlanStep[] }): {
     });
     for (let i = 0; i < lines.length; i++) {
       if (!visible[i]) continue;
-      const heading = /^(#{1,6})\s+(?:Stage|Στάδιο)\s+(\d+)\s*:\s*(.+)$/i.exec(
+      const heading = /^(#{1,6})\s+(\p{L}+)\s+(\d+)\s*:\s*(.+)$/u.exec(
         lines[i]!,
       );
-      if (!heading) continue;
+      if (!heading || !STAGE_WORDS.has(heading[2]!.toLowerCase())) continue;
       const assignments = [
-        ...heading[3]!.matchAll(
+        ...heading[4]!.matchAll(
           /\[([A-Za-z0-9][A-Za-z0-9._:-]*)\s*\/\s*([A-Za-z0-9_-]+)\]/g,
         ),
       ];
-      const order = Number(heading[2]);
+      const order = Number(heading[3]);
       let end = i + 1;
       while (
         end < lines.length &&
@@ -261,11 +265,9 @@ export function preparePlanStages(plan: { text: string; steps?: PlanStep[] }): {
         .slice(i + 1, end)
         .filter((_, offset) => visible[i + 1 + offset])
         .flatMap((line) => {
-          const match =
-            /^\s*(?:Checks|Completion criteria|Acceptance criteria|Έλεγχοι|Ολοκλήρωση(?:\s+μόνο)?)\s*:\s*(.+)$/i.exec(
-              line,
-            );
-          return match ? [match[1]!.trim()] : [];
+          const match = /^([^:]+):\s*(.+)$/.exec(line);
+          const label = match?.[1]!.trim().replace(/\s+/g, " ").toLowerCase();
+          return label && CRITERIA_LABELS.has(label) ? [match![2]!.trim()] : [];
         });
       if (assignments.length !== 1)
         issues.push(
@@ -274,7 +276,7 @@ export function preparePlanStages(plan: { text: string; steps?: PlanStep[] }): {
       candidates.push({
         id: `stage-${order}`,
         order,
-        title: heading[3]!.replace(/\[[^\]]*\]/g, "").trim(),
+        title: heading[4]!.replace(/\[[^\]]*\]/g, "").trim(),
         modelId: assignments[0]?.[1],
         reasoningEffort: assignments[0]?.[2],
         instructions: body,

@@ -96,7 +96,8 @@ export function FileManagerToolbar({
   }
 
   // Generate breadcrumb segments
-  const segments = safePath === "/" ? [""] : safePath.split("/").filter(Boolean);
+  const windowsPath = !safePath.startsWith("/");
+  const segments = safePath === "/" ? [""] : safePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
   const currentDirName = segments[segments.length - 1] || "workspace";
 
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -143,7 +144,7 @@ export function FileManagerToolbar({
     return (
       <div className="fm-breadcrumbs">
         {segments.map((seg, idx) => {
-          const segPath = idx === 0 && segments[0] === "" ? "/" : "/" + segments.slice(0, idx + 1).filter(Boolean).join("/");
+          const segPath = windowsPath ? `${segments.slice(0, idx + 1).join("\\")}${idx === 0 ? "\\" : ""}` : idx === 0 && segments[0] === "" ? "/" : "/" + segments.slice(0, idx + 1).filter(Boolean).join("/");
           const isLast = idx === segments.length - 1;
           return (
             <span key={segPath} style={{ display: "inline-flex", alignItems: "center" }}>

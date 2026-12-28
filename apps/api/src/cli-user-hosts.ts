@@ -57,13 +57,12 @@ export function createCliUserHosting(options: {
   const paneHostUser = async (paneId: string): Promise<string | null> =>
     (await store.getPaneOwner?.(paneId)) ?? (await store.getRoom((await paneById(paneId)).roomId)).ownerUserId ?? null;
   const defaultHostAllowed = async (userId: string) => ["ADMIN", "OPERATOR"].includes((await store.getControlActor(userId))?.role ?? "");
-  // Core model runs (task summaries, Room Agent chat) use the owner's accounts, so never for a USER (MU-002).
+  // Core model runs (task summaries) use the owner's accounts, so never for a USER (MU-002).
   const ownerModelsAllowed = async (userId: string | null) => !userId || await defaultHostAllowed(userId);
   return {
     terminal: { userHostSockets: sockets, paneHostUser, defaultHostAllowed },
     ownerModels: {
-      pane: async (paneId: string) => ownerModelsAllowed(await paneHostUser(paneId)),
-      room: async (roomId: string) => ownerModelsAllowed((await store.getRoom(roomId)).ownerUserId ?? null)
+      pane: async (paneId: string) => ownerModelsAllowed(await paneHostUser(paneId))
     },
     /**
      * MU-009: a CLI control token acts as the room's grant actor (the ADMIN who allowed CLI control), so only in a pane

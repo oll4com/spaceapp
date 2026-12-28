@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { codexCompactionSummary } from "../src/cli-adapters/codex/wording.js";
 import {
   runNativeMetadataCommand,
   nativeProcessIdentity,
@@ -54,5 +55,12 @@ describe("native metadata helper boundary", () => {
     await expect(
       runNativeMetadataCommand(process.execPath, [], "{}", AbortSignal.abort()),
     ).rejects.toThrow();
+  });
+});
+
+describe("Codex compaction summary", () => {
+  it("is told apart from a person's message", () => {
+    expect(codexCompactionSummary("Another language model started to solve this problem and produced a summary of its thinking")).toBe(true);
+    expect(codexCompactionSummary("Fix the summary another language model produced")).toBe(false);
   });
 });

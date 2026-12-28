@@ -44,10 +44,12 @@ describe("shared site sign-in API",()=>{
   }finally{await app.close();}
  });
  it("never hands a provider's code limit to the operator and asks for a CODE_REQUESTED before a resend",()=>{
-  const limit=mailCodeHandoff({host:"login.microsoftonline.com",text:"You've reached your limit with this sign-in method. Try another sign-in method.",widget:false},"code expired","login.microsoftonline.com");
-  expect(limit).toMatch(/outcome COOLDOWN.*never ask the operator to press Send code/);
-  expect(mailCodeHandoff({host:"hub.upcloud.com",text:"Enter the verification code we sent to your email",widget:false},"code","hub.upcloud.com")).toMatch(/newer than your code request.*CODE_REQUESTED/);
-  expect(mailCodeHandoff({host:"x.example",text:"Too many attempts. Solve the puzzle",widget:true},"captcha","x.example")).toBeNull();
+  const ms={host:"login.microsoftonline.com",widget:false},upcloud={host:"hub.upcloud.com",widget:false};
+  expect(mailCodeHandoff("CODE_LIMIT",ms,true)).toMatch(/outcome COOLDOWN.*never ask the operator to press Send code/);
+  expect(mailCodeHandoff("MAIL_CODE",upcloud)).toMatch(/from:upcloud\.com.*newer than your code request.*CODE_REQUESTED.*mailboxRead: true/);
+  expect(mailCodeHandoff("MAIL_CODE",upcloud,true)).toBeNull();
+  expect(mailCodeHandoff("MAIL_CODE",{...upcloud,widget:true})).toBeNull();
+  for(const ask of ["DEVICE_CODE","OTHER",null] as const) expect(mailCodeHandoff(ask,upcloud)).toBeNull();
  });
  it("reads and records recipes through the authenticated owner bridge and refuses credential fields",async()=>{
   const {app,post}=setup();try{
@@ -117,6 +119,53 @@ describe("shared site sign-in API",()=>{
    // record: a non-domain site is a hold (refused, no ZodError failure); one domain in the text is recorded under it; credentials never echo.
    for(const site of ["Braintrust","https://user:pw@usebraintrust.com"]){const r=await nous.execute("space_site_signin_record",{site,outcome:"SUCCESS",method:"GOOGLE"},ctx);expect(r).toMatchObject({ok:false,refused:true});expect(r.result).toMatch(/^Nothing recorded: /);expect(r.result).not.toMatch(/user:|pw@/);}
    expect(JSON.parse((await nous.execute("space_site_signin_record",{site:"Acme (app.acme-signin.com)",outcome:"SUCCESS",method:"GOOGLE"},ctx)).result)).toMatchObject({site:"acme-signin.com"});
+  }finally{await app.close();}
+ });
+ it("records a company's login under its own record on a shared host, never over main's (ČSOB and Allianz 23/12)",async()=>{
+  const {app,store,repo,post}=setup();try{
+   for(const site of ["successfactors.eu","example.com"]){
+    await repo.record("user:a",{site,accountLabel:"main",outcome:"SUCCESS",method:"VAULT_LOGIN",vaultHandle:"vault_item:allianz",notes:"Allianz candidate account (AZGROUPPROD)"},"CLI:pane:first");
+    await repo.record("user:a",{site,accountLabel:"C0016941732P",outcome:"CHANGED",method:"VAULT_LOGIN",vaultHandle:"vault_item:nbex"},"CLI:pane:first");
+   }
+   const nbex=(site:string)=>post({site,outcome:"SUCCESS",vaultHandle:"vault_item:nbex"});
+   expect((await nbex("https://career5.successfactors.eu/career")).json().signin).toMatchObject({accountLabel:"C0016941732P",successCount:1});
+   expect(await repo.get("user:a","successfactors.eu")).toMatchObject({vaultHandle:"vault_item:allianz",successCount:1});
+   expect((await post({site:"successfactors.eu",outcome:"SUCCESS",vaultHandle:"vault_item:allianz"})).json().signin).toMatchObject({accountLabel:"main",successCount:2});
+   // Nous's own record goes the same way.
+   const nous=createNousTools({siteSignins:repo} as never);
+   expect(JSON.parse((await nous.execute("space_site_signin_record",{site:"successfactors.eu",outcome:"SUCCESS",vaultHandle:"vault_item:nbex"},{owner:"user:a",turnId:"nous_turn:test"} as never)).result)).toMatchObject({accountLabel:"C0016941732P",successCount:2});
+   // No label and no login: the company in the page's address says whose result it is; a label given on purpose wins.
+   const page="https://career5.successfactors.eu/career?company=C0016941732P";
+   expect((await post({site:page,outcome:"FAILURE",reason:"wrong password"})).json().signin).toMatchObject({accountLabel:"C0016941732P",lastFailureReason:"wrong password"});
+   expect(JSON.parse((await nous.execute("space_site_signin_record",{site:page,outcome:"SUCCESS"},{owner:"user:a",turnId:"nous_turn:test"} as never)).result)).toMatchObject({accountLabel:"C0016941732P",successCount:3});
+   expect(await repo.get("user:a","successfactors.eu")).toMatchObject({vaultHandle:"vault_item:allianz",successCount:2,lastFailureAt:null});
+   expect((await post({site:page,accountLabel:"main",outcome:"SUCCESS"})).json().signin).toMatchObject({accountLabel:"main",successCount:3});
+   // Reads follow the same rule: the company's page gives its own recipe, a company without one still gets main's.
+   const read=async(query:string)=>JSON.parse((await nous.execute("space_site_signin_get",{site:`https://career5.successfactors.eu/career?company=${query}`},{owner:"user:a",turnId:"nous_turn:test"} as never)).result);
+   expect(await read("c0016941732p")).toMatchObject({vaultHandle:"vault_item:nbex"});
+   expect(await read("AZGROUPPROD")).toMatchObject({accountLabel:"main",vaultHandle:"vault_item:allianz"});
+   expect((await signinHandoffRecipe(store,"user:a",page)).signin).toMatchObject({vaultHandle:"vault_item:nbex"});
+   // Allianz's older record is under main: its unlabelled result stays there, no empty record hides it.
+   expect((await post({site:"https://career5.successfactors.eu/career?company=AZGROUPPROD",outcome:"FAILURE"})).json().signin).toMatchObject({accountLabel:"main",vaultHandle:"vault_item:allianz"});
+   expect(await read("AZGROUPPROD")).toMatchObject({accountLabel:"main",vaultHandle:"vault_item:allianz"});
+   // A login main does not hold never replaces main's own.
+   expect((await post({site:"https://career5.successfactors.eu/career?company=ACME",outcome:"SUCCESS",vaultHandle:"vault_item:acme"})).json().signin).toMatchObject({accountLabel:"ACME",vaultHandle:"vault_item:acme"});
+   expect(await repo.get("user:a","successfactors.eu")).toMatchObject({vaultHandle:"vault_item:allianz"});
+   // A company without a record gets its own, from a result or from the operator's sign-in (its handoff keeps the company), and main stays as it was.
+   const before=await repo.get("user:a","successfactors.eu","main");
+   expect((await post({site:"https://career5.successfactors.eu/career?company=NEWCO",outcome:"FAILURE"})).json().signin).toMatchObject({accountLabel:"NEWCO"});
+   const recipe=await signinHandoffRecipe(store,"user:a","https://career5.successfactors.eu/career?company=HANDCO&lang=en");
+   expect(recipe.site).toBe("successfactors.eu/?company=HANDCO");
+   await recordCompletedSiteHandoff(store,{handoffRequestId:"handoff:hand",paneId:"pane:a",roomId:"room:a",reason:`LOGIN: [site:${recipe.site}] sign in`} as BrowserHandoffRequest);
+   expect(await repo.get("user:a","successfactors.eu","HANDCO")).toMatchObject({successCount:1});
+   expect(await repo.get("user:a","successfactors.eu","main")).toEqual(before);
+   // The operator's own sign-in on a company's page counts once, for that company.
+   const handoff={handoffRequestId:"handoff:nbex",paneId:"pane:a",roomId:"room:a",reason:`LOGIN: [site:${page}] sign in`} as BrowserHandoffRequest;
+   await recordCompletedSiteHandoff(store,handoff);await recordCompletedSiteHandoff(store,handoff);
+   expect((await repo.get("user:a","successfactors.eu"))?.successCount).toBe(3);
+   expect((await repo.get("user:a","successfactors.eu","C0016941732P"))?.successCount).toBe(4);
+   // Any other site: main takes the login it is given, as before.
+   expect((await nbex("example.com")).json().signin).toMatchObject({accountLabel:"main",vaultHandle:"vault_item:nbex"});
   }finally{await app.close();}
  });
  it("includes the mandatory read/save rule in bootstrap and every copilot persona",()=>{

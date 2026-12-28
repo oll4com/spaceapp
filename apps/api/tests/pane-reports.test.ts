@@ -10,6 +10,7 @@ import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { MFA_ASK } from "../src/nous/predictions.js";
 import { needsYouPageOnly } from "../src/needs-you-browser-page.js";
 import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
+import { kindRead } from "./support/text-read-fake.js";
 
 // Pane reports to Nous (plan clipboard:ot6-jLKOWDNC), slice 1: automatic turn-end reports, the world line, space_pane_reports.
 const owner = "user:operator";
@@ -102,7 +103,7 @@ describe("pane reports", () => {
   it("operator nous_msg:9e8947ef (4/12, the CV v9 card with no CV): a needs-you asking to approve a document without it is refused; with --files it goes", async () => {
     const repository = new InMemoryPaneReportsRepository();
     const raise = vi.fn(async () => ({}) as never);
-    const reports = createPaneReports({ repository, now: () => now, lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn() },
+    const reports = createPaneReports({ repository, now: () => now, classify: kindRead("APPROVE_DOCUMENT", "Approve the CV v9 draft"), lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn() },
       store: { getRoom: async () => bruno, getPane: async () => andy, getArtifact: async (id: string) => ({ id, roomId: bruno.id, deletedAt: null }) } as never });
     const ask = { status: "needs-you" as const, summary: "CV v9 draft ready", needs: "Approve the CV v9 draft for Job Copilot?", options: ["Approve", "Changes"], recommended: "Approve", checked: ["Job profile"] };
     await expect(reports.report(bruno, andy, ask)).rejects.toMatchObject({ statusCode: 422, message: expect.stringContaining("--files") });
@@ -312,8 +313,8 @@ describe("pane reports", () => {
     expect(raise.mock.calls[0]![1]).toEqual({ realert: true });
     expect(raise.mock.calls[0]![0]).toMatchObject({ payload: { ask: { question: "red or blue", answer: { kind: "PANE" } } } });
     // Needs you as questions (plan clipboard:5AQvaoSR-IZa): the options and the recommended one reach the card.
-    await reports.report(bruno, andy, { status: "needs-you", summary: "Pick the colour", needs: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", plan: "clipboard:PHmjUTRmWM6C" });
-    expect(raise.mock.calls[1]![0]).toMatchObject({ payload: { ask: { question: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", answer: { kind: "PANE" } } } });
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Pick the colour", needs: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", plan: "clipboard:PHmjUTRmWM6C", step: 4 });
+    expect(raise.mock.calls[1]![0]).toMatchObject({ payload: { step: 4, ask: { question: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", answer: { kind: "PANE" } } } });
     // Plan clipboard:PHmjUTRmWM6C: the card names the plan its report named, so the plan shows it under "What it needs from you".
     expect([(raise.mock.calls[0]![0] as { payload: { planId?: string } }).payload.planId, (raise.mock.calls[1]![0] as { payload: { planId?: string } }).payload.planId])
       .toEqual([undefined, "clipboard:PHmjUTRmWM6C"]);

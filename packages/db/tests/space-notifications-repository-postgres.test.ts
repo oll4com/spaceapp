@@ -1,5 +1,6 @@
 // The Rooms dock's "Needs attention" on a real, disposable PostgreSQL: pending.byRoom counts what needs the user under
 // its pane's current room, and nothing for a closed pane. Skips with a reason when Docker or the image is missing.
+import { readFile } from "node:fs/promises";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NEEDS_YOU_BACK_REPLY_MS, type NotificationRaiseInput } from "@space/contracts";
@@ -66,6 +67,20 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
       expect(await needs()).toEqual([notification.id]);
       await store.setStatus(owner, notification.id, "RESOLVED"); // the later counts in this file stay their own
     }
+  });
+
+  it("migration 0509 states who asks on a waiting card whose title only names them, from the producer's title", async () => {
+    const card = async (key: string, title: string, payload: Record<string, unknown> = {}) =>
+      (await repository.raise({ ...raise("pane:open", "room:a"), title, payload, dedupeKey: `asker:${key}` })).notification.id;
+    const ids = [await card("pane", "Mail Copilot needs you (Mail 1)"), await card("agent", "\"Invoice 4411\"", { raisedTitle: "Andy needs you" }), await card("own", "Pay the hosting invoice"),
+      await card("stated", "Bob needs you", { asker: null })];
+    const closed = await card("closed", "Cody needs you");
+    await repository.setStatus(owner, closed, "RESOLVED");
+    await pool.query(await readFile(new URL("../migrations/0509_event_sender_card_asker.sql", import.meta.url), "utf8"));
+    const payloads = await Promise.all([...ids, closed].map(async (id) => (await repository.get(owner, id))!.payload));
+    expect(payloads.map((payload) => payload.asker)).toEqual(["Mail 1", "Andy", undefined, null, undefined]);
+    expect(payloads[1]).toMatchObject({ raisedTitle: "Andy needs you" });
+    for (const id of ids) await repository.setStatus(owner, id, "RESOLVED"); // the later counts in this file stay their own
   });
 
   it("operator-approved 22/12: a waiting card moves to another key in place, never onto a waiting card's key nor once closed, in both stores", async () => {

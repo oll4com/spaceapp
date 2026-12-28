@@ -90,14 +90,10 @@ export function costliestGoal(goals: NousGoal[], points: ReadonlyMap<string, num
   return goals.filter((goal) => !(goal.waitsOn && WAITS_ON_OTHERS.has(goal.waitsOn.kind)) && cost(goal) < 0).sort((a, b) => cost(a) - cost(b))[0] ?? null;
 }
 
-/**
- * Score first's points (wiring scorePoints): each plan's and goal's from the newest Score, and a goal whose measure is the Score itself takes the
- * whole negative Score while it is below 0 (13/11, goal 84ba917a «παντα θετικο … score» cost only its own −27 and backed off to 23 h while the Score was −493).
- * shortcut: a goal is the Score's when its words name it (score, σκορ, βαθμολογ); give goals a measure field if one is missed.
- */
-export function goalScorePoints(score: Pick<NousScore, "score" | "tiles">): Map<string, number> {
-  return new Map(score.tiles.filter((tile) => tile.key === "plans" || tile.key === "goals").flatMap((tile) => tile.items.flatMap((item) => !item.id ? []
-    : [[item.id, tile.key === "goals" && score.score < 0 && /score|σκορ|βαθμολογ/i.test(item.label) ? Math.min(item.points, score.score) : item.points] as const])));
+/** Score first's points (wiring scorePoints): each plan's and goal's from the newest Score. */
+export function goalScorePoints(score: Pick<NousScore, "tiles">): Map<string, number> {
+  return new Map(score.tiles.filter((tile) => tile.key === "plans" || tile.key === "goals")
+    .flatMap((tile) => tile.items.flatMap((item) => item.id ? [[item.id, item.points] as const] : [])));
 }
 
 export function createNousGoals(deps: NousGoalsDeps) {

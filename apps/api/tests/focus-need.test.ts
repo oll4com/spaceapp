@@ -23,8 +23,12 @@ describe("focusNeedHold", () => {
     expect(await hold(captcha, attempt("IMAGE_CHALLENGE"))).toMatch(/Finish its loop/);
     expect(await hold(agentCard(captcha.body, {}, { evidence: ["SOLVER_FAILED"] }), attempt("IMAGE_CHALLENGE"))).toBeNull();
     expect(await hold(captcha, attempt("BLOCKED"))).toBeNull();
-    // nous_msg:2b5890bf (5/12 SaaSHub): a Cloudflare run on that page says nothing about its hCaptcha.
-    expect(await hold(captcha, { ...attempt("CLEARED"), solver: "Cloudflare" })).toMatch(/run space_browser_hcaptcha on this page first/);
+    // nous_msg:2b5890bf (5/12 SaaSHub): a Cloudflare run on that page says nothing about its hCaptcha, whatever the card calls it.
+    expect(await hold(captcha, { ...attempt("CLEARED"), solver: "Cloudflare" })).toMatch(/answered CLEARED/);
+    for (const body of [captcha.body, "Όλα συμπληρωμένα. Μένει το captcha."]) {
+      expect(await hold(agentCard(body), { ...attempt("NO_CHALLENGE"), solver: "Cloudflare" })).toMatch(/Cloudflare found no check of its kind.*space_browser_hcaptcha/);
+    }
+    expect(await hold(agentCard(captcha.body, {}, { evidence: ["SOLVER_FAILED"] }), { ...attempt("NO_CHALLENGE"), solver: "Cloudflare" })).toBeNull();
   });
 
   it("(a) passes a CAPTCHA card on a Vault/handoff-fenced tab, where the fence refuses every solver before it runs (14/12 DestockPlus)", async () => {
@@ -62,18 +66,21 @@ describe("focusNeedHold", () => {
   });
 
   it("(b) refuses a card entry while the Vault holds a card the agent can fill; the 3-D Secure approval passes (13/11 nous_msg:40c57252 Cartesia)", async () => {
-    const vault = (cards: number | null) => (input: NotificationRaiseInput) =>
-      focusNeedHold({ latestAttempt: async () => null, agentCards: async () => [], vaultCards: async () => cards, now: () => now }, input);
+    const vault = (cards: number | null, triedAt?: number) => (input: NotificationRaiseInput) => focusNeedHold({ latestAttempt: async () => null, agentCards: async () => [], vaultCards: async () => cards,
+      vaultCardTried: async (_owner, paneId, since) => paneId === "pane:cli" && (triedAt ?? 0) >= since, now: () => now }, input);
     const cartesia = agentCard("Enter a card on Cartesia checkout (due today $0.00; overage above 8M chars/month would be charged to it)?", {}, { checked: ["at the card form: Stripe card fields open"] });
     expect(await vault(1)(cartesia)).toMatch(/Vault holds the operator's card.*space_vault_card_fill/);
     // No card in the Vault, or no list to tell: the card field is the operator's, as before.
     expect(await vault(0)(cartesia)).toBeNull();
     expect(await vault(null)(cartesia)).toBeNull();
     expect(await hold(cartesia)).toBeNull();
-    // The fill ran (or was refused): the bank approval or the fallback passes.
-    expect(await vault(1)(agentCard("Approve in the Revolut app: Cartesia checkout, $0.00. Nothing to type.", {}, { checked: ["card fields filled from the Vault on the final checkout page, Pay pressed", "total $0.00 verified"] }))).toBeNull();
-    expect(await vault(1)(agentCard(cartesia.body, {}, { checked: ["at the card form: Stripe fields open", "space_vault_card_fill: BLOCKED CARD_NEEDS_HOST_RESTART"] }))).toBeNull();
-    expect(await vault(1)(agentCard("Approve the 3-D Secure charge at the checkout, $5", {}, { checked: ["at the card form: Pay pressed, $5 verified"] }))).toBeNull();
+    // The Vault's log holds this pane's fill (typed or refused), or the card declares the approval on the phone: it passes.
+    expect(await vault(1, now - 60_000)(agentCard("Approve in the Revolut app: Cartesia checkout, $0.00. Nothing to type.", {}, { checked: ["card fields filled from the Vault on the final checkout page, Pay pressed", "total $0.00 verified"] }))).toBeNull();
+    expect(await vault(1, now - 60_000)(cartesia)).toBeNull();
+    // Words claiming a fill the log does not hold, or one from hours ago, do not.
+    expect(await vault(1)(agentCard(cartesia.body, {}, { checked: ["at the card form: Stripe fields open", "space_vault_card_fill: BLOCKED CARD_NEEDS_HOST_RESTART"] }))).toMatch(/Vault holds/);
+    expect(await vault(1, now - 5 * 3_600_000)(cartesia)).toMatch(/Vault holds/);
+    expect(await vault(1)(agentCard("Approve the 3-D Secure charge at the checkout, $5", {}, { hands: "DEVICE_APPROVAL", checked: ["at the card form: Pay pressed, $5 verified"] }))).toBeNull();
   });
 
   it("(c) refuses steps for the operator and focus scheduled for a time of day", async () => {

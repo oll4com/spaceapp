@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, SpaceNotFoundError } from "../src/index.js";
 
 describe("task store", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it("deduplicates exact objectives per user, moves them to the top, and updates occurrence metadata", () => {
     const store = new InMemorySpaceStore();
     const first = store.upsertTaskItem({
@@ -96,9 +98,11 @@ describe("task store", () => {
     expect(store.snapshot().taskItems).toEqual([{ ownerUserId: "user:two", item: two }]);
   });
 
-  it("prunes each user's finished tasks to the 100 most recently used unique objectives", () => {
+  it("keeps every finished task of the last 90 days and prunes older ones past the 100 most recently used (operator history period)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-09-01T00:00:00.000Z");
     const store = new InMemorySpaceStore();
-    for (let index = 0; index < 101; index += 1) {
+    for (let index = 0; index < 150; index += 1) {
       store.upsertTaskItem({
         ownerUserId: "user:one",
         title: `Task ${index}`,
@@ -107,14 +111,19 @@ describe("task store", () => {
         source: "MANUAL"
       });
     }
+    expect(store.listTaskItems("user:one", { page: 1, pageSize: 100 }).total).toBe(150);
 
+    vi.setSystemTime("2026-12-01T00:00:00.000Z");
+    store.upsertTaskItem({ ownerUserId: "user:one", title: "New", objective: "task new", status: "DONE", source: "MANUAL" });
     const page = store.listTaskItems("user:one", { page: 1, pageSize: 100 });
     expect(page.total).toBe(100);
-    expect(page.items[0]?.objective).toBe("task 100");
-    expect(page.items.some((item) => item.objective === "task 0")).toBe(false);
+    expect(page.items[0]?.objective).toBe("task new");
+    expect(page.items.some((item) => item.objective === "task 50")).toBe(false);
   });
 
   it("never prunes open or scheduled tasks, only DONE/ARCHIVED ones past the cap (task loss 2026-10-19)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-09-01T00:00:00.000Z");
     const store = new InMemorySpaceStore();
     const base = { ownerUserId: "user:one", source: "MANUAL" as const };
     const kept = [
@@ -125,6 +134,8 @@ describe("task store", () => {
     for (let index = 0; index < 150; index += 1) {
       store.upsertTaskItem({ ...base, title: `Done ${index}`, objective: `done ${index}`, status: index % 2 ? "DONE" : "ARCHIVED" });
     }
+    vi.setSystemTime("2026-12-01T00:00:00.000Z");
+    store.upsertTaskItem({ ...base, title: "Done new", objective: "done new", status: "DONE" });
 
     for (const task of kept) expect(store.getTaskItem("user:one", task.id)).toMatchObject({ status: task.status, title: task.title });
     expect(store.listTaskItems("user:one", { page: 1, pageSize: 100 }).total).toBe(103);

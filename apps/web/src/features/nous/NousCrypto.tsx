@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { NousCryptoReport, NousCryptoRow, NousCryptoVerdict } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
@@ -26,7 +27,7 @@ export const daysRun = (hours: number | null) => (hours === null ? null : hours 
 export function NousCrypto({ active }: { active: boolean }) {
   const language = useUiLanguage();
   const t: T = (text, vars) => uiText(language, text, vars);
-  const [report, setReport] = useState<NousCryptoReport | null>(null);
+  const [report, setReport] = useKeptState<NousCryptoReport>("crypto");
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [reason, setReason] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export function NousCrypto({ active }: { active: boolean }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const load = useCallback(async () => {
     try { setReport((await api.nousCryptoReport()).report); setError(null); } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : "The crypto table could not be loaded."); }
-  }, []);
+  }, [setReport]);
   useEffect(() => {
     if (!active) return;
     void load();

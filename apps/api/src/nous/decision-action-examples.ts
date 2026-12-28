@@ -5,6 +5,7 @@ export const DECISION_ACTION_EXAMPLES = {
   RELEASE_APPROVE: { type: "RELEASE_APPROVE", product: "space" },
   SPACE_CONTROL: { type: "SPACE_CONTROL", roomId: "room:abc123", actions: [{ kind: "pane", operation: "close", target: { paneIds: ["pane:def456"] } }] },
   VAULT_BROKER_REINSTALL: { type: "VAULT_BROKER_REINSTALL" },
+  ROOT_COMMAND: { type: "ROOT_COMMAND", action: "host.shell", args: ["the exact command"] },
   PUBLIC_SITE: { type: "PUBLIC_SITE", siteId: "psite:abc123" },
   MAIL_SEND: { type: "MAIL_SEND", mail: { account: "me@example.invalid", to: ["someone@example.invalid"], subject: "Subject", text: "Body" } }
 } as const;

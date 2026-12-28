@@ -26,6 +26,16 @@ describe("system services listing", () => {
     });
   });
 
+  it("lists no units on a Docker install without systemctl, and still fails on any other error", async () => {
+    const failWith = (code: string) => mockExecFile.mockImplementation((...args: unknown[]) => {
+      (args.at(-1) as (error: Error) => void)(Object.assign(new Error("spawn"), { code }));
+    });
+    failWith("ENOENT");
+    expect((await runSystemServicesCollector()).units).toEqual([]);
+    failWith("EACCES");
+    await expect(runSystemServicesCollector()).rejects.toMatchObject({ code: "EACCES" });
+  });
+
   it("allowlists the expected Space and memory unit prefixes", () => {
     expect(SPACE_SERVICE_UNIT_PREFIXES).toEqual([
       "space-",

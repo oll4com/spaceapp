@@ -36,6 +36,10 @@ export class PaneCloseRefusedError extends SpaceConflictError {
 }
 /** The operator's own hands: neither an agent's broker session nor Space Control's in-process call (Nous, the Room Agent, Dots). */
 export const operatorHands = (request: FastifyRequest) => !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;
+/** Operator 23/12: a reopened pane is yellow only when the operator reopened it; Nous's and agents' panes keep their color among themselves. */
+export const reopenedColor = (color: Pane["categoryColor"], requestId: string, byOperator = false): Pane["categoryColor"] =>
+  byOperator ? (color === "blue" || color === "purple" ? "yellow" : color)
+    : color !== "yellow" ? color : requestId.startsWith("nous:") ? "blue" : "purple";
 /** `?force=true` counts only from the operator's own hands: never an agent's broker or proof session, never Space Control's in-process call. */
 export const operatorForce = (request: FastifyRequest) => (request.query as { force?: unknown } | undefined)?.force === "true"
   && Boolean(request.user) && !request.user?.brokerScope && !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;

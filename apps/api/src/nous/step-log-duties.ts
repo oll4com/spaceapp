@@ -1,6 +1,6 @@
-import type { NousCopilot, Pane } from "@space/contracts";
+import type { NousCopilot, NousDecision, Pane } from "@space/contracts";
 import { lastSpacePromptAt } from "../space-prompts.js";
-import { nousMovesItem } from "./copilot-round.js";
+import { nousMovesItem, nousOpenItems } from "./copilot-round.js";
 import { activeStepLog } from "./step-log.js";
 import type { NousCopilotItem, NousToolContext, NousToolOutcome } from "./tool-deps.js";
 import { markTurnOpened, noteTurnPanes, openWhileBriefHeld } from "./turn-opened-panes.js";
@@ -24,8 +24,8 @@ export const copilotPaneMeta = (pane: Pick<Pane, "id" | "mode">): Record<string,
   ...(COPILOT_KIND_BY_MODE[pane.mode] ? { copilot: COPILOT_KIND_BY_MODE[pane.mode] } : {}), paneId: pane.id
 });
 /** Step log 20/12: cached sinceLastRead ("Unchanged") space_copilot_items wiped open to {}; keep the typed open counts and pane map in meta. */
-export const copilotItemsMeta = (items: readonly Pick<NousCopilotItem, "copilot" | "kind" | "paneId">[]): Record<string, unknown> => dutyMeta({
-  copilotOpen: items.filter((item) => nousMovesItem(item.copilot, item.kind)).reduce<Record<string, number>>((by, item) => ({ ...by, [item.copilot]: (by[item.copilot] ?? 0) + 1 }), {}),
+export const copilotItemsMeta = (items: readonly Pick<NousCopilotItem, "copilot" | "kind" | "id" | "paneId">[], openDecisions: readonly Pick<NousDecision, "action">[]): Record<string, unknown> => dutyMeta({
+  copilotOpen: nousOpenItems(items, openDecisions).reduce<Record<string, number>>((by, item) => ({ ...by, [item.copilot]: (by[item.copilot] ?? 0) + 1 }), {}),
   copilotPanes: Object.fromEntries(items.filter((item) => item.paneId).map((item) => [item.paneId!, item.copilot]))
 });
 // The pool a pane model id draws on (quota-handover.ts quotaPool's names); 1/12 "claude:opus" and "space-gateway-claude/…" read as codex (false RED).

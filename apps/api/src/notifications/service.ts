@@ -49,14 +49,14 @@ export interface NotificationServiceDeps {
     coversApproval?(owner: string): Promise<boolean>;
     /** Whether a card needs the operator's own hands (hands-only `heldNeedsHands`, injected: hands-only imports Nous's guards); absent: it does not. */
     needsHands?(card: { title: string; body: string | null; payload: Record<string, unknown> }): boolean;
+    /** Whether a card asks to use a code or QR that dies within minutes; true too when it could not be read, so no such code waits unseen. */
+    expiringCode?(card: { ownerUserId: string; title: string; body: string | null }): Promise<boolean>;
     /** Goal 7365014c-d: answers a new needs-you card of a kind the operator always answers the same way; its ACKED record, or null. */
     autoAnswer?(notification: SpaceNotification): Promise<SpaceNotification | null>;
     /** Operator 14/12: the operator's acceptance rate of a review card's kind (pane-board-routes `approvalRate`), or null for any other card. */
     approvalRate?(card: NotificationRaiseInput): Promise<NeedsYouApprovalRate | null>;
     /** R16-9: the option a needs-you card without a recommended one takes from the operator's base rate of its kind, or null. */
     recommend?(card: { ownerUserId: string; source: NotificationSource; kind: string; options: string[] }): Promise<{ option: string; answers: number } | null>;
-    /** 23/11 REVIEW: the option of another producer's card that follows the operator's principle rule its recommended pick goes against, or null. */
-    principlePick?(card: { recommended: string; context: string; options: string[] }): Promise<{ option: string; rule: { id: string; title: string } } | null>;
     /** nous_msg:8e7e6c25: the text with each workspace file it names filed in Agent Files and its id written beside it. */
     annotate?(owner: string, text: string): Promise<string>;
     /** nous_msg:0cb8d563: the owner's Agent Files, of which a needs-you card's `payload.files` are those its text or producer names. */
@@ -80,10 +80,6 @@ export const NOUS_QUESTION_HOLD_MS = 60 * 60_000;
  * was held for Nous and expired unseen. An agent's card the operator is waiting for (an answer on its pane this recent) or a code this short-lived shows at once.
  */
 export const OPERATOR_JUST_ANSWERED_MS = 10 * 60_000;
-// DEV3D-049: "within", "changes" and «μέσα σε» are expiry words too ("enter the code within 60 seconds").
-// The words between a time and "code" may be hyphenated ("120 s public-host pairing code").
-// DEV3D-039: "code" as a whole word, and seconds only right before it or after an expiry word ("tests ran in 45s" beside "code review" is no code).
-const EXPIRING_CODE = /\b(?:[1-9]|1[0-5])[- ]?(?:minutes?|mins?|λεπτ\p{L}*)\s+(?:\p{L}[\p{L}-]*\s+){0,2}(?:codes?\b|κωδικ\p{L}*)|(?<!\p{L})(?:codes?\b|κωδικ\p{L}*)[^\n]{0,120}?(?:expires?|valid|within|changes?|λ[ηή]γει|ισχ[υύ]ει|μ[εέ]σα\s+σε)[^.\n]{0,30}?\b(?:[1-9]|1[0-5])\s*(?:minutes?|mins?|λεπτ)|\b\d+\s*(?:(?:s|secs?|seconds?)\b|δευτερ\p{L}*)\s+(?:[\p{L}\d][\p{L}\d-]*\s+){0,2}(?:codes?\b|κωδικ\p{L}*)|(?<!\p{L})(?:codes?\b|κωδικ\p{L}*)[^\n]{0,120}?(?:expires?|valid|within|changes?|λ[ηή]γει|ισχ[υύ]ει|μ[εέ]σα\s+σε)[^.\n]{0,30}?\b\d+\s*(?:(?:s|secs?|seconds?)\b|δευτερ\p{L}*)|\bQR\b/iu;
 
 /** Kept for 30 days, then pruned, except unresolved ATTENTION and URGENT items, which stay until resolved (Record Retention Invariant). */
 export const NOTIFICATION_RETENTION_MS = 30 * 24 * 3_600_000;
@@ -417,28 +413,18 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           payload: { ...parsed.payload, ask: { ...asked, recommended: base.option }, baseRate: base, recommendedBy: [...recommendedByOf(parsed.payload), base] } };
         // Operator 19-20/12: no other default; a card recommends only what its producer or the operator's own answers recommend.
       }
-      // 23/11 REVIEW (Village Global, ledger 1813): an agent's or copilot's pick goes against a saved operator rule; Nous's own cards are held in its tools.
-      const picked = parsed.payload.ask ? needsYouAsk({ title: parsed.title, body: parsed.body, payload: parsed.payload }) : null;
-      if (picked?.recommended && picked.options?.length && parsed.source !== "NOUS" && needsYou(parsed)) {
-        const fix = await deps.nous?.principlePick?.({ recommended: picked.recommended, context: `${parsed.title}\n${parsed.body}\n${picked.question ?? ""}`, options: picked.options }).catch(() => null);
-        if (fix) {
-          const by = { option: fix.option, id: fix.rule.id, title: fix.rule.title.slice(0, 80) };
-          parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\n${recommendedByLine(by)}`),
-            payload: { ...parsed.payload, ask: { ...picked, recommended: fix.option }, recommendedBy: [...recommendedByOf(parsed.payload), by] } };
-        }
-      }
       // Operator 14/12: a review card shows the operator's acceptance rate of its kind; at the Settings threshold autoAnswer approves it.
       const rate = needsYou(parsed) ? await deps.nous?.approvalRate?.(parsed).catch(() => null) : null;
       if (rate) parsed = { ...parsed, payload: { ...parsed.payload, approvalRate: rate } };
       // Read before the raise: a refresh of the answered record would replace its answer. Before the refresh too, which then drops its hold.
       // Operator 2/12 (nous_msg:48a2da9a): only an agent's pane waits on its next step; a copilot's next question after an answer on its pane is still Nous's first.
       // Operator 5/12 (nous_msg:d8ba6f30, card 72025: PR text asked 7 min after a 2FA answer reached him as a focus): only a next ask that needs his hands skips Nous.
-      const awaited = isNousFirstCard(parsed) && (EXPIRING_CODE.test(`${parsed.title}\n${parsed.body}`) || Boolean(parsed.source === "AGENT" && parsed.paneId
+      const awaited = isNousFirstCard(parsed) && (Boolean(parsed.source === "AGENT" && parsed.paneId
         && deps.nous?.needsHands?.(parsed)
         && (await everyRecord(parsed.ownerUserId, { status: "ALL", paneId: parsed.paneId }).catch(() => [] as SpaceNotification[])).some((item) => {
           const at = Date.parse(String((item.payload.answer as { at?: unknown } | undefined)?.at ?? ""));
           return Date.parse(now()) - at < OPERATOR_JUST_ANSWERED_MS;
-        })));
+        })) || Boolean(await deps.nous?.expiringCode?.(parsed).catch(() => true)));
       // Operator 27/11 (nous_msg:766ca4f6): an identity check or their own interview or test is the operator's own hands: never held for Nous.
       const handsText = isNousFirstCard(parsed) && needsOperatorHandsText([parsed.title, parsed.body, needsYouAsk(parsed).question].join("\n"));
       // 2/11 (operator 10:16 WIB: two Mail Copilot cards for one Google Cloud billing account): a card about what an open one of its source,

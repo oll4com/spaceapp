@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { PromptController } from "./prompt-controller.mjs";
@@ -49,6 +49,7 @@ import {
   upgradePath,
   userSlug,
   BACKUP_ID_PATTERN,
+  PRE_RESTORE_MARKER,
   writeCredential,
   writeRuntimeFiles,
   writeSetupToken,
@@ -445,7 +446,7 @@ export async function run(argv, {
   }
   if (command === "init") {
     assertNoArgs(args, "init");
-    const approved = await requireChangeApproval(stdin, stdout, stderr, [
+    const approved = await requireChangeApproval(stdin, stdout, [
       `Create a new SpaceApp installation at ${root}`,
       "This writes configuration, secrets, and runtime files."
     ]);
@@ -510,10 +511,6 @@ export async function run(argv, {
     }
     return 0;
   }
-  if (command === "doctor") {
-    assertNoArgs(args, "doctor");
-    return doctor({ root, platform, stdout, stderr, execute, stdin, inspectResources, request });
-  }
   if (command === "selftest") {
     if (args.length) throw new Error("Usage: selftest [--json]");
     return selftestCommand({ root, config, stdout, request, json: globalFlags.json });
@@ -523,10 +520,6 @@ export async function run(argv, {
     if (args.length > 0 && !validOut) throw new Error(`Usage: ${UNIVERSAL_COMMAND} support-bundle [--out <file>]`);
     const outPath = validOut ? args[1] : null;
     return supportBundleCommand({ root, config, platform, arch, stdout, stderr, execute: runtimeExecute, request, outPath });
-  }
-  if (command === "repair") {
-    const dryRun = args.includes("--dry-run");
-    return repairRuntime({ root, config, platform, stdin, stdout, stderr, execute: runtimeExecute, request, sleep, dryRun, localImages: globalFlags.localImages });
   }
   if (command === "reinstall") {
     assertNoArgs(args, "reinstall");
@@ -579,7 +572,7 @@ export async function run(argv, {
     }
     // Pinned when this installation recorded the previous version's digests; otherwise said before the owner agrees.
     const pinned = PACKAGE_IMAGE_LOCK?.runtimeVersion === config.previousVersion || Boolean((await readRecordedDigests(root))[config.previousVersion]);
-    const approved = await requireChangeApproval(stdin, stdout, stderr, [
+    const approved = await requireChangeApproval(stdin, stdout, [
       `Runtime image version: ${config.version} -> ${config.previousVersion}`,
       "Rollback restores the previously recorded runtime images and configuration.",
       pinned
@@ -636,24 +629,29 @@ export async function run(argv, {
     return 0;
   }
   if (command === "restore") {
-    assertNoArgs(args, command);
+    if (args.length > 1 || (args[0] && !BACKUP_ID_PATTERN.test(args[0]))) throw new Error(`Usage: ${UNIVERSAL_COMMAND} restore [backup-id]`);
+    // Without an id a second restore must not take the backup the first one made of the data it replaced.
+    const backupId = args[0] ?? await selectLatestBackupId(root, { skipPreRestore: true });
+    if (!await stat(join(root, "backups", backupId)).then((entry) => entry.isDirectory(), () => false)) {
+      throw new Error(`No backup ${backupId} in ${join(root, "backups")}.`);
+    }
     // Automation types it only through --non-interactive --answers '{"confirm":true,"restore":"RESTORE"}', never by default.
     const confirmation = await readSecret(
       stdin,
       stdout,
-      "Type RESTORE to replace current SpaceApp data with the latest backup: ",
+      `Type RESTORE to replace current SpaceApp data with the backup ${backupId}: `,
       { mask: false, answerKey: approvedAutomation(stdin) ? "restore" : null }
     );
     if (confirmation !== "RESTORE") {
       throw new Error("Restore cancelled.");
     }
-    const backupId = await selectLatestBackupId(root);
     const backupCode = await backupWithWritersPaused(runtimeExecute, root, config, { stdin, stdout, stderr });
     if (backupCode !== 0) return backupCode;
+    // The backup just made holds the data from before the restore.
+    const safetyBackupId = await selectLatestBackupId(root);
+    if (safetyBackupId !== backupId) await writeFile(join(root, "backups", safetyBackupId, PRE_RESTORE_MARKER), "", { mode: 0o600 });
     const stopCode = await runtimeExecute(composeCommand("stopForPortableRestore", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), { stdin, stdout, stderr });
     if (stopCode !== 0) return stopCode;
-    // The backup just made holds the data from before the restore.
-    const safetyBackupId = await selectLatestBackupId(root).catch(() => "the newest backup");
     const restoreCode = await runtimeExecute(
       composeCommand("restore", root, { backupId, profile: config.profile }),
       { stdin, stdout, stderr }
@@ -667,18 +665,19 @@ export async function run(argv, {
           : `The restore of ${backupId} did not happen and SpaceApp could not be started again; run "${UNIVERSAL_COMMAND} up". Its data from before the restore is kept in the backup ${safetyBackupId}.\n`);
         return restoreCode;
       }
-      stderr.write(`The restore of ${backupId} failed and SpaceApp stays stopped: the messages above say what is left at the backup's state. To start SpaceApp anyway, run "${UNIVERSAL_COMMAND} up"; to try again, run "${UNIVERSAL_COMMAND} restore". The data from before the restore is kept in the backup ${safetyBackupId}.\n`);
+      stderr.write(`The restore of ${backupId} failed and SpaceApp stays stopped: the messages above say what is left at the backup's state. To start SpaceApp anyway, run "${UNIVERSAL_COMMAND} up"; to try again, run "${UNIVERSAL_COMMAND} restore ${backupId}". The data from before the restore is kept in the backup ${safetyBackupId}.\n`);
       return restoreCode;
     }
     const upCode = await runtimeExecute(composeCommand("up", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), { stdin, stdout, stderr });
     if (upCode !== 0) return upCode;
     await restoreBackupExtras({ root, config, backupId, stdin, stdout, stderr, execute: runtimeExecute })
       .catch((error) => stderr.write(`The data was restored; the CLI settings of the backup were not: ${error.message}\n`));
+    stdout.write(`Restored ${backupId}. To go back to the data from before it, run "${UNIVERSAL_COMMAND} restore ${safetyBackupId}".\n`);
     return 0;
   }
   if (command === "uninstall") {
     if (args.length === 0) {
-      const approved = await requireChangeApproval(stdin, stdout, stderr, [
+      const approved = await requireChangeApproval(stdin, stdout, [
         "Stop and remove SpaceApp containers and network.",
         "Data, configuration, secrets, and backups remain at the installation root.",
         "Docker volumes are retained; a global SpaceApp CLI, if installed, is not removed."
@@ -1264,9 +1263,12 @@ async function planInteractiveSetup({
 
   const resources = await inspectResources(root);
   const resolveProfileChoice = (choice) => {
-    const resolved = choice === "auto" && rawExisting?.profile
-      ? rawExisting.profile : resolveInstallProfile(choice, resources);
-    return { resolved, display: choice === "auto" ? `auto (${resolved})` : resolved };
+    // An installed SpaceApp already has its disk space, so only CPU and memory decide what fits.
+    const fitting = resolveInstallProfile(choice, rawExisting ? { ...resources, freeDiskBytes: Number.MAX_SAFE_INTEGER } : resources);
+    if (choice !== "auto") return { resolved: fitting, display: fitting };
+    const resolved = rawExisting?.profile ?? fitting;
+    return { resolved, display: resolved === fitting ? `auto (${resolved})`
+      : `auto (keeps ${resolved} from the existing configuration; this computer fits ${fitting}, add --profile ${fitting} to change)` };
   };
 
   if (continuation) {
@@ -1495,7 +1497,7 @@ async function repairRuntime({ root, config, platform, stdin, stdout, stderr, ex
   }
   if (!raw) throw new Error(`No installation found. Run "${UNIVERSAL_COMMAND} install" first.`);
   const repaired = applyConfigRepairs(raw);
-  if (!await requireChangeApproval(stdin, stdout, stderr, [
+  if (!await requireChangeApproval(stdin, stdout, [
     "Repair configuration and recreate the current runtime without deleting data.",
     ...plan.actions.map((action) => action.detail)
   ])) return 1;
@@ -1503,6 +1505,7 @@ async function repairRuntime({ root, config, platform, stdin, stdout, stderr, ex
     // W2 (Windows rc8): the resume a repair schedules keeps --local-images, else it pulls the images the run loaded.
     installArgs: {root,requestedProfile:repaired.profile,requestedAccessMode:repaired.accessMode,noOpen:true,autoConfirm:true,localImages}});
   if(prerequisites.reexecuted || prerequisites.code !== 0) return prerequisites.code;
+  await warnMissingVolumes({ root, execute, stderr });
   config = withTelemetryInstallId(repaired);
   if (await verifyStorage({ root, config, existingConfig: config, operation: "repair", inspectResources, execute, stdout, stderr }) !== 0) return 1;
   await saveConfig(root, config);
@@ -1624,12 +1627,14 @@ function checkpointId() {
 }
 
 async function manifestEntry(path, logicalPath) {
-  const content = await readFile(path);
-  return {
-    path: logicalPath,
-    bytes: content.length,
-    sha256: createHash("sha256").update(content).digest("hex")
-  };
+  // Streamed: readFile refuses a database dump over 2 GiB, so such an install could never update (review 2026-12-24).
+  const digest = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of createReadStream(path)) {
+    digest.update(chunk);
+    bytes += chunk.length;
+  }
+  return { path: logicalPath, bytes, sha256: digest.digest("hex") };
 }
 
 async function cpDirectory(source, destination) {
@@ -1663,15 +1668,20 @@ async function collectFiles(directory, logicalDirectory) {
 async function backupWithWritersPaused(execute, root, config, io) {
   const options = { profile: config.profile, companionsEnabled: config.companionsEnabled };
   io.stdout.write("Pausing SpaceApp writers for the backup; the app and CLI sessions resume afterwards...\n");
-  const pauseCode = await execute(composeCommand("pauseWriters", root, options), io);
-  if (pauseCode !== 0) return pauseCode;
   let backupCode = 1;
   let resumeCode = 1;
+  // Ctrl+C reaches docker as well, which ends the step; this process must live on to resume the writers (review 2026-12-24).
+  const stayAlive = () => {};
+  process.on("SIGINT", stayAlive);
+  process.on("SIGTERM", stayAlive);
   try {
-    backupCode = await execute(composeCommand("backup", root, options), io);
+    backupCode = await execute(composeCommand("pauseWriters", root, options), io);
+    if (backupCode === 0) backupCode = await execute(composeCommand("backup", root, options), io);
   } finally {
     resumeCode = await execute(composeCommand("unpauseWriters", root, options), io).catch(() => 1);
-    if (resumeCode !== 0) io.stderr.write(`SpaceApp writers could not be resumed (exit ${resumeCode}). Run "${UNIVERSAL_COMMAND} up".\n`);
+    if (resumeCode !== 0) io.stderr.write(`SpaceApp writers could not be resumed (exit ${resumeCode}). Run "${UNIVERSAL_COMMAND} doctor --fix".\n`);
+    process.off("SIGINT", stayAlive);
+    process.off("SIGTERM", stayAlive);
   }
   return backupCode !== 0 ? backupCode : resumeCode;
 }
@@ -1804,10 +1814,10 @@ async function pruneCheckpoints(currentPath) {
   }
 }
 
-async function requireChangeApproval(stdin, stdout, stderr, lines) {
+async function requireChangeApproval(stdin, stdout, lines) {
+  // Thrown, so every command exits 1: a script must not read a refused change as done.
   if (!interactiveAvailable(stdin) && !approvedAutomation(stdin)) {
-    stderr.write("This change requires an interactive terminal (TTY). No changes were made.\n");
-    return false;
+    throw new Error("This change requires an interactive terminal (TTY). No changes were made.");
   }
   return finalConfirmation(stdin, stdout, lines);
 }
@@ -1951,7 +1961,7 @@ function parseInstallArgs(args) {
       continue;
     }
     throw new Error(
-      `Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--no-web-relay] [--ref <channel>]`
+      `Unexpected or repeated argument "${argument}". Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--no-web-relay] [--ref <channel>]`
     );
   }
   const PROFILES = ["auto", "small", "medium", "large", "light", "standard"];
@@ -2336,7 +2346,7 @@ async function reinstallCommand({
   request,
   sleep
 }) {
-  const approved = await requireChangeApproval(stdin, stdout, stderr, [
+  const approved = await requireChangeApproval(stdin, stdout, [
     `Clean setup SpaceApp at ${root}`,
     "This recreates managed files, templates, and runtime containers.",
     "Your database, persistent data, and credentials will be preserved."
@@ -2682,6 +2692,13 @@ async function doctor({
     stderr.write(`${dockerEngineHelp(platform)}\n`);
     if (platform === "win32" || platform === "darwin") stderr.write(await dockerDesktopFailureHelp({ platform }));
   }
+  if (dockerReady && operation !== "fresh") await warnMissingVolumes({ root, execute, stderr });
+  if (platform === "win32" && request) {
+    const windowsSays = (name) => execute({ command: "powershell.exe", operation: name, timeoutMs: DOCKER_PROBE_TIMEOUT_MS }, { stdin: null, stdout: null, stderr: null })
+      .then((code) => code === 0, () => false);
+    if (await windowsSays("windows-restart-pending")) stderr.write("WARN Windows: a restart is pending (for example from Windows Update)\n");
+    if (await windowsSays("spaceapp-resume-scheduled")) stderr.write("WARN Setup: SpaceApp setup is scheduled to continue at the next Windows sign-in\n");
+  }
   // INT5-C-F3: where the sandbox ladder ends at --no-sandbox, the running app's health says so; information only, no exit code.
   const running = request && dockerEngine.code === 0 ? await loadConfig(root).catch(() => null) : null;
   if (running) {
@@ -2787,6 +2804,14 @@ async function requestSetupStatus({ url, request }) {
     throw error;
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+/** An existing configuration whose Docker volumes are gone (or in another Docker engine) starts empty: say so before anything runs. */
+async function warnMissingVolumes({ root, execute, stderr }) {
+  const volumes = await captureProbe(execute, { command: "docker", args: ["volume", "ls", "-q", "--filter", `label=com.docker.compose.project=${composeProjectName(root)}`] });
+  if (volumes === "") {
+    stderr.write("WARN Data: Docker has no volumes of this installation, so SpaceApp starts with an empty database. If you expect your data, press Ctrl+C and check that Docker runs the same engine as before.\n");
   }
 }
 
@@ -3004,7 +3029,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
   support-bundle [--out <file>]     Generate a diagnostic bundle JSON for support
   selftest [--json]                 One Nous test answer; writes nothing to the chat
   update [version] | rollback       Update or roll back images
-  backup | restore                  Back up or restore persistent state
+  backup | restore [backup-id]      Back up or restore persistent state
   factory-reset                     Safety backup, purge all volumes/data, and reset
   workspace add <path> [--read-only]
   workspace remove <id-or-path>

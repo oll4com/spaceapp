@@ -4,7 +4,7 @@ import {
   generateVaultTransportKey, newVaultHandle, openWithVaultPrivateKey, sealToVaultPublicKey, vaultBase64url, vaultRandomBytes, vaultTotp,
   decodeVaultBase32, type VaultUseClaims
 } from "@space/contracts";
-import { readVaultTarget, runSealedFill, signupField, type SealedFillBroker, type SealedFillPage } from "../src/vault/sealed-fill.js";
+import { cardExpiry, readVaultTarget, runSealedFill, signupField, type SealedFillBroker, type SealedFillPage } from "../src/vault/sealed-fill.js";
 import { VaultBrokerRefusedError } from "../src/vault/broker-client.js";
 
 // Synthetic values only. The page is a real DOM (jsdom) behind a fake CDP: the engine's own fixed scripts run against it,
@@ -158,6 +158,13 @@ const value = (window: Window, id: string) => (window.document.getElementById(id
 const now = new Date("2026-10-17T12:00:00Z");
 
 describe("Vault sealed fill (Browser Host)", () => {
+  it("writes the expiry's year as the box's placeholder shows it, in any language", () => {
+    const typed = (placeholder: string, maxLength?: number) => cardExpiry("CARD_EXPIRY", "03/29", { placeholder, maxLength });
+    expect(["MM / YYYY", "MM/AAAA", "MM/JJJJ", "ΜΜ/ΕΕΕΕ"].map((placeholder) => typed(placeholder))).toEqual(Array(4).fill("03/2029"));
+    expect(["MM/YY", "Expiry date", ""].map((placeholder) => typed(placeholder))).toEqual(Array(3).fill("03/29"));
+    expect(typed("MMYY", 4)).toBe("0329");
+  });
+
   it("accepts a broker capability bound to the affiliated GSIS login and still refuses sibling origins", async () => {
     const origin = "https://login.gsis.gr";
     const { broker, request, opened } = await harness(["USERNAME", "PASSWORD"], { origin });
@@ -253,6 +260,43 @@ describe("Vault sealed fill (Browser Host)", () => {
     moved.state.onReload = () => { moved.state.url = "https://login.example.evil.test/signin"; };
     expect(await runSealedFill(moved.page, again.broker, again.request("FILL"), now)).toMatchObject({ status: "ORIGIN_MISMATCH", reason: "ORIGIN_CHANGED", typed: false });
   });
+
+  it("answers a field the reload lost once the page's requests are quiet, and still waits for a form a slow request draws (Workday, 23/12)", async () => {
+    const { broker, request, opened } = await harness(["USERNAME", "PASSWORD"]);
+    const listeners = new Set<(event: { method: string; params?: Record<string, unknown>; sessionId?: string }) => void>();
+    const watched = (html: string) => {
+      const fake = fakePage(html);
+      fake.page.cdp.onEvent = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };
+      const network = (method: string, requestId: string, sessionId = "session-1") => listeners.forEach((listener) => listener({ method: `Network.${method}`, params: { requestId }, sessionId }));
+      fake.state.onReload = () => { network("requestWillBeSent", "document"); network("loadingFinished", "document"); };
+      return { ...fake, network };
+    };
+    const lost = watched("<form><input id=x></form>");
+    let started = Date.now();
+    expect(await runSealedFill(lost.page, broker, request("FILL"), now)).toMatchObject({ reason: "FIELD_NOT_FOUND_AFTER_RELOAD", typed: false });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(opened).not.toHaveBeenCalled();
+    // A look the busy page answers only after the quiet time is not the last one: the form drawn right after it is filled.
+    const busy = watched("");
+    const send = busy.page.cdp.send;
+    let looks = 0;
+    busy.page.cdp.send = async (method, params, sessionId) => {
+      const answer = await send(method, params, sessionId);
+      if (method === "Runtime.evaluate" && ++looks === 3) { await new Promise((resolve) => setTimeout(resolve, 3_200)); setTimeout(() => { busy.window.document.body.innerHTML = LOGIN; }, 50); }
+      return answer as never;
+    };
+    expect(await runSealedFill(busy.page, broker, request("FILL"), now)).toMatchObject({ status: "FILLED", typed: true });
+    // Its data takes longer than the quiet time: the open request keeps the fill waiting; another tab's traffic says nothing.
+    const slow = watched("");
+    atLook(slow, { 2: () => {
+      slow.network("requestWillBeSent", "data"); slow.network("loadingFinished", "data", "session-2");
+      setTimeout(() => { slow.network("loadingFinished", "data"); slow.window.document.body.innerHTML = LOGIN; }, 4_000);
+    } });
+    started = Date.now();
+    expect(await runSealedFill(slow.page, broker, request("FILL"), now)).toMatchObject({ status: "FILLED", typed: true });
+    expect(Date.now() - started).toBeGreaterThan(3_900);
+    expect(listeners.size).toBe(0);
+  }, 20_000);
 
   it("fills a document the API knows no agent scripted as it is (freshDocument false), and names a field the reload lost (Vault review 2026-10-22)", async () => {
     // A login that lives in one document (username, Continue, password) keeps its step: no reload, the same document.
@@ -625,9 +669,15 @@ describe("Vault sealed fill (Browser Host)", () => {
       5: () => { workday.window.document.getElementById("input-5")!.insertAdjacentHTML("afterend", '<input id="input-6" type="password">'); } });
     expect(await runSealedFill(workday.page, broker, request(["NEW_PASSWORD"]))).toMatchObject({ status: "FILLED", fields: { filled: ["NEW_PASSWORD", "CONFIRM_PASSWORD"] } });
     expect([value(workday.window, "input-5"), value(workday.window, "input-6")]).toEqual([password, password]);
+    // A retype box drawn later than the 500 ms the first box must stay found is waited for too.
+    const slow = fakePage("<div id=root></div>");
+    atLook(slow, { 4: () => { slow.window.document.getElementById("root")!.innerHTML = '<form><input id="input-5" type="password"></form>';
+      setTimeout(() => slow.window.document.getElementById("input-5")!.insertAdjacentHTML("afterend", '<input id="input-6" type="password">'), 900); } });
+    expect(await runSealedFill(slow.page, broker, request(["NEW_PASSWORD"]))).toMatchObject({ status: "FILLED", fields: { filled: ["NEW_PASSWORD", "CONFIRM_PASSWORD"] } });
+    expect([value(slow.window, "input-5"), value(slow.window, "input-6")]).toEqual([password, password]);
     // A single new-password field stays a single fill, and the confirm role never lands in the new field itself.
     const single = fakePage('<form><input id="n1" type="password" autocomplete="new-password"></form>');
-    expect((await runSealedFill(single.page, broker, request(["NEW_PASSWORD"]))).status).toBe("FILLED");
+    expect((await runSealedFill(single.page, broker, request(["NEW_PASSWORD"]), undefined, { lateFieldWaitMs: 600 })).status).toBe("FILLED");
     expect(value(single.window, "n1")).toBe(password);
     const change = '<form><input id="old" type="password" autocomplete="current-password"><input id="n1" type="password" autocomplete="new-password"></form>';
     expect((await runSealedFill(fakePage(change).page, broker, request(["NEW_PASSWORD", "CONFIRM_PASSWORD"]), undefined, { reloadTimeoutMs: 200 })).reason).toBe("FIELD_NOT_FOUND_AFTER_RELOAD");

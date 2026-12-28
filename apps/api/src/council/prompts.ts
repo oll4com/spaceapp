@@ -36,7 +36,7 @@ export interface PlanPromptInput {
 }
 
 export function buildPlanPrompt(input: PlanPromptInput): string {
-  const models = input.models.filter((model) => model.available).map((model) => `${model.id} | ${model.displayName}`).join("\n");
+  const models = input.models.filter((model) => model.available).map((model) => model.id).join("\n");
   const head = [
     "You coordinate a Research Council. Several AI models answer the operator's question independently, you merge their answers without names, every model scores the merged positions, and you write the final answer around the positions they agree on. Your goal: the most accurate and useful answer for THIS operator.",
     "",
@@ -44,14 +44,15 @@ export function buildPlanPrompt(input: PlanPromptInput): string {
     input.questionsAllowed
       ? '1. If facts only the operator can give would change the answer: {"questions":["..."]} (at most 4 short questions, in the operator\'s language).\n2. Otherwise: {"plan":{...},"memoryQueries":[]}'
       : 'Do not ask more questions; plan with what you know: {"plan":{...},"memoryQueries":[]}',
-    'plan = {"understanding":"...","personalContext":"...","members":[{"modelId":"...","reason":"..."}],"reviewRounds":1,"agreementTarget":0.67,"criteria":[{"id":"feasibility","label":"..."}],"searchQueries":["..."]}',
+    'plan = {"understanding":"...","personalContext":"...","members":[{"modelId":"...","reason":"..."}],"reviewRounds":1,"agreementTarget":0.67,"criteria":[{"id":"feasibility","label":"..."}],"searchQueries":["..."],"aboutModels":false}',
     "Rules:",
     "- understanding: what the operator really needs, in their language, at most 600 characters.",
     "- personalContext: only the facts about the operator the members need (skills, location, situation, constraints, preferences), at most 1500 characters, in the operator's language. First name only: no surname, email, phone, street address or ids. Every model provider receives it after the operator approves it.",
-    "- members: 4 to 6 models from AVAILABLE MODELS, exact ids, strongest first. Prefer the largest flagship models and include the strongest available model of every provider (GPT, Claude, Gemini); more than one flagship of a provider is welcome; small or free models only to add diversity. reason: at most 15 words.",
+    "- members: 4 to 6 models from AVAILABLE MODELS, exact ids, strongest first. Prefer the largest flagship models and include the strongest available model of every provider (GPT, Claude, Gemini); more than one flagship of a provider is welcome; small or free models only to add diversity. Name each model once: another effort level or provider of the same model is the same voice. reason: at most 15 words.",
     "- reviewRounds: 1 for simple questions, 2 or 3 when facts are disputed or the stakes are high.",
     "- agreementTarget: share of reviewers (0.5 to 1) that must score each Top-3 position 7 or more before the rounds stop early; usually 0.67.",
     "- criteria: 2 to 4 scoring criteria that matter for this question; id is lowercase letters.",
+    "- aboutModels: true only when the question itself is about AI models or tools (which to use, how they compare), so the answers may name them; otherwise false.",
     input.webSearch
       ? "- searchQueries: 0 to 4 web searches that ground the answer in current facts (prices, rules, dates, local conditions); [] when no current data is needed."
       : "- searchQueries: [] (web search is unavailable).",
@@ -64,7 +65,7 @@ export function buildPlanPrompt(input: PlanPromptInput): string {
     input.previousPlan && input.changeRequests.length
       ? `\nTHE OPERATOR ASKED TO CHANGE YOUR PREVIOUS PLAN:\n${clip(input.changeRequests.map((text) => `- ${text}`).join("\n"), 800)}\nPREVIOUS PLAN:\n${clip(JSON.stringify(input.previousPlan), 1_400)}`
       : "",
-    `\nAVAILABLE MODELS (id | name):\n${clip(models, 1_800)}`
+    `\nAVAILABLE MODELS (ids; GPT strongest first):\n${clip(models, 1_800)}`
   ].filter((line) => line !== "").join("\n");
   return assemble(head, `\n${dataBlock("OPERATOR DATA (CV, profile, personal memory, Space Memory)", input.personalData)}`);
 }
@@ -76,7 +77,7 @@ export function buildAnswerPrompt(input: MemberPromptInput): string {
     "You are one member of a Research Council. Other AI models answer the same question independently; you will not see their answers. Give your best, honest answer.",
     "Answer in the language of the question. Be concrete: steps, numbers, costs, time and risks. Say when you are unsure. Use the web evidence when it helps and cite it as [n].",
     'Reply with ONLY one JSON object: {"answer":"at most 2000 characters, markdown allowed","claims":["up to 6 key claims of your answer, each at most 150 characters"]}',
-    "",
+    input.plan.aboutModels ? "Never say or hint which model you are.\n" : "",
     `QUESTION:\n${input.question}`,
     `\nWHAT THE OPERATOR NEEDS:\n${input.plan.understanding}`,
     `\nABOUT THE OPERATOR (approved by them):\n${input.plan.personalContext || "(nothing shared)"}`,
@@ -94,6 +95,7 @@ export interface MergePromptInput {
 }
 
 export function buildMergePrompt(input: MergePromptInput): string {
+  const clean = input.plan.aboutModels ? (text: string) => text : anonymizeModelText;
   const revising = input.previous !== null;
   const head = [
     revising
@@ -102,7 +104,9 @@ export function buildMergePrompt(input: MergePromptInput): string {
     'Reply with ONLY one JSON object: {"merged":"one combined answer in the question\'s language, at most 3500 characters, markdown allowed","positions":[{"id":"P1","title":"at most 100 characters","summary":"at most 400 characters","support":2}]}',
     "- positions: 3 to 8 distinct candidate answers to the question, each a concrete option or recommendation the operator can act on (what to do, how, expected result), most supported first; merge duplicates; keep a minority option when it could be right. support: how many answers contain it.",
     "- Never make a position out of a warning, a caveat, a safety tip or a statement of what does not work: put those into the merged answer and into the summary of the option they belong to.",
-    "- Never mention models, answer letters or who said what.",
+    input.plan.aboutModels
+      ? "- Keep the names of the AI models the answers discuss. Never mention answer letters, who said what or which model wrote an answer."
+      : "- Never mention models, answer letters or who said what.",
     "",
     `QUESTION:\n${input.question}`,
     `\nWHAT THE OPERATOR NEEDS:\n${input.plan.understanding}`,
@@ -122,9 +126,9 @@ export function buildMergePrompt(input: MergePromptInput): string {
   const perAnswer = Math.max(300, Math.floor((COUNCIL_PROMPT_LIMIT - headText.length - 200) / Math.max(1, input.answers.length)));
   const answers = input.answers.map((answer, index) => {
     const letter = String.fromCharCode(65 + index);
-    const claims = answer.claims.map((claim) => `- ${anonymizeModelText(claim)}`).join("\n");
+    const claims = answer.claims.map((claim) => `- ${clean(claim)}`).join("\n");
     const room = perAnswer - claims.length - 20;
-    const excerpt = room > 120 ? `\n${clip(anonymizeModelText(answer.text), room)}` : "";
+    const excerpt = room > 120 ? `\n${clip(clean(answer.text), room)}` : "";
     return `ANSWER ${letter}:\n${claims}${excerpt}`;
   }).join("\n\n");
   return assemble(headText, `\n${answers}`);
@@ -172,14 +176,15 @@ export function buildFinalPrompt(input: FinalPromptInput): string {
   const notes = [...new Set(input.reviews.flatMap((review) => [...review.corrections, ...review.missing]))].map((text) => `- ${text}`).join("\n");
   const head = [
     "You coordinate a Research Council. Write the final answer for the operator in the language of the question, in markdown, at most 6000 characters.",
-    "Structure:",
+    "Structure, with every heading and label translated into the question's language:",
     "## Answer — 2 to 4 sentences.",
     "## Top 3 — only the TOP positions below (the ones the council agreed on), in their order: its title, the consensus line (keep the numbers exactly, write the words in the question's language), why the council agrees, how to do it (concrete steps), risks. If TOP has fewer than three, say so in one sentence; never promote a weaker option into the Top.",
     "## Other options — the OTHER POSITIONS with their consensus lines, briefly, when they are worth knowing.",
     "## Where the council disagrees",
     "## Risks and caveats — include the reviewers' corrections.",
     "## Sources — only links from the web evidence, if any.",
-    "Never name a model. Never invent consensus numbers.",
+    "If the question asks for a length (words, sentences, lines), the whole text keeps it: write only the answer itself, without a heading and without the other sections (the dock shows the Top 3 and its consensus beside it), and add source links only if they fit.",
+    `${input.plan.aboutModels ? "Name AI models only as the subject of the question, never as members of the council." : "Never name a model."} Never invent consensus numbers.`,
     "",
     `QUESTION:\n${input.question}`,
     `\nABOUT THE OPERATOR:\n${clip(input.plan.personalContext || "(nothing shared)", 1_000)}`,
@@ -200,12 +205,12 @@ export function buildSearchPrompt(query: string, question: string): string {
   ].join("\n");
 }
 
-export function buildClipboardPlanPrompt(input: { question: string; personalContext: string; final: string }): string {
+export function buildClipboardPlanPrompt(input: { question: string; personalContext: string; final: string; aboutModels?: boolean }): string {
   const head = [
     "You coordinate a Research Council. The council answered the operator's question (FINAL ANSWER below). Turn its agreed answer into a plan the operator, or an AI agent, can carry out step by step.",
     "Reply with ONLY one JSON object, in the language of the question:",
     '{"title":"plan title, at most 120 characters","summary":"2 to 4 sentences: the goal and the chosen approach","minimumModel":"the least capable AI model name that can carry out the plan, e.g. GPT-5.6 Sol","minimumReasoning":"low|medium|high","steps":[{"title":"at most 120 characters","instructions":"what to do, concrete, at most 1500 characters","completionCriteria":["how to tell the step is done"]}]}',
-    "3 to 12 steps in order. Keep the council's numbers, risks and caveats where they matter; add no facts the answer does not contain. Never name a model of the council.",
+    `As many steps as the work needs, in order. Keep the council's numbers, risks and caveats where they matter; add no facts the answer does not contain.${input.aboutModels ? "" : " Never name a model of the council."}`,
     "",
     `QUESTION:\n${input.question}`,
     `\nABOUT THE OPERATOR:\n${clip(input.personalContext || "(nothing shared)", 1_000)}`

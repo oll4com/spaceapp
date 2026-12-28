@@ -133,3 +133,10 @@ describe("Rail active accent border", () => {
     expect(chromeCss).toMatch(/@media \(hover: hover\) and \(pointer: fine\) \{\s*\.space-shell \.pane-card:not\(\.is-target[^{]*\{ opacity: 0; \}/);
   });
 });
+
+it("shows a press at once on both bars and keeps hover styles for a real pointer", () => {
+  const read = (path: string) => readFileSync(resolve(__dirname, "../src", path), "utf8");
+  const chrome = read("features/ui-theme/workspace-chrome.css");
+  expect(chrome).toMatch(/:is\(\.health-indicator-rail, \.room-toolbar-collapsed, \.board-toolbar\) button:active:not\(:disabled\) \{\s*scale: 0\.94;[^}]*transition-duration: 0s;/);
+  expect(read("styles.css")).toMatch(/@media \(hover: hover\) \{\s*button:hover:not\(:disabled\)/);
+});

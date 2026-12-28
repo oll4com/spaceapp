@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { InMemoryNousRepository } from "@space/db";
 import { createNousService } from "../src/nous/service.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { cardNpmRequest } from "../src/nous/release-channel.js";
+import type { TextClassify } from "../src/text-classifier.js";
 
 const owner = "user:operator", sha = "6ca743bcfd";
 const train = (version = "1.2.6") => ({ product: "run-spaceapp", version, status: "OPEN", sourceSha: sha, approvedSha: sha,
@@ -175,5 +177,66 @@ describe("run-spaceapp publication channel (lesson 1/12 10:31Z)", () => {
       liveTrains: async () => [train("1.2.7")], decisions: async () => repository.listDecisions(owner, {}), ask: vi.fn(),
       plans: { list: async () => [] }, tasks: { list: async () => [] }, notifications: { list: async () => [] } } as unknown as NousToolDeps);
     expect((await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "npm publish --access public" }, ctx)).ok).toBe(true);
+  });
+
+  describe("the operator's answer to a card naming npm and this version (nous_msg:674813f3, 23/12)", () => {
+    const card = (text: string, pick = "Do it yourself") => `[Plan SpaceApp release · clipboard:plan01] My answer to "${text}": ${pick}\n(He wants an agent to do it.)`;
+    const yes = card("Ναι για το rollout του 1.3.1-fast.2 στα 5 boxes (αφού μπει το patch στον provisioner) και ναι για δημοσίευση του 1.3.1 στο npm. Χωρίς γνωστή ημερομηνία.");
+    async function answered(messages: Array<[content: string, meta?: Record<string, unknown>]>, kinds: Record<string, string>, version = "1.3.1") {
+      const repository = new InMemoryNousRepository();
+      for (const [content, meta] of messages) await repository.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content, meta: { person: true, ...meta } });
+      const classify = vi.fn(async ({ text }: { text: string }) => { const kind = kinds[JSON.parse(text).message]; return kind ? { kind, confidence: 0.95 } : null; });
+      const npmCard = (user: string, live: { product: string; version?: string }) => cardNpmRequest(repository, classify as unknown as TextClassify, user, live);
+      const tools = createNousTools({ rooms: async () => [{ id: "room:main0001", name: "Main" }],
+        listPanes: async () => [{ id: "pane:andy0001", roomId: "room:main0001", paneName: "Andy", title: "Andy", mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false }],
+        roomTool: async () => ({ ok: true, display: "sent", result: "sent" }), inspectPane: async () => ({ state: "IDLE", text: "" }), allowances: async () => ({ promote: false, warm: false }),
+        liveTrains: async () => [train(version)], decisions: async () => [], npmCard, plans: { list: async () => [] }, tasks: { list: async () => [] }, notifications: { list: async () => [] } } as unknown as NousToolDeps);
+      const send = async () => (await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "npm publish --access public" }, ctx)).ok;
+      return { repository, classify, npmCard, send };
+    }
+
+    it("passes, is kept on the message, and passes in the next turn without another reading", async () => {
+      const f = await answered([[yes, { via: "PANE_BOARD" }]], { [yes]: "YES" });
+      expect(await f.send()).toBe(true);
+      const [message] = await f.repository.listOperatorMessages(owner, { limit: 1 });
+      expect(message!.meta).toEqual({ person: true, via: "PANE_BOARD", npmRequest: { messageId: message!.id, product: "run-spaceapp", version: "1.3.1" } });
+      expect(await f.send()).toBe(true);
+      expect(f.classify).toHaveBeenCalledOnce();
+    });
+
+    it("another version is refused without a reading, also once a yes is kept", async () => {
+      const f = await answered([[yes]], { [yes]: "YES" }, "1.3.2");
+      expect(await f.send()).toBe(false);
+      expect(f.classify).not.toHaveBeenCalled();
+      const kept = await answered([[yes, { npmRequest: { messageId: "nous_msg:x", product: "run-spaceapp", version: "1.3.1" } }]], {}, "1.3.2");
+      expect(await kept.send()).toBe(false);
+    });
+
+    it("an accepted card that says no npm, a question, an unread card, an automatic or phone answer and a plain message are refused", async () => {
+      const no = card("Rollout του 1.3.1-fast.2 στα boxes, όχι npm για το 1.3.1."), question = card("Να βγει το 1.3.1 στο npm;", "Ναι"), plain = "Το 1.3.1 στο npm, ναι";
+      for (const [messages, kinds] of [[[[no]], { [no]: "NO" }], [[[question]], { [question]: "OTHER" }], [[[yes]], {}], [[[yes, { person: false }]], { [yes]: "YES" }],
+        [[[yes, { mobile: { device: "phone" } }]], { [yes]: "YES" }], [[[plain]], { [plain]: "YES" }]] as Array<[Array<[string, Record<string, unknown>?]>, Record<string, string>]>)
+        expect(await (await answered(messages, kinds)).send()).toBe(false);
+    });
+
+    it("a later no withdraws a kept yes; a later remark does not", async () => {
+      const kept: [string, Record<string, unknown>] = [yes, { npmRequest: { messageId: "nous_msg:x", product: "run-spaceapp", version: "1.3.1" } }];
+      const stop = "Μην βγάλεις το 1.3.1 στο npm ακόμα.", remark = "Το 1.3.1 στο npm τι μέγεθος θα έχει;";
+      expect(await (await answered([kept, [stop]], { [stop]: "NO" })).send()).toBe(false);
+      expect(await (await answered([kept, [remark]], { [remark]: "OTHER" })).send()).toBe(true);
+    });
+
+    it("the release approval it carries is recorded as the operator's npm request", async () => {
+      const f = await answered([[yes]], { [yes]: "YES" }), approve = vi.fn(async () => {});
+      const facts = async () => ({ train: { ...train("1.3.1"), approvedSha: null, lab: { sourceSha: sha, allCasesPass: true, freshInstall: true, ciGreen: true, versionVerified: true,
+        rollbackKeepsData: true, warm: "NONE", previousVersion: "1.3.0" } } });
+      const service = createNousService({ repository: f.repository, runner: vi.fn(), world: vi.fn(), settings: async () => ({ enabled: false, mayPublish: true }),
+        notifications: { raise: vi.fn(async () => ({})) }, executeAction: vi.fn(), mayPublish: { facts, approve, npmCard: f.npmCard } } as never);
+      const decision = await service.ask({ ownerUserId: owner, category: "RELEASE", title: "Publish run-spaceapp 1.3.1", body: "Green lab.", options: [], recommendation: "Yes", refs: {},
+        action: { type: "RELEASE_APPROVE", product: "run-spaceapp" } });
+      const [message] = await f.repository.listOperatorMessages(owner, { limit: 1 });
+      expect(decision).toMatchObject({ status: "APPROVED", refs: { answeredBy: "NPM_REQUEST", npmRequest: { messageId: message!.id, product: "run-spaceapp", version: "1.3.1" } } });
+      expect(approve).toHaveBeenCalledOnce();
+    });
   });
 });

@@ -16,7 +16,7 @@ import {
 } from "../ui-theme/app-icons.js";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { ClipboardItem, ClipboardSource, PlanStep } from "@space/contracts";
-import { clipboardTextMaxCharacters, planIsParked, planShownStatus } from "@space/contracts";
+import { clipboardTextMaxCharacters, planIsParked, planShownStatus, planStepSettled } from "@space/contracts";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { api } from "../../api.js";
 import { fetchEveryPage } from "../../paged.js";
@@ -203,6 +203,7 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
       includeCompleted: showCompleted,
       pageSize: 100
     };
+    const poll = !base.q; // a search is read whole: its pages are not kept
     try {
       const planCounts = loadPlanCompletion();
       let visible: ClipboardItem[];
@@ -210,8 +211,8 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
       if (sourceFilter === "NOTES") {
         // Notes are manual and agent notes; ask the server for each so the count covers every note.
         const [manual, agent] = await Promise.all([
-          fetchEveryPage((page) => api.clipboardItems({ ...base, page, source: "MANUAL_NOTE" })),
-          fetchEveryPage((page) => api.clipboardItems({ ...base, page, source: "AGENT_NOTE" }))
+          fetchEveryPage((page) => api.clipboardItems({ ...base, page, source: "MANUAL_NOTE" }, poll)),
+          fetchEveryPage((page) => api.clipboardItems({ ...base, page, source: "AGENT_NOTE" }, poll))
         ]);
         visible = [...manual.data, ...agent.data]
           .sort((left, right) => right.lastUsedAt.localeCompare(left.lastUsedAt));
@@ -223,7 +224,7 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
           ...(sourceFilter === "COPY" || sourceFilter === "PASTE" || sourceFilter === "PLANS"
             ? { source: sourceFilter === "PLANS" ? "PLAN" : sourceFilter }
             : {})
-        }));
+        }, poll));
         visible = payload.data;
         total = payload.totalItems;
       }
@@ -520,9 +521,10 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
                             <div className={`clipboard-plan-step-item is-${step.status.toLowerCase()}`} key={step.id}>
                               <span className={`clipboard-plan-step-bullet is-${step.status.toLowerCase()}`} />
                               <span className="clipboard-plan-step-title" title={step.title}>{stepTitleWithoutModel(step.title)}</span>
-                              {step.progress > 0 && step.status !== "COMPLETED" ? (
+                              {step.progress > 0 && !planStepSettled(step) ? (
                                 <span className="clipboard-plan-step-pct">{step.progress}%</span>
                               ) : null}
+                              {step.status === "CANCELLED" ? <span className="clipboard-plan-step-pct">{uiText(language, "Cancelled")}</span> : null}
                               {showModelTag && stepModel ? (
                                 <span className="clipboard-plan-step-model" title={`Designated model: ${stepModel}`}>
                                   <BrainCircuit aria-hidden="true" /> {stepModel}

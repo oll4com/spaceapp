@@ -47,7 +47,7 @@ export function useToolbarVpn({ isAuthenticated, onRuntimeSettings }: {
       // The shared read: the status the event just published (or a pane card's load) answers this without a second request.
       void loadCliVpnRoutingStatus()
         .then((status) => {
-          if (active) setToolbarVpnRoute(status.selectedRoute);
+          if (active) setToolbarVpnRoute(status.vpnSupported ? status.selectedRoute : null);
         })
         .catch(() => {
           if (active) setToolbarVpnRoute(null);

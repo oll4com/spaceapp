@@ -1,3 +1,4 @@
+import { cliExitOutcome } from "../cli-adapters/notices.js";
 import { randomBytes } from "node:crypto";
 import { access, constants } from "node:fs/promises";
 import { request } from "node:http";
@@ -206,15 +207,17 @@ export function createWorkerCliMoveRunner(
             data += chunk;
           });
           response.on("end", () => {
-            let payload: { text?: unknown; error?: unknown; code?: unknown } = {};
+            let payload: { text?: unknown; error?: unknown; code?: unknown; stdout?: unknown; stderr?: unknown } = {};
             try {
               payload = JSON.parse(data) as typeof payload;
             } catch {
               // Not JSON: the HTTP status below names the failure.
             }
+            const outcome = payload.code === "EXIT" ? cliExitOutcome(String(payload.stdout ?? ""), String(payload.stderr ?? "")) : null;
             if (response.statusCode === 200 && typeof payload.text === "string") finish(null, payload.text);
+            else if (outcome === "ANSWER") finish(null, payload.stdout as string);
             else finish(Object.assign(new Error(typeof payload.error === "string" ? payload.error : `Worker answered HTTP ${response.statusCode ?? 0}.`),
-              payload.code === "QUOTA" || payload.code === "TIMEOUT" ? { code: payload.code } : {}));
+              outcome === "QUOTA" || payload.code === "TIMEOUT" ? { code: outcome ?? payload.code } : {}));
           });
         }
       );

@@ -183,6 +183,7 @@ export function createDecisionsService(options: DecisionsServiceOptions = {}) {
       });
       if (!raw.available) {
         const lower = `${action} ${target}`.toLowerCase();
+        // format: source-code
         const matchesDestructive = /rm\s+-r|drop\s+table|mkfs|truncate\s+table|delete\s+from|git\s+reset\s+--hard|pveceph/i.test(lower);
         const matchesProd = PRODUCTION_PATH.test(lower);
         return {
@@ -409,19 +410,8 @@ export function createDecisionsService(options: DecisionsServiceOptions = {}) {
       });
 
       if (!raw.available) {
-        // Without the classifier, keep browser tools for anything that looks
-        // like browsing or web research in English or Greek (accents ignored,
-        // misspellings such as "πλιροφοριες" included); drop them otherwise.
-        const folded = prompt.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-        const needsBrowser = /https?:\/\/|www\.|navigate|screenshot|browser|playwright|chrome|render web|web ?page|website|search|research|look up|find|compare|price|google|ψαξ|βρες|βρειτε|ερευν|συγκριν|τιμ[εηω]|πληροφορ|πλιροφορ|ιστοσελιδ|σελιδα/.test(folded);
-        return {
-          available: false,
-          needsBrowser,
-          filteredTools: needsBrowser ? availableTools : availableTools.filter((t) => !browserToolPattern.test(t)),
-          confidence: needsBrowser ? 0.8 : 0.0,
-          reason: raw.reason,
-          degraded: true
-        };
+        // A filter that cannot decide filters nothing.
+        return { available: false, needsBrowser: true, filteredTools: availableTools, confidence: 0, reason: raw.reason, degraded: true };
       }
 
       const answer = raw.answers.needs_browser;

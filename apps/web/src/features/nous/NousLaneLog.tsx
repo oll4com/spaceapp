@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { NousLaneLogEvent, NousLaneView } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockState } from "../dock-kit/DockKit.js";
@@ -30,12 +31,12 @@ function describe(event: NousLaneLogEvent, t: (text: string, vars?: Record<strin
   }
 }
 
-export function NousLaneLog({ active, since, lanes }: { active: boolean; since: string; lanes: NousLaneView[] }) {
+export function NousLaneLog({ active, range, since, lanes }: { active: boolean; range: string; since: string; lanes: NousLaneView[] }) {
   const language = useUiLanguage();
   const t = (value: string, vars?: Record<string, string | number>) => uiText(language, value, vars);
   const [lane, setLane] = useState<string>("all");
   const [show, setShow] = useState<"all" | "problems">("all");
-  const [events, setEvents] = useState<NousLaneLogEvent[] | null>(null);
+  const [events, setEvents] = useKeptState<NousLaneLogEvent[]>(`lanes.log.${range}.${lane}.${show}`);
   const [before, setBefore] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,8 +48,8 @@ export function NousLaneLog({ active, since, lanes }: { active: boolean; since: 
       setBefore(page.before);
       setError(null);
     } catch (failure) { setError(messageOf(failure)); } finally { setBusy(false); }
-  }, [since, lane, show]);
-  useEffect(() => { if (active) { setEvents(null); void read(null); } }, [active, read]);
+  }, [since, lane, show, setEvents]);
+  useEffect(() => { if (active) { setBefore(null); void read(null); } }, [active, read]);
   const title = (id: string | null) => lanes.find((row) => row.id === id)?.title ?? "";
   return (
     <section className="nous-lane-log" aria-label={t("Lane log")}>

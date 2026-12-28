@@ -40,6 +40,11 @@ describe("CLI task bridge", () => {
       const task = created.json();
       expect(task).toMatchObject({ source: "AGENT", status: "OPEN", paneId: pane.id, paneTitle: "Claude", schedule: { recurrence: { kind: "INTERVAL", minutes: 120 }, lastRunAt: null } });
       expect(Date.parse(task.schedule.nextRunAt)).toBeGreaterThan(Date.now());
+      expect(task.runsElsewhere).toBeUndefined();
+      store.updateRoom(pane.roomId, { nousExcluded: true });
+      const kept = await app.inject({ method: "POST", url: "/api/cli/task-items", headers: agent, payload: { title: "Hetzner VAT watch", objective: "Check the ticket for a human reply." } });
+      expect(kept.json().runsElsewhere).toContain("Keep Nous out");
+      store.updateRoom(pane.roomId, { nousExcluded: false });
       // An agent cannot pick another pane: the field is not accepted.
       expect((await app.inject({ method: "POST", url: "/api/cli/task-items", headers: agent, payload: { title: "x", objective: "y", paneId: "pane:other" } })).statusCode).toBe(422);
       // The operator's dock lists it and can complete it, which stops the schedule.

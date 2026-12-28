@@ -49,6 +49,7 @@ test("public Dockerfile provides native multi-arch core, browser, and redistribu
   assert.match(dockerfile, /await r\.json\(\)/);
   assert.match(dockerfile, /body\.ok !== true/);
   assert.match(dockerfile, /rotate-owner-setup-token\.mjs/);
+  assert.match(dockerfile, /SPACE_BROWSER_SESSIONS_XVFB_ENABLED=false/, "the browser image has no Xvfb");
   assert.match(dockerfile, /@opencode\/cli@2\.0\.32/);
   assert.doesNotMatch(dockerfile, /@openai\/codex|@google\/gemini-cli|@anthropic-ai\/claude-code|run-deepseek-cli/);
   const installer = await readFile(join(root, "deploy/docker/provider-install.mjs"), "utf8");
@@ -249,7 +250,8 @@ test("an OpenCode pane still starts when the first-run free-model check fails; c
   const launch = wrapper.slice(wrapper.lastIndexOf('if [ "$runtime_name" = "opencode" ]; then'));
   assert.match(launch, /\*\) if ! node \/app\/deploy\/docker\/opencode-first-run\.mjs; then\s+echo "[^"]*OpenCode starts anyway[^"]*" >&2\s+fi ;;/);
   const smoke = wrapper.match(/credential-smoke\)[\s\S]*?;;/)?.[0] || "";
-  assert.match(smoke, /^\s+node \/app\/deploy\/docker\/opencode-first-run\.mjs$/m);
+  // Every failure but the used-up free allowance (75) still leaves with its own code.
+  assert.match(smoke, /opencode-first-run\.mjs \|\| status=\$\?\n(?:\s+#.*\n)?\s+if \[ "\$status" -eq 75 \]; then .*exit 0; fi\n\s+\[ "\$status" -eq 0 \] \|\| exit "\$status"$/m);
   assert.match(wrapper, /^set -euo pipefail$/m);
 });
 
@@ -276,19 +278,15 @@ test("core never runs OpenCode itself", async () => {
   const direct = /spawn\("opencode"|"\/usr\/local\/bin\/opencode"|\["credential-smoke"\]|\[definition\.credentialObservationAction\]/;
   const found = execFileSync("grep", ["-rlE", direct.source, "--include=*.ts", "--exclude-dir=__tests__", src], { encoding: "utf8" })
     .trim().split("\n").map((path) => path.slice(src.length + 1)).sort();
-  assert.deepEqual(found, ["cli-runtimes.ts", "cli-terminal.ts", "opencode-model-bench.ts", "setup-assistant.ts", "setup-room-agent-check.ts"]);
+  assert.deepEqual(found, ["cli-runtimes.ts", "cli-terminal.ts", "setup-assistant.ts", "setup-room-agent-check.ts"]);
   // Each one takes the public credential host's path when there is one.
   const app = await read("app.ts");
   assert.match(app, /const publicCredentialHost = createPublicCredentialHost\(config\);\n  const runOpenCode = publicCredentialHost\?\.openCodeText \?\? runOpenCodeText;/);
   assert.match(app, /new CliTerminalManager\(\{[^}]*?credentialHost: publicCredentialHost,/);
   assert.match(app, /checkCredential: \(runtime\) => checkCliRuntimeCredential\(runtime, publicCredentialHost\?\.execute\)/);
   assert.match(app, /observeCredential: \(runtime\) => observeCliRuntimeCredential\(runtime, publicCredentialHost\?\.execute\)/);
-  // ARCH-001 step 88 moved the model bench into system-analytics-wiring.ts; app.ts hands it the credential host.
-  assert.match(await read("system-analytics-wiring.ts"), /new OpencodeModelBenchService\(\{\n    execVerbose: publicCredentialHost\n      \? \(provider\) => publicCredentialHost\.openCodeModels\(provider\)/);
-  assert.match(app, /createSystemAnalyticsServices\(\{[^}]*publicCredentialHost \}\)/);
-  assert.match(app, /createOpenCodeTextModel\(\{ run: runOpenCode \}\)/);
   assert.match(app, /completeRoomAgentPrompt\(\{[^}]*\brunOpenCode[,\s]/);
-  assert.doesNotMatch(app, /createOpenCodeTextModel\(\)|checkCliRuntimeCredential\(runtime\)|observeCliRuntimeCredential\(runtime\)/);
+  assert.doesNotMatch(app, /checkCliRuntimeCredential\(runtime\)|observeCliRuntimeCredential\(runtime\)/);
   assert.match(await read("cli-terminal.ts"), /this\.options\.credentialHost\n\s+\? await this\.options\.credentialHost\.execute\(runtime\.detectedCommandPath, \["credential-smoke"\]/);
   // First Setup (1.1.8): the setup assistant and the Room Agent check take the credential host's OpenCode before their own.
   const setupWiring = await read("setup-wiring.ts");

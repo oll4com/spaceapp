@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
-import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT, WEB_INSTALL_ROOT } from "@space/contracts";
 
 export const codexDirectParityRuntimeId = "cli:codex";
 export const codexDirectParityCommand = "codex-vscode-parity";
@@ -98,7 +98,7 @@ export function publicRoomWorkspacePath(workspaceRoot: string, roomId: string): 
 /** A public install starts a pane that names no project of its own (none, the operator default /etc, the private checkout
  * <install root>) in its room's folder. One rule for the UI start and Space Control's (Nous's panes; 1.2.0 lab 2/11: they ran in /etc). */
 export function publicPaneCwd(cwd: string | null | undefined, workspaceRoot: string, roomId: string): string {
-  return !cwd || cwd === codexDirectParityCwd || cwd === SPACE_INSTALL_ROOT ? publicRoomWorkspacePath(workspaceRoot, roomId) : cwd;
+  return !cwd || cwd === codexDirectParityCwd || cwd === SPACE_INSTALL_ROOT || cwd === WEB_INSTALL_ROOT ? publicRoomWorkspacePath(workspaceRoot, roomId) : cwd;
 }
 
 /** Where a public install's normal session starts after its CLI login; /etc makes the CLI ask to trust it and is not

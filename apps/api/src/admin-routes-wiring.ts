@@ -10,7 +10,7 @@ type Integration = D<typeof registerAdminIntegrationRoutes>; type MemoryGraph = 
 type Operations = D<typeof registerAdminOperationsRoutes>;
 type AdminRoutesDeps = Pick<Integration, "spaceCapabilityInventoryCollector">
   & Pick<Operations, "apiStartedAt" | "auth" | "observability" | "workerReadinessChecker" | "storageReadinessChecker" | "cliRuntimeVisibility" | "healthMonitor"
-    | "systemTopologyService" | "serviceRestarter" | "serviceRestartCooldownPath">
+    | "serviceRestarter" | "serviceRestartCooldownPath">
   & {
     config: SpaceApiConfig; store: SpaceStore; memoryGraphService: MemoryGraph["service"]; canonicalMemory: MemoryGraph["canonicalMemory"]; memoryConsolidationCoordinator: MemoryGraph["consolidationCoordinator"];
     memoryMutationCoordinator: MemoryGraph["mutationCoordinator"]; defaultRouteRateLimitOptions: Integration["routeOptions"] & Operations["routeOptions"];
@@ -20,7 +20,7 @@ type AdminRoutesDeps = Pick<Integration, "spaceCapabilityInventoryCollector">
  * audit, and the admin operations routes, in the order app.ts registered them. */
 export function registerAdminRoutes(app: FastifyInstance, deps: AdminRoutesDeps) {
   const { config, store, spaceCapabilityInventoryCollector, defaultRouteRateLimitOptions, memoryGraphService, canonicalMemory, memoryConsolidationCoordinator, memoryMutationCoordinator,
-    apiStartedAt, auth, observability, workerReadinessChecker, storageReadinessChecker, cliRuntimeVisibility, healthMonitor, systemTopologyService, serviceRestarter,
+    apiStartedAt, auth, observability, workerReadinessChecker, storageReadinessChecker, cliRuntimeVisibility, healthMonitor, serviceRestarter,
     serviceRestartCooldownPath } = deps;
   registerAdminIntegrationRoutes(app, {
     config, store, spaceCapabilityInventoryCollector, routeOptions: defaultRouteRateLimitOptions
@@ -36,7 +36,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminRoutesDeps)
   });
   registerAdminOperationsRoutes(app, {
     apiStartedAt, config, auth, store, observability, workerReadinessChecker, storageReadinessChecker,
-    cliRuntimeVisibility, healthMonitor, systemTopologyService, serviceRestarter, serviceRestartCooldownPath,
+    cliRuntimeVisibility, healthMonitor, serviceRestarter, serviceRestartCooldownPath,
     routeOptions: defaultRouteRateLimitOptions
   });
 }

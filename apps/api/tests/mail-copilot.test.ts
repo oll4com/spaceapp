@@ -9,6 +9,7 @@ import { getApiConfig } from "../src/config.js";
 import { forgetGmailLabels } from "../src/mail-copilot/gmail-labels-cache.js";
 import { buildMime, parseParticipants, parsePayload } from "../src/mail-copilot/gmail-mime.js";
 import { sanitizeMailHtml } from "../src/mail-copilot/html-sanitizer.js";
+import { stepKind } from "../src/mail-copilot/mail-reads.js";
 import { agentThread, createMailCopilotService, fitThreadText, withoutRepeatedQuote, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
 import { InMemoryMailCopilotRepository } from "@space/db";
 
@@ -598,6 +599,15 @@ describe("offered next step in program mail (operator 2/12, nous_msg:bf44f2bd, S
       await expect(service.modify(owner, null, "t-greeting", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/may offer, a next step.*If it offers none, leave it in the inbox/);
       expect(archived("t-greeting")).toBe(false);
     }
+  });
+
+  // 23/12 (thread 1a2a2548e377a098): a conditional later review stayed in the inbox. The mock cannot read a mail, so this holds the question.
+  it("tells the classifier that a conditional later review is no step, and that an offer, a dated reapply or a yes to the reader's own request is", async () => {
+    let asked = "";
+    await stepKind("any mail", (async ({ question }: { question: string }) => { asked = question; return null; }) as never);
+    const [offered, none] = asked.split("NONE:");
+    expect(offered).toMatch(/beside a condition about the future.*apply again with a date or a step.*agreement to something the reader proposed/);
+    expect(none).toMatch(/may reconsider later if some result or condition is met/);
   });
 });
 

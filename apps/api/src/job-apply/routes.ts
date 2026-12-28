@@ -242,8 +242,8 @@ export function registerJobApplyRoutes(app: FastifyInstance, service: JobApplySe
 
   app.get("/api/job-apply/applications", routeOptions, async (request) => {
     const owner = await deps.authenticatedOwner(request);
-    const { unless, ...query } = parseQuery(jobApplicationListQuerySchema, request.query ?? {});
-    return service.applicationsUnless(owner, query, unless);
+    const { unless, since, ...query } = parseQuery(jobApplicationListQuerySchema, request.query ?? {});
+    return service.applicationsUnless(owner, query, unless, since);
   });
 
   app.get("/api/job-apply/stats", routeOptions, async (request) => {

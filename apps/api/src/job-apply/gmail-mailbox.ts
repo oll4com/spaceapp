@@ -1,7 +1,9 @@
+import { z } from "zod";
 import { extractLinks, matches, sourceToText, type MailboxMessageSummary, type MailboxReader, type MailboxSearchFilter } from "./mailbox.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
 import { decodeHtmlEntities } from "../mail-html-text.js";
 import { gmailRefusal, logGmailRateLimit, noteJobGmailCall } from "./gmail-quota-log.js";
+import type { TextRead } from "../text-classifier.js";
 
 // Job Copilot reads the Gmail of its Google account through the owner's Google connector: the API
 // holds the token, scans the newest messages and hands the agent codes, links and short snippets,
@@ -202,25 +204,35 @@ const fillerWords = new Set(["and", "the", "inc", "ltd", "llc", "gmbh", "co", "c
  * joined tokens, so "Example Quant & Research" and the board token "examplequantandresearch" agree.
  */
 export function companyKey(text: string): string {
-  return text.toLowerCase().replace(/&/g, " and ").split(/[^a-z0-9]+/).filter((word) => word && !fillerWords.has(word)).join("").replace(/and/g, "");
+  return text.toLowerCase().replace(/&/g, " and ").split(/[^a-z0-9]+/).filter((word) => word && !fillerWords.has(word)).join("").replaceAll("and", "");
 }
-const appliedToPattern = /(?:applying (?:to|at|for)|application (?:to|at|with|for)|application was sent to|applied to|applied at|interest in)\s+(?:the\s+)?(?:[^!.,|\n]*?\s+(?:role|position) at\s+)?([^!.,|\n]{2,80})/gi;
-/** The companies a confirmation email names ("Thank you for applying to Litware", "your application was sent to Triumph AI"). */
-export function confirmedCompanies(hit: Pick<GmailSearchHit, "subject" | "snippet">): string[] {
-  return [...`${hit.subject}\n${hit.snippet}`.matchAll(appliedToPattern)].map((match) => companyKey(match[1]!)).filter((key) => key.length >= 4);
+const CONFIRMATION_QUESTION = `Each numbered line is one mail a job seeker received: sender | subject | first words. List every mail that shows a company received an application of theirs (a receipt, a thank-you for applying, a code or a refusal about that application), with the company it went to as the mail names it, not the job board or applicant system that sent it. Leave out job alerts, invitations to apply, news, and mails that name no company.`;
+const confirmationList = z.object({ confirmed: z.array(z.object({ line: z.number().int(), company: z.string() })) });
+/** Mails per question. */
+const MAILS_PER_READ = 50;
+/** Each mail with the company it confirms an application to: null when it confirms none, undefined when it could not be read. */
+export async function readConfirmedCompanies<T extends Pick<GmailSearchHit, "from" | "subject" | "snippet">>(hits: T[], read?: TextRead): Promise<Array<T & { company: string | null | undefined }>> {
+  const batches = Array.from({ length: Math.ceil(hits.length / MAILS_PER_READ) }, (_, index) => hits.slice(index * MAILS_PER_READ, (index + 1) * MAILS_PER_READ));
+  return (await mapLimited(batches, 6, async (mails) => {
+    const answer = await read?.({ question: CONFIRMATION_QUESTION, name: "application_confirmations", parse: confirmationList,
+      text: mails.map((mail, index) => `${index + 1}. ${`${mail.from} | ${mail.subject} | ${mail.snippet}`.replace(/\s+/g, " ")}`).join("\n"),
+      schema: { type: "object", additionalProperties: false, required: ["confirmed"], properties: { confirmed: { type: "array", items: { type: "object", additionalProperties: false,
+        required: ["line", "company"], properties: { line: { type: "integer" }, company: { type: "string" } } } } } } });
+    return mails.map((mail, index) => ({ ...mail, company: answer ? answer.confirmed.find((entry) => entry.line === index + 1)?.company ?? null : undefined }));
+  })).flat();
 }
-/**
- * The confirmation email of one sent application: it names the application's company (either contains the other,
- * so "SE Triumph AI" matches "Triumph AI") and arrived between two days before and seven days after it was sent.
- */
-export function matchConfirmationEmail<T extends Pick<GmailSearchHit, "subject" | "snippet" | "receivedAt">>(
-  application: { company: string; appliedAt: string | null }, hits: T[]): T | null {
+/** Mail between two days before and seven days after an application was sent may confirm it. */
+export function mayConfirm(application: { appliedAt: string | null }, hit: Pick<GmailSearchHit, "receivedAt">): boolean {
+  const sent = Date.parse(application.appliedAt ?? "");
+  const at = Date.parse(hit.receivedAt ?? "");
+  return at >= sent - 2 * 86_400_000 && at <= sent + 7 * 86_400_000;
+}
+/** The confirmation email of one sent application: it names the application's company (either contains the other, so "SE Triumph AI" matches "Triumph AI") and arrived in time. */
+export function matchConfirmationEmail<T extends { company: string | null | undefined; receivedAt: string | null }>(application: { company: string; appliedAt: string | null }, hits: T[]): T | null {
   const key = companyKey(application.company);
-  const sent = application.appliedAt ? Date.parse(application.appliedAt) : Number.NaN;
-  if (key.length < 4 || !Number.isFinite(sent)) return null;
+  if (key.length < 4) return null;
   return hits.filter((hit) => {
-    const at = hit.receivedAt ? Date.parse(hit.receivedAt) : Number.NaN;
-    return Number.isFinite(at) && at >= sent - 2 * 86_400_000 && at <= sent + 7 * 86_400_000
-      && confirmedCompanies(hit).some((company) => key.includes(company) || company.includes(key));
+    const company = companyKey(hit.company ?? "");
+    return company.length >= 4 && mayConfirm(application, hit) && (key.includes(company) || company.includes(key));
   }).sort((left, right) => Date.parse(left.receivedAt!) - Date.parse(right.receivedAt!))[0] ?? null;
 }

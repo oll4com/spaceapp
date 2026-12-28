@@ -3,10 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 type Check = { id: string; collect: () => Promise<{ status: string; detail: string; values: unknown[] }> };
 const { captured } = vi.hoisted(() => ({ captured: { built: [] as Array<{ name: string; input: Record<string, unknown> }>, cliPublic: [] as boolean[] } }));
 vi.mock("../src/system-health-service.js", async (orig) => ({ ...await orig<object>(),
-  SystemHealthMonitor: class { input: Record<string, unknown>; constructor(input: Record<string, unknown>) { this.input = input; captured.built.push({ name: "monitor", input }); }
-    async snapshot() { return { snapshot: "health" }; } } }));
-vi.mock("../src/system-topology-service.js", async (orig) => ({ ...await orig<object>(),
-  SystemTopologyService: class { input: Record<string, unknown>; constructor(input: Record<string, unknown>) { this.input = input; captured.built.push({ name: "topology", input }); } } }));
+  SystemHealthMonitor: class { input: Record<string, unknown>; constructor(input: Record<string, unknown>) { this.input = input; captured.built.push({ name: "monitor", input }); }} }));
 vi.mock("../src/cli-canary-health.js", async (orig) => ({ ...await orig<object>(),
   cliHealthChecks: (publicDistribution: boolean) => { captured.cliPublic.push(publicDistribution); return [{ id: "cli-canary" }]; } }));
 const outcome = vi.hoisted(() => ({ last: null as null | { at: string; error: string | null } }));
@@ -38,22 +35,18 @@ const checks = () => built("monitor").checks as Check[];
 const run = async (id: string) => checks().find((check) => check.id === id)!.collect();
 
 describe("system health wiring (ARCH-001 step 87)", () => {
-  it("keeps an injected health monitor and topology and builds neither", () => {
-    const healthMonitor = { injected: "monitor" }; const systemTopologyService = { injected: "topology" };
-    expect(build({ options: { healthMonitor, systemTopologyService } })).toEqual({ healthMonitor, systemTopologyService });
+  it("keeps an injected health monitor and builds none", () => {
+    const healthMonitor = { injected: "monitor" };
+    expect(build({ options: { healthMonitor } })).toEqual({ healthMonitor });
     expect(captured.built).toEqual([]);
   });
 
-  it("builds the monitor on an in-memory history without PostgreSQL, then the topology over its snapshot", async () => {
-    const { healthMonitor, systemTopologyService } = build({ config: { publicDistribution: true } });
-    expect(captured.built.map((entry) => entry.name)).toEqual(["monitor", "topology"]);
+  it("builds the monitor on an in-memory history without PostgreSQL",  () => {
+    const { healthMonitor } = build({ config: { publicDistribution: true } });
+    expect(captured.built.map((entry) => entry.name)).toEqual(["monitor"]);
     expect(built("monitor").repository).toBeInstanceOf(InMemorySystemHealthRepository);
     expect((built("monitor").requests as () => unknown)()).toBe("requests");
-    const topology = built("topology");
-    expect(topology.includeOperatorInfrastructure).toBe(false);
-    await expect((topology.getHealthSnapshot as () => Promise<unknown>)()).resolves.toEqual({ snapshot: "health" });
     expect((healthMonitor as unknown as { input: unknown }).input).toBe(built("monitor"));
-    expect((systemTopologyService as unknown as { input: unknown }).input).toBe(topology);
     expect(captured.cliPublic).toEqual([true]);
   });
 

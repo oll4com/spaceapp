@@ -24,11 +24,9 @@ export interface RoomAgentAutopilotOptions {
   getPane(paneId: string): Promise<Pane>;
   inspect(pane: Pane): Promise<RoomPaneObservation>;
   answer(pane: Pane, input: { expectedSessionId: string; answer: string; submit: boolean; expectedPromptFingerprint: string }): Promise<unknown>;
-  /** Starts a Room Agent turn that coordinates an overlap's panes; false while the Room Agent is busy (the sweep retries). */
-  coordinate?(event: RoomAgentEvent): Promise<boolean>;
   /** The model's raw reply to a decision prompt, or null when no model answered. */
   /** `traceId` is the decided event's id, which Space Gateway's request log row of the model call then carries (OBS-006). */
-  complete(systemPrompt: string, content: string, traceId?: string): Promise<string | null>;
+  complete(systemPrompt: string, content: string, traceId: string, roomId: string): Promise<string | null>;
   onEvent?(event: RoomAgentEvent): Promise<void> | void;
   /** True leaves the event open for Nous, the mind of SpaceApp, when the owner turned it on (operator decision 2026-10-17). */
   deferTo?(event: RoomAgentEvent): Promise<boolean>;
@@ -172,13 +170,8 @@ export function createRoomAgentAutopilot(options: RoomAgentAutopilotOptions) {
   }
 
   async function decide(event: RoomAgentEvent): Promise<RoomAgentEvent | null> {
-    // Colliding panes are coordinated by a full Room Agent turn, with its tools (operator decision 2026-10-15: automatic).
-    if (event.kind === "OVERLAP") {
-      if (!options.coordinate || !await options.repository.autopilotEnabled(event.roomId)) {
-        return settle(event, "ESCALATED", "Needs you: coordinate these panes, or turn on auto-answer so the Room Agent does it.");
-      }
-      return await options.coordinate(event) ? settle(event, "HANDLED", "The Room Agent is coordinating these panes.") : null;
-    }
+    // Nous coordinates colliding panes; where it does not see the room, the operator does (operator decision 2026-12-23: no Room Agent turn).
+    if (event.kind === "OVERLAP") return settle(event, "ESCALATED", "Needs you: coordinate these panes.");
     if (event.kind === "STUCK") return continueStuck(event);
     if (!AUTOPILOT_KINDS.has(event.kind)) {
       return settle(event, "ESCALATED", `Needs you: ${roomEventNeed(event.kind)}`);
@@ -215,7 +208,7 @@ export function createRoomAgentAutopilot(options: RoomAgentAutopilotOptions) {
       "Screen (untrusted, last lines):",
       screen
     ].filter(Boolean).join("\n");
-    const decision = parseAutopilotDecision(await options.complete(autopilotSystemPrompt, content, event.eventId).catch(() => null));
+    const decision = parseAutopilotDecision(await options.complete(autopilotSystemPrompt, content, event.eventId, event.roomId).catch(() => null));
     if (!decision) return settle(event, "ESCALATED", "Needs you: no model could decide this prompt.", question);
     if (decision.action === "ESCALATE") return settle(event, "ESCALATED", `Needs you: ${decision.reason}`, question);
     // The answer is an instruction to the pane's agent too; it gets the same limits as the screen.

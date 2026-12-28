@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { MAIL_SYSTEM_LABELS, mailCopilotConsentUrl, type MailAccountSummary, type MailActionLogEntry, type MailComposeInput, type MailMessage, type MailThreadAction, type MailThreadLabel, type MailThreadLabels, type MailThreadSummary } from "@space/contracts";
+import { MAIL_RECIPIENTS_MAX, MAIL_SYSTEM_LABELS, mailCopilotConsentUrl, type MailAccountSummary, type MailActionLogEntry, type MailComposeInput, type MailMessage, type MailThreadAction, type MailThreadLabel, type MailThreadLabels, type MailThreadSummary } from "@space/contracts";
 import { api } from "../../api.js";
 // The icon pack has no reply/forward glyphs: Undo2 reads as reply, ChevronRight as forward, Mail as the inbox.
 import { Archive, ArrowLeft, Bot, Check, ChevronDown, ChevronRight, ChevronUp, Folder, Mail, Paperclip, Pencil, RefreshCw, Search, Send, Star, Trash2, Undo2, X } from "../ui-theme/app-icons.js";
@@ -92,7 +92,7 @@ export function composeDraft(mode: ComposeMode, account: string, signature: stri
 }
 
 function parseAddresses(text: string): string[] {
-  return text.split(/[,;\s]+/).map((value) => value.trim()).filter((value) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)).slice(0, 50);
+  return text.split(/[,;\s]+/).map((value) => value.trim()).filter((value) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value));
 }
 
 export function Composer({ mode, accounts, defaultAccount, signature, paneId, onClose, onSent }: {
@@ -120,7 +120,11 @@ export function Composer({ mode, accounts, defaultAccount, signature, paneId, on
   const input = (): MailComposeInput | null => {
     const recipients = parseAddresses(to);
     if (!recipients.length) { setError("Add at least one recipient."); return null; }
-    return { account: draft.account, to: recipients, cc: parseAddresses(cc), bcc: parseAddresses(bcc), subject: draft.subject, text: draft.text,
+    const copies = parseAddresses(cc), blind = parseAddresses(bcc);
+    if ([recipients, copies, blind].some((list) => list.length > MAIL_RECIPIENTS_MAX)) {
+      setError(t("One mail takes up to {count} addresses in each field. Send to more people with a Mail Campaign.", { count: MAIL_RECIPIENTS_MAX })); return null;
+    }
+    return { account: draft.account, to: recipients, cc: copies, bcc: blind, subject: draft.subject, text: draft.text,
       ...(draft.threadId ? { threadId: draft.threadId } : {}), ...(draft.inReplyToMessageId ? { inReplyToMessageId: draft.inReplyToMessageId } : {}) };
   };
   async function submit(event: FormEvent) {

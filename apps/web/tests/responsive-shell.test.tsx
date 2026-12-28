@@ -120,6 +120,19 @@ async function railToolAction(name: string) {
   return within(menu).getByRole("button", { name });
 }
 
+function runningCliSession(item: Pane): PaneCliSessionResponse {
+  const at = "2026-08-01T15:00:00.000Z";
+  return {
+    session: {
+      sessionId: `cli_session:${item.id}`, paneId: item.id, roomId: item.roomId, runtimeId: "cli:codex", providerId: "codex", agentId: "codex",
+      modelId: null, reasoningEffort: "medium", launchMode: "FRESH", purpose: "NORMAL", cwd: "/etc", codexThreadId: null,
+      cliTaskId: null, cliTaskRevisionId: null, accountProfileId: null, status: "RUNNING", statusReason: "", exitCode: null,
+      isActive: true, startedAt: at, updatedAt: at, endedAt: null
+    },
+    runtime: cliRuntime("cli:codex", "Codex"), transcript: [], websocket: null
+  };
+}
+
 describe("Space responsive shell", () => {
   it("searches rooms and preserves activity badges without changing the selected room or mounted panes", async () => {
     window.sessionStorage.clear();
@@ -1099,9 +1112,7 @@ describe("Space responsive shell", () => {
     expect(await screen.findByLabelText("Rooms")).toBeTruthy();
     showDock("Room Agent");
     expect(await screen.findByLabelText("Room Agent")).toBeTruthy();
-    // The simplified Room Agent dock (d8b32fa7fa) identifies itself as a chat region instead of a heading.
-    expect(await screen.findByRole("region", { name: "Room Agent chat" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Message Room Agent" })).toBeTruthy();
+    expect(await screen.findByRole("log", { name: "Room Agent events" })).toBeTruthy();
     // Only the active slot: a kept-alive Nous dock body (hidden) can sit in the same drawer once it loaded (CI under load, rc5–rc6f).
     expect(within(screen.getByLabelText("Room Agent").querySelector<HTMLElement>(".dock-cache-slot.is-active")!).queryByLabelText(/model|reasoning|permission|upload/i)).toBeNull();
     showDock("Media dock");
@@ -1170,6 +1181,7 @@ describe("Space responsive shell", () => {
 
   it("traps compact drawer focus and restores the trigger when Escape closes it", async () => {
     setViewport(390, 844);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} }));
     installFetchFixture({ panes: reviewPanes("room:responsive", 1) });
 
     const { container } = render(<App />);
@@ -1251,6 +1263,7 @@ describe("Space responsive shell", () => {
 
   it("hides collapsed floating toolbar when a compact drawer is open", async () => {
     setViewport(390, 844);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} }));
     window.localStorage.setItem("space.roomToolbar.hidden.v1", "true");
     installFetchFixture({ panes: reviewPanes("room:responsive", 1) });
 
@@ -1272,7 +1285,7 @@ describe("Space responsive shell", () => {
     expect(container.querySelector(".room-toolbar-collapsed")).toBeTruthy();
 
     const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
-    expect(css).toContain(".space-shell:has(.side-surface-drawer) .room-toolbar-floating-controls");
+    expect(css).toContain(".space-shell:has(.side-surface-drawer[aria-modal]) .room-toolbar-floating-controls");
     expect(css).toContain(".space-shell:has(.mobile-action-sheet-backdrop) .room-toolbar-floating-controls");
     expect(css).toContain(".space-shell[data-shell-mode=\"mobile\"] .side-surface-drawer");
   });
@@ -1442,14 +1455,11 @@ describe("Space responsive shell", () => {
 
     const { trigger } = await openDesktopMenu("Admin", true);
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Workspace" }), { key: "Escape" });
-    // Resources summarises CLI sessions and CPU/RAM as overview rows (ecc0af72fb).
+    // Resources summarises CPU/RAM as an overview row (ecc0af72fb).
     fireEvent.click(await workspaceAction("Resources"));
     const metricLabel = (metric: HTMLElement) => metric.querySelector(".resources-summary-info")?.textContent;
-    const cliMetric = within(await screen.findByRole("dialog", { name: "Resources" })).getByRole("button", { name: /^CLI sessions/ });
-    const ramMetric = within(screen.getByRole("dialog", { name: "Resources" })).getByRole("button", { name: /^System.*RAM/ });
-    const cliMetricLabel = metricLabel(cliMetric);
+    const ramMetric = within(await screen.findByRole("dialog", { name: "Resources" })).getByRole("button", { name: /^System.*RAM/ });
     const ramMetricLabel = metricLabel(ramMetric);
-    expect(cliMetricLabel).toContain("Running CLI sessions");
     expect(ramMetric.textContent).toContain("RAM");
 
     const manage = await openManageSection("Maintenance");
@@ -1469,7 +1479,6 @@ describe("Space responsive shell", () => {
 
     if (!screen.queryByRole("dialog", { name: "Resources" })) fireEvent.click(await workspaceAction("Resources"));
     const resources = await screen.findByRole("dialog", { name: "Resources" });
-    expect(metricLabel(within(resources).getByRole("button", { name: /^CLI sessions/ }))).toBe(cliMetricLabel);
     expect(metricLabel(within(resources).getByRole("button", { name: /^System.*RAM/ }))).toBe(ramMetricLabel);
   });
 
@@ -1812,9 +1821,9 @@ describe("Space responsive shell", () => {
     fireEvent.click(await workspaceAction("Resources"));
     const resources = await screen.findByRole("dialog", { name: "Resources" });
     expect(within(resources).getByRole("button", { name: "Close Resources" })).toBeTruthy();
-    // The Resources overview: CLI sessions, CPU/RAM with latency, and alerts; the AI row only when an account exists
+    // The Resources overview: CPU/RAM with latency, and alerts; the AI row only when an account exists
     // (plan clipboard:sJpyQIBFGszW); the embedded view has no expand toggle.
-    for (const metric of [/^CLI sessions/, /^System.*Latency.*CPU.*RAM/, /^(Alerts & thresholds|\d+ alerts? needs? attention|Some measurements are unavailable)$/]) {
+    for (const metric of [/^System.*Latency.*CPU.*RAM/, /^(Performance & alerts|\d+ alerts? needs? attention|Some measurements are unavailable)$/]) {
       expect(within(resources).getByRole("button", { name: metric })).toBeTruthy();
     }
     expect(within(resources).queryByRole("button", { name: /^Connection/ })).toBeNull();
@@ -4577,15 +4586,15 @@ describe("Space responsive shell", () => {
     window.localStorage.setItem("space.warmRoom.enabled.v1", "true");
     const dispatchEvent = vi.spyOn(window, "dispatchEvent");
     setViewport(1440, 900);
+    const panesByRoom = { "room:alpha": terminalPanes("room:alpha", 16), "room:beta": terminalPanes("room:beta", 16) };
     const fixture = installFetchFixture({
+      // Without a running session each pane retries its start after 2 s, which a slow runner counts as switch requests.
+      cliSessionByPane: Object.fromEntries(Object.values(panesByRoom).flat().map((item) => [item.id, runningCliSession(item)])),
       rooms: [
         { id: "room:alpha", name: "Alpha", order: 0 },
         { id: "room:beta", name: "Beta", order: 1 }
       ],
-      panesByRoom: {
-        "room:alpha": terminalPanes("room:alpha", 16),
-        "room:beta": terminalPanes("room:beta", 16)
-      }
+      panesByRoom
     });
     const { container } = render(<App />);
 

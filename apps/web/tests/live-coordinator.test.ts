@@ -5,7 +5,7 @@ import { getLiveSessionStats } from "../src/features/live-pane/live-stats.js";
 import { noteLiveUserTurn } from "../src/features/live-pane/live-command-origin.js";
 import type { LiveSessionCallbacks, LiveSessionHandle, LiveSessionOptions } from "../src/features/live-pane/live-session.js";
 import type { LiveRoomContext } from "@space/contracts";
-const context = (roomId: string, revision = roomId): LiveRoomContext => ({ roomId, name: roomId, description: null, objective: null, panes: [], revision, checkedAt: "2026-09-26" });
+const context = (roomId: string, revision = roomId): LiveRoomContext => ({ roomId, name: roomId, description: null, panes: [], revision, checkedAt: "2026-09-26" });
 const handle = (): LiveSessionHandle => ({ close: vi.fn(), setMuted: vi.fn(), isMuted: () => false, sendTextMessage: vi.fn(), updateContext: vi.fn() });
 const owned: Array<ReturnType<typeof createLiveCoordinator>> = [];
 function fixture(overrides: Partial<Parameters<typeof createLiveCoordinator>[0]> = {}) {

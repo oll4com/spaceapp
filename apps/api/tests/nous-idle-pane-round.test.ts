@@ -102,7 +102,7 @@ describe("18/12 (nous_msg:ce6e1381): panes the close guard holds stay out of the
     expect(section).toContain("1 held by Space's close guard left out: Jack (waiting-operator)");
   });
 
-  it("21/12: a plan-open pane is asked for its next step, never a save or close; one whose plan records a wait stays out", () => {
+  it("21/12: a plan-open pane is asked for its next step, never a save or close; one whose plan waits on the operator, a date or its own checks stays out", () => {
     const scored = [{ id: jack.id, label: "Jack", detail: "idle 3 h" }];
     const list = (plan: Record<string, unknown> | null, extra: Partial<Parameters<typeof idlePaneItems>[0]> = {}) => idlePaneItems({ scored, held: new Map([[jack.id, "plan-open"]]),
       panes: [input(jack, "idle", { plan: plan && { id: "clipboard:planjack0001", ...plan } } as never)], now, promptedAt: () => -Infinity, listedAt: () => -Infinity, operatorHold: () => null, ...extra }).items;
@@ -115,7 +115,12 @@ describe("18/12 (nous_msg:ce6e1381): panes the close guard holds stay out of the
     expect(list(null)).toHaveLength(1);
     expect(list({ waitsOn: { kind: "NOUS" } })).toHaveLength(1);
     expect(list({ waitsOn: { kind: "DATE", until: ago(5) } })).toHaveLength(1);
-    expect(list({ waitsOn: { kind: "PROMOTE" } })).toEqual([]);
+    // Operator 24/12: a wait on an event is asked for the trigger that lets the pane close, once a day; the operator's waits stay on their cards.
+    const event = list({ waitsOn: { kind: "PROMOTE" } })[0]!;
+    expect(event.line).toContain("space-task trigger");
+    expect(event).toMatchObject({ plan: "clipboard:planjack0001" });
+    expect(list({ waitsOn: { kind: "PROMOTE" } }, { listedAt: () => now - 23 * 60 * 60_000 })).toEqual([]);
+    expect(list({ waitsOn: { kind: "OPERATOR" } })).toEqual([]);
     expect(list({ waitsOn: { kind: "DATE", until: ago(-5) } })).toEqual([]);
     expect(list({ parked: { reason: "promote", conditions: [], resumedAt: null } })).toEqual([]);
     expect(list({ parked: { reason: "promote", conditions: [], resumedAt: ago(5) } })).toHaveLength(1);

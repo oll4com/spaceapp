@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { copilotRunStartSchema } from "./copilot.js";
+import { copilotNextStartSchema, copilotRunStartSchema } from "./copilot.js";
 import { needsYouAboutWhy } from "./notifications.js";
 import { atLeastOneField } from "./update-rules.js";
 
@@ -24,7 +24,7 @@ export const mailCopilotPaneSettingsSchema = z.object({
   /** The copilot opens no new work item while paused; the mail client keeps working. */
   paused: z.boolean().default(false),
   /** Google accounts this pane works with; empty means every account allowed for Space. */
-  accounts: z.array(emailSchema).max(20).default([]),
+  accounts: z.array(emailSchema).default([]),
   /** How far back a fresh run looks for untriaged inbox mail. */
   backlogHours: z.number().int().min(1).max(24 * 14).default(24),
   /** The hour (owner's working time zone) of the daily organize run over the whole inbox. */
@@ -39,7 +39,7 @@ export const mailCopilotPaneSettingsSchema = z.object({
     needsYou: z.boolean().default(true),
     telegram: z.boolean().default(false),
     /** Accounts whose new mail raises no notification (the copilot still sees it). */
-    mutedAccounts: z.array(emailSchema).max(20).default([])
+    mutedAccounts: z.array(emailSchema).default([])
   }).strict().default({ newMail: true, needsYou: true, telegram: false, mutedAccounts: [] })
 }).strict();
 export type MailCopilotPaneSettings = z.infer<typeof mailCopilotPaneSettingsSchema>;
@@ -313,7 +313,8 @@ export const mailThreadsPageSchema = z.object({
 export type MailThreadsPage = z.infer<typeof mailThreadsPageSchema>;
 
 export const mailAttachmentSchema = z.object({
-  attachmentId: z.string().min(1).max(400),
+  // Gmail ids run to several hundred characters; the API router takes the same length (routerOptions.maxParamLength in app.ts).
+  attachmentId: z.string().min(1).max(2000),
   filename: z.string().max(300),
   mimeType: z.string().max(200),
   size: z.number().int().min(0),
@@ -360,7 +361,9 @@ export const mailThreadSchema = z.object({
 }).strict();
 export type MailThread = z.infer<typeof mailThreadSchema>;
 
-const addressListSchema = z.array(z.string().trim().email().max(320)).max(50);
+/** A mail to more people is a bulk mail: Mail Campaigns sends those, once the operator approves the campaign. */
+export const MAIL_RECIPIENTS_MAX = 50;
+const addressListSchema = z.array(z.string().trim().email().max(320)).max(MAIL_RECIPIENTS_MAX);
 export const mailComposeInputSchema = z.object({
   account: emailSchema,
   to: addressListSchema.min(1),
@@ -687,7 +690,8 @@ export const mailCopilotRunViewSchema = z.object({
   backlog: z.number().int().min(0),
   /** Operator 19/12: every run of this pane active in the last 24 hours, summed, so the header does not drop to 0 on each new run. */
   last24h: mailCopilotRunCountersSchema.optional(),
-  started: copilotRunStartSchema.nullable().optional()
+  started: copilotRunStartSchema.nullable().optional(),
+  next: copilotNextStartSchema.nullable().optional()
 }).strict();
 export type MailCopilotRunView = z.infer<typeof mailCopilotRunViewSchema>;
 
@@ -784,7 +788,9 @@ export function answeredMail(thread: MailThread, inReplyTo?: string | null): Mai
     ?? [...thread.messages].reverse().find((message) => message.from.address.toLowerCase() !== account);
 }
 
+// format: mail-header (the mark or attribution line a mail program writes above a quote)
 const QUOTED_FROM = /^(?:>|-{2,}\s*Original Message\s*-{2,}|_{10,}$)|(?:wrote|έγραψε|a écrit|schrieb|escribió|ha scritto):$/i;
+// format: mail-header (how an attribution line starts)
 const QUOTE_INTRO = /^(?:On|Στις|Le|Am|El|Il)\s/;
 /** A mail's own words and its quoted history ("On … wrote:", "> ", Outlook's Original Message), so a card shows the words and folds the rest. */
 export function mailQuoteSplit(text: string): { text: string; quoted: string } {

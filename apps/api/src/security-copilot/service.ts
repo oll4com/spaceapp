@@ -172,7 +172,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     if (input.severity !== "URGENT" && !(input.fixed ? settings.fixed : settings.needsYou)) return;
     await options.notifications.raise(withStated({ ownerUserId: owner, roomId: pane?.roomId ?? null, paneId: pane?.id ?? null, source: "SECURITY_COPILOT", kind: `SECURITY_${input.kind}`,
       severity: input.severity, title: trimmed(input.title, 200), body: trimmed(input.body), link: pane ? { roomId: pane.roomId, paneId: pane.id, target: input.target } : {},
-      dedupeKey: input.dedupeKey, payload: { ...(input.ask ? { ask: input.ask } : {}), ...(input.personOnly ? { personOnly: true } : {}), ...(input.selfFixing ? { selfFixing: true } : {}) }, telegram: settings.telegram || input.severity === "URGENT" ? true : null }, { payload: { stated: input.stated } })).catch(() => undefined);
+      dedupeKey: input.dedupeKey, payload: { ...(input.ask ? { ask: input.ask } : {}), ...(input.kind === "QUESTION" ? { asker: null } : {}), ...(input.personOnly ? { personOnly: true } : {}), ...(input.selfFixing ? { selfFixing: true } : {}) }, telegram: settings.telegram || input.severity === "URGENT" ? true : null }, { payload: { stated: input.stated } })).catch(() => undefined);
   }
   async function runStatus(owner: string, pane: Pane): Promise<SecurityRunStatus> {
     const [latest] = await repository.listEvents(owner, pane.id, { types: ["RUN_STARTED", "RUN_PAUSED", "RUN_STOPPED"], limit: 1 });
@@ -254,7 +254,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
   /** Types the kickoff into the pane's CLI when there is work, at most every 10 minutes, never while the agent works or at a busy prompt. */
   /**
    * Queue item 33 (28/10 01:47 UTC: a Security brief waited 35+ minutes at an idle prompt): a PENDING brief needs only an empty prompt,
-   * not the 20 minutes after the agent's last `next` that kick() waits: typed within a minute, again every 10 minutes while the same
+   * not the 20 minutes after the agent's last `next` that kick() waits: typed when the pane frees, again after 10 minutes while the same
    * briefs wait.
    */
   async function kickBrief(owner: string, pane: Pane): Promise<boolean> {
@@ -264,8 +264,9 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     const pending = await repository.listEvents(owner, pane.id, { types: ["BRIEF"], status: ["PENDING"] });
     if (!pending.length) return false;
     const key = pending.map((event) => event.id).join(",");
-    if (briefKicks.get(pane.id) === key && now() - (lastKickoff.get(pane.id) ?? 0) < KICKOFF_GAP_MS) return false;
     if (!(await options.kickoff.ready(pane))) return false;
+    // After ready: a brief's own kick and the event it raises can both read the same empty prompt.
+    if (briefKicks.get(pane.id) === key && now() - (lastKickoff.get(pane.id) ?? 0) < KICKOFF_GAP_MS) return false;
     briefKicks.set(pane.id, key);
     lastKickoff.set(pane.id, now());
     await options.kickoff.send(pane);
@@ -280,6 +281,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     const open = await work(owner, pane);
     if (!open.briefs.length && !open.decided.length && !open.findings.length && !open.due.length && !open.discover && !open.images.length) return false;
     if (!(await options.kickoff.ready(pane))) return false;
+    briefKicks.set(pane.id, open.briefs.filter((event) => event.status === "PENDING").map((event) => event.id).join(","));
     lastKickoff.set(pane.id, now());
     await options.kickoff.send(pane);
     return true;
@@ -907,7 +909,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
      * fleet's products, InternetDB and the news; matches every inventoried host of each owner with an open Security Copilot pane;
      * announces new findings; writes one digest a day; and types the kickoff into panes with work.
      */
-    /** Queue item 33: every minute (the watch runs every 30), PENDING briefs on idle panes; the number typed. */
+    /** Queue item 33: PENDING briefs on idle panes, when something happened (pane-work-trigger.ts); the number typed. */
     async kickBriefs(): Promise<number> {
       let kicked = 0;
       for (const { owner, pane } of await ownerPanes()) if (await kickBrief(owner, pane).catch(() => false)) kicked += 1;

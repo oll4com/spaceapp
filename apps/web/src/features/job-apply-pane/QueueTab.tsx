@@ -61,7 +61,7 @@ function DiscoverPanel({ paneId, onQueued }: { paneId: string; onQueued(): void 
     setBusy(true);
     setError(null);
     try {
-      const tokenList = tokens.split(/[\s,]+/).map((token) => token.trim().toLowerCase()).filter(Boolean).slice(0, 40);
+      const tokenList = tokens.split(/[\s,]+/).map((token) => token.trim().toLowerCase()).filter(Boolean);
       setResult(await api.discoverJobApplyPostings(paneId, { query: query.trim() || undefined, tokens: tokenList, remote, limit: 100 }));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("Search failed."));

@@ -7,7 +7,6 @@ import { extractCvPhoto } from "./cv-photo.js";
 import { buildJobReport } from "./report.js";
 import {
   canTransitionJobApplication,
-  fieldBecomesAnswerMemory,
   jobApplicationCreateSchema,
   jobApplicationFieldSchema,
   jobApplicationQueueHolds,
@@ -98,14 +97,18 @@ import { readAttachment, type AttachmentReaderOptions } from "../attachment-read
 import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js";
 import { createDiscovery, type Discovery } from "./discovery.js";
 import { createSalaryResearch, salaryResearchNote, type SalaryResearch, type SalaryResearchRequest, type SalaryResearchResult } from "./salary.js";
-import { CONFIRMATION_SEARCH_TERMS, companyKey, GmailMailboxError, matchConfirmationEmail, openGmailMailbox, searchGmail } from "./gmail-mailbox.js";
+import { CONFIRMATION_SEARCH_TERMS, companyKey, GmailMailboxError, matchConfirmationEmail, mayConfirm, openGmailMailbox, readConfirmedCompanies, searchGmail } from "./gmail-mailbox.js";
 import { ensureJobApplyLabels, fileGmailThreads, jobGmailAccount, gmailLabelThreads, gmailMessageText, gmailThreadIds, gmailThreadNewestAt, unlabelGmailMessages, listGmailTriageMessages } from "./gmail-organize.js";
 import { cleanupJobMailLabels, cleanupNote } from "./mail-label-cleanup.js";
 import { rememberReads } from "../claude-text-read.js";
+import { ruleReader } from "../rule-memory-reading.js";
+import { readsAs } from "../nous/held-once-reads.js";
 import type { TextClassify, TextRead } from "../text-classifier.js";
+import { classifierOf } from "../text-classifier.js";
 import { bookInterview, lacksAppointment } from "./interview-appointment.js";
 import { appointmentEndsAhead, closeInterviewTask, findThreadTask, interviewStage, JOB_REJECTION_FROM, recordInterviewTask, remindInterviews, setInterviewDeadline, taskDeadline, taskThread, threadAppointments, type InterviewNotifications, type InterviewRequest, type PassMail } from "./interview-tasks.js";
 import { applicationMailCategory, applicationMailKind, digestQuery, displaySender, isApplicationMail, isDigestSender, isJobDigest, matchApplicationCompany, senderAddress, triageQueries, type ApplicationMailKind } from "./mail-triage.js";
+import { answerBankFields } from "./answer-fields.js";
 import { isPrecheckSample, type PostingPrecheck } from "./posting-precheck.js";
 import { extractCode, extractLinksFromText, type MailboxFactory, type MailboxMessageSummary, type MailboxReader } from "./mailbox.js";
 import { JOB_ACTION_NEEDED, JOB_NOTICE_TASK } from "../space-lines.js";
@@ -148,6 +151,8 @@ export interface JobApplyServiceOptions {
   classify?: TextClassify;
   /** Φ3 (17): reads a test or interview mail's kind and deadline (`readMailRequest`). */
   read?: TextRead;
+  /** What a rule memory forbids (rule-memory-reading.ts). */
+  ruleRead?: TextRead | undefined;
   /** A cheap model's reading of a posting before the agent takes it; unset, every posting goes to the agent. */
   precheck?: PostingPrecheck | undefined;
   /** Space notifications for the daily test and interview reminder; resolved late like Google. */
@@ -166,7 +171,7 @@ const MAX_CV_TEXT = 200_000;
 const NOT_CHECKED_YET = "; no confirmation email checked yet";
 const CONFIRMATION_NOTE = "confirmation email ";
 const APPLIED_STATUSES: JobApplicationStatus[] = ["SUBMITTED", "VERIFIED"];
-const SALARY_WORDS = /salar|compensation|remuneration|\bwages?\b|\bpay\b|μισθ|αμοιβ/iu;
+const RULE_ELSEWHERE_QUESTION = `The text is a rule from an assistant's memory and a question the assistant wants to ask its operator about a job application. ELSEWHERE: what the rule forbids to ask is another subject than what this question asks, also when both name the same role, company or site (a rule about salary answers and a question about a voice recording). OTHER: the rule forbids this question, or forbids asking the operator in general.`;
 const STATUS_EVENT: Partial<Record<JobApplicationStatus, JobApplyEventType>> = {
   FILLING: "STARTED", NEEDS_USER: "QUESTION", SUBMITTED: "SUBMITTED", VERIFIED: "VERIFIED", FAILED: "FAILED", QUEUED: "NOTE"
 };
@@ -316,10 +321,10 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const ownerDirOf = (owner: string) => join(options.jobApplyRoot, owner.replace(/[^A-Za-z0-9_-]/g, "_"));
   const { repository, crypto } = options;
-  const discovery = options.discovery ?? createDiscovery();
+  const discovery = options.discovery ?? createDiscovery({ read: options.read });
   // Remembered, as the backfill asks again every pass about a thread it could not book.
   const bookingRead = options.read && rememberReads(options.read, join(options.artifactRoot, "interview-reads.jsonl"));
-  const salary = options.salary ?? createSalaryResearch({ cacheFile: join(options.jobApplyRoot, "salary-research-cache.json") });
+  const salary = options.salary ?? createSalaryResearch({ cacheFile: join(options.jobApplyRoot, "salary-research-cache.json"), read: options.read });
   /** owner|day the test and interview reminder went out. */
   const remindersSent = new Set<string>();
   // shortcut: application mail no rule places carries no label now (3/11), so its ids are kept in memory and later passes skip it unread;
@@ -370,9 +375,8 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
     return `${counters.submitted ?? 0} submitted, ${counters.verified ?? 0} verified, ${counters.failed ?? 0} failed, ${counters.needsUser ?? 0} need you${counters.skipped ? `, ${counters.skipped} skipped` : ""}`;
   }
 
-  async function rememberAnswerFromField(owner: string, application: JobApplicationRecord, field: JobApplicationFieldInput): Promise<void> {
-    if (!fieldBecomesAnswerMemory(field) || !field.value) return;
-    await repository.upsertMemoryByKey({ ownerUserId: owner, kind: "ANSWER", key: normalizeJobApplyKey(field.label), text: field.value.trim().slice(0, 4000),
+  async function rememberAnswersFromFields(owner: string, application: JobApplicationRecord, fields: JobApplicationFieldInput[]): Promise<void> {
+    for (const field of await answerBankFields(options.read, fields)) await repository.upsertMemoryByKey({ ownerUserId: owner, kind: "ANSWER", key: normalizeJobApplyKey(field.label), text: field.value.trim().slice(0, 4000),
       site: null, company: null, tags: ["form", application.ats], source: field.source,
       confidence: field.source === "USER" || field.source === "PROFILE" ? 0.95 : 0.7, pinned: false });
   }
@@ -725,7 +729,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       }));
       const accountErrors: JobApplyMailCheckResult["accountErrors"] = [];
       const searched: string[] = [];
-      const hits = searches.flatMap((search, index) => {
+      const found = searches.flatMap((search, index) => {
         const account = accounts[index]!;
         if (search.status === "rejected") {
           accountErrors.push({ account, code: mailCheckErrorCode(search.reason), count: 1 });
@@ -735,6 +739,9 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         else searched.push(account);
         return search.value.hits.map((hit) => ({ ...hit, account }));
       });
+      const hits = await readConfirmedCompanies(found.filter((hit) => candidates.some((row) => mayConfirm(row, hit))), options.read);
+      for (const account of new Set(hits.filter((hit) => hit.company === undefined).map((hit) => hit.account)))
+        accountErrors.push({ account, code: "NOT_READ", count: hits.filter((hit) => hit.company === undefined && hit.account === account).length });
       const checkedOn = now().slice(0, 10);
       let confirmed = 0;
       let unchecked = 0;
@@ -759,7 +766,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const failures = accountErrors.map((error) => `${error.account} ${error.code}${error.count > 1 ? ` ×${error.count}` : ""}`).join(", ");
       await record(owner, { ...context, type: "NOTE", payload: result,
         message: `Checked ${checked} sent applications against Gmail (${searched.join(", ") || "no account read in full"}): ${confirmed} confirmed by email, ${result.unconfirmed} without a confirmation email.`
-          + (unchecked ? ` ${unchecked} left unchecked because Gmail failed for ${failures}; check again later.` : "") });
+          + (unchecked ? ` ${unchecked} left unchecked because the check failed for ${failures}; check again later.` : "") });
       return result;
     },
     /**
@@ -855,7 +862,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
           // Tests and interviews become reminder tasks per thread; a rejection or a "completed" receipt closes the thread's task.
           const threadMail: Array<{ threadId: string; messageId: string; ask: InterviewRequest | null }> = [];
           const passMails: PassMail[] = [];
-          // shortcut: 100 read a pass (with up to 300 listed, about 400 Gmail calls, far under its per-user rate); a larger backlog clears over the next 15-minute passes.
+          // shortcut: 100 read a pass (with up to 300 listed, about 400 Gmail calls, far under its per-user rate); a larger backlog clears over the next passes.
           for (const message of messages.slice(0, 100)) {
             const text = await gmailMessageText({ accessToken, fetchImpl: options.gmailFetch, messageId: message.messageId, max: 6000 }).catch(() => message.snippet);
             result.scanned += 1;
@@ -865,6 +872,11 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
             const application = matchApplicationCompany(message, companies);
             const sender = displaySender(message.from);
             passMails.push({ threadId: message.threadId, company: application?.company ?? null, sentAt: message.receivedAt, from: message.from, subject: message.subject, text });
+            // No label marks an offer as seen, so its own event does (`unplaced` is empty after a restart).
+            if (kind === "OFFER" && !(await repository.listEvents(owner, { types: ["MAIL"], since: message.receivedAt ?? undefined })).some((event) => event.payload.messageId === message.messageId)) {
+              await record(owner, { paneId, applicationId: application?.id ?? null, type: "MAIL", message: `Job offer from ${sender}: ${message.subject || "(no subject)"}`,
+                payload: { category: "OFFER", account: email, messageId: message.messageId, threadId: message.threadId, from: message.from, sender, subject: message.subject.slice(0, 300), receivedAt: message.receivedAt } });
+            }
             if (category === "NONE") { result.other += 1; unplaced.add(unplacedKey(message.messageId)); continue; }
             filed[category].push(message.messageId);
             const at = message.receivedAt ?? "";
@@ -874,11 +886,11 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
               threadMail.push({ threadId: message.threadId, messageId: message.messageId, ask: { account: email, threadId: message.threadId, subject: message.subject, from: message.from, text, sentAt: message.receivedAt, application } });
               notices.push({ paneId, applicationId: application?.id ?? null, type: "MAIL",
                 message: `${JOB_ACTION_NEEDED}${message.subject || "(no subject)"} from ${sender}`,
-                payload: { category, account: email, messageId: message.messageId, threadId: message.threadId, from: senderAddress(message.from), subject: message.subject.slice(0, 300), receivedAt: message.receivedAt } });
+                payload: { category, account: email, messageId: message.messageId, threadId: message.threadId, from: senderAddress(message.from), sender, subject: message.subject.slice(0, 300), receivedAt: message.receivedAt } });
             } else if (category === "REJECTION" && application) {
               notices.push({ paneId, applicationId: application.id, type: "MAIL",
                 message: `${JOB_REJECTION_FROM}${sender}: ${message.subject || "(no subject)"}`,
-                payload: { category, account: email, messageId: message.messageId, subject: message.subject.slice(0, 300), receivedAt: message.receivedAt } });
+                payload: { category, account: email, messageId: message.messageId, from: senderAddress(message.from), sender, subject: message.subject.slice(0, 300), receivedAt: message.receivedAt } });
             }
           }
           // Labels first: a message is announced only once it carries its label, so a failed pass never repeats a notice.
@@ -978,20 +990,16 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       return result;
     },
     /** The periodic pass: every owner whose Job Copilot works with a Google account. Errors stay per owner. */
-    async triageMailForAllOwners(onError?: (owner: string, error: unknown) => void): Promise<number> {
-      let owners = 0;
-      const notifications = options.notifications?.() ?? null;
-      for (const owner of await repository.listGoogleProfileOwners()) {
-        try {
-          await this.triageMail(owner);
-          owners += 1;
-        } catch (error) {
-          onError?.(owner, error);
-        }
-        // The daily test and interview reminder rides on this timer, whatever the owner's Gmail answered.
-        if (notifications) await remindInterviews({ store: options.store, notifications, sent: remindersSent }, owner, new Date(now())).catch((error) => onError?.(owner, error));
+    /** New mail reached the owner's Mail Copilot pane: one triage pass, when Job Copilot has a Google account of theirs. */
+    async triageNewMail(owner: string): Promise<void> {
+      if (!(await repository.listGoogleProfileOwners()).includes(owner)) return;
+      try {
+        await this.triageMail(owner);
+      } finally {
+        // The daily test and interview reminder rides on the first new mail after its hour, whatever the owner's Gmail answered.
+        const notifications = options.notifications?.() ?? null;
+        if (notifications) await remindInterviews({ store: options.store, notifications, sent: remindersSent }, owner, new Date(now()));
       }
-      return owners;
     },
     /** Polls the mailbox for a code until `timeoutMs`; the agent only ever receives the code. */
     async waitForCode(owner: string, input: { fromContains?: string | null; subjectContains?: string | null; pattern: string; since?: string | null; timeoutMs: number; pollMs?: number }) {
@@ -1030,14 +1038,18 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const limit = Math.min(input.limit, 20);
       return readMailboxes(owner, (reader) => reader.recent({ ...input, limit }), limit);
     },
-    async listApplications(owner: string, filter: { status?: JobApplicationStatus; limit?: number }): Promise<JobApplication[]> {
+    async listApplications(owner: string, filter: { status?: JobApplicationStatus; limit?: number; since?: string }): Promise<JobApplication[]> {
       return (await repository.listApplications(owner, filter)).map(toApplication);
     },
     /** The tracker for a poll that names the version it holds: null while nothing changed (stable 14/11: the open pane read 5,133 applications every 8 s, 188 ms each). */
-    async applicationsUnless(owner: string, filter: { status?: JobApplicationStatus; limit?: number }, unless?: string) {
+    async applicationsUnless(owner: string, filter: { status?: JobApplicationStatus; limit?: number }, unless?: string, since?: string) {
       // The version first: a write between the two reads leaves the caller an older version, so its next poll reads again.
       const version = await repository.applicationsVersion(owner);
-      return { applications: version === unless ? null : await this.listApplications(owner, filter), version };
+      if (version === unless) return { applications: null, version };
+      if (!since) return { applications: await this.listApplications(owner, filter), version };
+      // shortcut: a write that commits over 60 s after its updated_at is missed until the pane reloads, add a change cursor if one ever does.
+      const applications = await this.listApplications(owner, { ...filter, since: new Date(Date.parse(since) - 60_000).toISOString() });
+      return { applications, version, total: Number(version.split(":")[0]) };
     },
     /** The Nous "Job applications" page (operator 3/11 22:33 WIB): every application, its company's mails and test/interview records, read now. */
     async report(owner: string): Promise<NousJobReport> {
@@ -1311,7 +1323,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         stepIndex: field.stepIndex, stepTitle: field.stepTitle ?? null, label: field.label, fieldType: field.fieldType, refHint: field.refHint ?? null,
         value: field.fieldType === "file" ? (field.value ?? null)?.split("/").pop() ?? null : field.value ?? null, source: field.source, verifiedAt: field.verified ? filledAt : null
       })), filledAt);
-      for (const field of fields) await rememberAnswerFromField(owner, application, field);
+      await rememberAnswersFromFields(owner, application, fields);
       const steps = [...new Set(fields.map((field) => field.stepTitle ?? `step ${field.stepIndex + 1}`))];
       const uploads = fields.filter((field) => field.fieldType === "file" && field.value);
       await record(owner, { ...context, paneId: context.paneId ?? application.paneId ?? null, applicationId, type: uploads.length === fields.length ? "UPLOAD" : "FIELD_FILLED",
@@ -1324,7 +1336,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const updated = await repository.updateField(owner, id, { value, source: "USER" });
       if (!updated) throw new SpaceNotFoundError(`Field ${id} was not found.`);
       const application = await repository.getApplication(owner, updated.applicationId);
-      if (application) await rememberAnswerFromField(owner, application, { stepIndex: updated.stepIndex, label: updated.label, fieldType: updated.fieldType as JobApplicationFieldInput["fieldType"], value, source: "USER" });
+      if (application) await rememberAnswersFromFields(owner, application, [{ stepIndex: updated.stepIndex, label: updated.label, fieldType: updated.fieldType as JobApplicationFieldInput["fieldType"], value, source: "USER" }]);
       return toField(updated);
     },
 
@@ -1609,11 +1621,16 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       }
       // R12-5: a question the copilot's own memory forbids (scoped to the company or site, or about the same words) is never asked.
       // Sur 16/11 (jobapp:80pB5y-0BPL-): salary rule jobmem:5LIIFGJWHYCL ("do NOT ask the operator ... Software Engineer") refused a voice-recording
-      // link by the role's words; a salary rule forbids only a salary question.
-      const salaryQuestion = SALARY_WORDS.test(input.question);
-      const ban = await forbiddingMemory(async (query) => (await this.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE"], site: application.ats as JobApplySite, company: application.company }))
-        .filter((memory) => salaryQuestion || !SALARY_WORDS.test(`${memory.key ?? ""} ${memory.text}`)),
-        input.question, (memory) => Boolean(memory.site || memory.company));
+      // link by the role's words; a rule about another subject than the question is passed over.
+      const elsewhere = new Set<string>();
+      const banning = () => forbiddingMemory(async (query) => (await this.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE"], site: application.ats as JobApplySite, company: application.company }))
+        .filter((memory) => !elsewhere.has(memory.id)), ruleReader(options.ruleRead), input.question, (memory) => Boolean(memory.site || memory.company));
+      const read = options.ruleRead && classifierOf(options.ruleRead);
+      let ban = await banning();
+      while (ban && await readsAs("ELSEWHERE", RULE_ELSEWHERE_QUESTION, `Rule: ${ban.key ?? ""} ${ban.text}\n\nQuestion: ${input.question}`, read)) {
+        elsewhere.add(ban.id);
+        ban = await banning();
+      }
       if (ban) throw new SpaceConflictError(forbiddenByMemoryText("Job Copilot", ban));
       // Plan clipboard:7L5KyWp3kQsP step 3: the operator's pinned Space Memory entries holding the question's words join the memories shown first.
       const pinned = !input.afterMemory && options.operatorMemory ? await options.operatorMemory(input.question).catch(() => []) : [];
@@ -1697,9 +1714,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         const earlier = await notesBeforeParking(owner, application);
         await repository.updateApplication(owner, applicationId, { status: "FILLING", ...(earlier !== undefined ? { notes: earlier } : {}) });
       }
-      for (const edit of input.edits ?? []) {
-        if (edit.value) await rememberAnswerFromField(owner, application!, { stepIndex: 0, label: edit.label, fieldType: "text", value: edit.value, source: "USER" });
-      }
+      if (application) await rememberAnswersFromFields(owner, application, (input.edits ?? []).map((edit) => ({ stepIndex: 0, label: edit.label, fieldType: "text", value: edit.value, source: "USER" })));
       await record(owner, { ...context, paneId: context.paneId ?? review.paneId ?? application?.paneId ?? null, applicationId, type: "REVIEW_DECIDED",
         message: input.decision === "approve" ? "You approved the submission" : input.decision === "edit" ? `You corrected ${input.edits?.length ?? 0} field(s)` : `You rejected the submission${input.note ? `: ${input.note}` : ""}`,
         payload: { reviewId: input.reviewId, decision: input.decision, edits: input.edits ?? [], note: input.note ?? null, ...(by ? { by } : {}) } });
@@ -1783,9 +1798,10 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
         const sent = CSV_SENT_OUTCOMES.has(outcome);
         const mapped: JobApplicationStatus = sent ? "SUBMITTED" : CSV_QUEUED_OUTCOMES.has(outcome) ? "QUEUED" : "FAILED";
         const appliedDate = [cell("applied_date"), cell("status")].find((value) => /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value)));
-        const claim = sent ? (outcome === "verified" || /verified/i.test(cell("notes")) ? `earlier tracker said verified${NOT_CHECKED_YET}` : "earlier tracker said applied")
+        const claim = sent ? `earlier tracker said ${outcome === "verified" ? "verified" : "applied"}${NOT_CHECKED_YET}`
           : mapped === "FAILED" ? `earlier tracker: ${CSV_NOT_SENT_OUTCOMES[outcome]}` : "";
-        const role = cell("role") && !/^Job \d+$/.test(cell("role")) ? cell("role") : JOB_APPLY_UNRECORDED_ROLE;
+        // The earlier tracker named a role it did not know by its job id: "litware_8569390002" is "Job 8569390002".
+        const role = cell("role") && cell("role") !== `Job ${id.split("_").at(-1)}` ? cell("role") : JOB_APPLY_UNRECORDED_ROLE;
         const record = await repository.createApplication({ ownerUserId: owner, paneId, company, role: role.slice(0, 300), ats, url: url.slice(0, 2000),
           status: "QUEUED", notes: [cell("notes"), cell("geo") ? `geo: ${cell("geo")}` : "", id ? `${JOB_APPLY_IMPORTED_ID}${id}` : "", claim].filter(Boolean).join(" | ").slice(0, 4000) || null });
         await repository.updateApplication(owner, record.id, { status: mapped,

@@ -424,6 +424,11 @@ export function normalizeWidgetStates(
     };
   }
 
+  // First setup saves its header pills without dockedToRail: whenever the toolbar was missing (first paint, Help) they floated over the page and stayed there.
+  for (const key of ALL_DESKTOP_WIDGET_IDS) {
+    if (result[key].minimized && result[key].dockPosition === "header") result[key].dockedToRail = true;
+  }
+
   if (typeof window !== "undefined") {
     const minTop = getFloatingTopBoundary();
     const maxX = Math.max(0, window.innerWidth - 180);

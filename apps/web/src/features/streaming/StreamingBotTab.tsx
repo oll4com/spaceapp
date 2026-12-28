@@ -154,7 +154,6 @@ export function StreamingBotTab({ active = true, onStatus }: {
         fallbackModelSelection: state.settings.fallbackModelSelection,
         memoryEnabled: state.settings.memoryEnabled,
         moderationEnabled: state.settings.moderationEnabled,
-        jevEnabled: state.settings.jevEnabled,
         overlayTickerEnabled: state.settings.overlayTickerEnabled
       });
       setState((current) => current ? { ...current, settings: saved } : current);
@@ -324,11 +323,8 @@ export function StreamingBotTab({ active = true, onStatus }: {
             onChange={(checked) => updateSettings((settings) => ({ ...settings, memoryEnabled: checked }))}
           />
           <SpaceToggle checked={settings.moderationEnabled} label="Moderation active"
-            detail="Separate from bot replies; uses verified platform permissions"
+            detail="Separate from bot replies; AI reads every chat message and unclear ones go to review"
             onChange={(checked) => updateSettings((settings) => ({ ...settings, moderationEnabled: checked }))} />
-          <SpaceToggle checked={settings.jevEnabled} label="Fast message screening"
-            detail="Optional quick classifier for chat messages; unclear ones go to review"
-            onChange={(checked) => updateSettings((settings) => ({ ...settings, jevEnabled: checked }))} />
           <SpaceToggle
             checked={settings.overlayTickerEnabled}
             label="Overlay ticker"

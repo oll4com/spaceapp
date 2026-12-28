@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
-import { run } from "../src/cli.mjs";
+import { run as launch } from "../src/cli.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 const launcherManifest = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
@@ -384,8 +387,8 @@ test("install names the invalid profile or access value instead of printing usag
   );
   // An unknown flag still gets the usage error, not a value message.
   await assert.rejects(
-    () => run(["install", "--unknown"], options),
-    /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest install/
+    () => run(["install", "npx", "--yes"], options),
+    /Unexpected or repeated argument "npx"\. Usage: npx(?:\.cmd)? --yes run-spaceapp@latest install/
   );
 });
 
@@ -439,6 +442,8 @@ test("invalid and cancelled command paths fail closed with actionable usage", as
     () => run(["rollback"], rollbackFixture.options),
     /No previous SpaceApp version/
   );
+  // The question names the backup, so one must exist.
+  await mkdir(join(options.env.SPACEAPP_HOME, "backups", "spaceapp-backup-20261128T120000000Z"), { recursive: true });
   await assert.rejects(
     () => run(["restore"], {
       ...options,
@@ -501,6 +506,11 @@ test("repair command verifies and reports runtime health", async () => {
   const exitCode = await run(["repair", "--dry-run"], options);
   assert.equal(exitCode, 0);
   assert.match(stdout.value(), /Config repairs planned/);
+});
+
+test("repair command rejects unexpected flags before config load", async () => {
+  const { options } = await installation();
+  await assert.rejects(() => run(["repair", "--bogus"], options), /Usage: .* repair \[--dry-run\] or doctor --fix/);
 });
 
 test("factory-reset command cancels when confirmation differs from FACTORY-RESET", async () => {

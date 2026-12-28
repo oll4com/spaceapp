@@ -1,5 +1,7 @@
 import type { NousDecision, NousMessage } from "@space/contracts";
 import type { NousRepository } from "@space/db";
+import type { TextClassify } from "../text-classifier.js";
+import { readsAs } from "./held-once-reads.js";
 import { maySendKind } from "./allowances.js";
 import { autoAnswered } from "./predictions.js";
 import { NO_SUBJECT, NOT_THEIR_WORDS } from "./decision-checks.js";
@@ -16,29 +18,29 @@ export const PREVIEW_SCOPE_MS = 7 * 86_400_000;
 // Page size of the reads; every page within the scope is read.
 const PAGE = 500;
 
-// The operator's order to send after a preview (3/12 07:36Z «Κανε τα ολα aprove μόνο το πρώτο εμαιλ ήθελα να δω»); a letter lookahead ends a Greek word.
-const SEND_ORDER = /\b(?:send (?:it|them|both|all)|go ahead and send|approve (?:it|them|both|all))\b|(?<!\p{L})(?:στ[εέ][ίι]λ(?:ε|τε)(?!\p{L})|στ[εέ][ίι]λ['’]\s?(?:το|τα)(?!\p{L})|κ[άα]ν(?:ε|τε) (?:τα |το )?(?:[όο]λα |και τα \p{N}+ )?(?:approve|aprove|[εέ]γκριση)|[εέ]γκρ[ιί]ν(?:ε|ω|ετε)(?!\p{L}))/iu;
+// The operator's order to send after a preview (3/12 07:36Z «Κανε τα ολα aprove μόνο το πρώτο εμαιλ ήθελα να δω»).
+const SEND_ORDER_QUESTION = "The text is one message a person sent their AI assistant, in Greek or English. SEND: it orders a mail or message to be sent, or approves what waits for their yes, without asking to see it first. OTHER: anything else: they want to see it first, forbid or stop sending, ask for a draft, ask whether something was sent, or it is about other work.";
 
 type Said = { message: NousMessage; replies: NousMessage[] };
 export interface PreviewRequests { requests: Said[]; orders: Said[]; approved: NousDecision[] }
 
-/** The operator's preview-first words within the scope and their later orders to send, each with Nous's answers to it (they name what «it» was), and the decisions approved since. */
+/** The operator's preview-first words within the scope and their later messages (an order to send among them is read when it is about the send), each with Nous's answers to it (they name what «it» was), and the decisions approved since. */
 export async function loadPreviewRequests(repository: Pick<NousRepository, "listOperatorMessages" | "listReplies" | "listDecisions">, owner: string, now = Date.now()): Promise<PreviewRequests> {
   const since = new Date(now - PREVIEW_SCOPE_MS).toISOString();
-  const asked: NousMessage[] = [], ordered: NousMessage[] = [];
+  const asked: NousMessage[] = [], later: NousMessage[] = [];
   for (let before: string | undefined; ;) {
     const page = await repository.listOperatorMessages(owner, { since, limit: PAGE, ...(before ? { before } : {}) });
     for (const row of page.filter((row) => !NOT_THEIR_WORDS.test(row.content))) {
       const words = row.content.split("[[Attachments")[0]!;
       if (PREVIEW_ONLY.test(words)) asked.push(row);
-      else if (SEND_ORDER.test(words)) ordered.push(row);
+      else later.push(row);
     }
     if (page.length < PAGE) break;
     before = page.at(-1)!.id;
   }
   if (!asked.length) return { requests: [], orders: [], approved: [] };
   const first = asked.at(-1)!.createdAt;
-  const orders = ordered.filter((row) => row.createdAt > first);
+  const orders = later.filter((row) => row.createdAt > first);
   const replies = await repository.listReplies(owner, [...asked, ...orders].map((row) => row.id), first);
   const approved: NousDecision[] = [];
   for (let before: string | undefined; ;) {
@@ -76,7 +78,7 @@ const named = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${n
  * approved a decision on the same recipients or subject themselves (an allowance's or rule's "Approved by …" is not their yes) or ordered the send
  * in the dialogue, their order or Nous's answer to it naming the same subject.
  */
-export function previewAskedFor(found: PreviewRequests, ask: { title: string; body: string; recipients: readonly string[] }): string | null {
+export async function previewAskedFor(found: PreviewRequests, ask: { title: string; body: string; recipients: readonly string[] }, classify?: TextClassify): Promise<string | null> {
   const names = recipientNames(ask.recipients);
   const stems = new Set([...cardStems(ask.title)].filter((stem) => !NO_SUBJECT.has(stem)));
   const shared = (text: string) => [...cardStems(text)].filter((stem) => stems.has(stem)).length;
@@ -89,17 +91,20 @@ export function previewAskedFor(found: PreviewRequests, ask: { title: string; bo
   for (const request of found.requests) {
     const at = request.message.createdAt;
     if (!`${ask.title}\n${ask.body}`.includes(request.message.id) && !onSubject(request)) continue;
-    const yes = found.approved.some((decision) => decision.createdAt > at && !autoAnswered(decision)
-      && (about(decision.title, decision.refs.recipients ?? []) || (!names.length && words(decision.title))))
-      || found.orders.some((order) => order.message.createdAt > at && onSubject(order));
+    let yes = found.approved.some((decision) => decision.createdAt > at && !autoAnswered(decision)
+      && (about(decision.title, decision.refs.recipients ?? []) || (!names.length && words(decision.title))));
+    for (const order of found.orders) {
+      if (yes) break;
+      yes = order.message.createdAt > at && onSubject(order) && await readsAs("SEND", SEND_ORDER_QUESTION, order.message.content.split("[[Attachments")[0]!, classify);
+    }
     if (!yes) return request.message.id;
   }
   return null;
 }
 
 /** The operator message holding a send ask for their read, or null when it sends nothing or nothing holds it; a dialogue that cannot be read holds it, since a sent mail cannot be taken back. */
-export async function previewHold(load: () => Promise<PreviewRequests>, ask: Pick<NousDecision, "category" | "title" | "body" | "refs" | "action">): Promise<string | null> {
+export async function previewHold(load: () => Promise<PreviewRequests>, ask: Pick<NousDecision, "category" | "title" | "body" | "refs" | "action">, classify?: TextClassify): Promise<string | null> {
   if (!ask.refs.sendKind && !(ask.action && maySendKind(ask))) return null;
   const recipients = [...(ask.refs.recipients ?? []), ...(ask.action?.type === "MAIL_SEND" ? ask.action.mail.to : [])];
-  return load().then((found) => previewAskedFor(found, { title: ask.title, body: ask.body, recipients }), () => "the dialogue, which could not be read");
+  return load().then((found) => previewAskedFor(found, { title: ask.title, body: ask.body, recipients }, classify), () => "the dialogue, which could not be read");
 }

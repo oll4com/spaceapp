@@ -72,7 +72,7 @@ describe("workspace files named in Space's texts go to Agent Files (nous_msg:8e7
     const prep = { has: vi.fn(async () => true), create: vi.fn() };
     const service = createAppointmentsService({ store: { getUserSettings: async () => null } as never, annotate, prep });
     // The sections every upcoming appointment needs (nous_msg:a6016259) and its prep file (nous_msg:3388792f), the file in its last one.
-    const sections = "ΤΙ ΕΙΝΑΙ: γνωριμία\nΕΙΣΟΔΟΣ: Teams, χωρίς λογαριασμό\nΓΙΑΤΙ ΑΞΙΖΕΙ: στάδιο 1\nΠΗΓΗ: mail\nΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ: artifact:given01\nΤΙ ΧΡΕΙΑΖΕΣΑΙ: ";
+    const sections = "ΤΙ ΕΙΝΑΙ: γνωριμία\nΕΙΣΟΔΟΣ: Teams\nΛΟΓΑΡΙΑΣΜΟΣ: κανένας\nΓΙΑΤΙ ΑΞΙΖΕΙ: στάδιο 1\nΠΗΓΗ: mail\nΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ: artifact:given01\nΤΙ ΧΡΕΙΑΖΕΣΑΙ: ";
     // The prep file line is stored once and last (5bb3166612, nous_msg:6738e850).
     const prepLast = "\nΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ: artifact:given01";
     const rest = sections.replace(`${prepLast.slice(1)}\n`, "");

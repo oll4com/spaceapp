@@ -6,7 +6,6 @@ import type { NousScoreSnapshot, PaneReport } from "@space/db";
 import type { SpaceEventBus } from "@space/runtime";
 import { BROWSER_IDLE_MS } from "../browser-reaper.js";
 import { tokenCount } from "./lost-tokens.js";
-import { NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
 import type { ApprovalSettlement } from "./approvals.js";
 import { predictionAccuracy } from "./predictions.js";
 import { titleWords } from "./pane-notices.js";
@@ -167,7 +166,9 @@ const HOST_SHUTDOWNS = [["2026-11-12T05:32:30Z", "2026-11-12T05:35:30Z"], ["2026
   .map(([from, to]) => [Date.parse(from!), Date.parse(to!)] as const);
 const endedInHostShutdown = (endedAt: string) => { const at = Date.parse(endedAt); return HOST_SHUTDOWNS.some(([from, to]) => at >= from && at <= to); };
 /** 29/11 17:07Z: e32de309 was the inline "Not now" button, which sent DECLINE; the operator wrote «για αύριο… σε Needs you» that minute. The button says Decline since. */
-const NOT_DECLINES = new Set(["nous_decision:e32de309ebb34f88851de5e3"]);
+// The other three: the old "Never buy" words declined a reply to a buyer (18/11) and two free applications (16/11), which asked to buy nothing.
+const NOT_DECLINES = new Set(["nous_decision:e32de309ebb34f88851de5e3", "nous_decision:363fd74a0d274a73aed0cf59", "nous_decision:d4924b41db194bbd9ae0f645",
+  "nous_decision:d43fff0e91f94fdc902069b6"]);
 
 export function nousScoreErrors(input: { now: number; timeZone: string; facts: NousTurnFacts[]; decisions: NousDecision[];
   lessons: Array<{ key: string; text?: string; updatedAt: string; createdAt?: string | null }>; resetAt?: number; windowDays?: number;
@@ -233,10 +234,7 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
     const answered = decision.answeredAt ? on(decision.answeredAt) : null;
     if (answered) {
       const at = decision.answeredAt!;
-      // 20/11 (363fd74a, Lumora CSVs to a buyer, −5): a Never-buy decline the purchase check no longer matches was the rule misfiring, not Nous asking to buy.
-      const ruleMisfire = decision.answer === NEVER_BUY_ANSWER && !purchaseAsk(`${decision.title}\n${decision.recommendation ?? ""}`, decision.refs.sendKind)
-        || NOT_DECLINES.has(decision.id);
-      if (decision.status === "DECLINED" && !ruleMisfire) { answered.declined += 1; seen(answered, "declined", at); }
+      if (decision.status === "DECLINED" && !NOT_DECLINES.has(decision.id)) { answered.declined += 1; seen(answered, "declined", at); }
       // 22/11 (21/11 11:05Z ×2): a yes after a Marketing post's time went stale is held since 7337f27e7c ("Held: MARKETING_STALE…"), its ask since 1c782add38.
       if (outcomeFailed(decision)) { answered.decisionsFailed += 1; seen(answered, "decisionsFailed", at); }
       const prediction = predictionAccuracy([decision], [], sinceIso).decisions;
@@ -249,7 +247,7 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
           missed.push({ createdAt: decision.createdAt, answeredAt: at, words, chose: choseOption(decision) });
         }
       }
-      if ((decision.status === "DECLINED" && !ruleMisfire) || outcomeFailed(decision) || prediction.total > prediction.matched) chargedDecisions.add(decision.id);
+      if ((decision.status === "DECLINED" && !NOT_DECLINES.has(decision.id)) || outcomeFailed(decision) || prediction.total > prediction.matched) chargedDecisions.add(decision.id);
     }
     // Feedback is stored on the decision; attribute it to its answer, or creation while still open.
     // 13/11 (Kevin's mail, 2 asks −16): a declined ask is charged once, as declined; Nous deciding alone would have done what the operator refused.
@@ -383,9 +381,9 @@ export interface NousScoreInput {
 export const NOUS_SCORE_RESET_NOTE = "score:reset";
 /** `tiles` (operator 11/11): each tile's points at the reset, taken off that tile so every tile reads 0 then; a reset without it has the one offset tile. */
 export interface NousScoreReset { at: string; offset: number; tiles?: Record<string, number> }
-/** The score's utilization: none while no CLI pane may take work (a fresh public install has none), so an empty server never costs 45 points. */
-export function scoreUtilization(summary: NousLoadSummary | null): NousScoreInput["utilization"] {
-  if (!summary || summary.parts.find((part) => part.key === "panes")?.percent == null) return null;
+/** The score's utilization: none while Nous is Off (it gives no work, Nous 23/12) or no CLI pane may take work, so a fresh install never costs 45 points. */
+export function scoreUtilization(summary: NousLoadSummary | null, nousOn: boolean): NousScoreInput["utilization"] {
+  if (!nousOn || !summary || summary.parts.find((part) => part.key === "panes")?.percent == null) return null;
   const value = summary.averages.today.value ?? summary.averages.hour.value ?? summary.overall;
   return { value, target: summary.target, what: summary.averages.today.value !== null ? "Today's average" : "Now" };
 }
@@ -665,7 +663,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     tile("operatorAsks", "Asked the operator", operatorAsks, `${operatorAsks.length} needs-you from panes in ${period}`),
     tile("completed", "Plans completed", completed, `${completed.length} in ${period}`),
     tile("done", "Requests done", done, `${done.length} in ${period}`),
-    tile("utilization", "Utilization", utilization, `${use ? `${Math.round(use.value)}% · target ${use.target}%` : "no sample yet"}`),
+    tile("utilization", "Utilization", utilization, `${use ? `${Math.round(use.value)}% · target ${use.target}%` : "not counted now"}`),
     tile("lostTokens", "Lost tokens", lostTokens, lostAtResets.length
       ? `${round(lostAtResets.reduce((sum, row) => sum + row.lostPercent, 0))} points of weeks left unused at their resets in ${period}`
         + (lostPriced.length ? ` ≈ ${tokenCount(lostPriced.reduce((sum, row) => sum + row.lostTokens!, 0))} tokens, $${Math.round(lostPriced.reduce((sum, row) => sum + (row.lostCostUsd ?? 0), 0))}` : "")
@@ -676,7 +674,8 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
       ? "no post measured yet" : `${input.marketing.score}/100 · target ${input.marketing.target} · ${input.marketing.daysBelowTarget} d below it`)] : []),
     ...(input.reset && !baseline ? [tile("reset", "Score reset", [{ id: null, label: `Set to 0 on ${input.reset.at.slice(0, 16).replace("T", " ")} UTC`, points: -input.reset.offset,
       detail: `the score then (${signed(input.reset.offset)}) taken off; only what happens after it moves the score` }], "only what happens after it counts")] : [])
-  ].map((entry) => baseline?.[entry.key] ? { ...entry, points: round(entry.points - baseline[entry.key]!),
+    // An uncounted utilization keeps no reset baseline either: it reads 0, not the reset's cost given back.
+  ].map((entry) => baseline?.[entry.key] && (use || entry.key !== "utilization") ? { ...entry, points: round(entry.points - baseline[entry.key]!),
     items: [...entry.items, { id: null, label: resetLabel, points: -baseline[entry.key]!, detail: "what this counted then, taken off; only what happens after it moves it" }] } : entry);
   // What makes up the negative (operator 4/11 nous_msg:5e5d7526): every costing tile, each big project on its own, biggest first. A project row takes
   // off its own reset baseline (project:<name>), so the rows add up to the tile (13/11: Startup programs −185.6 here, Big projects −1.6 on the tile);

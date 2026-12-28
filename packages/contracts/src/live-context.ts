@@ -3,7 +3,6 @@ export interface LiveRoomContext {
   roomId: string;
   name: string;
   description: string | null;
-  objective: string | null;
   revision: string;
   checkedAt: string;
   activitySummary?: { totalAgentPanes: number; running: number; idle: number; waitingForInput: number; stopped: number; unknown: number };

@@ -1,8 +1,11 @@
 import type { DecisionBinaryFile } from "./files.js";
+import { createHash } from "node:crypto";
+import { rootGuardHost } from "../root-guard.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { registerUserSkillRoutes } from "./user-skills.js";
+import type { NousNote } from "@space/db";
 import { z } from "zod";
-import { nousAwayInputSchema, nousDecisionAnswerInputSchema, nousMessageIdSchema, nousDecisionFeedbackInputSchema, nousDecisionIdSchema, nousGoalCreateInputSchema, nousGoalEditInputSchema, nousGoalHistoryQuerySchema, nousGoalIdSchema, nousGoalsReorderInputSchema, nousRequestStatusSchema, nousReactionInputSchema, nousSendInputSchema, nousSettingsInputSchema, type NousProviderOption, type NousStandingApproval, type NousMessage, type NousDecision } from "@space/contracts";
+import { nousDecisionActionSchema, nousRootActionSchema, NOUS_ROOT_DELETES, nousRootCommandText, type NousDecisionAction, type NousDecisionAnswerInput, nousAwayInputSchema, nousDecisionAnswerInputSchema, nousMessageIdSchema, nousDecisionFeedbackInputSchema, nousDecisionIdSchema, nousGoalCreateInputSchema, nousGoalEditInputSchema, nousGoalHistoryQuerySchema, nousGoalIdSchema, nousGoalsReorderInputSchema, nousRequestStatusSchema, nousReactionInputSchema, nousSendInputSchema, nousSettingsInputSchema, type NousProviderOption, type NousStandingApproval, type NousMessage, type NousDecision } from "@space/contracts";
 import type { NousAwayControl } from "./away.js";
 import type { NousAttachments } from "./attachments.js";
 import type { NousScorecard } from "./progress.js";
@@ -24,10 +27,16 @@ export interface NousRouteDependencies {
   owner(request: FastifyRequest): Promise<string>;
   /** Operator 2/11 15:08 WIB: Nous is on with "May send", so the approvals it covers are Nous's (wiring.ts `coversApproval`). */
   coversApproval?(owner: string): Promise<boolean>;
+  /** The room's open CLI ROOT pane (root-session.ts). */
+  rootPane(roomId: string | undefined): Promise<string>;
   /** A person at the dock, never a proof or automation session: only they answer Nous's critical decisions. */
   assertPerson(request: FastifyRequest): void;
+  /** A signed-in person's answer (irreversible-yes.ts). */
+  answerDecision(request: FastifyRequest, owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
   /** Δ6: the phone deletes a skill note. */
   setNote(owner: string, key: string, text: null): Promise<void>;
+  /** Η1: the phone lists what Nous keeps about the user. */
+  listNotes(owner: string): Promise<NousNote[]>;
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   /** Nous's scorecard against its 2026-10-17 baseline (read only). */
@@ -71,13 +80,16 @@ const requestsQuery = z.object({ before: nousMessageIdSchema.optional(), limit: 
 const settleSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("DONE"), proof: z.string().trim().min(1), reason: z.string().trim().min(1) }).strict(),
   z.object({ state: z.literal("VOID"), proof: z.string().trim().optional(), reason: z.string().trim().min(1) }).strict()]);
+const rootCommandSchema = z.object({ action: nousRootActionSchema, args: z.array(z.string()).default([]), reason: z.string().trim().min(1).max(500),
+  host: z.string().optional(), roomId: z.string().max(200).optional(), paneId: z.string().max(200).optional() }).strict()
+  .refine(({ action, host }) => host ? action !== "host.root-session" : !(NOUS_ROOT_DELETES as readonly string[]).includes(action), "A delete names its host; a root session is only on this server.");
 const vaultBrokerReinstallSchema = z.object({ reason: z.string().trim().min(1).max(1_000) }).strict();
 
 /** The Nous dock: state, conversation, settings, decisions and the overview. */
 export function registerNousRoutes(app: FastifyInstance, service: NousService, deps: NousRouteDependencies): void {
   const { routeOptions, parseBody, parseQuery } = deps;
   if (deps.selftest) registerNousSelftest(app, { routeOptions, ...deps.selftest });
-  registerUserSkillRoutes(app, { routeOptions, owner: deps.owner, setNote: deps.setNote });
+  registerUserSkillRoutes(app, { routeOptions, owner: deps.owner, setNote: deps.setNote, listNotes: deps.listNotes });
 
   // `?draft=1`: only the text being written, which the dock reads twice a second (the whole state is ~28 KB).
   app.get("/api/nous", routeOptions, async (request) => {
@@ -323,6 +335,21 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
       options: ["Yes", "No"], recommendation: reason, refs: { prediction: { optionId: "approve", confidence: 95 } }, action: { type: "VAULT_BROKER_REINSTALL" } }) };
   });
 
+  // An agent asks for one root command (space-admin-action root-command, docs/agents/protection-pin.md); only a signed-in ADMIN's press runs it.
+  app.post("/api/nous/decisions/root-command", routeOptions, async (request) => {
+    const { reason, action: name, host, roomId, paneId, ...body } = parseBody(rootCommandSchema, request.body);
+    const args = name === "host.root-session" ? [await deps.rootPane(roomId)] : body.args;
+    const action = parseBody(nousDecisionActionSchema, { type: "ROOT_COMMAND", action: name, args, ...(host ? { host } : {}) }) as Extract<NousDecisionAction, { type: "ROOT_COMMAND" }>;
+    const command = nousRootCommandText(action);
+    // Longer than any run of backticks in the command, so it cannot close its own block.
+    const fence = "`".repeat(Math.max(2, ...[...command.matchAll(/`+/g)].map(([run]) => run.length)) + 1);
+    const id = createHash("sha256").update(JSON.stringify(action)).digest("hex").slice(0, 8);
+    return { decision: await service.ask({ ownerUserId: await deps.owner(request), category: "DESTRUCTIVE", title: `Root command ${id}${host ? ` on ${host}` : ""}: ${command.split("\n")[0]!.slice(0, 120)}`,
+      body: name === "host.root-session" ? `An agent types in the CLI ROOT pane ${args[0]} for 15 minutes, as root and without asking again. You see everything there; closing or restarting that pane stops it.`
+        : `Runs once as root on ${await rootGuardHost(host)}:\n\n${fence}\n${command}\n${fence}`, options: ["Yes", "No"], recommendation: reason,
+      refs: { ...(roomId && paneId ? { roomId, paneId } : {}) }, action }) };
+  });
+
   app.get("/api/nous/decisions/:id/files", routeOptions, async (request) => {
     const owner = await deps.owner(request);
     const { id } = parseQuery(decisionParams, request.params);
@@ -333,7 +360,7 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
     const owner = await deps.owner(request);
     deps.assertPerson(request);
     const { id } = parseQuery(decisionParams, request.params);
-    return { decision: await service.answer(owner, id, parseBody(nousDecisionAnswerInputSchema, request.body)) };
+    return { decision: await deps.answerDecision(request, owner, id, parseBody(nousDecisionAnswerInputSchema, request.body)) };
   });
 
   app.post("/api/nous/decisions/:id/feedback", routeOptions, async (request) => {

@@ -78,6 +78,7 @@ describe("PostgresSpaceStore clipboard history", () => {
       "BEGIN",
       "SELECT pg_advisory_xact_lock(hashtext($1))",
       "INSERT INTO",
+      "SELECT id,",
       "DELETE FROM",
       "COMMIT"
     ]);
@@ -87,6 +88,7 @@ describe("PostgresSpaceStore clipboard history", () => {
     expect(insert?.values).toContain("fallback");
     const prune = pool.calls.find((call) => call.sql.includes("DELETE FROM clipboard_items"))?.sql;
     expect(prune).toContain("LIMIT 100");
+    expect(prune).toContain("last_used_at < now() - make_interval(days => CASE WHEN id = $2 THEN 0 ELSE 90 END)");
     expect(prune).toContain("source IN ('COPY', 'PASTE')");
   });
 
@@ -129,7 +131,7 @@ describe("PostgresSpaceStore clipboard history", () => {
     pool.calls.length = 0;
     await store.listClipboardItems("user:one", { unfinished: true, page: 1, pageSize: 25 });
     expect(pool.calls.find((call) => call.sql.includes("SELECT count(*) AS count"))?.sql)
-      .toContain("(is_completed = false OR progress_percentage < 100 OR (parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL) OR jsonb_path_exists(COALESCE(steps_json, '[]'::jsonb), '$[*] ? (@.status != \"COMPLETED\" && @.status != \"FAILED\")'))");
+      .toContain("(is_completed = false OR progress_percentage < 100 OR (parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL) OR jsonb_path_exists(COALESCE(steps_json, '[]'::jsonb), '$[*] ? (@.status != \"COMPLETED\" && @.status != \"FAILED\" && @.status != \"CANCELLED\")'))");
   });
 
   it("filters plans by pane with a bound parameter", async () => {

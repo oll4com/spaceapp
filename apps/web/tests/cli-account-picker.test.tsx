@@ -415,7 +415,7 @@ describe("Antigravity model groups and plans", () => {
   });
 
   it("names each account's plan", () => {
-    expect(cliAccountPlan("cli:gemini", "spc", quota)).toBe("AI Pro");
+    expect(cliAccountPlan("cli:gemini", "spc", quota)).toBe("Google AI Pro");
     expect(cliAccountPlan("cli:gemini", "free", quota)).toBe("Free");
     expect(cliAccountPlan("cli:claude", "team", quota)).toBe("Team");
     expect(cliAccountPlan("cli:claude", "api", quota)).toBe("API key");

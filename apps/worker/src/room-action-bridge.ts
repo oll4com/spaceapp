@@ -17,6 +17,7 @@ import { cancellationSignal } from "@temporalio/activity";
 import { Agent, fetch as undiciFetch } from "undici";
 import type { CodexAppServerTurnActivityConfig } from "./activities.js";
 import { roomActionSummary } from "./room-action-summary.js";
+import { bridgeOutput } from "./bridge-output.js";
 
 const roomActionBlockPattern = /```space-room-actions\s*([\s\S]*?)```/gi;
 const roomActionBridgeTransportTimeoutMs = 24 * 60 * 60_000;
@@ -302,12 +303,12 @@ function formatInspectResponse(response: SpaceAgentRoomActionBridgeResponse): st
     ...summaryLines
   ].join("\n");
   if (!openPanes.length || base.length >= ROOM_ACTION_TOOL_MESSAGE_MAX_CHARS) {
-    return redactMemoryText(base).slice(0, ROOM_ACTION_TOOL_MESSAGE_MAX_CHARS);
+    return bridgeOutput([base]);
   }
   const remaining = ROOM_ACTION_TOOL_MESSAGE_MAX_CHARS - base.length;
   const perPaneBudget = Math.max(0, Math.floor((remaining - openPanes.length) / openPanes.length));
   const detailLines = openPanes.map((pane) => inspectPaneDetail(pane, perPaneBudget));
-  return redactMemoryText([base, ...detailLines].join("\n")).slice(0, ROOM_ACTION_TOOL_MESSAGE_MAX_CHARS);
+  return bridgeOutput([base, ...detailLines]);
 }
 
 function formatResponse(response: SpaceAgentRoomActionBridgeResponse): string {
@@ -320,7 +321,7 @@ function formatResponse(response: SpaceAgentRoomActionBridgeResponse): string {
       `- ${result.status} ${result.request.toolId}; pane=${result.paneId ?? "none"}; mission=${result.missionId ?? "none"}; reason=${result.statusReason}; evidence=${JSON.stringify(result.evidence).slice(0, 4000)}`
     );
   }
-  return redactMemoryText(lines.join("\n")).slice(0, ROOM_ACTION_TOOL_MESSAGE_MAX_CHARS);
+  return bridgeOutput(lines);
 }
 
 function bridgeMessage(status: "BLOCKED" | "FAILED", reason: string): string {

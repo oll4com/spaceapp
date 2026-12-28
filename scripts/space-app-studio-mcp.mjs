@@ -41,7 +41,7 @@ const toolDefinitions = [
   tool("ask", "Ask the operator something only they can decide (a name, an account, a price, a store listing); it shows in the pane and notifies them. With options, name the one you recommend in recommended (one of the options): every question carries a prediction. Keep working on what you can; read the answer with space_appstudio_answer_wait." + STATED, {
     ...stated, question: { type: "string", minLength: 1, maxLength: 2000 }, options: { type: "array", items: { type: "string", minLength: 1, maxLength: 200 }, maxItems: 6 },
     recommended: { type: "string", minLength: 1, maxLength: 200, description: "Required with options: the option you recommend, written exactly as in options." }
-  }, ["question"]),
+  }, ["question", "hands"]),
   tool("answer_wait", "Wait (up to waitMs, at most 50 s; call again to keep waiting) for the answer to your question.", {
     questionId: { type: "string", pattern: "^asevt:" }, waitMs: { type: "integer", minimum: 0, maximum: 50000 }
   }, ["questionId"]),

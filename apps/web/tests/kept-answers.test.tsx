@@ -10,7 +10,8 @@ vi.mock("../src/api.js", () => ({ api: apiMock }));
 import { useMonitoringCopilotData } from "../src/features/monitoring-copilot-pane/useMonitoringCopilot.js";
 import { useMailCopilotData } from "../src/features/mail-copilot-pane/useMailCopilot.js";
 import { useMailbox } from "../src/features/mail-copilot-pane/useMailbox.js";
-import { forgetKeptAnswers, keptAnswer } from "../src/features/copilot-kit/kept-answers.js";
+import { noteSignedInUser } from "../src/auth-bootstrap-cache.js";
+import { forgetKeptAnswers, keepAnswer, keptAnswer, useKeptData, useKeptState } from "../src/features/copilot-kit/kept-answers.js";
 
 /** The few IndexedDB calls kept-answers makes; jsdom has none. */
 function fakeIndexedDb() {
@@ -75,5 +76,59 @@ describe("copilot panes open with their last answers (operator 22/12)", () => {
 
     await forgetKeptAnswers();
     expect(await keptAnswer(`mailbox:${pane.id}:all:INBOX`)).toBeNull();
+  });
+});
+
+describe("Nous tabs open with their last data (operator 24/12)", () => {
+  beforeEach(() => { vi.stubGlobal("indexedDB", fakeIndexedDb()); vi.stubGlobal("IDBKeyRange", { upperBound: () => null }); noteSignedInUser({ user: { id: "user:kept" } }); });
+  afterEach(async () => { cleanup(); await forgetKeptAnswers(); noteSignedInUser({ user: null }); });
+  const open = (key: string | null) => renderHook((props: { key: string | null }) => useKeptState<string>(props.key), { initialProps: { key } });
+
+  it("shows the last value on the very first render, and after a reload from the device", async () => {
+    const first = open("tab");
+    expect(first.result.current[0]).toBeNull();
+    act(() => first.result.current[1]("old"));
+    first.unmount();
+    expect(open("tab").result.current[0]).toBe("old");
+
+    await keepAnswer("nous:user:kept:reloaded", "from the device");
+    const reloaded = open("reloaded");
+    await waitFor(() => expect(reloaded.result.current[0]).toBe("from the device"));
+  });
+
+  it("never lets the kept copy replace a fresh answer, nor a late answer show under another key", async () => {
+    await keepAnswer("nous:user:kept:a", "kept");
+    const tab = open("a");
+    act(() => tab.result.current[1]("fresh"));
+    await act(async () => { await keptAnswer("a"); });
+    expect(tab.result.current[0]).toBe("fresh");
+    const late = tab.result.current[1];
+    tab.rerender({ key: "b" });
+    expect(tab.result.current[0]).toBeNull();
+    act(() => late("late"));
+    expect(tab.result.current[0]).toBeNull();
+    tab.rerender({ key: "a" });
+    expect(tab.result.current[0]).toBe("late");
+  });
+
+  it("shows a search over the last list without keeping it", () => {
+    const tab = open("list");
+    act(() => tab.result.current[1]("all"));
+    tab.rerender({ key: null });
+    expect(tab.result.current[0]).toBe("all");
+    act(() => tab.result.current[1]("found"));
+    expect(tab.result.current[0]).toBe("found");
+    tab.rerender({ key: "list" });
+    expect(tab.result.current[0]).toBe("all");
+  });
+
+  it("keeps a query's data, apart for each user, until sign out", async () => {
+    renderHook(() => useKeptData("score", "seven")).unmount();
+    expect(renderHook(() => useKeptData<string>("score", undefined)).result.current).toBe("seven");
+    noteSignedInUser({ user: { id: "user:other" } });
+    expect(open("score").result.current[0]).toBeNull();
+    noteSignedInUser({ user: { id: "user:kept" } });
+    await forgetKeptAnswers();
+    expect(open("score").result.current[0]).toBeNull();
   });
 });

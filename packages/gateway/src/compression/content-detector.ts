@@ -40,6 +40,7 @@ const logPatterns = [
   /^\s*\[\d{2}:\d{2}:\d{2}\]/,
   /^={3,}|^-{3,}/,
   /^\s*PASSED|^\s*FAILED|^\s*SKIPPED/,
+  // format: test-runner-output (the error prefix npm, yarn and cargo print)
   /^npm ERR!|^yarn error|^cargo error/,
   /Traceback \(most recent call last\)/, // format: stack-trace
   /^\s*at\s+[\w.$]+\(/,

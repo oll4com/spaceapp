@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { NousLink, NousLinkMessage, NousLinkView, nousLinkMaterialSchema, nousLinkMessageSchema, nousLinkSaveSchema } from "@space/contracts";
 import type { NousLinkLibraryRepository, NousLinkPatch, NousLinkRow } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
+import { GatewayNoRoomError } from "../../gateway-fallback.js";
 import { analyseLink, discussLink, linkSourceText, readScreenshot, type LinkChat, type LinkForModel } from "./model.js";
 import { linkIdentity, type LinkRead } from "./source.js";
 
@@ -85,7 +86,10 @@ export function createNousLinkLibrary(deps: NousLinkLibraryDeps) {
       else await repository.update(row, { dueAt: null });
     } catch (error) {
       deps.warn(error, "Link library work failed.");
-      if (row.attempts < ATTEMPTS) await repository.update(row, { dueAt: at(2 ** (row.attempts - 1) * 60_000) });
+      // A spent Codex pool is not the link's failure: the analysis or answer waits for the pool's next try and keeps its attempt.
+      if (error instanceof GatewayNoRoomError && error.codexRestsUntil > Date.parse(at())) {
+        await repository.update(row, { status: discussing ? "READY" : "PENDING", dueAt: new Date(error.codexRestsUntil).toISOString(), attempts: row.attempts - 1 });
+      } else if (row.attempts < ATTEMPTS) await repository.update(row, { dueAt: at(2 ** (row.attempts - 1) * 60_000) });
       else if (discussing) await reply(row, { content: "", failed: true });
       else await repository.update(row, { status: "FAILED", error: "MODEL", dueAt: null });
     }

@@ -1,3 +1,4 @@
+import { useKeptData } from "../copilot-kit/kept-answers.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { scoreQuery, scoreHistoryQuery, NOUS_SCORE_POLL_MS } from "./nous-score-query.js";
@@ -56,15 +57,15 @@ export function NousScore({ active }: { active: boolean }) {
   const queries = useQueryClient();
   const scoreRequest = useQuery({ ...scoreQuery(), enabled: active, refetchInterval: active && foreground ? NOUS_SCORE_POLL_MS : false });
   const historyRequest = useQuery({ ...scoreHistoryQuery(range), enabled: active });
-  const score = scoreRequest.data;
-  const history = historyRequest.data;
+  const score = useKeptData("score", scoreRequest.data);
+  const history = useKeptData(`score.history.${range}`, historyRequest.data);
   // A newer score is a newer snapshot: only then is the history read again (every range, the shown one at once).
   const seenAt = useRef<string | null>(null);
   useEffect(() => {
-    const at = score?.at ?? null;
+    const at = scoreRequest.data?.at ?? null;
     if (at && seenAt.current && at !== seenAt.current) void queries.invalidateQueries({ queryKey: ["nous", "score", "history"] });
     if (at) seenAt.current = at;
-  }, [score?.at, queries]);
+  }, [scoreRequest.data?.at, queries]);
   const failure = scoreRequest.error ?? historyRequest.error;
   const error = failure ? messageOf(failure) : null;
 

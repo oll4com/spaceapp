@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryMailCopilotRepository, InMemoryNousContactsRepository, nousContactCursor } from "@space/db";
 import type { ConnectorCapability, NousProgram } from "@space/contracts";
-import { nousContactAutomatic, nousContactDomainChain, nousContactFreeMail, nousContactMessagesQuerySchema, nousContactRegistrable } from "@space/contracts";
+import { nousContactAutomatic, nousContactCategoryGuess, nousContactDomainChain, nousContactFreeMail, nousContactMessagesQuerySchema, nousContactRegistrable } from "@space/contracts";
 import { createNousContacts } from "../src/nous/contacts.js";
 import { contactToolHandlers } from "../src/nous/contacts-tools.js";
 import { registerNousContactRoutes } from "../src/nous/contacts-routes.js";
@@ -132,6 +132,14 @@ describe("Nous contacts helpers", () => {
     for (const domain of ["gmail.com", "yahoo.co.uk", "mail.ru"]) expect(nousContactFreeMail(domain), domain).toBe(true);
     // A company's own mail host is no mailbox provider.
     for (const domain of ["mail.anthropic.com", "web.example.com", "anthropic.com"]) expect(nousContactFreeMail(domain), domain).toBe(false);
+  });
+
+  it("guesses the category from the company's domains, never from its name", () => {
+    expect(nousContactCategoryGuess(["mail.anthropic.com"], "MAIL")).toBe("AI_PROVIDER");
+    expect(nousContactCategoryGuess(["example.com", "hetzner.com"], "PROGRAMS")).toBe("CLOUD");
+    expect(nousContactCategoryGuess(["anthropic-fund.example"], "INVESTORS")).toBe("INVESTOR");
+    expect(nousContactCategoryGuess([], "PROGRAMS")).toBe("PROGRAM");
+    expect(nousContactCategoryGuess(["render.example"], "MAIL")).toBe("OTHER");
   });
 });
 
@@ -328,6 +336,9 @@ describe("Nous contacts sync and views", () => {
     expect(company.result).toMatch(/Automatic \(«Αυτόματα»\):\n- Anthropic <no-reply-abc123@mail\.anthropic\.com>/);
     expect((await tool({ company: "registry:anthropic" }, ctx)).result).toContain("Pat Example <pat@anthropic.com>");
     expect(await tool({ company: "registry:nowhere" }, ctx)).toMatchObject({ ok: true, display: "No such company" });
+    const first = (await contacts.list(owner)).companies[0]!;
+    const many = contactToolHandlers({ contacts: { ...contacts, list: async () => ({ ...await contacts.list(owner), companies: Array.from({ length: 21 }, (_, index) => ({ ...first, id: `c${index}`, name: `Group ${index}` })) }) } }).space_contacts;
+    expect((await many({ company: "Group" }, ctx)).result).toContain("Group 20");
     const mail = await tool({ address: "Pat@anthropic.com" }, ctx);
     expect(mail.ok).toBe(true);
     expect(mail.result.split("\n").slice(1).map((line) => line.slice(2, 19))).toEqual(["2026-12-03 05:47Z", "2026-12-03 04:55Z", "2026-12-02 19:36Z"]);

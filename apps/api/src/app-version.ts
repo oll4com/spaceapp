@@ -22,13 +22,16 @@ export interface AppVersionStatus {
   checkedAt: string | null;
   /** How this installation updates itself; only the public installer (run-spaceapp) has one. */
   updateCommand: string | null;
-  /** A Nous Cloud box: its provisioner upgrades it, so it shows no update and no command (plan clipboard:wlUxcV7ZoUHe step 9). */
+  /** A Nous Cloud box (its provisioner upgrades it) or the desktop app (its own updater): no update and no command here (plan clipboard:wlUxcV7ZoUHe step 9). */
   managed: boolean;
 }
 
 /** A Nous Cloud box is one the oll4-cloud provisioner upgrades by itself: its user never updates SpaceApp (operator 28/11). */
 export const managedBox = (config: { nousCloudGatewayUrl?: string | null; nousCloudGatewayKeyFile?: string | null }): boolean =>
   Boolean(config.nousCloudGatewayUrl && config.nousCloudGatewayKeyFile);
+/** GitHub's latest release is the Docker product's; the desktop app updates through its shell (updates.rs). */
+export const updatesItself = (config: Parameters<typeof managedBox>[0], env: NodeJS.ProcessEnv): boolean =>
+  managedBox(config) || Boolean(env.SPACE_LOCAL_AUTH_SECRET);
 
 /** The public installer updates in place to the npm latest release. */
 export const PUBLIC_UPDATE_COMMAND = "npx --yes run-spaceapp@latest update";

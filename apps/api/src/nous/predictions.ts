@@ -67,7 +67,7 @@ export function predictionAccuracy(decisions: NousDecision[], cards: SpaceNotifi
 export function cardAnswerMatched(card: SpaceNotification, since: string): boolean | null {
   const recommended = (card.payload.ask as { recommended?: unknown } | undefined)?.recommended;
   const answer = card.payload.answer as { text?: unknown; at?: unknown; by?: unknown; routed?: unknown; optionId?: unknown } | undefined;
-  // `by` is set only on Space's own answers (answerNeedsYou in pane-board-routes.ts, the one writer: ALWAYS, TIMING, HANDLED, NEVER_BUY, LEARNED), never the operator's.
+  // `by` is set only on Space's own answers (answerNeedsYou in pane-board-routes.ts, the one writer: ALWAYS, HANDLED, NEVER_BUY, LEARNED; TIMING in records before 23/12), never the operator's.
   // Goal 7365014c: raise()'s fallback recommendedDefault is no producer or base-rate prediction, so it is never scored.
   if (card.payload.recommendedDefault === true || typeof recommended !== "string" || typeof answer?.text !== "string" || String(answer.at ?? card.updatedAt) < since || answer.by != null) return null;
   // R38: an answer on a card that still waits is a "Go now" visit (R27-2; every other answer closes its card): its outcome is unknown, so it is not scored yet. A question back goes to `payload.back`.

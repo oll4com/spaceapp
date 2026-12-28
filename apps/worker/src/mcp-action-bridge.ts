@@ -8,6 +8,7 @@ import {
 } from "@space/contracts";
 import { redactMemoryText } from "@space/runtime";
 import type { CodexAppServerTurnActivityConfig } from "./activities.js";
+import { bridgeOutput } from "./bridge-output.js";
 
 const mcpActionBlockPattern = /```space-mcp-actions\s*([\s\S]*?)```/gi;
 
@@ -76,7 +77,7 @@ function formatBridgeResponse(response: SpaceAgentMcpActionBridgeResponse): stri
     if (observation?.artifactStorageUri) details.push(`artifactUri=${observation.artifactStorageUri}`);
     lines.push(`- ${details.join("; ")}`);
   }
-  return redactMemoryText(lines.join("\n")).slice(0, 12000);
+  return bridgeOutput(lines);
 }
 
 export async function executeMcpActionBridge(input: {

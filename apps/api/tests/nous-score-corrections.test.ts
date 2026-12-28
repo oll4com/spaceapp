@@ -138,7 +138,8 @@ describe("score: a double send is one correction", () => {
 describe("space_copilot_answer: a No to the Job Copilot", () => {
   it("is held once per turn and question; a Yes, another copilot's No and the second call pass", async () => {
     const answerQuestion = vi.fn(async () => "Answered.");
-    const jobs = createNousTools({ copilots: { items: async () => [], answerQuestion } } as unknown as NousToolDeps);
+    const jobs = createNousTools({ copilots: { items: async () => [], answerQuestion },
+      classify: async ({ kinds, text }: { kinds: string[]; text: string }) => ({ kind: /Answer: (?:No\.|Όχι)/.test(text) ? kinds[0] : kinds[1], confidence: 0.9 }) } as unknown as NousToolDeps);
     const turn = { owner: "user:operator", turnId: "nous_turn:j1", callId: "toolu_1", traceId: "trace:1", turn: { reason: "OPERATOR", operatorMessage: null, replyTo: [] } } as never;
     const no = { copilot: "JOB", question: "jobq:cowrita", answer: "No. SpaceApp has no paying customers yet." };
     expect(await jobs.execute("space_copilot_answer", no, turn)).toMatchObject({ ok: false, refused: true, heldOnce: true, display: "Held once: a negative answer to a job application" });

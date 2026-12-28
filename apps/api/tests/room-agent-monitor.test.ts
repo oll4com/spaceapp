@@ -33,7 +33,7 @@ function setup({ autoAnswer = false } = {}) {
   const rooms = [room("room:monitor1")];
   const monitor = createRoomAgentMonitor({ repository, listRooms: async () => rooms, readActivity, onEvent, onAttention, onActivity, now: () => now });
   return {
-    repository, monitor, readActivity, onEvent, onAttention, onActivity, rooms,
+    panes, repository, monitor, readActivity, onEvent, onAttention, onActivity, rooms,
     set(next: Record<string, DashboardActivityDetail>) { details = next; },
     advance(ms: number) { now += ms; },
     now: () => now
@@ -41,6 +41,38 @@ function setup({ autoAnswer = false } = {}) {
 }
 
 describe("room agent monitor", () => {
+  it("ends the notices of a pane that closed, but keeps its finished work and its question", async () => {
+    const c = setup();
+    const add = (kind: "ERROR" | "QUESTION" | "FINISHED", paneId = "pane:bob-term") => c.repository.addEvent({ roomId: "room:monitor1", paneId, paneName: "Bob", kind,
+      severity: kind === "FINISHED" ? "INFO" : "ATTENTION", title: kind, detail: null });
+    c.set({ "pane:bob-term": { status: "idle", since: at, source: "native" }, "pane:dana-term": { status: "idle", since: at, source: "native" } });
+    await c.monitor.scanRoom("room:monitor1");
+    const [error, question, finished, dana] = [await add("ERROR"), await add("QUESTION"), await add("FINISHED"), await add("ERROR", "pane:dana-term")];
+    await c.repository.updateEvent(error.eventId, { status: "ESCALATED", decision: "Needs you: it stopped.", outcome: "ESCALATED" });
+    c.panes[0]!.isClosed = true;
+    await c.monitor.scanRoom("room:monitor1");
+    expect(await c.repository.getEvent(error.eventId)).toMatchObject({ status: "RESOLVED", decision: "Needs you: it stopped. The pane closed.", outcome: "ESCALATED" });
+    for (const kept of [question, finished, dana]) expect((await c.repository.getEvent(kept.eventId))?.status).toBe("OPEN");
+    expect(c.onEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ eventId: error.eventId }));
+  });
+
+  it("signals a copilot pane that became free, without a record or an event for it", async () => {
+    const repository = new InMemoryRoomAgentMonitorRepository();
+    const onActivity = vi.fn(), onEvent = vi.fn();
+    let detail: DashboardActivityDetail = { status: "working", since: at, source: "native" };
+    const monitor = createRoomAgentMonitor({ repository, listRooms: async () => [room("room:monitor1")], onActivity, onEvent, now: () => 1_000_000,
+      readActivity: async () => ({ data: [pane("pane:studio", "Eli", { mode: "APP_STUDIO" })], details: { "pane:studio": detail } }) });
+    await monitor.scanRoom("room:monitor1");
+    onActivity.mockClear();
+    await monitor.scanRoom("room:monitor1");
+    expect(onActivity).not.toHaveBeenCalled();
+    detail = { status: "done", since: at, source: "native" };
+    await monitor.scanRoom("room:monitor1");
+    expect(onActivity).toHaveBeenCalledExactlyOnceWith("room:monitor1");
+    expect(await repository.paneActivity("room:monitor1")).toEqual([]);
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
   const transientScreens: DashboardActivityDetail[] = [
     { status: "waiting", reason: "Permission prompt", source: "native", sessionId: "cli_session:transient" },
     { status: "waiting", reason: "Needs input", source: "screen", rule: "approval", sessionId: "cli_session:transient" }

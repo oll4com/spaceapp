@@ -279,7 +279,7 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   // Plan clipboard:lIJvTm_bz0ck step Ε11: on a Nous Cloud box, each watched page's price or stock change is a Nous inbox line (nous/page-triggers.ts).
   const web = createNousWeb();
   const pageTriggers = createPageTriggers({ rooms: () => store.listRooms(), notes: async (owner) => await nousRef.current?.notes(owner) ?? [],
-    read: (url) => web.read({ url }), notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line, async (answer) => {
+    read: (url) => web.page(url), notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line, async (answer) => {
       // Operator 14/12 («ναι σε όλα», gate step 14): a change Nous told them about is an Inbox card too, as a routine's is; NOTHING_NEW stores no answer, so no card.
       if (answer) await notificationService.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "NOUS", kind: "PAGE_CHANGED", severity: "ATTENTION",
         title: "A page you watch changed", body: answer, link: { surface: "nous" }, dedupeKey: `${key}:${new Date().toISOString()}`, payload: {}, telegram: null });

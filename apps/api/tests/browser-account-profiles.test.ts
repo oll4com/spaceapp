@@ -276,6 +276,14 @@ describe('verified account browser profiles', () => {
       // ID.me 4/12: Chrome's passkey dialog shows in no frame yet takes every click, so every page runs with it off.
       expect(f.commands.find(c => c.sessionId === 'cdp-popup-mail' && c.method === 'WebAuthn.enable')?.params).toEqual({ enableUI: false });
       expect(sent.indexOf('WebAuthn.enable')).toBeLessThan(sent.indexOf('Runtime.runIfWaitingForDebugger'));
+      // Another CDP session's detach turns it off (23/12, Facebook): a passkey request turns it on again before the page may call Chrome.
+      await vi.waitFor(() => expect(f.commands.some(c => c.method === 'Target.activateTarget' && c.params?.targetId === 'popup-mail')).toBe(true));
+      const from = f.commands.length;
+      const name = f.commands.find(c => c.sessionId === 'cdp-popup-mail' && c.method === 'Runtime.addBinding')!.params.name;
+      chrome.socket.send(JSON.stringify({ method: 'Runtime.bindingCalled', sessionId: 'cdp-popup-mail', params: { name, executionContextId: 7, payload: JSON.stringify({ id: 1, kind: 'get', state: 'start' }) } }));
+      const asked = () => f.commands.slice(from).filter(c => c.sessionId === 'cdp-popup-mail');
+      await vi.waitFor(() => expect(asked().some(c => String(c.params?.expression).includes('?.show('))).toBe(true));
+      expect(asked()[0]).toMatchObject({ method: 'WebAuthn.enable', params: { enableUI: false } });
     } finally { await f.cleanup(); }
   });
   it('uses distinct writers for different verified accounts', async () => {

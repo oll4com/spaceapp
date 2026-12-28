@@ -79,7 +79,7 @@ export function FindingsView({ paneId, state, onChanged }: { paneId: string; sta
               <div className="sc-finding-detail">
                 <p>{finding.title}</p>
                 {finding.aliases.length ? <p className="jc-muted">{t("Also: {aliases}", { aliases: finding.aliases.join(", ") })}</p> : null}
-                {finding.references.length ? <p className="sc-refs">{finding.references.slice(0, 3).map((url) => <a key={url} href={url} target="_blank" rel="noreferrer noopener">{new URL(url).hostname}</a>)}</p> : null}
+                {finding.references.length ? <p className="sc-refs">{finding.references.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer noopener">{new URL(url).hostname}</a>)}</p> : null}
                 {finding.confirmedBy ? <p className="jc-muted">{t("Confirmed on {source}", { source: finding.confirmedBy })}</p> : null}
                 <label className="jc-field"><span>{t("Your decision and why")}</span>
                   <input value={note} maxLength={2000} placeholder={t("e.g. Plesk backported the fix on 21 Oct")} onChange={(event) => setNote(event.target.value)} /></label>

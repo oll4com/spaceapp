@@ -276,7 +276,6 @@ import {
   ToolbarMetrics,
   type ToolbarMetricsHandle
 } from "./features/toolbar-metrics/ToolbarMetrics.js";
-import type { SystemAnalyticsTab } from "./features/system-analytics/SystemAnalyticsWorkspace.js";
 import { shouldLoadHarnessPane } from "./features/harness-pane/harness-load-policy.js";
 import {
   WorkspaceTextSizePicker
@@ -322,7 +321,7 @@ import { LazyTaskDock, LazyVaultDock } from "./features/docks/lazy-docks.js";
 import { usePaneFilters } from "./features/pane-filters/use-pane-filters.js";
 import { useUserPreferenceWriteThrough, useUserPreferences } from "./features/user-settings/useUserPreferences.js";
 import { readStoredBoolean } from "./stored-boolean.js";
-import { readStoredSessionString } from "./session-string-storage.js";
+import { readStoredSessionString, writeStoredSessionString } from "./session-string-storage.js";
 import { useSnipTool } from "./features/snip-tool/useSnipTool.js";
 import { useToolbarPopovers } from "./features/room-toolbar/useToolbarPopovers.js";
 import { buildRoomToolbarActions } from "./features/room-toolbar/room-toolbar-actions.js";
@@ -524,6 +523,8 @@ const ROOM_TOOLBAR_HIDDEN_ACTIONS_STORAGE_KEY = "space.roomToolbar.hiddenActionI
 const ROOM_TOOLBAR_ACTION_ORDER_STORAGE_KEY = "space.roomToolbar.actionOrder.v3";
 const SELECTED_ROOM_ID_STORAGE_KEY = "space.selectedRoomId";
 const SELECTED_PANE_ID_STORAGE_KEY = "space.selectedPaneId";
+// An unfinished First setup the owner closed does not reopen over their work in this tab; Manage → Setup wizard and a new tab still resume it.
+const FIRST_SETUP_CLOSED_STORAGE_KEY = "space.firstSetupClosed";
 const MOBILE_SHELL_MAX_WIDTH = 767;
 const TABLET_SHELL_MAX_WIDTH = 1100;
 const ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS = 15_000; // PC traffic brief 18/12: 5 s made 530 reads an hour; this tab's CLI start/stop refreshes at once.
@@ -855,7 +856,7 @@ export function App() {
   });
   const {
     activeSideSurface, setActiveSideSurface, isCompactSideSurfaceOpen, setIsCompactSideSurfaceOpen, sourceControlEnabled,
-    sourceControlAvailable, isCompactShell, isSideSurfaceOpen, showInlineSideSurface, showOverlaySideSurface,
+    sourceControlAvailable, isCompactShell, isSideSurfaceOpen, showInlineSideSurface, isSideSurfaceModal,
     sideSurfaceToggleLabel, closeCompactSideSurface, toggleSideSurface, openSideSurface
   } = sideSurfaces;
   const appDiagnosticsState = useDiagnosticsState();
@@ -937,13 +938,6 @@ export function App() {
   const [workspaceKeyboardHost, setWorkspaceKeyboardHost] = useState<HTMLDivElement | null>(null);
   const workspaceKeyboardBack = useRef<(() => void) | null>(null);
   const [resourceIndicatorsVisible, toggleResourceIndicators] = useResourceIndicators(auth?.user?.id);
-  const [systemAnalyticsTab, setSystemAnalyticsTab] = useState<SystemAnalyticsTab | null>(null);
-  useEffect(() => {
-    if (systemAnalyticsTab) {
-      openSystemHealth("analytics", systemAnalyticsTab);
-      setSystemAnalyticsTab(null);
-    }
-  }, [systemAnalyticsTab]);
 
   const [activeUserLink, setActiveUserLink] = useState<UserLink | null>(null);
   const [isRoomToolbarStacked, setIsRoomToolbarStacked] = useState(false);
@@ -2224,7 +2218,7 @@ export function App() {
         isMounted: () => appMountedRef.current,
         loadOverview: api.setupOverview,
         // An unfinished owner setup resumes in First Setup; Setup & connections stays in Manage.
-        onIncomplete: () => setIsFirstSetupOpen(true),
+        onIncomplete: () => { if (!readStoredSessionString(FIRST_SETUP_CLOSED_STORAGE_KEY)) setIsFirstSetupOpen(true); },
         onError: () => setError((current) => current ?? "Setup status could not be loaded. Open Setup wizard from the room toolbar to finish setup.")
       });
     }
@@ -4271,7 +4265,7 @@ export function App() {
     window.addEventListener("space-pane-control-action", handlePaneControlAction);
     return () => window.removeEventListener("space-pane-control-action", handlePaneControlAction);
   }, [panes, selectedRoomId]);
-  useRailOrder(collapsedToolbarRef, Boolean(auth?.isAuthenticated && setupStatus) && appView === "workspace" && isRoomToolbarHidden && !showOverlaySideSurface && !systemAnalyticsTab);
+  useRailOrder(collapsedToolbarRef, Boolean(auth?.isAuthenticated && setupStatus) && appView === "workspace" && isRoomToolbarHidden && !isSideSurfaceModal);
   useLayoutEffect(() => {
     const element = collapsedToolbarRef.current;
     if (!element) return;
@@ -4289,7 +4283,7 @@ export function App() {
       window.removeEventListener("resize", measure);
       syncRailScale(shell);
     };
-  }, [isRoomToolbarHidden, showOverlaySideSurface, isMemoryWorkspaceOpen]);
+  }, [isRoomToolbarHidden, isSideSurfaceModal, isMemoryWorkspaceOpen]);
   useEffect(() => {
     if (!isRoomToolbarHidden) setLowerRailVisibilityMenu(null);
   }, [isRoomToolbarHidden]);
@@ -4311,7 +4305,6 @@ export function App() {
     && appView === "workspace"
     && !isMemoryWorkspaceOpen
     && !isSpaceGatewayOpen
-    && systemAnalyticsTab === null
     && activeSideSurface === "rooms"
     && isSideSurfaceOpen;
 
@@ -4623,7 +4616,7 @@ export function App() {
         },
         tools: { desktopWidgets, openStickyNote, isBrowserFullscreen, snip: snipTool, captureRoomScreen, reloadRoomWindow, vpn: toolbarVpn },
         workspace: {
-          isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, setSystemAnalyticsTab, agentsDashboardSummary, setIsAgentsDashboardOpen,
+          isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, agentsDashboardSummary, setIsAgentsDashboardOpen,
           resourceIndicatorsVisible, toggleResourceIndicators, isDebugModeActive, debugModePending, toggleDebugMode, isDemoModeActive,
           setIsDemoModeActive, setAdminModeRequested, openHelp, openBenchmark, signOut, isServerActionsMenuOpen, setIsServerActionsMenuOpen,
           gatewayCompression: { mode: gatewayCompression.mode, pending: gatewayCompression.pending, request: gatewayCompression.request }, gatewayPaceCap: gatewayCompression.paceCap
@@ -4685,12 +4678,7 @@ export function App() {
   const serverActionCommands = manage.buildCommands({
     isCodexEnabled,
     anyCliEnabled,
-    reclaimMemory: (anchor) => toolbarMetricsRef.current?.openMemoryReclaim(anchor),
-    openSystemAnalytics: () => {
-      setIsMemoryWorkspaceOpen(false);
-      setIsSpaceGatewayOpen(false);
-      setSystemAnalyticsTab("overview");
-    }
+    reclaimMemory: (anchor) => toolbarMetricsRef.current?.openMemoryReclaim(anchor)
   });
   const roomToolbar = usePersistentIconToolbar({
     actions: roomToolbarActions,
@@ -4803,7 +4791,7 @@ export function App() {
   }];
   const workspaceDetailActionIds = [
     ...Object.keys(sideSurfaceMeta).map(surface => `surface-${surface}`),
-    "pane-layout", "pane-span-all", "font-down", "theme", "resources", "system-resources", "system-analytics",
+    "pane-layout", "pane-span-all", "font-down", "theme", "resources", "system-resources",
     "server-restart", "advanced-settings", "setup-connections", "system-services", "help",
     "benchmark", "token-usage", "add-chat", "add-cli", "create", "desktop-displays", "sticky-note", "quick-links",
     "vibe-music", "clip-tool", "snip-tool", "agents-dashboard", "demo-mode", "rename-room", "workspace-room"
@@ -5228,7 +5216,7 @@ export function App() {
   });
   // Room Agent links and a plan's "Open pane" (Clipboard dock, Open plans) open like an Agents Dashboard entry.
   const roomAgentOnOpenPane = usePaneOpener(() => panesRef.current, paneCardOnOpenExisting, setError);
-  const paneCardOnClose = useStableCallback(async (paneId: string) => { if (await confirmCloseRunningCli(panesRef.current.find((pane) => pane.id === paneId), paneCloseConfirm.confirm)) await closePane(paneId); });
+  const paneCardOnClose = useStableCallback(async (paneId: string, isWorking?: boolean) => { if (await confirmCloseRunningCli(panesRef.current.find((pane) => pane.id === paneId), isWorking === true, paneCloseConfirm.confirm)) await closePane(paneId); });
   const paneCardOnMaximize = useStableCallback(toggleMaximize);
   const paneCardOnRestoreLayout = useStableCallback(() => {
     void applyPaneLayoutPreset(null);
@@ -5568,8 +5556,6 @@ export function App() {
     ) : surface === "room-agent" ? (
       <LazyRoomAgentDock
         activeRoom={activeRoom}
-        selectedBrowserPaneId={activePane?.mode === "BROWSER" && activePane.id === selectedPaneId ? activePane.id : undefined}
-        isCodexEnabled={isCodexEnabled}
         refreshKey={roomEvents.at(-1)?.id ?? null}
         onOpenPane={roomAgentOnOpenPane}
       />
@@ -6463,7 +6449,8 @@ export function App() {
     }
   }
 
-  const showResourceIndicatorRail = (resourceIndicatorsVisible || (Boolean(showMinimizedBarToggle) && auth?.user?.role === "ADMIN")) && isRoomToolbarHidden;
+  const showCollapsedRail = isRoomToolbarHidden && !isSideSurfaceModal;
+  const showResourceIndicatorRail = (showCollapsedRail || resourceIndicatorsVisible || (Boolean(showMinimizedBarToggle) && auth?.user?.role === "ADMIN")) && isRoomToolbarHidden;
   const renderToolbarMetrics = (hideTrigger = true) => (
     <ToolbarMetrics
       hideTrigger={hideTrigger}
@@ -6474,10 +6461,10 @@ export function App() {
       environment={codexEnvironmentSummary}
       roomName={presentationRoom?.name}
       roomId={presentationRoom?.id}
-      onOpenAnalytics={(tab) => {
+      onOpenAnalytics={(section) => {
         setIsMemoryWorkspaceOpen(false);
         setIsSpaceGatewayOpen(false);
-        setSystemAnalyticsTab(tab);
+        openSystemHealth(section);
       }}
       onChanged={refreshToolbarSystemState}
       onReopenPane={reopenPane}
@@ -6534,10 +6521,9 @@ export function App() {
       content = <WorkspaceRoomSettings actions={workspaceNavigationActions} detailActionIds={workspaceDetailActionIds} onNavigate={onNavigate} />;
     } else if (id === "resources" || id === "system-resources" || id === "surface-health") {
       content = <SystemHealth userId={auth?.user?.id ?? ""} railVisible={false} environment={codexEnvironmentSummary}
-        isAdmin={auth?.user?.role === "ADMIN"} onClose={onBack} onReopenPane={reopenPane} onReopenAllDetached={reopenAllDetachedPanes}
-        onCloseSession={closeDetachedPane} />;
-    } else if (id.startsWith("surface-")) {
-      const surface = id.slice(8) as SideSurface;
+        isAdmin={auth?.user?.role === "ADMIN"} onClose={onBack} />;
+    } else if (id.startsWith("surface-") || id === "quick-links") {
+      const surface = (id === "quick-links" ? "links" : id.slice(8)) as SideSurface;
       content = <section className="workspace-dock-detail" aria-label={sideSurfaceMeta[surface].surfaceLabel}>
         {renderSideSurfaceContent(surface, onBack, onNavigate)}
       </section>;
@@ -6580,8 +6566,8 @@ export function App() {
     } else if (id === "memory-workspace") {
       content = <MemoryWorkspaceErrorBoundary onClose={onBack}><LazyMemoryWorkspace shellMode={shellMode}
         activeRoomId={activeRoom?.id ?? null} onClose={onBack} /></MemoryWorkspaceErrorBoundary>;
-    } else if (id === "system-analytics" || id === "token-usage") {
-      content = <LazySystemAnalyticsWorkspace shellMode={shellMode} initialTab={id === "token-usage" ? "models" : "overview"} onClose={onBack} />;
+    } else if (id === "token-usage") {
+      content = <LazySystemAnalyticsWorkspace />;
     } else if (id === "help") {
       content = <LazyHelpPage onBack={onBack} />;
     } else if (id === "benchmark") {
@@ -6605,8 +6591,6 @@ export function App() {
       content = <LazyDemoModeOverlay isOpen onClose={onBack} onActionPreview={onNavigate} />;
     } else if (id === "link-preview" && workspaceUserLink) {
       content = <LazyEmbeddedDashboardDialog link={workspaceUserLink} onClose={() => { setWorkspaceUserLink(null); onBack(); }} />;
-    } else if (id === "quick-links") {
-      content = renderSideSurfaceContent("links", onBack, onNavigate);
     } else if (id === "sticky-note") {
       content = <LazyStickyNoteWindow key={workspaceStickyItem?.id ?? "new"} id="workspace-sticky-note"
         initialText={workspaceStickyItem?.text} itemId={workspaceStickyItem?.id}
@@ -6714,7 +6698,7 @@ export function App() {
         </RecoverableSurface>
       ) : null}
       {isFirstSetupOpen ? <RecoverableSurface fallback={<div className="setup-connections-backdrop" role="status">Loading first setup…</div>}>
-        <LazyFirstSetupWizard client={api} onOpenChange={setIsFirstSetupOpen} onOpenAgentLogin={openSetupConnectionLogin} onFinished={reloadSettingsAfterSetup} roomTheme={roomTheme} colorMode={modernColorMode} />
+        <LazyFirstSetupWizard client={api} onOpenChange={(open) => { if (!open) writeStoredSessionString(FIRST_SETUP_CLOSED_STORAGE_KEY, "1"); setIsFirstSetupOpen(open); }} onOpenAgentLogin={openSetupConnectionLogin} onFinished={reloadSettingsAfterSetup} roomTheme={roomTheme} colorMode={modernColorMode} />
       </RecoverableSurface> : null}
       <AppDiagnosticsGlobalIndicators />
       <SensitiveDataMask enabled={maskSensitiveData} />
@@ -6872,7 +6856,7 @@ export function App() {
       {manage.cliRuntimeRestartAll.isOpen ? <RecoverableSurface fallback={null}><LazyCliRuntimeRestartAllDialog controller={manage.cliRuntimeRestartAll} /></RecoverableSurface> : null}
       {gatewayCompression.dialog}
 
-      {auth.user?.role === "ADMIN" && (isRoomToolbarHidden || isMemoryWorkspaceOpen || isSpaceGatewayOpen || systemAnalyticsTab || !presentationRoom) ? renderToolbarMetrics(true) : null}
+      {auth.user?.role === "ADMIN" && (isRoomToolbarHidden || isMemoryWorkspaceOpen || isSpaceGatewayOpen || !presentationRoom) ? renderToolbarMetrics(true) : null}
       {auth.user?.role === "ADMIN" ? (
         <RecoverableSurface fallback={isAgentsDashboardOpen ? <div role="status">Loading agents dashboard…</div> : null}>
           <LazyAgentsDashboard key={auth.user.id} userId={auth.user.id} open={isAgentsDashboardOpen} rooms={rooms} completions={paneCompletionLifecycle.panes}
@@ -6888,6 +6872,7 @@ export function App() {
         indicatorsVisible={resourceIndicatorsVisible}
         environment={codexEnvironmentSummary}
         readOnly={auth.user.role !== "ADMIN"}
+        onShowToolbar={showCollapsedRail ? () => updateRoomToolbarVisibility(false) : undefined}
         minimizedBarToggle={auth.user.role === "ADMIN" && showMinimizedBarToggle && isRoomToolbarHidden ? (
           <MinimizedPaneBarToggle
             count={minimizedCount}
@@ -6895,13 +6880,9 @@ export function App() {
             expanded={showMinimizedBar}
             onToggle={() => setMinimizedBarExpanded((value) => !value)}
           />
-        ) : undefined}
-        onManage={auth.user.role === "ADMIN" ? (panel) => openSystemHealth(panel === "accounts" ? "ai" : panel === "cli" ? "sessions" : "provider") : undefined}
-        onReopenPane={auth.user.role === "ADMIN" ? reopenPane : undefined}
-        onReopenAllDetached={auth.user.role === "ADMIN" ? reopenAllDetachedPanes : undefined}
-        onCloseSession={auth.user.role === "ADMIN" ? closeDetachedPane : undefined} />}
+        ) : undefined} />}
 
-      {!isRoomToolbarHidden || showOverlaySideSurface || systemAnalyticsTab ? null : (
+      {!showCollapsedRail ? null : (
         <CollapsedRoomRail
           popovers={toolbarPopovers}
           railVisibility={roomRailVisibility(lowerRailVisibility, presentationRoom)}
@@ -6929,7 +6910,6 @@ export function App() {
             expanded: showMinimizedBar,
             onToggle: () => setMinimizedBarExpanded((value) => !value)
           }}
-          onShowToolbar={() => updateRoomToolbarVisibility(false)}
           paneMenus={(
             <>
           {isCollapsedPaneLayoutMenuOpen && activeRoom ? (

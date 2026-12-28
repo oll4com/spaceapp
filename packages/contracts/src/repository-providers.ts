@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { PluginAuthField } from "./plugins.js";
-import type { GitRemoteRepository, PersonalGitConnection, ProjectRepositoryBinding, PullRequestStatus, RepositoryIssue } from "./source-control.js";
+import type { GitRemoteRepository, PersonalGitConnection, ProjectRepositoryBinding, PullRequestDetail, PullRequestMergeMethod, PullRequestReviewEvent, PullRequestStatus, RepositoryIssue } from "./source-control.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
 
 /** Personal providers are deliberately independent of ADMIN deployment providers. */
@@ -98,6 +98,15 @@ export interface RepositoryProviderAdapter extends Pick<LegacyRepositoryProvider
   validateCloneUrl(url: string): Promise<string>;
   /** Present only on providers that can read a branch's pull request and checks. */
   pullRequest?(fullName: string, branch: string): Promise<PullRequestStatus | null>;
+  /** Opens a pull request (GitLab: merge request) from `branch` into the default branch; present only where Space can post one. */
+  createPullRequest?(repository: Pick<GitRemoteRepository, "id" | "fullName" | "defaultBranch">, input: { branch: string; title: string; body: string }): Promise<PullRequestStatus>;
+  pullRequestDetail?(fullName: string, number: number): Promise<PullRequestDetail>;
+  /** Posts a review on commit `sha`, the one the user read. */
+  reviewPullRequest?(fullName: string, number: number, input: { sha: string; event: PullRequestReviewEvent; body: string }): Promise<void>;
+  /** Runs one CI job again. */
+  rerunJob?(fullName: string, jobId: number): Promise<void>;
+  /** Merges only `sha`, and only when the provider calls it clean. */
+  mergePullRequest?(fullName: string, number: number, input: { sha: string; method: PullRequestMergeMethod }): Promise<void>;
   issues?(fullName: string, label?: string): Promise<RepositoryIssue[]>;
   pullRequestChecks?(fullName: string, number: number): Promise<{ sha: string; checks: PullRequestStatus["checks"] }>;
   /** Open pull requests whose head branch lives in this repository (forks left out). */

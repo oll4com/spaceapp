@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { statedAsk, withStated } from "../src/notifications/needs-you-gate.js";
-import { notHandsRefusal, typedPaymentHold } from "../src/nous/hands-only.js";
+import { heldNeedsHands, notHandsRefusal, typedPaymentHold } from "../src/nous/hands-only.js";
 import { HANDS_LABEL, SECURITY_HANDS, declaredHands, paymentAskSchema } from "../src/nous/operator-hands.js";
 import { focusPaneSchema, notifyOperatorArgsSchema } from "../src/nous/pane-notices.js";
 import { securityAsk } from "../src/nous/tool-guards.js";
@@ -44,7 +44,7 @@ describe("typed operator hands", () => {
 
   it("carries a copilot's declared hands from its ask to its card (Φ1.6)", () => {
     const about = "Acme invoice 114 for March hosting", why = "only you hold the card that pays it";
-    const copilotCard = (hands: "PAYMENT" | "SIGNATURE" | undefined) => {
+    const copilotCard = (hands: "PAYMENT" | "SIGNATURE" | "NONE" | undefined) => {
       const { stated, ...rest } = statedAsk("MAIL_COPILOT", { about, why, hands }, "Ready?", "");
       expect(rest).toEqual({});
       return withStated({ kind: "NEEDS_USER", source: "MAIL_COPILOT" as const, title: "Ready?", body: "The invoice waits", payload: { ask: { question: "Ready?" } } }, { payload: { stated } });
@@ -52,6 +52,12 @@ describe("typed operator hands", () => {
     expect(securityAsk(copilotCard("PAYMENT"))).toBe(HANDS_LABEL.PAYMENT);
     expect(securityAsk({ ...copilotCard("SIGNATURE"), body: "Sign in and pay the invoice" })).toBeNull();
     expect(securityAsk({ ...copilotCard(undefined), body: "Sign in and pay the invoice" })).toBe("a sign-in"); // an older session declares none: words, as before
+    // Φ6 (32): NONE is a declaration (a question), so no word makes it hands; declared hands need no word either.
+    const question = { ...copilotCard("NONE"), body: "Sign in and pay the invoice" };
+    expect(securityAsk(question)).toBeNull();
+    expect(heldNeedsHands(question)).toBe(false);
+    expect(heldNeedsHands({ ...copilotCard(undefined), body: "Sign in and pay the invoice" })).toBe(true);
+    expect(heldNeedsHands(copilotCard("SIGNATURE"))).toBe(true);
   });
 
   it("reads the first declared kind of a card's items and ignores unknown values", () => {

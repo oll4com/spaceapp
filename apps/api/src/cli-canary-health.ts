@@ -51,8 +51,8 @@ async function collect(dir: string, now: number): Promise<Omit<SystemHealthServi
       ? `Needs review: ${attention.map((row) => `${row.cli} ${row.stale ? `verdict ${row.ageDays} days old` : row.verdict}${row.blockedReason ? ` (${row.blockedReason})` : ""}`).join("; ")}`
       : "Every CLI's newest canary verdict passed").slice(0, 500),
     values: [
-      { label: "Last run", value: summary.canaryLastRanAt ?? "Unavailable" },
-      ...summary.rows.slice(0, 11).map((row) => ({
+      { label: "Last run", value: summary.canaryLastRanAt ?? "Unavailable", ...(summary.canaryLastRanAt ? { at: summary.canaryLastRanAt } : {}) },
+      ...summary.rows.map((row) => ({
         label: row.cli.slice(0, 100),
         value: canaryValue(row).slice(0, 160)
       }))

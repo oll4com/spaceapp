@@ -7,8 +7,8 @@ vi.mock("../src/api.js", () => ({ api: { dashboardAgents: async () => ({
   details: { shell: { status: "done", reason: "Background shell" }, done: { status: "done" } }
 }) } }));
 
-it("counts a finished turn whose background shell runs on as running, like the pane header", async () => {
-  expect(await readPaneSignals("room:a", false)).toEqual({ running: ["busy", "shell", "unread"], planned: null });
+it("counts a finished turn whose background shell runs on as stopped, like the pane header", async () => {
+  expect(await readPaneSignals("room:a", false)).toEqual({ running: ["busy", "unread"], planned: null });
 });
 
 it("counts a room's open panes that match and its minimized ones", async () => {

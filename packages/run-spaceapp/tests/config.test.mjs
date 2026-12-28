@@ -34,6 +34,15 @@ test("resolves an explicit home before platform defaults", () => {
   );
 });
 
+test("a new Windows installation stays out of the desktop client's folder; an existing one keeps its path", async () => {
+  const appData = await mkdtemp(join(tmpdir(), "spaceapp-appdata-"));
+  const home = () => resolveSpaceAppHome({ env: { APPDATA: appData }, platform: "win32" });
+  await mkdir(join(appData, "SpaceApp", "Cache"), { recursive: true });
+  assert.equal(home(), join(appData, "SpaceApp-Server"));
+  await mkdir(join(appData, "SpaceApp", "secrets"));
+  assert.equal(home(), join(appData, "SpaceApp"));
+});
+
 test("default config is versioned, loopback-only, and contains no secret fields", () => {
   const config = createDefaultConfig({ version: "0.1.0" });
   assert.deepEqual(config, {

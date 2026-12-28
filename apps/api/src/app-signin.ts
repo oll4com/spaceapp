@@ -24,6 +24,7 @@ import { registerInstanceLinks } from "./instance-link/routes.js";
 import { chainOf, registerNousSuperior, superiorOf } from "./instance-link/nous-hierarchy.js";
 import { registerLinkAiBorrow } from "./instance-link/ai-lend.js";
 import type { GatewayAdminService } from "./gateway/gateway-service.js";
+import { registerVaultPinRoutes } from "./vault/pin-routes.js";
 import type { VaultModule } from "./vault/wiring.js";
 import { recordAudit } from "./request-audit.js";
 import { mailOwnerNotice } from "./mobile/pairing-mail.js";
@@ -154,6 +155,10 @@ export function registerAppSignIn(app: FastifyInstance, options: Omit<AppSignInO
         await recordAudit(options.store, request, { action, targetType: "user", targetId: owner });
         return liveAnswer(owner);
       });
+    }
+    if (options.linkVault) {
+      registerVaultPinRoutes(app, { store: options.store, routeOptions: options.routeOptions, assertPerson: signIn.assertPerson, stepUp: signIn.stepUp, vault: options.linkVault,
+        notifications: options.notifications, mail: (input) => mailOwnerNotice({ google: options.google?.() ?? null, ...(options.gmailFetch ? { fetchImpl: options.gmailFetch } : {}) }, input) });
     }
     if (options.mobilePushUrl) options.notifications?.setWake?.(createMobileWake({ url: options.mobilePushUrl, devices: repository, log: app.log }));
     setMobileChecks(app, createMobileChecks({ devices: repository, artifact: async (id) => options.store.getArtifact(id),

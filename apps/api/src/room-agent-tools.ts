@@ -483,7 +483,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
       const closed = closedPanes([pane], "set the model");
       if (closed) return closed;
       // Astra passes here (Claude-shut is the pool's call); quota handover only ever moves an Engineer pane to it.
-      if (engineerPinnedPane(pane) && !engineerModelAllowed(args.modelId, true)) return fail("Engineer Copilot model pin", `${ENGINEER_MODEL_RULE} Nothing changed.`);
+      if (engineerPinnedPane(pane) && !engineerModelAllowed(args.modelId, true)) return { ...fail("Engineer Copilot model pin", `${ENGINEER_MODEL_RULE} Nothing changed.`), refused: `${ENGINEER_MODEL_RULE} Nothing changed.` };
       // A just-opened CLI reads UNKNOWN until it shows its prompt (stable 2026-10-19: 32 "Native state is unknown" in 7 days).
       if (pane.mode === "TERMINAL") {
         for (let waited = 0; waited < SET_MODEL_READY_WAIT_MS && (await deps.inspectPane(pane).catch(() => null))?.state === "UNKNOWN"; waited += 1_000) {

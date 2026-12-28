@@ -15,6 +15,19 @@ describe("toolbar system telemetry services", () => {
     });
   });
 
+  it("lists every running CLI session, past 500 too", async () => {
+    const result = await collectCliSessionStats({
+      now: () => new Date(sampledAt),
+      readRssBytes: async () => 1024,
+      hosts: [{ hostId: "main", health: { sessions: Array.from({ length: 501 }, (_, index) => ({
+        cliSessionId: `cli_session:${index}`, paneId: `pane:many-${index}`, roomId: "room:one", runtimeId: "cli:codex", pid: 100 + index,
+        status: "RUNNING", attachmentCount: 1, startedAt: "2026-07-14T11:00:00.000Z", detachedAt: null
+      })) } }]
+    });
+    expect(result.sessions).toHaveLength(result.summary.running);
+    expect(result.sessions).toHaveLength(501);
+  });
+
   it("classifies cleanup eligibility from host-owned attachment state and the fixed grace", async () => {
     const result = await collectCliSessionStats({
       now: () => new Date(sampledAt),

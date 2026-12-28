@@ -1,15 +1,16 @@
 import { QueryClient, QueryClientProvider, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { scoreQuery, scoreHistoryQuery } from "./nous-score-query.js";
-import { NOUS_TEXT_CHANGED_LINE, withoutAccountFacts, nousDecisionOptions, nousModelLabel, planShownStatus, withoutNothingNew, type NousDecisionOptionId, type NousRefusalScope } from "@space/contracts";
+import { NOUS_TEXT_CHANGED_LINE, nousRootCommandText, withoutAccountFacts, nousDecisionOptions, nousModelLabel, planShownStatus, planStepSettled, withoutNothingNew, type NousDecisionOptionId, type NousRefusalScope } from "@space/contracts";
 import { pressedBackdrop } from "../ui-controls/backdrop.js";
 import { openSettingsSection } from "../settings/settings-section-request.js";
 import { NousRemoteMark } from "./NousRemoteMark.js";
 import { cardIdsIn, NousCardRef } from "./NousCardRef.js";
 import { StepUpConfirm } from "../auth/StepUpConfirm.js";
 import { markStepUpResume, type StepUpResume } from "../auth/step-up-resume.js";
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type ComponentProps, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type ComponentProps, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { NEEDS_YOU_CHECKED_HEADER, nousDecisionKind, parseNousGoalCommand, type ClipboardItem, type InboxTab, type NousAttachment, type NousDecision, type NousMessage, type NousOverview, type NousPlanHold, type NousState,
   type NousProgramPage, type SpaceNotification, type UiLanguage } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api, SpaceApiError } from "../../api.js";
 import { nousTabOnThisInstall, serverModuleOn } from "../pane-visibility/server-modules.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
@@ -42,7 +43,7 @@ import { scrollWithin } from "./nous-scroll.js";
 import { nextReadMark, readRows } from "./nous-read-mark.js";
 import { goToNeedsYouPane, inboxBadge, peekNotificationStore, refreshNotifications, useNotificationStore } from "../notifications/notification-store.js";
 import { NousPaneBoard } from "./NousPaneBoard.js";
-import { ClosedPlanDetail, NousPlanMap } from "./NousPlanMap.js";
+import { NousPlanMap } from "./NousPlanMap.js";
 import { NousGoals } from "./NousGoals.js";
 import { NousPrograms, type NousProgramFocus } from "./NousPrograms.js";
 import { NousJobs } from "./NousJobs.js";
@@ -58,16 +59,19 @@ import { NousLoad } from "./NousLoad.js";
 import { NousScore } from "./NousScore.js";
 import { NousTaskRuns } from "./NousTaskRuns.js";
 import { SPACE_NOUS_OPEN_TRACE_EVENT } from "./nous-open-trace.js";
-const NousTurnTrace = lazy(() => import("./NousTurnTrace.js"));
+import { lazyWithPreload } from "../../lazy-with-preload.js";
+const NousTurnTrace = lazyWithPreload(() => import("./NousTurnTrace.js"));
 import { useOptionalVoiceInput } from "../voice-input/VoiceInputProvider.js";
 import { VoiceInputButton } from "../voice-input/VoiceInputButton.js";
+import { useMediaQuery } from "../file-info/use-phone-width.js";
 import { isFlag, isIdOrNull, useNousUiIds, useNousUiState } from "./nous-ui-state.js";
-import { useAgentLanguage, useUiLanguage, uiText } from "../ui-language/ui-language.js";
+import { useAgentLanguage, useUiLanguage, uiText, useUiText } from "../ui-language/ui-language.js";
 import { NousDecisionFileCard } from "./NousDecisionFileCard.js";
 import { clipboardFiles, NousMessageFiles, NousPendingFiles, operatorText, usePendingFiles } from "./NousFiles.js";
 import "./nous.css";
 import "./nous-lanes.css";
 import "./NousTurnTrace.css";
+import "./nous-pages.css";
 import { setClientView } from "../../client-context.js";
 import { PlanScheduledTasks } from "../terminal-pane/PlanScheduledTasks.js";
 import { startVisiblePoll } from "../../use-pane-polling.js";
@@ -146,8 +150,11 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const restoredPlanRef = useRef(planView);
   // Operator 23/12: only the dialogue, without steps, room news, model names and trace links.
   const [compact, setCompact] = useNousUiState("compact", false, isFlag);
-  // On a phone the right column cannot fit beside the stage: its button opens it over the stage (nous_msg:b44f379a).
-  const [boardOpen, setBoardOpen] = useState(false);
+  // Operator 24/12: one click opens or closes the right column. A wide window remembers it; a small one (nous.css: 1279px) starts closed.
+  const smallWindow = useMediaQuery("(max-width: 1279px)");
+  const [boardBeside, setBoardBeside] = useNousUiState("board", true, isFlag);
+  const [boardOver, setBoardOver] = useState(false);
+  const [boardOpen, setBoardOpen] = smallWindow ? [boardOver, setBoardOver] : [boardBeside, setBoardBeside];
   const [plans, setPlans] = useState<Record<string, ClipboardItem | null>>({});
   const [state, setState] = useState<NousState | null>(null);
   const history = useNousHistory();
@@ -155,7 +162,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   /** The operator's messages still in Nous's queue (no answer yet), from the server. */
   const [waiting, setWaiting] = useState<string[]>([]);
   const [decisions, setDecisions] = useState<NousDecision[]>([]);
-  const [overview, setOverview] = useState<NousOverview | null>(null);
+  const [overview, setOverview] = useKeptState<NousOverview>("overview");
   const [orbit, setOrbit] = useState({ working: 0, waiting: 0 });
   const [storedTab, setTab] = useNousUiState<StoredTab>("tab", "conversation", isStoredTab);
   const tab: Tab = storedTab === "funding" ? "startup" : isTab(storedTab) ? storedTab : "inbox";
@@ -231,6 +238,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   // A task's run history opens the Turn trace (ADMIN only, as the tab).
   useEffect(() => {
     if (!isAdmin) return;
+    void NousTurnTrace.preload().catch(() => undefined); // so the tab opens without waiting for its code
     const open = () => { setTraceTurn(null); setPlanView(null); setTab("trace"); };
     window.addEventListener(SPACE_NOUS_OPEN_TRACE_EVENT, open);
     return () => window.removeEventListener(SPACE_NOUS_OPEN_TRACE_EVENT, open);
@@ -341,9 +349,9 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     void load();
     const stopPoll = startVisiblePoll(() => void load(), 30_000);
     return () => { cancelled = true; stopPoll(); };
-  }, [isActive, canRun, tab, fullscreen]);
+  }, [isActive, canRun, tab, fullscreen, setOverview]);
 
-  useEffect(() => setBoardOpen(false), [tab, planView]);
+  useEffect(() => setBoardOver(false), [tab, planView, smallWindow]);
 
   // One Escape closes the open plan first, then fullscreen (useDockFullscreen would leave both at once).
   useEffect(() => {
@@ -890,7 +898,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   ) : tab === "goals" ? (
     <NousGoals active={isActive && canRun} overview={overview} onChanged={() => void refresh().catch(() => undefined)} onOpenPlan={openPlan} />
   ) : tab === "tokens" && isAdmin ? (
-    <NousTokenUsage active={isActive} nousOnly />
+    <NousTokenUsage active={isActive} />
   ) : tab === "credits" && isAdmin ? (
     <NousCredits active={isActive} />
   ) : tab === "quotas" ? (
@@ -913,7 +921,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   ) : (
     tab === "panes" ? <NousPaneBoard active={isActive} decisions={decisions} overview={overview} onSent={() => void refresh().catch(() => undefined)}
       renderDecision={(decision) => <NousDecisionCard inline decision={decision} onAnswer={answerDecision(decision)} />} />
-      : <NousOverviewView overview={overview} active={isActive} onOpenLoad={openLoad} onOpenAgents={openAgents} />
+      : <NousOverviewView overview={overview} active={isActive} openPlan={openPlan} onOpenLoad={openLoad} onOpenAgents={openAgents} />
   );
 
   // Only the dialogue stays open (operator request 2026-10-21, every dock size): each run of tool steps, its helpers' included,
@@ -936,6 +944,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     // Maximized (operator request 2026-10-17): a command center for the whole day. Nous on the left, the work in the middle,
     // what waits for the operator on the right.
     const turns = state?.turnsThisHour ?? 0;
+    const TitleIcon = tabs.find((option) => option.id === (planView ? "plans" : tab))?.icon;
     return (
       <section className={`dock-panel nous-dock is-fullscreen nous-workspace${thinking ? " is-thinking" : ""}${tab === "panes" && !planView ? " is-pane-board" : ""}${planView ? " has-plan" : ""}${boardOpen ? " is-board-open" : ""}`} aria-label="Nous">
         <AgentFileMentions>
@@ -967,7 +976,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
         <div className="nous-stage">
           <header className="nous-stage-head">
             {planView ? <DockButton icon={ArrowLeft} className="nous-plan-back" data-nous-plan-back onClick={() => setPlanView(null)}>{t("Back to {where}", { where: t(VIEW_TITLES[tab]) })}</DockButton> : null}
-            <h3>{t(planView ? "Plan" : VIEW_TITLES[tab])}</h3>
+            <h3>{TitleIcon ? <TitleIcon aria-hidden="true" /> : null}{t(planView ? "Plan" : VIEW_TITLES[tab])}</h3>
           </header>
           {notice}
           {view(folded, draftNode)}
@@ -976,7 +985,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
           <DockIconButton label={t("Side board")} icon={PanelRight} className="nous-board-toggle" aria-expanded={boardOpen} onClick={() => setBoardOpen(!boardOpen)} />
           {fullscreenButton}
         </div>
-        <NousBoard overview={overview} openPlan={openPlan} live={isActive} onOpenLoad={openLoad} onOpenAgents={openAgents} />
+        {boardOpen ? <NousBoard overview={overview} openPlan={openPlan} live={isActive} onOpenLoad={openLoad} onOpenAgents={openAgents} /> : null}
         {confirmDialog}
         </AgentFileMentions>
       </section>
@@ -1054,8 +1063,22 @@ function NousElapsed({ since }: { since: string }) {
   return <>{seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`}</>;
 }
 
+/** A plan's card, in the side board and in Overview; a click opens the plan. */
+function NousPlanButton({ plan, openPlan }: { plan: NousOverview["plans"][number]; openPlan(id: string): void }) {
+  const t = useUiText();
+  return (
+    <button type="button" className={`nous-board-plan is-${plan.status.toLowerCase()}`} onClick={() => openPlan(plan.id)}
+      aria-label={`Open the plan ${plan.title}, ${plan.progress}%`}>
+      <span className="nous-plan-head"><strong>{plan.title}</strong><span>{plan.progress}%</span></span>
+      <span className="nous-progress" aria-hidden="true"><span style={{ width: `${plan.progress}%` }} /></span>
+      <span className="nous-muted">{t(statusText(planShownStatus(plan).status))}{plan.pane ? ` · ${plan.pane}` : ` · ${t(plan.paneClosed ? "pane closed" : "no pane yet")}`}{plan.room ? ` ${t("in {room}", { room: plan.room })}` : ""}</span>
+      {plan.nextStep ? <span className="nous-muted">{t("Next: {step}", { step: plan.nextStep })}</span> : null}
+    </button>
+  );
+}
+
 /**
- * The maximized view's right column: live stats and where every plan stands, always in sight. What waits for the operator is in the Inbox
+ * The maximized view's right column: live stats and where every plan stands. What waits for the operator is in the Inbox
  * only (plan clipboard:aE7U1J_gU9OV G.3, nous_msg:9019890f): the rail's Inbox count opens it, no second list here.
  */
 function NousBoard({ overview, openPlan, live, onOpenLoad, onOpenAgents }: {
@@ -1068,15 +1091,7 @@ function NousBoard({ overview, openPlan, live, onOpenLoad, onOpenAgents }: {
   // Operator nous_msg:8076f33e: plans closed with work left (closed under 100%, operator 22/11) stay in sight, after the open ones.
   const closed = searchPlans(overview?.closedPlans ?? [], query);
   const anyPlan = Boolean(overview?.plans.length || overview?.closedPlans?.length);
-  const planButton = (plan: NousOverview["plans"][number]) => (
-    <button key={plan.id} type="button" className={`nous-board-plan is-${plan.status.toLowerCase()}`} onClick={() => openPlan(plan.id)}
-      aria-label={`Open the plan ${plan.title}, ${plan.progress}%`}>
-      <span className="nous-plan-head"><strong>{plan.title}</strong><span>{plan.progress}%</span></span>
-      <span className="nous-progress" aria-hidden="true"><span style={{ width: `${plan.progress}%` }} /></span>
-      <span className="nous-muted">{t(statusText(planShownStatus(plan).status))}{plan.pane ? ` · ${plan.pane}` : ` · ${t(plan.paneClosed ? "pane closed" : "no pane yet")}`}{plan.room ? ` ${t("in {room}", { room: plan.room })}` : ""}</span>
-      {plan.nextStep ? <span className="nous-muted">{t("Next: {step}", { step: plan.nextStep })}</span> : null}
-    </button>
-  );
+  const planButton = (plan: NousOverview["plans"][number]) => <NousPlanButton key={plan.id} plan={plan} openPlan={openPlan} />;
   return (
     <aside className="nous-board" aria-label={t("Live and the plans")}>
       {/* Appointments at the very top (operator 2/11 15:22 WIB), then Live stats, in sight without scrolling; they replace the raw release-train text (releases reach the operator as RELEASE decisions). */}
@@ -1093,13 +1108,7 @@ function NousBoard({ overview, openPlan, live, onOpenLoad, onOpenAgents }: {
           : plans.length === 0 ? <p className="nous-muted">{t("No plan matches.")}</p> : null}
         {plans.map(planButton)}
         {closed.length ? <h4 className="nous-board-subhead">{t("Closed with work left")}<span className="nous-board-count">{closed.length}</span></h4> : null}
-        {closed.map((plan) => <div key={plan.id} className="nous-board-closed">{planButton(plan)}<ClosedPlanDetail plan={plan} /></div>)}
-      </section>
-      <section aria-label={t("Needs your hands")}>
-        <h3>{t("Needs your hands")}{overview?.needsHands.length ? <span className="nous-board-count is-attention">{overview.needsHands.length}</span> : null}</h3>
-        {overview?.needsHands.length ? (
-          <ul>{overview.needsHands.map((item) => <li key={item.id}>{item.title}{item.room ? <span className="nous-muted"> · {item.room}</span> : null}</li>)}</ul>
-        ) : <p className="nous-muted">{t(overview ? "No sign-in, CAPTCHA or handoff waits for you." : "Loading…")}</p>}
+        {closed.map(planButton)}
       </section>
     </aside>
   );
@@ -1386,7 +1395,7 @@ function NousDecisionEverything({ decision, answers, onClose }: { decision: Nous
 function NousPlanCard({ plan, open, onToggle }: { plan: ClipboardItem | null | undefined; open: boolean; onToggle(): void }) {
   const language = useUiLanguage();
   const title = plan ? plan.title ?? plan.text.split("\n")[0]!.replace(/^#+\s*/, "").slice(0, 120) : plan === null ? "Plan not found" : "Loading the plan…";
-  const next = plan ? [...plan.steps].sort((a, b) => a.order - b.order).find((step) => step.status !== "COMPLETED") : undefined;
+  const next = plan ? [...plan.steps].sort((a, b) => a.order - b.order).find((step) => !planStepSettled(step)) : undefined;
   const shown = plan ? planShownStatus({ status: plan.isCompleted ? "COMPLETED" : plan.executionStatus, progress: plan.progressPercentage, steps: plan.steps, parked: plan.parked }) : null;
   return (
     <article className="nous-plan nous-plan-card" aria-label={`Plan: ${title}`}>
@@ -1462,13 +1471,14 @@ function describeAction(language: UiLanguage, action: NonNullable<NousDecision["
   if (action.type === "RELEASE_APPROVE") return t("approve the {product} release at its candidate commit", { product: action.product });
   if (action.type === "SPACE_CONTROL") return t("run in Space Control: {actions}", { actions: action.actions.map((entry) => [entry.kind, entry.operation].filter(Boolean).join(" ")).join(", ") });
   if (action.type === "VAULT_BROKER_REINSTALL") return t("rebuild the Vault broker from stable's code and restart it, as root", {});
+  if (action.type === "ROOT_COMMAND") return t(action.host ? "run as root on {host}: {command}" : "run as root on this server: {command}", { host: action.host ?? "", command: nousRootCommandText(action).slice(0, textLimit) });
   if (action.type === "PUBLIC_SITE") return t("publish the staged site on its public address", {});
   if (action.type === "MAIL_SEND") return t("send this mail from {account} to {to}: “{subject}” {text}", { account: action.mail.account, to: action.mail.to.join(", "), subject: action.mail.subject, text: action.mail.text });
   return t("{decision} the {copilot} copilot's {item}", { decision: action.decision, copilot: action.copilot.toLowerCase(), item: action.item.toLowerCase() });
 }
 
-function NousOverviewView({ overview, active, onOpenLoad, onOpenAgents }: {
-  overview: NousOverview | null; active: boolean; onOpenLoad?(): void; onOpenAgents?(preset: AgentsDashboardPreset): void;
+function NousOverviewView({ overview, active, openPlan, onOpenLoad, onOpenAgents }: {
+  overview: NousOverview | null; active: boolean; openPlan(id: string): void; onOpenLoad?(): void; onOpenAgents?(preset: AgentsDashboardPreset): void;
 }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
@@ -1480,24 +1490,16 @@ function NousOverviewView({ overview, active, onOpenLoad, onOpenAgents }: {
         <summary>{t("Live stats")}</summary>
         <NousLiveStats overview={overview} active={active} onOpenLoad={onOpenLoad} onOpenAgents={onOpenAgents} />
       </details>
-      <section aria-label={t("Open plans")}>
-        <h3>{t("Open plans")}</h3>
-        {overview.plans.length === 0 ? <p className="nous-muted">{t("No open plans.")}</p> : null}
-        {overview.plans.map((plan) => (
-          <div key={plan.id} className="nous-plan">
-            <div className="nous-plan-head"><strong>{plan.title}</strong><span>{plan.progress}%</span></div>
-            <div className="nous-progress" role="progressbar" aria-valuenow={plan.progress} aria-valuemin={0} aria-valuemax={100} aria-label={`${plan.title} progress`}>
-              <span style={{ width: `${plan.progress}%` }} />
-            </div>
-            <p className="nous-muted">{plan.status.replace(/_/g, " ").toLowerCase()}{plan.pane ? ` · ${plan.pane}` : ` · ${t("no pane yet")}`}{plan.room ? ` ${t("in {room}", { room: plan.room })}` : ""}{plan.nextStep ? ` · ${t("next: {step}", { step: plan.nextStep })}` : ""}</p>
-          </div>
-        ))}
-      </section>
       <section aria-label={t("Needs your hands")}>
         <h3>{t("Needs your hands")}</h3>
         {overview.needsHands.length === 0 ? <p className="nous-muted">{t("Nothing: no sign-in, CAPTCHA or handoff waits for you.")}</p> : (
-          <ul>{overview.needsHands.map((item) => <li key={item.id}>{item.title}{item.room ? ` · ${item.room}` : ""}</li>)}</ul>
+          <ul className="nous-needs-hands">{overview.needsHands.map((item) => <li key={item.id}>{item.title}{item.room ? ` · ${item.room}` : ""}</li>)}</ul>
         )}
+      </section>
+      <section aria-label={t("Open plans")}>
+        <h3>{t("Open plans")}</h3>
+        {overview.plans.length === 0 ? <p className="nous-muted">{t("No open plans.")}</p> : null}
+        <div className="nous-plan-cards">{overview.plans.map((plan) => <NousPlanButton key={plan.id} plan={plan} openPlan={openPlan} />)}</div>
       </section>
       <section aria-label={t("Plan map")}>
         <h3>{t("Plan map")}</h3>

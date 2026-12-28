@@ -1,7 +1,7 @@
 import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { mailAddressSchema, mailDeliveryReportSchema, mailCampaignCreateSchema, mailCampaignIdSchema, mailCampaignStatusSchema, mailCampaignUpdateSchema, mailConsentBasisSchema, mailContactIdSchema, mailHealthSchema, mailListCreateSchema, mailListIdSchema,
+import { mailAddressSchema, mailDeliveryReportSchema, mailCampaignCreateSchema, mailCampaignIdSchema, mailCampaignStatusSchema, mailCampaignUpdateSchema, mailConsentBasisSchema, mailContactIdSchema, mailHealthSchema, mailListCreateSchema, mailListIdSchema, mailListSiteSchema,
   MAIL_WARMUP_DAILY, mailEgressRouteCreateSchema, mailEgressRouteIdSchema, mailEgressRouteUpdateSchema, mailSenderCreateSchema, mailSenderIdSchema, mailSenderUpdateSchema, mailSuppressionInputSchema, mailSuppressionReasonSchema, mailTemplateContentPatchSchema, mailTemplateCreateSchema, mailTemplateIdSchema, normalizeSuppressionPattern,
   type MailMadeBy, type Pane } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
@@ -47,7 +47,7 @@ const listParams = z.object({ id: mailListIdSchema }).strict();
 const madeByModel = z.string().trim().min(1).max(120);
 const templateUpdateSchema = mailTemplateContentPatchSchema.extend({ name: z.string().trim().min(1).max(120).optional(), madeByModel: madeByModel.optional() }).strict();
 const listUpdateSchema = z.object({ name: z.string().trim().min(1).max(120).optional(), description: z.string().trim().max(1000).optional(),
-  consentBasis: mailConsentBasisSchema.optional(), archived: z.boolean().optional() }).strict();
+  consentBasis: mailConsentBasisSchema.optional(), site: mailListSiteSchema.nullable().optional(), archived: z.boolean().optional() }).strict();
 const importSchema = z.union([
   z.object({ csv: z.string().min(1).max(2_000_000), overwrite: z.boolean().optional(),
     columns: z.object({ address: z.string().min(1).max(200), name: z.string().min(1).max(200), firstName: z.string().min(1).max(200), lastName: z.string().min(1).max(200) }).partial().strict().optional() }).strict(),

@@ -1,6 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { currentOpenCodeBinary, type ChessCliModel } from "./chess/chess-cli.js";
 import { runNativeMetadataCommand } from "./task-title-native.js";
+import { isolatedEnvironment } from "./task-title-opencode.js";
 import { azureModelName, SPACE_AGENT_HOME } from "@space/contracts";
 
 export interface OpenCodeModelCatalogEntry {
@@ -19,7 +22,7 @@ export function clearOpenCodeBenchmarkCache(): void {
   cachedCatalog = null;
 }
 
-/** Built-in free models provided natively by OpenCode Zen. */
+/** OpenCode Zen's free models with their names and efforts; which of them exist now comes from the live list (loadNativeOpenCodeModels). */
 const OPENCODE_NATIVE_FREE_MODELS: ChessCliModel[] = [
   { id: "opencode/hy4-flash-free", name: "Hy4 flash Free", efforts: ["none", "high"] },
   { id: "opencode/iceman-free", name: "Iceman Free", efforts: ["default"] },
@@ -137,42 +140,30 @@ const SPACE_GATEWAY_FALLBACK_MODELS: Record<string, ChessCliModel[]> = {
   ],
 };
 
-interface OpenCodeApiItem {
-  id?: unknown;
-  providerID?: unknown;
-  name?: unknown;
-  enabled?: unknown;
-  status?: unknown;
-  variants?: Array<{ id?: unknown }>;
+/** The `opencode/` rows of `opencode models`: the live list decides which exist, the list above only names them. */
+export function parseOpenCodeModelLines(output: string): ChessCliModel[] {
+  return output.split("\n").map((line) => line.trim()).filter((id) => id.startsWith("opencode/")) // format: id-prefix
+    .map((id) => OPENCODE_NATIVE_FREE_MODELS.find((model) => model.id === id) ?? { id, name: id.slice("opencode/".length), efforts: ["default"] });
 }
 
-function parseOpenCodeApiPayload(output: string): Map<string, ChessCliModel[]> | null {
+/** OpenCode's own list changes rarely and one read costs about a second of CPU. */
+const NATIVE_TTL_MS = 15 * 60_000;
+let nativeModels: { expiresAt: number; models: ChessCliModel[] } | null = null;
+
+/** A scratch home: the API service cannot write the agent's, and a private server never touches the operator's sessions. A failed read keeps the last list. */
+async function loadNativeOpenCodeModels(): Promise<ChessCliModel[]> {
+  if (nativeModels && nativeModels.expiresAt > Date.now()) return nativeModels.models;
+  const root = await mkdtemp(join(tmpdir(), "space-opencode-models-"));
   try {
-    const parsed = JSON.parse(output) as { data?: OpenCodeApiItem[] };
-    const list = Array.isArray(parsed?.data) ? parsed.data : [];
-    if (!list.length) return null;
-    const map = new Map<string, ChessCliModel[]>();
-    for (const m of list) {
-      if (m?.enabled === false || m?.status === "deprecated") continue;
-      const providerId = typeof m.providerID === "string" && m.providerID.trim() ? m.providerID.trim() : "opencode";
-      const rawId = String(m.id ?? "").trim();
-      if (!rawId) continue;
-      const name = String(m.name ?? rawId).trim() || rawId;
-      const variants = Array.isArray(m.variants)
-        ? m.variants
-            .map((v) => String(v?.id ?? "").trim())
-            .filter((v: string) => /^[a-z][a-z0-9_-]{0,19}$/.test(v))
-        : [];
-      const efforts: string[] = variants.length > 0 ? Array.from(new Set<string>(variants)) : ["default"];
-      const fullModelId = rawId.startsWith(`${providerId}/`) ? rawId : `${providerId}/${rawId}`;
-      const providerModels = map.get(providerId) ?? [];
-      providerModels.push({ id: fullModelId, name, efforts });
-      map.set(providerId, providerModels);
-    }
-    return map.size > 0 ? map : null;
+    const binary = await currentOpenCodeBinary();
+    const models = binary ? parseOpenCodeModelLines(await runNativeMetadataCommand(binary, ["models", "--standalone"], "", undefined, 10_000, 64_000, { cwd: root, env: isolatedEnvironment(root, {}) })) : [];
+    if (models.length) nativeModels = { expiresAt: Date.now() + NATIVE_TTL_MS, models };
   } catch {
-    return null;
+    // The last list, or the built-in one, stays.
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
+  return nativeModels?.models ?? OPENCODE_NATIVE_FREE_MODELS;
 }
 
 interface ConfigProvider {
@@ -225,47 +216,9 @@ export async function loadOpenCodeBenchmarkModels(): Promise<Map<string, ChessCl
     result = fileResult;
   }
 
-  // 2. Query standalone OpenCode runtime API only if config file was not present or empty.
-  if (!result || result.size <= 1) {
-    try {
-      const binary = await currentOpenCodeBinary();
-      if (binary) {
-        const output = await runNativeMetadataCommand(
-          binary,
-          ["api", "GET", "/api/model", "--standalone"],
-          "",
-          undefined,
-          2_000,
-          1_048_576,
-          {
-            cwd: "/etc",
-            env: {
-              PATH: process.env.PATH,
-              LANG: "C.UTF-8",
-              HOME: SPACE_AGENT_HOME,
-              XDG_CONFIG_HOME: `${SPACE_AGENT_HOME}/.config`,
-              OPENCODE_CONFIG: DEFAULT_OPENCODE_CONFIG_PATH,
-            },
-          }
-        );
-        const apiResult = parseOpenCodeApiPayload(output);
-        if (apiResult) {
-          if (!result) result = new Map();
-          for (const [pId, models] of apiResult.entries()) {
-            if (!result.has(pId)) result.set(pId, models);
-          }
-        }
-      }
-    } catch {
-      // Standalone query is optional fallback.
-    }
-  }
-
-  // 3. Ensure native opencode free models and standard space-gateway providers exist, with fast probes first.
+  // 2. OpenCode's own free models from the live list, then the standard space-gateway providers with fast probes first.
   if (!result) result = new Map();
-  if (!result.has("opencode") || result.get("opencode")!.length === 0) {
-    result.set("opencode", [...OPENCODE_NATIVE_FREE_MODELS]);
-  }
+  if (!result.get("opencode")?.length) result.set("opencode", await loadNativeOpenCodeModels());
   for (const [pId, fallbackModels] of Object.entries(SPACE_GATEWAY_FALLBACK_MODELS)) {
     const existing = result.get(pId) ?? [];
     const seen = new Set<string>();

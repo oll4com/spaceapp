@@ -85,9 +85,9 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
     const rows = [...this.applications.values()].filter((row) => row.ownerUserId === owner);
     return `${rows.length}:${rows.reduce((sum, row) => sum + Date.parse(row.updatedAt), 0)}`;
   }
-  async listApplications(owner: string, filter: { status?: string; limit?: number }) {
+  async listApplications(owner: string, filter: { status?: string; limit?: number; since?: string }) {
     return [...this.applications.values()]
-      .filter((row) => row.ownerUserId === owner && (!filter.status || row.status === filter.status))
+      .filter((row) => row.ownerUserId === owner && (!filter.status || row.status === filter.status) && (!filter.since || row.updatedAt >= filter.since))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.createdAt.localeCompare(left.createdAt))
       .slice(0, filter.limit ?? undefined)
       .map((row) => structuredClone(row));

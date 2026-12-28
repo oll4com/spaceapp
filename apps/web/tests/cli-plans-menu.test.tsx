@@ -238,6 +238,18 @@ describe("CliPlansMenu", () => {
           proof: null,
           startedAt: null,
           completedAt: null
+        },
+        {
+          id: "step-4",
+          order: 4,
+          title: "Dropped stage",
+          status: "CANCELLED",
+          progress: 0,
+          agent: null,
+          notes: null,
+          proof: null,
+          startedAt: null,
+          completedAt: null
         }
       ]
     };
@@ -279,6 +291,9 @@ describe("CliPlansMenu", () => {
     expect(screen.getAllByText("Stage 2: UI Implementation")).toHaveLength(2);
     expect(screen.getByText("Stage 3: Verification & Preflight")).toBeDefined();
     expect(screen.getByText("Current Stage:")).toBeDefined();
+    // A cancelled stage is named so and left out of the count.
+    expect(screen.getByText("Cancelled")).toBeDefined();
+    expect(screen.getByText("1 of 3 stages completed")).toBeDefined();
 
     // Test expanding step details (notes and proof)
     const step1Titles = screen.getAllByText("Stage 1: Architecture & Contracts");

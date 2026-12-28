@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { Readable, Writable } from "node:stream";
 import test, { mock } from "node:test";
-import { executeCommand, RESTORE_UNCHANGED_EXIT, run } from "../src/cli.mjs";
+import { executeCommand, RESTORE_UNCHANGED_EXIT, run as launch } from "../src/cli.mjs";
 import { ensureDockerAvailable } from "../src/prerequisites.mjs";
 import {
   addWorkspace,
@@ -18,6 +18,9 @@ import {
   writeCredential,
   writeRuntimeFiles
 } from "../src/index.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 const launcherManifest = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
@@ -310,6 +313,7 @@ test("install waits for readiness, rotates an unclaimed token, and prints exact 
     sleep: async () => {},
     execute: async (spec, io) => {
       if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+      if (spec.args?.[0] === "volume") io.stdout.write("spaceapp_postgres\n");
       const action = spec.args.at(-1) === "pull"
         ? "pull"
         : spec.args.includes("--remove-orphans")
@@ -1934,13 +1938,13 @@ test("doctor probes Docker CLI, Compose, and Engine once and distinguishes a sto
     execute: async (spec, io) => {
       if(spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
       calls.push(spec);
-      return spec.args[0] === "info" ? 1 : 0;
+      return spec.args?.[0] === "info" ? 1 : 0;
     }
   };
   await run(["init"], { ...options, execute: async (spec, io) => { if(spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; } });
 
   assert.equal(await run(["doctor"], options), 1);
-  assert.deepEqual(calls.map((spec) => spec.args), [
+  assert.deepEqual(calls.filter((spec) => spec.command === "docker").map((spec) => spec.args), [
     ["--version"],
     ["compose", "version"],
     ["info"]
@@ -1949,6 +1953,8 @@ test("doctor probes Docker CLI, Compose, and Engine once and distinguishes a sto
   assert.match(stdout.value(), /PASS Docker Compose: available/);
   assert.match(stderr.value(), /FAIL Docker Engine: installed but not running or inaccessible/);
   assert.doesNotMatch(stderr.value(), /Docker Engine: missing/);
+  assert.match(stderr.value(), /WARN Windows: a restart is pending/);
+  assert.match(stderr.value(), /WARN Setup: SpaceApp setup is scheduled to continue/);
 });
 
 test("uninstall reports progress, retained state, global CLI removal, and idempotent success", async () => {
@@ -1968,6 +1974,7 @@ test("uninstall reports progress, retained state, global CLI removal, and idempo
 
   assert.equal(await run(["uninstall"], { ...options, stdin: ttyStdin("y") }), 0);
   assert.equal(await run(["uninstall"], { ...options, stdin: ttyStdin("y") }), 0);
+  await assert.rejects(run(["uninstall"], { ...options, stdin: Readable.from([]) }), /No changes were made/, "without a terminal it is an error, never exit 0");
   assert.match(stdout.value(), /Stopping and removing SpaceApp containers and network/);
   assert.match(stdout.value(), /Data, configuration, secrets, and backups remain/);
   assert.match(stdout.value(), /npm uninstall -g run-spaceapp/);
@@ -2193,6 +2200,44 @@ test("restore creates a safety backup, stops app writers, restores offline, and 
     "--confirm", "RESTORE"
   ]);
   assert.deepEqual(calls[5].slice(-3), ["up", "-d", "--remove-orphans"]);
+});
+
+test("a second restore takes the same backup, never the pre-restore one, which comes back by its id", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-restore-twice-"));
+  const stdout = capture();
+  const id = (n) => `spaceapp-backup-20260723T1${n}0000000Z`;
+  const restored = [];
+  let made = 0;
+  let restoreCode = 0;
+  const stderr = capture();
+  const options = {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: stdout.stream,
+    stderr: stderr.stream,
+    execute: async (spec, io) => {
+      if (spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
+      if (spec.args?.includes("scripts/portable-backup.mjs")) await mkdir(join(root, "backups", id(++made)));
+      if (!spec.args?.includes("scripts/portable-restore.mjs")) return 0;
+      restored.push(spec.args[spec.args.indexOf("--backup-id") + 1]);
+      return restoreCode;
+    }
+  };
+  const restore = (...args) => run(["restore", ...args], { ...options, stdin: Readable.from(["RESTORE\n"]) });
+  await run(["init"], { ...options, stdin: ttyStdin("y") });
+  await mkdir(join(root, "backups", id(0)));
+  restoreCode = 47;
+  assert.equal(await restore(), 47);
+  assert.match(stderr.value(), new RegExp(`to try again, run "[^"]+ restore ${id(0)}"`));
+  restoreCode = 0;
+  assert.equal(await restore(), 0);
+  assert.match(stdout.value(), new RegExp(`with the backup ${id(0)}: `));
+  assert.match(stdout.value(), new RegExp(`Restored ${id(0)}\\. .* restore ${id(2)}"`));
+  assert.equal(await restore(id(2)), 0);
+  assert.deepEqual(restored, [id(0), id(0), id(2)]);
+  await assert.rejects(restore(id(9)), /No backup spaceapp-backup-/);
+  await assert.rejects(restore("../secrets"), /Usage: .* restore \[backup-id\]/);
+  assert.equal(made, 3);
 });
 
 test("restore leaves app writers stopped when the data restore fails", async () => {

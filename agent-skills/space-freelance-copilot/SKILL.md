@@ -141,25 +141,8 @@ post filters in `references/channels.md`. The goal is contracts and reviews now.
 ## Demo-first proposals (score 70+)
 
 Paused until the first 5 reviews ("Volume until the first 5 reviews" above): every proposal goes out without a demo.
-From then on, a QUALIFIED lead scored 70 or more gets one small proof of reading before the draft
-(`references/proposals.md`, "Demo-first"): a `screenshot` of a problem on the client's public site, a `flow`
-diagram of the proposed design, or a one-page `mockup`. It is your own choice, never work the client asked for.
-
-- Budget: 30 minutes, at most one `space_design_request`, no extra Connects, no boost. Not ready in 30 minutes,
-  the post older than 24 hours or 20+ proposals: send without it.
-- Make it yourself: a self-contained HTML page (no remote files, no scripts) under
-  `~/agent-workspace/freelance/demos/<leadId>/`, captured offline:
-  `google-chrome --headless=new --user-data-dir="$(mktemp -d)" --host-resolver-rules="MAP * ~NOTFOUND" --window-size=1600,900 --screenshot=<dir>/demo.png file://<dir>/demo.html`
-  (`--window-size=390,844` for a phone screen). A problem on the client's site: the pane browser on the public page,
-  then `browser_take_screenshot`. A framed version: `space_design_request` with `templateId: "screenshot-frame"`,
-  wait at most 10 minutes, then `space_design_asset_file`. App Studio previews are not this pane's tools.
-- Look at every PNG before it goes out: no email, phone, messenger or address in it, no client data
-  beyond their public page, labelled "Concept by oll4.com for this post".
-- Attach it with the proposal (`browser_file_upload`) and name it in the body in one line ("Attached: a sketch of
-  how the sync would run, milestone 1 marked."). No demo links before the operator sets up demo hosting.
-- Record it: `space_freelance_lead_update {facts: {demo: "screenshot" | "flow" | "mockup" | "none", demoMinutes}}`;
-  a 70+ lead sent without one gets `demo: "none"` and the reason in notes. These facts are how the operator
-  compares replies with and without a demo.
+From then on, a QUALIFIED lead scored 70 or more gets one small proof of reading before the draft: read
+`references/proposals.md`, "Demo-first" and "Making the demo".
 
 ## Writing and sending
 

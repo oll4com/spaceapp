@@ -57,7 +57,7 @@ import type { SetupClientRuntimeFeatureId, SetupClientRuntimeChallenge, SetupCli
 import type { MaintenancePlanRequest, MaintenanceApplyRequest, MaintenanceAutopilotStatus, MaintenanceAutopilotScheduleUpdate } from "@space/contracts";
 import { singleFlightRequest } from "./single-flight-request.js";
 import type { TaskTitleSettings, TaskTitleCandidateStatus } from "@space/contracts";
-import type { GatewayFreeKeyProvider, VaultHandoffKey, VaultPendingSecret, VaultSignupGrant, VaultSignupGrantRequest, VaultAuditRecord, VaultItemMetadata, VaultItemRecord, VaultItemRecordInput, VaultKdfParams, VaultRecovery, VaultSymmetricEnvelope, VaultTransportEnvelope } from "@space/contracts";
+import type { GatewayFreeKeyProvider, VaultHandoffKey, VaultPendingSecret, VaultSignupGrant, VaultSignupGrantRequest, VaultAuditRecord, VaultItemMetadata, VaultItemRecord, VaultItemRecordInput, VaultKdfParams, VaultPinMode, VaultRecovery, VaultSymmetricEnvelope, VaultTransportEnvelope } from "@space/contracts";
 import type {
   DemoAccountsResponse,
   DemoConnection,
@@ -83,7 +83,7 @@ import type {
   RestartT3CodeInput,
   UpdateT3CodeEnabledInput
 } from "@space/contracts";
-import type { SystemHealthSnapshot, SystemHealthHistory, SystemHealthRange, SystemTopologySnapshot, SpaceConfigBundle, ImportConfigResult, ImportConfigMode } from "@space/contracts";
+import type { SystemHealthSnapshot, SystemHealthHistory, SystemHealthRange, SpaceConfigBundle, ImportConfigResult, ImportConfigMode } from "@space/contracts";
 import type {
   DatabaseCatalog,
   DatabaseConnection,
@@ -360,14 +360,11 @@ import type {
   AgentSessionHistoryResponse,
   SystemServicesResponse,
   SystemAnalyticsCliSessionsResponse,
-  SystemAnalyticsInstallsResponse,
   SystemAnalyticsModelsResponse,
-  SystemAnalyticsOverviewResponse,
   SystemAnalyticsProcessesResponse,
   SystemAnalyticsRange,
   SystemAnalyticsTokenRoute,
   SystemAnalyticsResourcesResponse,
-  OpencodeBenchResponse,
   CodexHistoryPurgeExecuteRequest,
   CodexHistoryPurgePreviewResponse,
   CodexHistoryPurgeResponse,
@@ -403,7 +400,6 @@ import type {
   GatewayClaudeApiKeyUse,
   GatewayAnthropicAdminStatus,
   GatewayAnthropicBillingReport,
-  NousCloudReport,
   GatewayPoolModels,
   GatewayAzureLimits,
   GatewayFreeLedger,
@@ -572,7 +568,7 @@ import type {
 export interface DecisionBinaryFile { name: string; mimeType: string; size: number; preview: "IMAGE" | "VIDEO" | "AUDIO" | "PDF" | "TEXT" | "DOCX" | "NONE" }
 /** Which signature goes on each spot: a saved one's id or "drawn" (the `png` drawn now, kept under `label` when `remember`). */
 type SignatureChoice = { png?: string; remember?: boolean; label?: string; signatureId?: string; spotSignatures?: string[] };
-import { SpaceApiError } from "./runtime/SpaceRuntime.js";
+import { pinDialog, SpaceApiError } from "./runtime/SpaceRuntime.js";
 import { reportCoreApiFailure, reportCoreApiSuccess } from "./core-api-state.js";
 import { consumeAuthBootstrap, noteSignedInUser } from "./auth-bootstrap-cache.js";
 import { noteChatPaneReady, noteServerModules } from "./features/pane-visibility/server-modules.js";
@@ -1068,6 +1064,8 @@ export interface VaultStateResponse {
   vault: { vaultId: string; epoch: number; delegationGeneration: number; kdf: VaultKdfParams; unlockKeyVersion: number; hasRecovery: boolean; auditSeq: number } | null;
 }
 
+export interface VaultPinStatus { challenge: string; mode: VaultPinMode; state: "NOT_SET" | "SET" | "LOST"; wrongTries: number; lockedUntil: string | null; resetAt: string | null }
+
 /** The CSRF and client headers a write needs, for uploads sent outside request() (Uppy in the Files pane). */
 async function writeRequestHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { [csrfHeaderName]: csrfToken ?? (await singleFlightRequest("csrf", fetchCsrfToken)) };
@@ -1093,6 +1091,11 @@ async function confirmSessionKept<T>(result: T): Promise<T> {
   if (!me.isAuthenticated) throw new Error(SESSION_COOKIE_REFUSED_MESSAGE);
   return result;
 }
+
+type PinPrompt = (held: { action: string; target?: string; targets?: string[]; method: string; url: string; body: unknown }) => Promise<string | null>;
+let pinPrompt: PinPrompt | null = null;
+/** main.tsx hands over the PIN dialog; importing it here would close a dependency cycle. */
+export const setPinPrompt = (prompt: PinPrompt): void => { pinPrompt = prompt; };
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
@@ -1133,6 +1136,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     if (isApiErrorPayload(payload)) {
+      // Held for the protection PIN: the person types it, and this same request goes again with the grant. Cancel leaves the refusal.
+      if (payload.error.code === "PIN_REQUIRED" && pinPrompt && !headers[VAULT_PIN_GRANT_HEADER]) {
+        const prompt = pinPrompt({ ...payload.error.details as { action: string; target?: string; targets?: string[] }, method: init?.method ?? "GET", url, body: init?.body });
+        pinDialog.open = prompt;
+        const grant = await prompt.finally(() => { if (pinDialog.open === prompt) pinDialog.open = null; });
+        if (grant) return request<T>(url, { ...init, headers: { ...headers, [VAULT_PIN_GRANT_HEADER]: grant } });
+      }
       reportMissingPane(url, response.status, payload.error.message);
       throw new SpaceApiError(formatApiError(payload, `Request failed: ${response.status}`), {
         code: payload.error.code,
@@ -1161,6 +1171,9 @@ async function requestWithTimeout<T>(url: string, timeoutMs: number, timeoutMess
     globalThis.clearTimeout(timeoutId);
   }
 }
+
+/** The rows of each polled clipboard page by their hash, as this window last read it. */
+const heldClipboardPages = new Map<string, Map<string, ClipboardItem>>();
 
 /** A Control MCP JSON-RPC reply: its result shape differs per tool and live-session.ts reads it dynamically. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- one named escape hatch instead of four inline `any`s
@@ -1532,7 +1545,6 @@ export const api = {
   healthPing: (path = "/healthz") => request<{ ok: boolean }>(path, { cache: "no-store" }),
   systemHealth: (userView = false) => request<SystemHealthSnapshot>(userView ? "/api/system-health" : "/api/admin/system-analytics/health", { cache: "no-cache" }),
   systemHealthHistory: (range: SystemHealthRange) => request<SystemHealthHistory>(`/api/admin/system-analytics/health/history?range=${encodeURIComponent(range)}`),
-  systemTopology: () => request<SystemTopologySnapshot>("/api/admin/system-analytics/topology", { cache: "no-store" }),
   readyz: () => request<ReadyzPayload>("/readyz"),
   ensureProject: (input: { name?: string; path?: string }) =>
     request<{ ok: boolean; path: string; name: string }>("/api/projects/ensure", { method: "POST", body: JSON.stringify(input) }),
@@ -1759,7 +1771,8 @@ export const api = {
       body: JSON.stringify({ token, password })
     }).then(noteServerModules).then(noteSignedInUser);
   },
-  clipboardItems: (query: { q?: string; source?: ClipboardSource; includeCompleted?: boolean; unfinished?: boolean; paneId?: string; page?: number; pageSize?: number } = {}) => {
+  /** `poll`: the server leaves out the rows this window holds from its last read of the same page (a page of plans is over 1 MB). */
+  clipboardItems: async (query: { q?: string; source?: ClipboardSource; includeCompleted?: boolean; unfinished?: boolean; paneId?: string; page?: number; pageSize?: number } = {}, poll = false): Promise<Paginated<ClipboardItem>> => {
     const params = new URLSearchParams();
     if (query.q) params.set("q", query.q);
     if (query.source) params.set("source", query.source);
@@ -1769,7 +1782,13 @@ export const api = {
     if (query.page !== undefined) params.set("page", String(query.page));
     if (query.pageSize !== undefined) params.set("pageSize", String(query.pageSize));
     const suffix = params.toString();
-    return request<Paginated<ClipboardItem>>(`/api/clipboard-items${suffix ? `?${suffix}` : ""}`);
+    if (!poll) return request<Paginated<ClipboardItem>>(`/api/clipboard-items${suffix ? `?${suffix}` : ""}`);
+    const held = heldClipboardPages.get(suffix) ?? new Map<string, ClipboardItem>();
+    params.set("have", [...held.keys()].join("."));
+    const answer = await request<Paginated<{ hash: string; item?: ClipboardItem }>>(`/api/clipboard-items?${params}`);
+    const rows = new Map(answer.data.map(({ hash, item }) => [hash, item ?? held.get(hash)!]));
+    heldClipboardPages.set(suffix, rows);
+    return { ...answer, data: [...rows.values()] };
   },
   createClipboardItem: (input: CreateClipboardItemRequest) =>
     request<ClipboardItem>("/api/clipboard-items", {
@@ -1884,6 +1903,12 @@ export const api = {
   vaultDeleteHandoffKey: (id: string) => request<{ deleted: true }>(`/api/space-vault/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
   vaultRevealHandoffKey: (body: { id: string; epoch: number; operatorSignature: string }) => request<{ value: string }>("/api/space-vault/keys/reveal", { method: "POST", body: JSON.stringify(body) }),
   vaultUpdateHandoffKey: (id: string, body: { label: string; value: string; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null }) => request<{ updated: true }>(`/api/space-vault/keys/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
+  // The protection PIN: sealed to the Vault broker in the browser (pin-client.ts), never sent readable.
+  vaultPinStatus: () => request<VaultPinStatus>("/api/space-vault/pin/challenge", { method: "POST", body: "{}" }),
+  vaultPinSet: (body: { sealedPin: VaultTransportEnvelope; operatorSignature?: string }) => request<{ set: true }>("/api/space-vault/pin/set", { method: "POST", body: JSON.stringify(body) }),
+  vaultPinReset: (body: { challenge: string; cancel: boolean; operatorSignature?: string }) => request<{ resetAt: string | null }>("/api/space-vault/pin/reset", { method: "POST", body: JSON.stringify(body) }),
+  vaultPinMode: (body: { sealedPin: VaultTransportEnvelope }) => request<{ mode: VaultPinMode }>("/api/space-vault/pin/mode", { method: "POST", body: JSON.stringify(body) }),
+  vaultPinVerify: (body: { sealedPin: VaultTransportEnvelope }) => request<{ grant: unknown }>("/api/space-vault/pin/verify", { method: "POST", body: JSON.stringify(body) }),
   vaultAudit: (beforeSeq?: number) => request<{ entries: Array<{ id: string; seq: number; event: VaultAuditRecord; createdAt: string }>; nextBeforeSeq: number | null }>(
     `/api/space-vault/audit?limit=50${beforeSeq ? `&beforeSeq=${beforeSeq}` : ""}`),
   councilModels: () => request<CouncilModelsResponse>("/api/council/models"),
@@ -2167,33 +2192,8 @@ export const api = {
     }),
   roomAgentHistory: (roomId: string) =>
     request<Paginated<AgentPaneHistoryItem>>(`/api/rooms/${encodeURIComponent(roomId)}/agent-history`),
-  roomAgent: (roomId: string) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent`),
-  inspectRoomMission: (roomId: string) =>
-    request<{ roomId: string; snapshot: RoomAgentSession["missionSnapshot"] }>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/missions`),
-  startRoomAgentMission: (roomId: string, objective: string, clientRequestId: string) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/missions`, {
-      method: "POST", body: JSON.stringify({ objective, clientRequestId })
-    }),
-  sendRoomAgentMessage: (roomId: string, content: string, clientRequestId: string, selectedBrowserPaneId?: string) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/messages`, {
-      method: "POST",
-      body: JSON.stringify({ content, clientRequestId, selectedBrowserPaneId })
-    }),
-  acknowledgeRoomAgentCommand: (roomId: string, clientRequestId: string, ok: boolean) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/commands/${encodeURIComponent(clientRequestId)}/ack`, {
-      method: "POST", body: JSON.stringify({ ok })
-    }),
-  stopRoomAgent: (roomId: string, reason: string, expectedMissionId?: string) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/stop`, {
-      method: "POST",
-      body: JSON.stringify({ reason, expectedMissionId })
-    }),
-  controlRoomAgent: (roomId: string, input: ({ action: "PAUSE"; reason: string } | { action: "RESUME" }) & { expectedMissionId?: string }) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/control`, {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
+  roomAgent: (roomId: string, events?: number) =>
+    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent${events ? `?events=${events}` : ""}`),
   clearRoomAgentTranscript: (roomId: string) =>
     request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/transcript`, {
       method: "DELETE"
@@ -2202,9 +2202,9 @@ export const api = {
     request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/monitor`, {
       method: "PATCH", body: JSON.stringify(settings)
     }),
-  acknowledgeRoomAgentEvent: (roomId: string, eventId: string) =>
+  acknowledgeRoomAgentEvent: (roomId: string, eventId: string, allFinished = false) =>
     request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/events/${encodeURIComponent(eventId)}/ack`, {
-      method: "POST", body: JSON.stringify({})
+      method: "POST", body: JSON.stringify(allFinished ? { allFinished } : {})
     }),
   answerRoomAgentEvent: (roomId: string, eventId: string, input: { answer?: string; submit?: boolean; decline?: boolean }) =>
     request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/events/${encodeURIComponent(eventId)}/answer`, {
@@ -2362,10 +2362,8 @@ export const api = {
     request<ToolbarModelStats>(
       `/api/admin/toolbar-model-stats?windowMinutes=${encodeURIComponent(String(windowMinutes))}`
     ),
-  systemAnalyticsOverview: (range: SystemAnalyticsRange) =>
-    request<SystemAnalyticsOverviewResponse>(`/api/admin/system-analytics/overview?range=${encodeURIComponent(range)}`),
-  systemAnalyticsModels: (range: SystemAnalyticsRange, route: SystemAnalyticsTokenRoute = "all") =>
-    request<SystemAnalyticsModelsResponse>(`/api/admin/system-analytics/models?range=${encodeURIComponent(range)}${route === "all" ? "" : `&route=${route}`}`),
+  systemAnalyticsModels: (range: SystemAnalyticsRange, route: SystemAnalyticsTokenRoute = "all", fresh = false) =>
+    request<SystemAnalyticsModelsResponse>(`/api/admin/system-analytics/models?range=${encodeURIComponent(range)}${route === "all" ? "" : `&route=${route}`}${fresh ? "&fresh=1" : ""}`),
   systemAnalyticsResources: (range: SystemAnalyticsRange) =>
     request<SystemAnalyticsResourcesResponse>(`/api/admin/system-analytics/resources?range=${encodeURIComponent(range)}`),
   systemAnalyticsProcesses: (input: {
@@ -2387,11 +2385,6 @@ export const api = {
   },
   systemAnalyticsCliSessions: (range: SystemAnalyticsRange) =>
     request<SystemAnalyticsCliSessionsResponse>(`/api/admin/system-analytics/cli-sessions?range=${encodeURIComponent(range)}`),
-  systemAnalyticsInstalls: () => request<SystemAnalyticsInstallsResponse>("/api/admin/system-analytics/installs"),
-  opencodeBench: (range: SystemAnalyticsRange = "7d", refresh = false) =>
-    request<OpencodeBenchResponse>(`/api/admin/system-analytics/opencode-bench?range=${encodeURIComponent(range)}${refresh ? "&refresh=true" : ""}`),
-  opencodeBenchProbe: (provider: string, model: string) =>
-    request<unknown>(`/api/admin/system-analytics/opencode-bench/probe/${encodeURIComponent(provider)}/${encodeURIComponent(model)}`),
   reapToolbarCliSessions: () => request<CliSessionReapResponse>("/api/admin/cli-session-reaps", {
     method: "POST",
     body: JSON.stringify({})
@@ -2409,7 +2402,6 @@ export const api = {
   removeGatewayAnthropicAdminKey: () => request<{ removed: boolean }>("/api/admin/gateway/anthropic-admin", { method: "DELETE" }),
   syncGatewayAnthropicBilling: () => request<GatewayAnthropicAdminStatus>("/api/admin/gateway/anthropic-admin/sync", { method: "POST", body: JSON.stringify({}) }),
   gatewayAnthropicBilling: (days: number) => request<GatewayAnthropicBillingReport>(`/api/admin/gateway/anthropic-billing?days=${days}`),
-  nousCloud: (days: number) => request<NousCloudReport>(`/api/admin/nous-cloud?days=${days}`),
   gatewayPoolModels: () => request<GatewayPoolModels>("/api/admin/gateway/pool-models"),
   gatewayAzureLimits: () => request<GatewayAzureLimits>("/api/admin/gateway/azure-limits"),
   gatewayFreeLedger: () => request<GatewayFreeLedger>("/api/admin/gateway/free-ledger"),
@@ -3017,6 +3009,10 @@ export const api = {
   saveToolRouting: (input: { expectedRevision: number; enabledRuntimeIds: string[]; overrides: import("@space/contracts").ToolRoutingOverride[] }) =>
     request<import("@space/contracts").ToolRoutingStateV1>("/api/agent-tools/policies", { method: "PUT", body: JSON.stringify(input) }),
   agentToolsCatalog: () => request<AgentToolsCatalogResponse>("/api/agent-tools/catalog"),
+  userMcpServers: () => request<{ servers: import("./features/agent-tools/user-mcp-server.js").UserMcpServer[] }>("/api/mcp-servers"),
+  addUserMcpServer: (input: { name: string; url: string; key?: string }) =>
+    request<{ ok: true; toolCount: number }>("/api/mcp-servers", { method: "POST", body: JSON.stringify(input) }),
+  removeUserMcpServer: (name: string) => request<{ ok: true; removed: boolean }>("/api/mcp-servers?" + new URLSearchParams({ name }), { method: "DELETE" }),
   agentToolsUsage: () => request<import("./features/agent-tools/agent-tools-usage.js").AgentToolsUsage>("/api/agent-tools/usage"),
   updateAgentToolAssignment: (toolId: string, input: UpdateAgentToolAssignmentInput) =>
     request<AgentToolAssignment>(`/api/agent-tools/assignments/${encodeURIComponent(toolId)}`, {
@@ -3243,10 +3239,10 @@ export const api = {
     invalidateCliRuntimeSettings();
     return result;
   },
-  cliLogin: async (roomId: string, runtimeId: string) => {
+  cliLogin: async (roomId: string, runtimeId: string, paneId?: string) => {
     const result = await request<CliLoginResponse>(`/api/rooms/${encodeURIComponent(roomId)}/cli-login`, {
       method: "POST",
-      body: JSON.stringify({ runtimeId })
+      body: JSON.stringify({ runtimeId, paneId })
     });
     invalidateCliRuntimes();
     invalidateCliRuntimeSettings();
@@ -3425,7 +3421,8 @@ export const api = {
   /** The download's job; the server answers when it ends or after 20 s. */
   youtubeDownloadJob: (paneId: string, jobId: string) =>
     request<{ job: VideoJob }>(`/api/panes/${encodeURIComponent(paneId)}/youtube/download/${encodeURIComponent(jobId)}`, { cache: "no-store" }),
-  browserSession: (paneId: string) => request<PaneBrowserSessionResponse>(`/api/panes/${encodeURIComponent(paneId)}/browser/session`),
+  /** `withFrame` false: the session without its last picture (up to 1 MB), for callers that only read its state. */
+  browserSession: (paneId: string, withFrame = true) => request<PaneBrowserSessionResponse>(`/api/panes/${encodeURIComponent(paneId)}/browser/session${withFrame ? "" : "?frame=0"}`),
   startBrowserSession: (
     paneId: string,
     input: { viewport?: BrowserSessionViewport; targetUrl?: string | null; ownerAgentId?: string | null; streamMode?: BrowserStreamMode; includeInitialFrame?: boolean } = {}
@@ -3447,7 +3444,8 @@ export const api = {
   setBrowserViewport: (paneId: string, viewport: BrowserSessionViewport, dimensions?: { width: number; height: number }) =>
     request<PaneBrowserSessionResponse>(`/api/panes/${encodeURIComponent(paneId)}/browser/viewport`, {
       method: "POST",
-      body: JSON.stringify({ viewport, dimensions })
+      body: JSON.stringify({ viewport, dimensions }),
+      keepalive: true // a phone gives the view back as its page closes
     }),
   browserAction: (
     paneId: string,
@@ -4002,7 +4000,8 @@ export const api = {
   artifactFileUrl: (artifactId: string) => `/api/artifacts/${encodeURIComponent(artifactId)}/file`,
   /** The Details dialog: the record, an image's measured size and the metadata a PNG carries inside. */
   artifactMetadata: (artifactId: string) => request<ArtifactMetadataPayload>(`/api/artifacts/${encodeURIComponent(artifactId)}/metadata`),
-  agentFilePreviewUrl: (artifactId: string) => `/api/artifacts/${encodeURIComponent(artifactId)}/preview`,
+  /** `thumb`: a small JPEG of an image for a list's tile, or an error. */
+  agentFilePreviewUrl: (artifactId: string, thumb = false) => `/api/artifacts/${encodeURIComponent(artifactId)}/preview${thumb ? "?thumb=1" : ""}`,
   agentFileDownloadUrl: (artifactId: string) => `/api/artifacts/${encodeURIComponent(artifactId)}/download`,
   browserRecordingManifest: (artifactId: string) =>
     request<BrowserRecordingManifestPayload>(`/api/artifacts/${encodeURIComponent(artifactId)}/file`),
@@ -4398,10 +4397,13 @@ export const api = {
   resetJobApply: (expectedCampaignStartedAt: string | null) =>
     request<{ reset: JobApplyResetResult }>("/api/job-apply/reset", { method: "POST", body: JSON.stringify({ confirm: "RESET", expectedCampaignStartedAt }) }),
   jobApplyStats: (tz: string) => request<{ stats: JobApplyStats }>(`/api/job-apply/stats?tz=${encodeURIComponent(tz)}`, { cache: "no-store" }),
-  /** `unless`: the version held; the answer's `applications` is null while the tracker is the same. */
-  jobApplications: (status?: JobApplicationStatus, unless?: string) => {
-    const text = new URLSearchParams({ ...(status ? { status } : {}), ...(unless ? { unless } : {}) }).toString();
-    return request<{ applications: JobApplication[] | null; version?: string }>(`/api/job-apply/applications${text ? `?${text}` : ""}`, { cache: "no-store" });
+  /**
+   * `unless`: the version held; the answer's `applications` is null while the tracker is the same.
+   * `since`: the newest updatedAt held; the answer has only the applications written since, and `total` counts them all.
+   */
+  jobApplications: (status?: JobApplicationStatus, unless?: string, since?: string) => {
+    const text = new URLSearchParams({ ...(status ? { status } : {}), ...(unless ? { unless } : {}), ...(since ? { since } : {}) }).toString();
+    return request<{ applications: JobApplication[] | null; version?: string; total?: number }>(`/api/job-apply/applications${text ? `?${text}` : ""}`, { cache: "no-store" });
   },
   createJobApplication: (input: JobApplicationCreate) =>
     request<{ application: JobApplication; created: boolean }>("/api/job-apply/applications", { method: "POST", body: JSON.stringify(input) }),
@@ -4624,7 +4626,7 @@ export const api = {
     request<{ events: MarketingEvent[] }>(`/api/marketing-copilot/events?paneId=${encodeURIComponent(paneId)}&limit=${limit}`, { cache: "no-store" }),
   answerMarketingQuestion: (paneId: string, input: { questionId: string; answer: string }) =>
     request<{ memory: MarketingMemory }>(`/api/panes/${encodeURIComponent(paneId)}/marketing-copilot/answer`, { method: "POST", body: JSON.stringify(input) }),
-  marketingPosts: () => request<{ posts: MarketingPost[] }>("/api/marketing-copilot/posts?limit=300", { cache: "no-store" }),
+  marketingPosts: () => request<{ posts: MarketingPost[] }>("/api/marketing-copilot/posts", { cache: "no-store" }),
   decideMarketingPost: (paneId: string, postId: string, input: { decision: "approve" | "edit" | "revise" | "reject"; title?: string | null; body?: string; scheduledAt?: string | null; note?: string }) =>
     request<{ post: MarketingPost }>(`/api/panes/${encodeURIComponent(paneId)}/marketing-copilot/posts/${encodeURIComponent(postId)}/review`, { method: "POST", body: JSON.stringify(input) }),
   retryMarketingPost: (paneId: string, postId: string) =>
@@ -4664,7 +4666,7 @@ export const api = {
     request<{ events: FreelanceEvent[] }>(`/api/freelance-copilot/events?paneId=${encodeURIComponent(paneId)}&limit=${limit}`, { cache: "no-store" }),
   answerFreelanceQuestion: (paneId: string, input: { questionId: string; answer: string }) =>
     request<{ memory: FreelanceMemory }>(`/api/panes/${encodeURIComponent(paneId)}/freelance-copilot/answer`, { method: "POST", body: JSON.stringify(input) }),
-  freelanceLeads: () => request<{ leads: FreelanceLead[] }>("/api/freelance-copilot/leads?limit=300", { cache: "no-store" }),
+  freelanceLeads: () => request<{ leads: FreelanceLead[] }>("/api/freelance-copilot/leads", { cache: "no-store" }),
   freelanceLead: (leadId: string) => request<{ lead: FreelanceLead; messages: FreelanceMessage[] }>(`/api/freelance-copilot/leads/${encodeURIComponent(leadId)}`, { cache: "no-store" }),
   decideFreelanceLead: (paneId: string, leadId: string, input: FreelanceLeadDecision) =>
     request<{ lead: FreelanceLead }>(`/api/freelance-copilot/leads/${encodeURIComponent(leadId)}/decide?paneId=${encodeURIComponent(paneId)}`, { method: "POST", body: JSON.stringify(input) }),
@@ -5017,7 +5019,7 @@ export const api = {
     })
 };
 import type { SharedMemoryContent, SharedMemoryEntry, SharedMemoryPolicy } from "@space/contracts";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, VAULT_PIN_GRANT_HEADER } from "@space/contracts";
 
 /** One Nous turn's steps from the step log (apps/api/src/nous/turn-trace.ts). */
 export interface NousTurnTrace {

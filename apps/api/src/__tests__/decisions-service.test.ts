@@ -301,19 +301,15 @@ describe("decisions service optional fallback", () => {
     expect(filtered.needsBrowser).toBe(false);
     expect(filtered.filteredTools).toEqual(["file:read", "file:write", "shell:run"]);
 
-    // Test fallback when Jev is unavailable
+    // Without the classifier nothing is filtered, whatever the words of the prompt.
     const serviceWithoutTokens = createDecisionsService({
       tokenFile: "/nonexistent",
       readFileImpl: async () => { throw new Error("no token"); }
     });
     const fallbackFiltered = await serviceWithoutTokens.evaluateToolSurface("Fix typo in README", allTools);
     expect(fallbackFiltered.available).toBe(false);
-    expect(fallbackFiltered.needsBrowser).toBe(false);
-    expect(fallbackFiltered.filteredTools).toEqual(["file:read", "file:write", "shell:run"]);
-
-    const fallbackBrowser = await serviceWithoutTokens.evaluateToolSurface("Navigate to https://example.com and check login", allTools);
-    expect(fallbackBrowser.needsBrowser).toBe(true);
-    expect(fallbackBrowser.filteredTools).toEqual(allTools);
+    expect(fallbackFiltered.degraded).toBe(true);
+    expect(fallbackFiltered.filteredTools).toEqual(allTools);
   });
 
   it("evaluates concurrency conflicts between active file locks and targets", async () => {

@@ -1,3 +1,4 @@
+import { codexCompactionSummary } from "./cli-adapters/codex/wording.js";
 import { droidNativeSessionIdPattern } from "./droid-native-session.js";
 import { promptFrom } from "./prompt-senders.js";
 import { hermesNativeSessionIdPattern, qwenNativeSessionIdPattern, type NativeTaskTitles } from "./task-title-native.js";
@@ -244,18 +245,24 @@ const writableNativeTitleRuntimes = new Set(["cli:codex", "codex", "cli:opencode
  */
 const trustedFirstTitleRuntimes = new Set(["cli:claude", "cli:codex", "codex", "cli:opencode", "opencode"]);
 // Defaults, and envelope tags such as "<send_user_message_question_reply>".
-const placeholderNativeTitle = /^(?:New|Child) session|Untitled|^CLI \d|^<[^<>]+>$/i;
+const placeholderTitles = new Set(["new session", "child session", "untitled", "cli"]);
+// format: iso-date
+const openCodeDefaultTitle = /^(?:New|Child) session - \d{4}-\d\d-\d\dT/;
+// format: html
+const envelopeTag = /^<[^<>]+>$/;
+const placeholderNativeTitle = (title: string) =>
+  placeholderTitles.has(title.replace(/\s+\d+$/, "").toLowerCase()) || openCodeDefaultTitle.test(title) || envelopeTag.test(title);
 /** A CLI title usable as a pane title: short, not a placeholder, not an echo of the prompt. */
 export function usableNativeTitle(context: Pick<TaskTitleContext, "nativeTitle" | "nativeManual" | "requests">, ownTitle?: string | null) {
   const native = context.nativeTitle;
-  if (!native || shortTaskTitle(native) !== native || placeholderNativeTitle.test(native)) return null;
+  if (!native || shortTaskTitle(native) !== native || placeholderNativeTitle(native)) return null;
   if (!context.nativeManual && native !== ownTitle && titleEchoesRequest(native, context.requests)) return null;
   return native;
 }
 /** The CLI's saved title as shown to the user (may be longer than a pane title). */
 export function displayedNativeTitle(context: Pick<TaskTitleContext, "nativeTitle" | "nativeManual" | "requests">, ownTitle?: string | null) {
   const native = context.nativeTitle ? boundedTaskText(cleanTaskText(context.nativeTitle), 160) : "";
-  if (!native || placeholderNativeTitle.test(native)) return null;
+  if (!native || placeholderNativeTitle(native)) return null;
   if (!context.nativeManual && native !== ownTitle && titleEchoesRequest(native, context.requests)) return null;
   return native;
 }
@@ -627,14 +634,14 @@ export class TaskTitleService {
       ]);
       if (history.status === "fulfilled") {
         nativeTitle = history.value.title;
-        if (pane.mode !== "CHAT" && isSubstantiveTaskRequest(history.value.firstUserMessage ?? ""))
+        if (pane.mode !== "CHAT" && isSubstantiveTaskRequest(history.value.firstUserMessage ?? "") && !codexCompactionSummary(history.value.firstUserMessage!))
           requests = [history.value.firstUserMessage!];
       }
       if (thread.status === "fulfilled") {
         const native = thread.value.items
           .filter((i) => i.kind === "message" && i.role === "user")
           .map((i) => i.content)
-          .filter(isSubstantiveTaskRequest);
+          .filter((text) => isSubstantiveTaskRequest(text) && !codexCompactionSummary(text));
         if (pane.mode !== "CHAT" && native.length) requests = native;
       }
       // Codex's native /resume name is separate from the legacy SQLite title.
@@ -749,7 +756,7 @@ export class TaskTitleService {
       context.pane.titleSource !== "manual" &&
       // Once only: a failed retry must not repeat on every observation.
       previous?.metadata.generationStatus === "ready" &&
-      placeholderNativeTitle.test(previous?.title ?? "");
+      placeholderNativeTitle(previous?.title ?? "");
     if (repair) force = true;
     if (!force && previous?.requestHash === requestHash) {
       const topics = previous.metadata.topics ?? [];

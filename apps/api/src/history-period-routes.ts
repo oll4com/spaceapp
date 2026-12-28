@@ -27,7 +27,7 @@ export const HISTORY_ROUTES: Record<string, HistoryList[]> = {
   "/api/nous/turns/:turnId/trace": ["steps"],
   "/api/notifications": ["notifications"],
   "/api/council/runs": ["runs"],
-  "/api/rooms/:id/room-agent": ["messages", "events"],
+  "/api/rooms/:id/room-agent": ["messages"],
   "/api/rooms/:id/room-agent/events": ["events"],
   "/api/live/history": ["items"],
   "/api/voice/realtime/history/:roomId": ["items"],

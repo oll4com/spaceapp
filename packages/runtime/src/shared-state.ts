@@ -1,11 +1,9 @@
-import { execFile } from "node:child_process";
-import { childProcessEnv } from "./child-process-env.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, appendFile, chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import {
   codexGoalSharedTaskSchema,
   codexGoalStatusSchema,
@@ -21,8 +19,6 @@ import {
 import { createCanonicalMemoryReader, type CanonicalMemoryReaderOptions } from "./canonical-memory-reader.js";
 import { monthOfMemoryFile, spaceMemoryIndexPath, spaceMemoryMonthlyPath } from "./space-memory-files.js";
 import { nowIso, redactMemoryText } from "./store.js";
-
-const execFileAsync = promisify(execFile);
 
 export interface CanonicalSpaceMemoryPaths {
   indexPath: string;
@@ -310,11 +306,11 @@ function mapCodexGoalRow(row: Record<string, unknown>): CodexGoalSharedTask {
   });
 }
 
-function sqliteImmutableUri(dbPath: string): string {
+function sqliteImmutableUri(dbPath: string): URL {
   const uri = pathToFileURL(dbPath);
   uri.searchParams.set("mode", "ro");
   uri.searchParams.set("immutable", "1");
-  return uri.href;
+  return uri;
 }
 
 /** SQLITE_READONLY (8): the sqlite3 CLI exits with the result code, node:sqlite carries it (or an extended one) in `errcode`. */
@@ -324,20 +320,20 @@ export function isSqliteReadonlyError(error: unknown): boolean {
   return typeof result === "number" && (result & 0xff) === 8;
 }
 
-async function execSqliteJson<T>(args: string[]): Promise<T[]> {
-  const { stdout } = await execFileAsync("sqlite3", args, { env: childProcessEnv(), timeout: 5000, maxBuffer: 1024 * 1024 });
-  const trimmed = stdout.trim();
-  if (!trimmed) return [];
-  return JSON.parse(trimmed) as T[];
-}
-
-async function sqliteJson<T>(dbPath: string, sql: string, options: { readonly?: boolean; immutableFallback?: boolean } = {}): Promise<T[]> {
-  const args = options.readonly ? ["-readonly", "-json", dbPath, sql] : ["-json", dbPath, sql];
+/** In this process, not the sqlite3 program: Windows has none. `write` runs before the read. */
+function sqliteRows<T>(dbPath: string, sql: string, options: { readonly?: boolean; write?: string } = {}): T[] {
+  const read = (path: string | URL): T[] => {
+    const db = new DatabaseSync(path, { readOnly: options.readonly ?? false, timeout: 100 });
+    try {
+      if (options.write) db.exec(options.write);
+      return db.prepare(sql).all() as T[];
+    } finally { db.close(); }
+  };
   try {
-    return await execSqliteJson<T>(args);
+    return read(dbPath);
   } catch (error) {
-    if (!options.readonly || !options.immutableFallback || !isSqliteReadonlyError(error)) throw error;
-    return execSqliteJson<T>(["-json", sqliteImmutableUri(dbPath), sql]);
+    if (!options.readonly || !isSqliteReadonlyError(error)) throw error;
+    return read(sqliteImmutableUri(dbPath));
   }
 }
 
@@ -360,10 +356,7 @@ export function createCodexGoalsAdapter(dbPath: string): CodexGoalsAdapter {
     async list() {
       // No Codex on this host (a fresh SpaceApp install): no goals, not a 500 on GET /api/tasks.
       if (!(await access(dbPath).then(() => true, () => false))) return [];
-      const rows = await sqliteJson<Record<string, unknown>>(dbPath, `${codexGoalSelect} ORDER BY updated_at_ms DESC`, {
-        immutableFallback: true,
-        readonly: true
-      });
+      const rows = sqliteRows<Record<string, unknown>>(dbPath, `${codexGoalSelect} ORDER BY updated_at_ms DESC`, { readonly: true });
       return rows.map(mapCodexGoalRow);
     },
     async update(threadId, input) {
@@ -371,11 +364,9 @@ export function createCodexGoalsAdapter(dbPath: string): CodexGoalsAdapter {
       if (input.status !== undefined) updates.push(`status = ${sqlString(input.status)}`);
       if (input.objective !== undefined) updates.push(`objective = ${sqlString(redactMemoryText(input.objective).slice(0, 4000))}`);
       updates.push(`updated_at_ms = ${Date.now()}`);
-      const sql = [
-        `UPDATE thread_goals SET ${updates.join(", ")} WHERE thread_id = ${sqlString(threadId)};`,
-        `${codexGoalSelect} WHERE thread_id = ${sqlString(threadId)};`
-      ].join("\n");
-      const rows = await sqliteJson<Record<string, unknown>>(dbPath, sql);
+      const rows = sqliteRows<Record<string, unknown>>(dbPath, `${codexGoalSelect} WHERE thread_id = ${sqlString(threadId)}`, {
+        write: `UPDATE thread_goals SET ${updates.join(", ")} WHERE thread_id = ${sqlString(threadId)}`
+      });
       return rows[0] ? mapCodexGoalRow(rows[0]) : null;
     }
   };

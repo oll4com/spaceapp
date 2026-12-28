@@ -47,7 +47,7 @@ Account & Google, Backup & migration, GitHub & Gitea and Telegram are left out: 
 
 ## Health sections (`--health`)
 
-`overview`, `topology`, `performance`, `processes`, `services`, `ai` (AI & Sessions), `alerts`, `usage` (Token usage).
+`overview`, `performance`, `processes`, `services`, `ai` (AI & Sessions), `alerts` (opens Performance & alerts), `usage` (Token usage).
 
 ## Space Gateway tabs (`--gateway`, ADMIN)
 

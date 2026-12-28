@@ -5,6 +5,37 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-24
+
+- ship latest sanitized Space app source @ bf4d226b87 (7495 files, sanitized);
+- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
+
+
+### Fixed
+
+- A backup with more than about 40,000 files restores; its file list has no size limit.
+- A second `restore` takes the same backup again instead of undoing the first one, and the confirmation names the backup. `restore <backup-id>` restores a chosen backup, also the pre-restore one.
+- First setup says that the free OpenCode usage limit is reached instead of showing a general failure.
+- Setup check waits for a busy CLI container instead of reporting that a login changed.
+- A browser pane on a Google account opens in Docker installs; its browser runs without a visible window there.
+- `init`, `rollback`, `uninstall` and `reinstall` exit 1 instead of 0 when they refuse a change because there is no terminal.
+- Opening the memory graph on a large database no longer stops the whole app; the graph is built in its own process.
+- A backup on Docker Desktop for Windows writes its database dump in large writes and no longer reads its files back for their checksums.
+- A new Windows installation uses `%APPDATA%\SpaceApp-Server`, apart from the desktop client's data. An installation already in `%APPDATA%\SpaceApp` stays there.
+- On Windows, `install`, `update` and `repair` exit 3010 instead of 0 when Windows must restart first, and name the real reason for the restart.
+- Setup that continues after the Windows restart no longer depends on npm's cache.
+- `install` over an old configuration warns when its Docker volumes are missing, and says why `auto` keeps the old profile.
+- `install` names the argument it does not accept.
+- `doctor` on Windows reports a pending restart and a setup scheduled to continue at sign-in.
+- `update` works when the database dump is larger than 2 GiB.
+- `restore` no longer stops on a link whose target is missing, such as the lock file a browser profile leaves behind.
+- A backup stopped with Ctrl+C, or one whose pause fails halfway, starts the paused containers again.
+- Renaming a file to a name that exists is refused instead of replacing the other file.
+
+### Security
+
+- The app no longer follows links placed in the shared memory folder, so an agent cannot use one to read the core's secrets.
+
 ## [1.3.1] - 2026-12-23
 
 - ship latest sanitized Space app source @ 8002c342e0 (7381 files, sanitized);

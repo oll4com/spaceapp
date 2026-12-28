@@ -9,7 +9,6 @@ import type { SpaceApiConfig } from "./config.js";
 import { memoryEmbeddingOutcome } from "./memory-embedding-smoke.js";
 import type { createHttpObservability } from "./observability.js";
 import { SystemHealthMonitor } from "./system-health-service.js";
-import { SystemTopologyService } from "./system-topology-service.js";
 import { createToolbarProviderTargets } from "./toolbar-provider-targets.js";
 import { isNativeServiceIdle } from "./native-demand.js";
 import { isWorkerIdle, type WorkerReadinessChecker } from "./worker-readiness.js";
@@ -17,15 +16,14 @@ import { isWorkerIdle, type WorkerReadinessChecker } from "./worker-readiness.js
 type SystemHealthDeps = {
   /** Read only when a history sample fails: app.ts creates the app after this block, so it passes a lazy `log`. */
   app: Pick<FastifyInstance, "log">;
-  options: { healthMonitor?: SystemHealthMonitor; systemTopologyService?: SystemTopologyService };
+  options: { healthMonitor?: SystemHealthMonitor };
   config: SpaceApiConfig; store: SpaceStore; observability: Pick<ReturnType<typeof createHttpObservability>, "recentSnapshot">;
   workerReadinessChecker: WorkerReadinessChecker; storageReadinessChecker: () => Promise<StorageReadiness>;
   cliTerminalManager: Pick<CliTerminalManager, "hostHealth">; browserSessionManager: Pick<BrowserSessionManagerWithHostHealth, "browserHostHealth">;
 };
 
 /** The system health block of app.ts (moved verbatim, ARCH-001 step 87): the health history repository, the provider targets its provider check
- *  reads, the health monitor with every check, and the system topology over its snapshot, each injected one kept. Returns the monitor and the
- *  topology, which first setup, the request hooks and the admin routes read. */
+ *  reads, and the health monitor with every check, an injected one kept. Returns the monitor, which first setup, the request hooks and the admin routes read. */
 export function createSystemHealthServices(deps: SystemHealthDeps) {
   const { app, options, config, store, observability, workerReadinessChecker, storageReadinessChecker, cliTerminalManager, browserSessionManager } = deps;
   const healthRepository = store instanceof PostgresSpaceStore && config.databaseUrl
@@ -97,9 +95,5 @@ export function createSystemHealthServices(deps: SystemHealthDeps) {
       } },
     ]
   });
-  const systemTopologyService: SystemTopologyService = options.systemTopologyService ?? new SystemTopologyService({
-    getHealthSnapshot: () => healthMonitor.snapshot(),
-    includeOperatorInfrastructure: !config.publicDistribution
-  });
-  return { healthMonitor, systemTopologyService };
+  return { healthMonitor };
 }

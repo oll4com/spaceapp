@@ -305,7 +305,7 @@ export async function readClaudeNativeTurns(
   const procRoot = options.procRoot ?? "/proc";
   const configDir = options.configDir ?? CLAUDE_SPACE_CONFIG_DIR;
   const names = (await readdir(join(configDir, "sessions")).catch(() => [] as string[]))
-    .filter((name) => /^[1-9][0-9]{0,9}\.json$/.test(name)).slice(0, 512);
+    .filter((name) => /^[1-9][0-9]{0,9}\.json$/.test(name));
   for (const name of names) {
     const pid = Number(name.slice(0, -5));
     const session = record(JSON.parse(await readFile(join(configDir, "sessions", name), "utf8").catch(() => "null")));
@@ -327,7 +327,7 @@ export async function readClaudeNativeTurns(
     const projects = join(configDir, "projects");
     let timeline = await readTimeline(join(projects, claudeProjectDirName(cwd), `${nativeSessionId}.jsonl`), busy, now).catch(() => null);
     if (!timeline) {
-      for (const dir of (await readdir(projects).catch(() => [] as string[])).slice(0, 2048)) {
+      for (const dir of await readdir(projects).catch(() => [] as string[])) {
         timeline = await readTimeline(join(projects, dir, `${nativeSessionId}.jsonl`), busy, now).catch(() => null);
         if (timeline) break;
       }

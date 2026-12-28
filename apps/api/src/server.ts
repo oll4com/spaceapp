@@ -8,6 +8,7 @@ import { CELLS_TICK_MS, nousComputerFromEnv } from "./computer/provisioning.js";
 import { getApiConfig } from "./config.js";
 import { reportEventLoopLoad } from "./event-loop-report.js";
 import { sampleApiMemory } from "./memory-sampler.js";
+import { nativeDatabaseReady, startsServicesOnDemand } from "./native-demand.js";
 import { loadOwnerSetupBootstrap } from "./owner-setup.js";
 import { pluginsService } from "./plugins-service.js";
 import { seedStarterSpaceMemory } from "@space/runtime";
@@ -20,6 +21,7 @@ if ((process.env.SPACE_SESSION_SECRET ?? "").length < 16) throw new Error("SPACE
 startExecHelper();
 initNodeSentry("api");
 const config = getApiConfig(process.env);
+await nativeDatabaseReady();
 const setup = await loadOwnerSetupBootstrap(process.env);
 // Nous Computer (plan clipboard:ZGz1LnD51ELH step 7): cells and the account lifecycle exist only headless, with SPACE_CELLS_* set.
 const computer = config.headless && config.databaseUrl ? await nousComputerFromEnv(process.env, createSpacePgPool(config.databaseUrl)) : null;
@@ -44,7 +46,8 @@ if (computer) {
 installProcessGuards({ log: app.log, shutdown: async () => { await flushSentry(); await app.close(); } });
 
 await app.listen({ host: config.host, port: config.port });
-reportEventLoopLoad(app.log);
+// The desktop starts at every opening: there the start profile blocked the first page and kept the processor busy for five minutes.
+reportEventLoopLoad(app.log, undefined, { profileAtStart: !startsServicesOnDemand() });
 sampleApiMemory(app.log, app.server);
 // Starter Space Memory (operator 27/11): a new public install (Nous Cloud) starts with generic help; never on the operator's own server.
 if (config.publicDistribution) {

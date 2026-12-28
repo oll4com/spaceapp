@@ -43,7 +43,7 @@ export const toolDefinitions = [
     query: text(1000), range
   }, ["query"]),
   tool("action_begin", "Before ANY change on a host: name it. GO means make it now; ASK means a person must approve first (wait with space_monitoring_wait, then space_monitoring_next brings the decision). GO needs a fully autonomous pane and a change that heals an alert still firing (alertIds). Kinds: SERVICE_RESTART, GUEST_START (qm/pct start), CONFIG_CHANGE (backup required), CACHE_CLEAR, HOST_REBOOT, DATA_DELETE, OTHER (the last three always ask). rollback is required.", {
-    target: { type: "string", pattern: "^(local|pve|qm:[0-9]{2,6}|pct:[0-9]{2,6}|[A-Za-z][A-Za-z0-9_.-]{0,62})$" }, alertIds: { type: "array", items: id("monalert"), maxItems: 20 },
+    target: { type: "string", pattern: "^(local|pve|qm:[0-9]{2,6}|pct:[0-9]{2,6}|[A-Za-z][A-Za-z0-9_.-]{0,62})$" }, alertIds: { type: "array", items: id("monalert") },
     kind: { type: "string", enum: ["SERVICE_RESTART", "GUEST_START", "CONFIG_CHANGE", "CACHE_CLEAR", "HOST_REBOOT", "DATA_DELETE", "OTHER"] },
     summary: text(500), commands: text(4000), backup: { type: "string", maxLength: 1000 }, rollback: { type: "string", maxLength: 2000 }
   }, ["target", "kind", "summary", "commands"]),
@@ -55,7 +55,7 @@ export const toolDefinitions = [
   tool("brief_done", "Close a brief with a few lines on what you found or did (the operator and Nous read it); failed=true with the reason when it cannot be done.", {
     briefId: id("monevt"), summary: text(2000), failed: { type: "boolean" }, engineer: engineerFlag
   }, ["briefId", "summary"]),
-  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them." + STATED, { ...stated, question: text(2000), options: { type: "array", items: text(200), maxItems: 6 } }, ["question"]),
+  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them." + STATED, { ...stated, question: text(2000), options: { type: "array", items: text(200), maxItems: 6 } }, ["question", "hands"]),
   tool("wait", "Wait (up to waitMs, at most 50 s; call again to keep waiting) until a question is answered or a review decided.", { eventId: id("monevt"), waitMs: { type: "integer", minimum: 0, maximum: 50000 } }, ["eventId"]),
   tool("note", "Add a line to the pane's activity (a finding the operator should see).", { message: text(2000) }, ["message"]),
   tool("memory_recall", "Recall the copilot's own memory (what runs where, the operator's rules, known false alarms, lessons, playbooks): do this before you explain an alert.", {

@@ -114,7 +114,7 @@ current user's platform config directory:
 
 - Linux: `$XDG_CONFIG_HOME/spaceapp` or `$HOME/.config/spaceapp`
 - macOS: `$HOME/Library/Application Support/SpaceApp`
-- Windows: `%APPDATA%\SpaceApp`
+- Windows: `%APPDATA%\SpaceApp-Server` (an installation that is already in `%APPDATA%\SpaceApp` stays there)
 
 Set `SPACEAPP_HOME` to an absolute path to use a dedicated installation root.
 
@@ -181,7 +181,7 @@ npx --yes run-spaceapp@latest up             # Start containers in background
 npx --yes run-spaceapp@latest down           # Stop containers cleanly
 npx --yes run-spaceapp@latest open           # Open web app in default browser
 npx --yes run-spaceapp@latest backup         # Create verified, portable backup archive
-npx --yes run-spaceapp@latest restore        # Restore state from a backup archive
+npx --yes run-spaceapp@latest restore        # Restore the newest backup (or: restore <backup-id>)
 npx --yes run-spaceapp@latest update         # Pull latest images and upgrade stack
 npx --yes run-spaceapp@latest rollback       # Return to the previously recorded image version
 npx --yes run-spaceapp@latest workspace add <path> # Register host folder for AI CLIs

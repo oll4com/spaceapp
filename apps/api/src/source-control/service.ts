@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { AnyProjectBinding, GitOperation, GitOperationInput, GitUrlProjectBinding, LocalProjectBinding, PersonalGitConnection, PluginConnectionState, ProjectDefaultRepositories, ProjectDefaultRepository, ProjectRepositoryBinding, ProviderProjectBinding } from "@space/contracts";
+import type { AnyProjectBinding, GitOperation, GitOperationInput, GitUrlProjectBinding, LocalProjectBinding, PersonalGitConnection, PluginConnectionState, ProjectDefaultRepositories, ProjectDefaultRepository, ProjectRepositoryBinding, ProviderProjectBinding, PullRequestMergeMethod, PullRequestReviewEvent } from "@space/contracts";
 import { repositoryProviderRegistry, isRepositoryProviderId, isProviderBinding, type RepositoryProviderId, type LegacyRepositoryProviderId, type RepositoryProviderState, type RepositoryListInput, type RepositoryTargetListInput, type RepositoryProviderAdapter } from "@space/contracts";
 import type { PersonalGitConnectionRecord, SourceControlRepository } from "@space/db";
 import { DemoCredentialStore } from "../demo-projects/credentials.js";
@@ -18,6 +18,11 @@ export interface SourceControlServiceOptions {
   privateOrigins?: string[];
 }
 const legacyProviders: LegacyRepositoryProviderId[] = ["github", "gitea"];
+/** The transport words these two answers for repository creation. */
+const refusedPullRequest = (message: string) => (error: unknown): never => {
+  if (error instanceof GitControlError && ["REPOSITORY_COLLISION", "PROVIDER_REJECTED"].includes(error.code)) throw new GitControlError("PULL_REQUEST_REJECTED", message, 409);
+  throw error;
+};
 export class SourceControlService {
   readonly engine = new GitEngine();
   private readonly policy: ProviderUrlPolicy;
@@ -286,6 +291,44 @@ export class SourceControlService {
     if (!binding.repository) return null;
     const { client } = await this.client(owner, binding.provider);
     return client.pullRequest ? client.pullRequest(binding.repository.fullName, branch) : null;
+  }
+  /** Posts the pull request the user reviewed in the dock; only a user's own click calls this. */
+  async createPullRequest(owner: string, id: string, input: { branch: string; title: string; body: string }) {
+    const binding = await this.providerBinding(owner, id);
+    if (!binding.repository) throw new GitControlError("REPOSITORY_NOT_FOUND", "Select a repository first.", 409);
+    const { client } = await this.client(owner, binding.provider);
+    if (!client.createPullRequest) throw new GitControlError("PROVIDER_NOT_AVAILABLE", "Space cannot create pull requests on this provider yet. Open it on the provider's page.", 409);
+    return client.createPullRequest(binding.repository, input)
+      .catch(refusedPullRequest("The provider refused the pull request. One may already be open for this branch, or the branch has no pushed commits of its own."));
+  }
+  private async pullRequestClient(owner: string, id: string) {
+    const binding = await this.providerBinding(owner, id);
+    if (!binding.repository) throw new GitControlError("REPOSITORY_NOT_FOUND", "Select a repository first.", 409);
+    const { client } = await this.client(owner, binding.provider), { openPullRequests, pullRequestDetail, reviewPullRequest, mergePullRequest, rerunJob } = client;
+    if (!openPullRequests || !pullRequestDetail || !reviewPullRequest || !mergePullRequest || !rerunJob) throw new GitControlError("PROVIDER_NOT_AVAILABLE", "Space reviews pull requests on GitHub only for now.", 409);
+    return { repo: binding.repository.fullName, openPullRequests, pullRequestDetail, reviewPullRequest, mergePullRequest, rerunJob };
+  }
+  async openPullRequests(owner: string, id: string) { const pulls = await this.pullRequestClient(owner, id); return pulls.openPullRequests(pulls.repo); }
+  async pullRequestDetail(owner: string, id: string, number: number) { const pulls = await this.pullRequestClient(owner, id); return pulls.pullRequestDetail(pulls.repo, number); }
+  /** Posts the review the user wrote; only a user's own click calls this and the merge below. */
+  async reviewPullRequest(owner: string, id: string, number: number, input: { sha: string; event: PullRequestReviewEvent; body: string }) {
+    const pulls = await this.pullRequestClient(owner, id);
+    await pulls.reviewPullRequest(pulls.repo, number, input).catch(refusedPullRequest("GitHub refused the review. You cannot approve or request changes on your own pull request."));
+    return pulls.pullRequestDetail(pulls.repo, number);
+  }
+  async rerunJob(owner: string, id: string, jobId: number) {
+    const pulls = await this.pullRequestClient(owner, id);
+    await pulls.rerunJob(pulls.repo, jobId).catch((error: unknown) => {
+      // GitHub answers 403 both for a missing permission and for a run that is still going or too old.
+      if (error instanceof GitControlError && error.code === "INSUFFICIENT_PERMISSION") throw new GitControlError("RERUN_REJECTED", "GitHub refused the re-run. Its workflow may still be running or be too old, or the token lacks Actions: write.", 409);
+      throw error;
+    });
+    return { ok: true };
+  }
+  async mergePullRequest(owner: string, id: string, number: number, input: { sha: string; method: PullRequestMergeMethod }) {
+    const pulls = await this.pullRequestClient(owner, id);
+    await pulls.mergePullRequest(pulls.repo, number, input).catch(refusedPullRequest("GitHub refused the merge. The branch may have new commits: reload the pull request and read them first."));
+    return pulls.pullRequestDetail(pulls.repo, number);
   }
   /** Commits the branch adds to the bound repository's default branch, read from local Git, for a pull request draft. */
   async pullRequestCommits(owner: string, id: string) {

@@ -783,6 +783,7 @@ describe("AgentFilesDock", () => {
     expect(img).toBeTruthy();
     expect(img?.getAttribute("loading")).toBe("lazy");
     expect(img?.getAttribute("decoding")).toBe("async");
+    expect(img?.getAttribute("src")).toBe("/api/artifacts/artifact%3Agraphic1/preview?thumb=1");
 
     // One view toggle with a clear list icon (not a filter icon)
     const viewSwitch = screen.getByRole("button", { name: "Switch to list view" });

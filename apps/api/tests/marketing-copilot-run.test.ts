@@ -8,6 +8,7 @@ import { InMemoryMarketingCopilotRepository } from "@space/db";
 import type { Event, MarketingRun, Pane } from "@space/contracts";
 import { buildMarketingCopilotPersonaMarkdown, buildCliAgentBootstrapMarkdown } from "../src/agent-bootstrap.js";
 import { createApp } from "../src/app.js";
+import { findingRead } from "./support/text-read-fake.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { isCliBridgeRoutePath } from "../src/cli-bridge-paths.js";
 import { getApiConfig } from "../src/config.js";
@@ -25,7 +26,7 @@ afterEach(async () => {
 });
 
 /** A signed-in owner, a Marketing Copilot pane, the operator's session and the agent's bridge token; the kickoff is recorded, not typed. */
-async function fixture() {
+async function fixture(scheduler = false) {
   const root = await mkdtemp(join(tmpdir(), "space-marketing-copilot-run-"));
   temporaryRoots.push(root);
   const wrapper = join(root, "codex-vscode-parity");
@@ -40,7 +41,7 @@ async function fixture() {
   const roomEvents: Event[] = [];
   eventBus.subscribe((event) => { if (event.type === "MARKETING_COPILOT_UPDATED") roomEvents.push(event); });
   const kickoffs: Array<{ paneId: string; runId: string }> = [];
-  const app = statedByDefault(await createApp({ store, config, eventBus, jobApplyMailTriage: false, marketingCopilotScheduler: false,
+  const app = statedByDefault(await createApp({ store, config, eventBus, jobApplyMailTriage: false, copilotWordingRead: findingRead(), marketingCopilotScheduler: scheduler,
     marketingCopilotKickoff: async (pane: Pane, run: MarketingRun) => { kickoffs.push({ paneId: pane.id, runId: run.id }); },
     designKickoff: async () => undefined, designRender: async (_owner, input) => ({ bytes: pngOf(input.width, input.height), mimeType: "image/png", width: input.width, height: input.height }),
     auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } }));
@@ -63,6 +64,22 @@ async function fixture() {
 const cli = "/api/cli/marketing-copilot";
 
 describe("marketing copilot run loop", () => {
+  it.each([[true, "SCHEDULED_POST"], [false, undefined]])("23/12: with the scheduler %s the header's next start is %s, and none with a second open Marketing pane", async (scheduler, reason) => {
+    const { app, agent, headers, paneUrl, room, store } = await fixture(scheduler);
+    try {
+      const scheduledAt = new Date(Date.now() + 3_600_000).toISOString();
+      const postId = (await app.inject({ method: "POST", url: `${cli}/posts`, headers: agent, payload: { channel: "X", body: "SpaceApp runs many AI coding CLIs side by side in rooms you host yourself.", scheduledAt } })).json().post.id as string;
+      await app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: { postId, summary: "Launch post" } });
+      expect((await app.inject({ method: "POST", url: `${paneUrl}/posts/${encodeURIComponent(postId)}/review`, headers, payload: { decision: "approve" } })).statusCode).toBe(200);
+      const next = async () => (await app.inject({ method: "GET", url: `${paneUrl}/run`, headers })).json().next;
+      expect((await next())?.reason).toBe(reason);
+      store.createPane({ roomId: room.id, title: "Marketing Copilot 2", mode: "MARKETING_COPILOT", terminalRuntimeId: "cli:codex" });
+      expect(await next()).toBeNull();
+    } finally {
+      await app.close();
+    }
+  });
+
   it("answers a question its own memory may answer with the memories first, and asks only with afterMemory (R13-5)", async () => {
     const { app, agent } = await fixture();
     try {
