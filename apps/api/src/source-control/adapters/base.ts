@@ -68,6 +68,7 @@ export abstract class AdapterBase {
     const envelope = style === "array" ? null : object(response.data);
     const values = array(envelope ? envelope[style === "azure" ? "value" : "values"] : response.data);
     let next: URL | null = null;
+    // format: http-header
     const link = response.headers.link?.match(/<([^>]+)>;\s*rel="?next"?/);
     const parse = (value: string) => { try { return new URL(value, url); } catch { return cursorError(); } };
     if (link) next = parse(link[1]!);

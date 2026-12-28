@@ -49,10 +49,11 @@ export function renderTaskModels(rooms: PoolRoom[], avoid: Avoid): string {
 /**
  * Plan clipboard:ctLH0WLP19Wf B9: the Load push counts only code pools with real room (Claude Max, Codex). When each is spent, locked or past its
  * pace, quotas are the limit: the text says so and utilization-low is not pushed; null while one has room or no code pool has a sample.
+ * Turbo outranks pace, so there only a pool with no room counts (20/12 10:01-11:41Z: Turbo pushed nothing with Claude Max 93 % left).
  */
-export function quotaLimitText(rooms: PoolRoom[], avoid: Avoid): string | null {
+export function quotaLimitText(rooms: PoolRoom[], avoid: Avoid, turbo = false): string | null {
   const code = rooms.filter((room) => (room.key === "claude" || room.key === "codex") && room.accounts);
-  const why = code.map((room) => ({ room, why: hasRoom(room, avoid) ? avoid.find((entry) => entry.room === room)?.why ?? null : "no room now" }));
+  const why = code.map((room) => ({ room, why: hasRoom(room, avoid) ? (turbo ? null : avoid.find((entry) => entry.room === room)?.why ?? null) : "no room now" }));
   return code.length && why.every((entry) => entry.why)
     ? `quotas are the limit: ${why.map(({ room, why: reason }) => `${room.name} (${reason})`).join(", ")}; more panes would only stop on their usage limits` : null;
 }

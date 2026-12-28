@@ -5,6 +5,7 @@ import type { NousAwayEndReason, NousAwayLogEntry, NousAwayRepository, NousAwayS
 import { SpaceConflictError } from "@space/runtime";
 import type { NotificationService } from "../notifications/service.js";
 import { classifyNousOutgoing } from "./guardrails.js";
+import { queueCommands } from "../queue-operator-grants.js";
 
 /**
  * Nous Away mode (operator request 2026-10-17, plan clipboard:B7eTUHTJYg3X): while the operator is away Nous keeps working by
@@ -19,7 +20,8 @@ const clip = (text: string, max: number) => text.length > max ? `${text.slice(0,
 const oneLine = (text: string, max: number) => clip(text.replace(/\s+/g, " ").trim(), max);
 
 /** The one promote the grant approves: dev to stable, run only when live:verify:dev passes first in the same command. */
-const VERIFIED_PROMOTE = /npm\s+run\s+live:verify:dev\s*&&[^\n;|]*space-queue\s+promote\b/i;
+const AFTER_VERIFY = /(\w+)\s+(\w+)\s+live:verify:dev\s*&&([^\n;|]*)/gi;
+const verifiedPromote = (text: string) => [...text.matchAll(AFTER_VERIFY)].some(([, tool, act, then]) => `${tool} ${act}`.toLowerCase() === "npm run" && queueCommands(then!).some(({ verb }) => verb === "promote"));
 
 /**
  * Whether the away grant decides this decision for the operator. Only a promote counts, and only when it is the decision's whole
@@ -29,7 +31,7 @@ export function awayGrantCovers(grant: readonly string[], decision: { category: 
   const action = decision.action;
   if (!grant.includes("PROMOTE") || decision.category !== "RELEASE" || action?.type !== "PANE_TEXT" || action.mode !== "PROMPT") return null;
   const verdict = classifyNousOutgoing(action.text);
-  return verdict?.reasons.length === 1 && verdict.reasons[0] === "promoting dev to stable" && VERIFIED_PROMOTE.test(action.text) ? "PROMOTE" : null;
+  return verdict?.reasons.length === 1 && verdict.reasons[0] === "promoting dev to stable" && verifiedPromote(action.text) ? "PROMOTE" : null;
 }
 
 /** space_nous_away's arguments. FULL is the operator's "full control": every grant category. */
@@ -45,7 +47,7 @@ export type NousAwayArgs = z.infer<typeof nousAwayArgsSchema>;
 
 /** The operator's chat message this turn answers, and whether a person (not a proof or automation session) sent it. */
 /** `replyTo`: the operator messages an operator turn answers, oldest first (space_nous_outcome binds each request to one). */
-export interface NousAwayTurn { reason: string; operatorMessage: { id: string; content: string; person: boolean; mobile?: boolean } | null; replyTo?: string[] }
+export interface NousAwayTurn { reason: string; operatorMessage: { id: string; content: string; person: boolean; mobile?: boolean } | null; replyTo?: string[]; startedAt?: string }
 
 export interface NousAwayDeps {
   repository: NousAwayRepository;

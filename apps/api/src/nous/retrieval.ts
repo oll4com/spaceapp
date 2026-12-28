@@ -25,7 +25,7 @@ export const foldWords = (text: string): string[] =>
     .flatMap((token) => [token, ...token.split(PARTS).filter((part) => part.length >= 3 && part !== token)])
     .map((word) => word.toLowerCase()).filter((word) => !STOP.has(word));
 // Ranking only: callers that test foldWords against Greek stems (predictions.ts) keep the Greek words.
-const latinWords = (text: string) => foldWords(text).map((word) => word.replace(/[α-ω]/g, (letter) => LATIN[letter] ?? letter));
+const latinWords = (text: string) => foldWords(text).map((word) => [...word].map((letter) => LATIN[letter] ?? letter).join(""));
 
 /** The docs whose words `query` shares, best first (ties: input order, so pass them newest first). No match, nothing. */
 export function rankByWords<T>(docs: readonly T[], textOf: (doc: T) => string, query: string): Array<{ doc: T; score: number }> {
@@ -136,10 +136,10 @@ export function fitWhole(items: ReadonlyArray<{ whole: string; name: string }>, 
  */
 export const NOUS_PROMPT_BUDGET_CHARS = NOUS_PROMPT_MAX_CHARS;
 
-const BACKGROUND_REASONS: ReadonlySet<string> = new Set<NousTurnReason>(["STANDING", "GOAL", "DECISION", "LANE"]);
-/** A turn's prompt budget: NOUS_BACKGROUND_PROMPT_CHARS for a STANDING, GOAL, DECISION or LANE turn (operator 17/12), else NOUS_PROMPT_BUDGET_CHARS (INBOX back to 150k after the 19/12 A/B: left/turn 3.50 vs 1.19). */
+const SMALLER_REASONS: ReadonlySet<string> = new Set<NousTurnReason>(["STANDING", "GOAL", "DECISION", "LANE", "OPERATOR"]);
+/** A turn's prompt budget: NOUS_BACKGROUND_PROMPT_CHARS for a STANDING, GOAL, DECISION or LANE turn (operator 17/12) and an OPERATOR turn (operator 22/12: 63 of 64 compacted at 150k), else NOUS_PROMPT_BUDGET_CHARS (INBOX back to 150k after the 19/12 A/B: left/turn 3.50 vs 1.19). */
 export function promptBudgetFor(reason?: string): number {
-  return reason && BACKGROUND_REASONS.has(reason) ? NOUS_BACKGROUND_PROMPT_CHARS : NOUS_PROMPT_BUDGET_CHARS;
+  return reason && SMALLER_REASONS.has(reason) ? NOUS_BACKGROUND_PROMPT_CHARS : NOUS_PROMPT_BUDGET_CHARS;
 }
 /** One retrieved section's bound scaled with the turn's real budget (a light INBOX turn's 60,000, not its reason's 150,000), so every section shrinks alike (90,000: 12,000); the rest stay named with their tool. */
 export function retrievedSectionChars(reason?: string, budget = promptBudgetFor(reason)): number {
@@ -212,13 +212,15 @@ export function withoutRepeats(blocks: readonly string[]): string[] {
 export const references = (text: string): string[] => text.match(/\b[a-z_]+:[A-Za-z0-9_-]{8,}|\bq-\d{8}-\d{6}-[a-z0-9]{2,12}/g) ?? [];
 
 /** The conversation, one line a message (the prompt's "Conversation so far" and space_conversation). */
+const STANDING_LINE = "Standing orders (from Space, not the operator)";
+const INBOX_LINE = "Inbox (room monitor and notifications, not the operator)";
 export function historyLines(messages: readonly NousMessage[]): Array<{ id: string; at: string; text: string }> {
   return messages.flatMap((message) => {
     if (message.status === "RUNNING") return [];
     const answerFiles = message.kind === "ANSWER" && Array.isArray(message.meta?.attachmentIds) && message.meta.attachmentIds.length
       ? `\n[Attachments sent with this reply: ${(message.meta.attachmentIds as string[]).join(", ")}]` : "";
     const text = message.kind === "OPERATOR" ? `Operator${quoteNote(message)}: ${message.content}`
-      : message.kind === "INBOX" ? `${message.meta?.standing ? "Standing orders (from Space, not the operator)" : "Inbox (room monitor and notifications, not the operator)"}:\n${message.content}`
+      : message.kind === "INBOX" ? `${message.meta?.standing ? STANDING_LINE : INBOX_LINE}:\n${message.content}`
         : message.kind === "DECISION" ? message.content
           : message.kind === "ANSWER" && message.content.trim() ? `Nous: ${message.content}${answerFiles}` : "";
     const reaction = reactionLine(message);
@@ -240,7 +242,8 @@ export function relevantHistory(messages: readonly NousMessage[], query: string,
   // inbox messages it had handled; it is about this turn only when it names the same thing (a request, pane, plan, notification, ticket).
   const refs = new Set(references(query));
   const others = lines.filter((line) => !firsts.includes(line));
-  const inbox = (line: { text: string }) => /^(?:Inbox|Standing orders) \(/.test(line.text);
+  const inboxIds = new Set(messages.filter((message) => message.kind === "INBOX").map((message) => message.id));
+  const inbox = (line: { id: string }) => inboxIds.has(line.id);
   const order = [...firsts, ...rankByWords(others.filter((line) => !inbox(line)), (line) => line.text, query).map(({ doc }) => doc),
     ...others.filter((line) => inbox(line) && references(line.text).some((ref) => refs.has(ref)))];
   const kept: typeof lines = [];
@@ -295,10 +298,29 @@ export function fitPrompt(parts: readonly PromptPart[], budget = NOUS_PROMPT_BUD
   return { text: [...kept.map((part) => part.text), note()].filter(Boolean).join("\n\n"), left };
 }
 
-/** One named section of the world whole (space_world {"section"}): every section whose name holds the words, else the names there are. */
+/** Parts of the turn's own prompt, never of the world (service.ts parts and the conversation's Standing orders inbox lines). */
+const TURN_PROMPT_PARTS = ["standing orders", "your lanes", "your lane's lines", "daily self-review", "goal turn"];
+
+/**
+ * One named section of the world whole (space_world {"section"}): every section whose name holds the words, else every "## " heading inside one
+ * (Muted rooms, Panes not checked), else the names there are. Step log 20/12: 105 misses, 53 of them turn-prompt parts asked of the world.
+ */
 export function promptSection(parts: readonly PromptPart[], name: string): string {
-  const wanted = name.trim().toLowerCase();
-  const found = parts.filter((part) => part.text.trim() && part.name.toLowerCase().includes(wanted));
-  return found.length ? found.map((part) => part.text).join("\n\n")
-    : `No section of the world is named "${name}". Its sections now: ${parts.filter((part) => part.text.trim()).map((part) => part.name).join("; ")}.`;
+  const wanted = name.trim().replace(/^#+\s*/, "").toLowerCase();
+  const present = parts.filter((part) => part.text.trim());
+  const found = present.filter((part) => part.name.toLowerCase().includes(wanted));
+  if (found.length) return found.map((part) => part.text).join("\n\n");
+  const blocks = present.flatMap((part) => part.text.split(/\n(?=## )/).filter((block) => block.startsWith("## ")));
+  const inner = blocks.filter((block) => block.split("\n", 1)[0]!.toLowerCase().includes(wanted));
+  if (inner.length) return inner.join("\n\n");
+  // No name holds the words: rank by them (step log 20/12: "Open decisions", "Standing orders section", "Your lane").
+  const names = [...new Set([...present.map((part) => part.name), ...blocks.map((block) => block.split("\n", 1)[0]!)])];
+  // World names first: on a tie (a shared word such as "your") the world's section wins over a turn-prompt part.
+  const ranked = rankByWords([...names.map((label) => ({ label, turn: false })), ...TURN_PROMPT_PARTS.map((label) => ({ label, turn: true }))], (entry) => entry.label, wanted);
+  const list = present.map((part) => part.name).join("; ");
+  const close = ranked.filter((entry) => !entry.doc.turn && entry.score >= ranked[0]!.score * 0.3).map((entry) => entry.doc.label);
+  const closeText = close.length ? ` Closest by its words (ask for one by its name): ${close.join("; ")}.` : "";
+  if (ranked[0]?.doc.turn)
+    return `"${name}" is never a section of the world: when a turn has it, it comes in that turn's prompt (its own part of that name, and Standing orders inbox lines in the conversation).${closeText} The world's sections now: ${list}.`;
+  return `No section of the world is named "${name}".${closeText} Its sections now: ${list}.`;
 }

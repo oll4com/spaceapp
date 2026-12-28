@@ -12,7 +12,7 @@ const status = (patch: Partial<ServerOpsStatus> = {}): ServerOpsStatus => ({
 });
 const client = (current: ServerOpsStatus) => ({
   serverOps: vi.fn(async () => current),
-  runServerOp: vi.fn(async () => ({ message: "browser-host restarted and ready." })),
+  runServerOp: vi.fn(async () => ({ status: "RESTARTED", service: "browser-host", message: "browser-host restarted and ready." })),
   releases: vi.fn(async () => ({ pendingCount: 2, promotion: { id: "q-1", status: "DEPLOYED" } }) as unknown as ReleasesReport),
   promoteRelease: vi.fn(async () => ({ status: "QUEUED" as const, ticketId: "q-2", message: "Promotion queued." }))
 }) satisfies ServerOpsClient;
@@ -36,9 +36,21 @@ describe("Nous Settings → Operations (nous_msg:5249d11d)", () => {
     await waitFor(() => expect(fake.promoteRelease).toHaveBeenCalledOnce());
   });
 
+  it("names a refusal by its code, in the Interface language and without the code itself", async () => {
+    const refusal = new SpaceApiError("HOST_BUSY Not restarted: 3 sessions are running on it.", { code: "HOST_BUSY", status: 409, details: { sessions: 3 }, plainMessage: "Not restarted: 3 sessions are running on it." });
+    render(<NousServerOperations client={{ ...client(status()), runServerOp: vi.fn(async () => { throw refusal; }) }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Clean disk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm: Clean disk" }));
+    expect(await screen.findByText("Not restarted: 3 sessions are running on it.")).toBeTruthy();
+    try {
+      act(() => announceUiLanguage("el"));
+      expect(screen.getByRole("status").textContent).toMatch(/^Δεν .*3/);
+    } finally { act(() => announceUiLanguage("en")); }
+  });
+
   it("follows the Interface language: English on en, Greek on el, the API's answer too", async () => {
     announceUiLanguage("en");
-    const fake = { ...client(status()), runServerOp: vi.fn(async () => ({ message: "Removed 3 worktrees, kept 1." })) };
+    const fake = { ...client(status()), runServerOp: vi.fn(async () => ({ status: "DONE", message: "Removed 3 worktrees, kept 1.", cleaned: [1, 2, 3], preserved: [1] })) };
     render(<NousServerOperations client={fake} />);
     expect(await screen.findByText("Each one asks you to confirm first and is recorded in the audit log.")).toBeTruthy();
     for (const label of ["Promote dev to stable", "Push to GitHub and Gitea", "Clean disk", "Clean worktrees", "Restart a service"]) {

@@ -8,8 +8,9 @@ describe("a tool call Space's own database dropped", () => {
   it("is not counted as Nous's mistake; a statement timeout still is", async () => {
     const owner = "user:operator";
     const repository = new InMemoryNousRepository();
-    const results = ["Connection terminated unexpectedly", "Postgres: canceling statement due to statement timeout (code 57014)"];
-    const execute = vi.fn(async () => ({ ok: false, display: "Query failed", result: results.shift()! }));
+    // Φ2: the outcome's typed errorCause says which, never its result's words.
+    const results = [{ result: "Connection terminated unexpectedly", errorCause: "DATABASE_DOWN" }, { result: "Postgres: canceling statement due to statement timeout (code 57014)", errorCause: "QUERY_TIMEOUT" }];
+    const execute = vi.fn(async () => ({ ok: false, display: "Query failed", ...results.shift()! }));
     let settings = { enabled: true, maxTurnsPerHour: 20 };
     const late: { service?: ReturnType<typeof createNousService> } = {};
     let ran = false;

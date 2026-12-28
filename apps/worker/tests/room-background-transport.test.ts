@@ -20,12 +20,13 @@ describe("Background transport", () => {
     expect(JSON.parse(options.body)).toEqual({ ...bridge, backgroundExecution: true });
   });
   it.each([
-    ["Room Agent session session:agent was not found in room room:proof.", "agent session unavailable"],
-    ["Room Agent pane pane:agent was not found in room room:proof.", "agent pane mismatch"],
-    ["Internal API route is not available.", "internal API disabled"],
-    ["sensitive upstream text", "request rejected"]
-  ])("reports a safe diagnostic category: %s", async (message, category) => {
-    const fetchImpl = vi.fn().mockResolvedValue(Response.json({ error: { message } }, { status: 404 }));
+    ["ROOM_AGENT_SESSION_UNAVAILABLE", "agent session unavailable"],
+    ["ROOM_AGENT_PANE_MISMATCH", "agent pane mismatch"],
+    ["INTERNAL_API_DISABLED", "internal API disabled"],
+    ["INTERNAL_AUTH_REQUIRED", "internal authentication rejected"],
+    ["VALIDATION_ERROR", "request rejected"]
+  ])("reports a safe diagnostic category: %s", async (code, category) => {
+    const fetchImpl = vi.fn().mockResolvedValue(Response.json({ error: { code, message: "sensitive upstream text" } }, { status: 404 }));
     await expect(executeBackgroundRoomAction(bridge, config, fetchImpl)).rejects.toThrow(`HTTP 404 (${category})`);
   });
 });

@@ -7,10 +7,10 @@ import {
   type SpaceSharedChatToolId
 } from "@space/contracts";
 import { makeSpaceId, redactMemoryText, type SpaceStore } from "@space/runtime";
+import { bridgeOutput } from "./bridge-output.js";
 
 const chatActionBlockPattern = /```space-chat-actions\s*([\s\S]*?)(?:```|$)/gi;
 const readMessageCharacters = 2_000;
-const bridgeOutputCharacters = 12_000;
 
 export interface ParsedChatActionBlock {
   found: boolean;
@@ -209,7 +209,7 @@ export async function executeChatActionBridge(input: {
 
   return {
     cleanedContent,
-    toolMessageContent: redactMemoryText(lines.join("\n")).slice(0, bridgeOutputCharacters),
+    toolMessageContent: bridgeOutput(lines),
     executedActionCount
   };
 }

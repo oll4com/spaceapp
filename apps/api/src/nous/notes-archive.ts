@@ -11,7 +11,9 @@ import { NOUS_LOG_NOTE } from "./digest.js";
  * went to a clipboard AGENT_NOTE record per turn (212 in a day filled the operator's Notes, operator order 2026-10-21).
  */
 export const NOUS_NOTE_ARCHIVE_AGE_MS = 48 * 3_600_000;
-const CLIPBOARD_ARCHIVE = /^Nous: notes archive (\d{4}-\d{2}-\d{2}) \(part \d+\/\d+\)\n\n/;
+/** The title of the clipboard records the archive wrote until 2026-10-21. */
+export const NOTES_ARCHIVE_TITLE = "Nous: notes archive";
+const CLIPBOARD_ARCHIVE = new RegExp(`^${NOTES_ARCHIVE_TITLE} (\\d{4}-\\d{2}-\\d{2}) \\(part \\d+/\\d+\\)\\n\\n`);
 
 export function notesToArchive(notes: NousNote[], now: number): NousNote[] {
   return notes.filter((note) => NOUS_LOG_NOTE.test(note.key) && Date.parse(note.updatedAt) < now - NOUS_NOTE_ARCHIVE_AGE_MS)

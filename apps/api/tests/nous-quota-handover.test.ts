@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeMaxHasNoRoom, CONVERSATION_MAX, createHandoverSummary, createPaneConversation, createQuotaHandover, gatewayStopLine, SUMMARY_MAX, RESUME_TEXT, handoverCovers, handoverTarget, quotaPool, runtimeOfType, withRoomText, type QuotaHandoverDeps, type QuotaHandoverRecord } from "../src/nous/quota-handover.js";
 import { renderNousProviderAdvice, type NousProviderRoom } from "../src/nous/tokens.js";
-import { ACCOUNT_VERIFICATION_RULE } from "../src/agents-dashboard.js";
+import { ACCOUNT_VERIFICATION_RULE } from "../src/cli-adapters/activity.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { noteSpacePrompt, spacePromptAt } from "../src/space-prompts.js";
-import { noteOperatorPaneInput } from "../src/queue-operator-grants.js";
+import { noteOperatorPaneInput, operatorCloseHold } from "../src/queue-operator-grants.js";
 
 /** Operator 14/11 19:56 BKK (nous_msg:f0d48b42f0594abea09e2bca): work on a pool with no room goes to a provider with room, never onto it. */
 
@@ -57,7 +57,7 @@ describe("no-room guard", () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ providerRooms: async () => pools(), tokenState: async () => renderNousProviderAdvice(pools(), (at) => at, "UTC"), followups: { run } as never });
     const open = () => f.tools.execute("space_open_panes", { room: "Felix", panes: [{ type: "gemini", count: 1 }] }, ctx);
-    const wait = (pool: string) => f.tools.execute("space_nous_followup", { op: "add", note: `${pool} quota reset: continue the research`, inMinutes: 60 }, ctx);
+    const wait = (pool: string) => f.tools.execute("space_nous_followup", { op: "add", note: `${pool} quota reset: continue the research`, inMinutes: 60, waitsOn: "QUOTA_RESET", pools: ["claude", "codex", "gemini"] }, ctx);
 
     expect(await open()).toMatchObject({ refused: true, display: "Gemini (Antigravity): no Google quota for gemini panes" });
     expect(f.roomTool).not.toHaveBeenCalled();
@@ -79,7 +79,7 @@ describe("no-room guard", () => {
     expect(available).toContain("Gemini (Antigravity) 100% left now");
     expect(available).toContain("research → Gemini 4 Neon (gemini-4-neon)");
     expect(await wait("Gemini")).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: Gemini (Antigravity) has room now") });
-    expect(await wait("Claude")).toMatchObject({ ok: true, result: expect.stringContaining("Move it now: Gemini (Antigravity) has room now") });
+    expect(await wait("Claude")).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: Gemini (Antigravity) has room now") });
     expect(run).toHaveBeenCalledTimes(4);
   });
 
@@ -102,18 +102,18 @@ describe("no-room guard", () => {
     const pools = [room("claude", "Claude Max", 0), room("codex", "Codex", 0), room("gemini", "Gemini (Antigravity)", 100, { paneQuota: true })];
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ providerRooms: async () => pools, followups: { run } as never });
-    const wait = (note: string, reason?: string) => f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 60, ...(reason ? { reason } : {}) }, ctx);
+    const wait = (note: string, pools: string[], reason?: string) => f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 60, waitsOn: "QUOTA_RESET", pools, ...(reason ? { reason } : {}) }, ctx);
     const clean = { ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) };
-    expect(await wait("After Codex 15:17 reset: switch pane to gpt-6-astra and fix Nous errors")).toMatchObject(clean);
-    expect(await wait("Codex quota reset: continue the research")).toMatchObject({ ok: true, result: expect.stringContaining("Move it now: Gemini") });
-    expect(await wait("Continue the research after the quota reset", "Codex quota reset; space_open_panes refused Gemini")).toMatchObject(clean);
-    expect(await wait("Continue the research after the quota reset", "Codex quota reset, Gemini barred")).toMatchObject(clean);
+    expect(await wait("After Codex 15:17 reset: switch pane to gpt-6-astra and fix Nous errors", ["claude", "codex"])).toMatchObject(clean);
+    expect(await wait("Codex quota reset: continue the research", ["codex", "gemini"])).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: Gemini") });
+    expect(await wait("Continue the research after the quota reset", ["claude", "codex"], "Codex quota reset; space_open_panes refused Gemini")).toMatchObject(clean);
+    expect(await wait("Continue the research after the quota reset", ["claude", "codex"], "Codex quota reset, Gemini barred")).toMatchObject(clean);
     expect(run).toHaveBeenCalledTimes(4);
   });
 
   it("opens Codex despite a Gemini local-account refusal, and reports the partial batch without retrying either type", async () => {
     const roomTool = vi.fn(async (_name: string, args: { panes: Array<{ type: string; count: number }> }) => {
-      if (args.panes.some((entry) => entry.type === "gemini")) throw new Error("No Google account with available quota/tokens found for Gemini CLI. Fallback: wait for quota reset or check licenses.");
+      if (args.panes.some((entry) => entry.type === "gemini")) return { ok: false, display: "Open panes failed", result: "No Google account with available quota/tokens found for Gemini CLI. Fallback: wait for quota reset or check licenses.", holdCode: "GEMINI_NO_QUOTA" as const };
       return { ok: true, display: "Opened Codex", result: "Opened Cody (pane:cody0001)." };
     });
     const f = tools({ roomTool: roomTool as NousToolDeps["roomTool"], providerRooms: async () => [room("codex", "Codex", 80), room("gemini", "Gemini (Antigravity)", 80)] });
@@ -162,7 +162,7 @@ describe("no-room guard", () => {
     const oscar = pane("pane:oscar001", "Oscar", "cli:gemini", { modelId: "claude-opus-4-6" });
     const run = (live: string | null) => tools({ providerRooms: async () => agyOut, listPanes: async () => [oscar],
       inspectPane: async () => ({ text: "", state: "IDLE", modelId: live, tasks: [] } as never),
-      paneLastWorkReport: async () => ({ status: "DONE", at: since, summary: "done" }) });
+      paneLastWorkReport: async () => ({ status: "DONE", at: since, summary: "done", left: [] }) });
     const save = { room: "Felix", panes: ["Oscar"], text: "save to memory" };
     const gemini = run("gemini-3.8-flash-high");
     expect(await gemini.tools.execute("space_send_to_pane", save, ctx)).not.toMatchObject({ refused: true });
@@ -310,7 +310,7 @@ describe("quota handover", () => {
     expect(gatewayStopLine("Bruno", "Finn", "ECONNRESET", claudeOutGeminiReady)).toBeNull();
     expect(handoverTarget(codexOut, false)).toMatchObject({ pool: "gemini" });
     // 4/12: the catalog refused Gemini while the advice showed room: the refusal is a hold naming another provider, never Gemini again.
-    const geminiOut = geminiQuotaHold({ ok: false, display: "x", result: "Gemini: No Google account has available Gemini quota." }, claudeOutGeminiReady);
+    const geminiOut = geminiQuotaHold({ ok: false, display: "x", result: "Gemini: No Google account has available Gemini quota.", holdCode: "GEMINI_NO_QUOTA" }, claudeOutGeminiReady);
     expect(geminiOut).toMatchObject({ ok: false, refused: true, display: "Gemini: no quota now" });
     expect(geminiOut.result).toContain("other work → GPT-6 Astra (pane type codex");
     expect(geminiOut.result).not.toContain("pane type gemini");
@@ -368,6 +368,7 @@ describe("quota handover", () => {
     });
     const notice = vi.fn(async () => {});
     const handover = createQuotaHandover({
+      operatorHold: async (_owner, pane, since) => operatorCloseHold(pane, true, false, since),
       owners: async () => [owner], rooms: async () => [felix], providerRooms: async () => opts.rooms ?? codexOut,
       readActivity: async () => ({ data: panes.filter((entry) => !entry.isClosed), activity: {}, details, sampledAt: since } as never),
       listPanes: async () => [...panes], execute, reports: async () => "Bob reported: parser half done", notice,
@@ -460,6 +461,7 @@ describe("quota handover", () => {
       return { ok: true, result: `ran ${tool}` };
     });
     const handover = createQuotaHandover({
+      operatorHold: async (_owner, pane, since) => operatorCloseHold(pane, true, false, since),
       owners: async () => [owner], rooms: async () => [felix], providerRooms: async () => codexOut,
       readActivity: async () => ({ data: panes.filter((entry) => !entry.isClosed), activity: {}, details: { [bob.id]: { status: "waiting", reason: "Usage limit", since: curSince, modelId: "gpt-6-sol", resetsAt: null } }, sampledAt: curSince } as never),
       listPanes: async () => [...panes], execute, reports: async () => "Bob reported: half done", notice: vi.fn(async () => {}),
@@ -558,6 +560,7 @@ describe("quota handover", () => {
     const lead = pane("pane:emma0001", "Emma", "cli:claude", { mode: "ENGINEER_COPILOT" });
     const switched: string[] = [];
     await createQuotaHandover({
+      operatorHold: async (_owner, pane, since) => operatorCloseHold(pane, true, false, since),
       owners: async () => [owner], rooms: async () => [felix], now: () => Date.parse("2026-11-14T12:30:00.000Z"),
       providerRooms: async () => [room("claude", "Claude Max", 0), room("gemini", "Gemini (Antigravity)", 80), room("codex", "Codex", 50)],
       readActivity: async () => ({ data: [lead], activity: {}, details: { [lead.id]: { status: "waiting", reason: "Usage limit", since } }, sampledAt: since } as never),
@@ -580,6 +583,7 @@ describe("quota handover", () => {
     let clock = Date.parse("2026-11-14T12:30:00.000Z");
     let refuse = false;
     const make = (rooms: () => NousProviderRoom[], switchRuntime?: QuotaHandoverDeps["switchRuntime"]) => createQuotaHandover({
+      operatorHold: async (_owner, pane, since) => operatorCloseHold(pane, true, false, since),
       owners: async () => [owner], rooms: async () => [felix], providerRooms: async () => rooms(), now: () => clock,
       readActivity: async () => ({ data: [mail, design], activity: {}, details, sampledAt: since } as never),
       listPanes: async () => [mail, design], execute, reports: async () => "", notice, switchRuntime,
@@ -681,6 +685,19 @@ describe("quota handover", () => {
     expect(h.notice).toHaveBeenLastCalledWith(owner, "quota-handover:pane:bob00001", expect.stringContaining("Codex quota has room again, so Space told it to continue"));
   });
 
+  it("tries again after a resume a guard refused (its code), never after one that may have reached the pane", async () => {
+    for (const [refusal, sends] of [[{ refused: true, holdCode: "QUESTION_OPEN" }, 2], [{ refused: true, holdCode: "DRAFT_LEFT" }, 1], [{ holdCode: "CLI_ENDED" }, 1], [{}, 1]] as const) {
+      const rooms = [room("codex", "Codex", 0), room("claude", "Claude Max", 3)];
+      const h = harness({ rooms });
+      await h.handover.tick();
+      rooms[0] = room("codex", "Codex", 60);
+      h.execute.mockImplementation(async () => ({ ok: false, result: "Refused.", ...refusal }));
+      await h.handover.tick();
+      await h.handover.tick();
+      expect(h.execute).toHaveBeenCalledTimes(sends);
+    }
+  });
+
   it("resumes on its CLI's own reset time: not before it, once after it, never a pane whose task Space handed over", async () => {
     const rooms = [room("codex", "Codex", 0), room("claude", "Claude Max", 3)];
     const early = harness({ rooms, resetsAt: new Date(Date.now() + 30 * 60_000).toISOString() });
@@ -699,10 +716,10 @@ describe("quota handover", () => {
   });
 
   // 4/12 Cleo: Andy, Finn, Iris, Kate (the operator's own) were handed to Codex, kept open, and never told to continue after the 09:59 reset.
-  it("leaves the operator's own pane at its limit waiting, never handed over, and tells it to continue once its reset passed", async () => {
+  it("leaves a pane the close guard still holds for the operator at its limit waiting, tells it to continue once its reset passed, and hands it over once that hold ended", async () => {
     const rooms = [room("codex", "Codex", 0), room("claude", "Claude Max", 60)];
     const h = harness({ rooms, id: "pane:opbob001", resetsAt: new Date(Date.now() - 60_000).toISOString() });
-    noteOperatorPaneInput("pane:opbob001", "fix it\r", Date.now() - 3_600_000);
+    noteOperatorPaneInput("pane:opbob001", "fix it\r", Date.now() - 60_000);
     await h.handover.tick();
     expect(h.execute).not.toHaveBeenCalled();
     expect(h.records.get("pane:opbob001")?.value.status).toBe("NO_ROOM");
@@ -710,6 +727,11 @@ describe("quota handover", () => {
     await h.handover.tick();
     await h.handover.tick();
     expect(h.execute.mock.calls.map((call) => [call[1], call[2]])).toEqual([["space_send_to_pane", { room: felix.id, panes: ["pane:opbob001"], text: RESUME_TEXT, when: "after_turn" }]]);
+    // Operator 22/12: an hour-old line of theirs holds it neither from the handover nor from the close (4/12: handed over, yet kept open).
+    const old = harness({ rooms: [room("codex", "Codex", 0), room("claude", "Claude Max", 60)], id: "pane:opbob002" });
+    noteOperatorPaneInput("pane:opbob002", "fix it\r", Date.now() - 3_600_000);
+    await old.handover.tick();
+    expect(old.records.get("pane:opbob002")?.value.status).toBe("HANDED_OVER");
   });
 
   // 22/11: ~25 Antigravity panes stopped on "Individual quota reached, resets in 64-70h" while their pool read room; their work waited for days.

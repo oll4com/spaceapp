@@ -1,4 +1,5 @@
 import { workspaceAction } from "./workspace-navigation.js";
+import { openSettingsSection } from "./responsive-shell-fixture.js";
 import { act, configure, fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cliToggleRuntimeIds, pickNextAvailableRoomName } from "@space/contracts";
@@ -416,7 +417,7 @@ describe("Space public demo app", () => {
     await enableAdminMode();
     const resources = await openResourcesView("services");
 
-    expect(await within(resources).findByRole("heading", { name: "Services & infrastructure" })).toBeTruthy();
+    expect(await within(resources).findByRole("heading", { name: "Services" })).toBeTruthy();
     const serviceCard = (name: string) => within(resources).getByRole("heading", { name }).closest("article") as HTMLElement;
     await waitFor(() => expect(serviceCard("Storage readiness").textContent).toContain("Healthy"));
     expect(serviceCard("Storage readiness").textContent).toContain("Demo service readiness");
@@ -461,11 +462,6 @@ describe("Space public demo app", () => {
     });
 
     const view = within(resources).getByRole("combobox", { name: "Resource view" });
-    fireEvent.change(view, { target: { value: "sessions" } });
-    await waitFor(() => expect(within(resources).getByText("Space CLI sessions").closest(".resources-embedded-metric")?.textContent).toContain("Cleanup eligible"));
-    expect(within(resources).getByText("Running").parentElement?.textContent).toBe("Running3");
-
-    // Provider routing (one fixed sentence) and Connection & API (Performance's own metrics) are gone from the views.
     const values = [...(view as HTMLSelectElement).options].map((option) => option.value);
     expect(values).not.toContain("provider");
     expect(values).not.toContain("connection");
@@ -729,7 +725,7 @@ describe("Space public demo app", () => {
     const settings = await screen.findByRole("region", { name: "Settings dock" });
     const unidentifiedControls = "input:not([id]):not([name]), select:not([id]):not([name]), textarea:not([id]):not([name])";
     expect(settings.querySelectorAll(unidentifiedControls)).toHaveLength(0);
-    fireEvent.click(within(settings).getByRole("button", { name: "Default provider" }));
+    await openSettingsSection("Default provider");
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(settings.querySelectorAll(unidentifiedControls)).toHaveLength(0);
     const provider = await within(settings).findByRole("combobox", { name: "Default provider" }) as HTMLSelectElement;
@@ -739,7 +735,7 @@ describe("Space public demo app", () => {
       (within(settings).getByRole("combobox", { name: "Default provider" }) as HTMLSelectElement).value
     ).toBe("demo-direct"));
 
-    fireEvent.click(within(settings).getByRole("button", { name: "Telegram notifications" }));
+    await openSettingsSection("Telegram notifications");
     await act(async () => { await vi.dynamicImportSettled(); });
     const telegram = await within(settings).findByRole("region", { name: "Telegram notifications" });
     expect(await within(telegram).findByText("Connected")).toBeTruthy();
@@ -760,7 +756,7 @@ describe("Space public demo app", () => {
     fireEvent.submit(within(telegram).getByRole("form", { name: "Connect Telegram bot" }));
     expect((await within(telegram).findByRole("link", { name: "Open private Telegram pairing" })).getAttribute("href")).toBe("#");
 
-    fireEvent.click(within(settings).getByRole("button", { name: "Voice input" }));
+    await openSettingsSection("Voice input");
     const voice = await within(settings).findByRole("region", { name: "Voice input settings" });
     expect(within(voice).getByText("Microphone capture stays disabled in the public demo.")).toBeTruthy();
     expect(settings.querySelectorAll(unidentifiedControls)).toHaveLength(0);

@@ -6,7 +6,7 @@ This private, separately locked prefix keeps the parser on its supported TypeScr
 6 compiler and prevents npm workspace hoisting from resolving it against TypeScript 7.
 
 `npm run lint` installs this toolchain with `npm ci` before loading ESLint.
-For a scoped ESLint invocation, first run `npm --prefix scripts/lint-tools ci
---ignore-scripts --no-audit --no-fund`, then invoke the root ESLint executable.
+A scoped ESLint invocation needs no setup: run the root ESLint executable from the
+repository root, and `eslint.mjs` installs this toolchain the same way when it is missing.
 The root `typescript-api` alias supplies the same supported API to structural
 repository tests; it is never the application build compiler.

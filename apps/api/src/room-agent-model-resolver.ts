@@ -1,7 +1,9 @@
 import { spawn } from "./safe-child-process.js";
 import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { readActiveFreeOpenCodeModel } from "./opencode-free-model.js";
-import { childProcessEnv } from "./child-process-env.js";
+import { isolatedEnvironment, openCodeTitlePermission, resolveNativeOpenCodeRuntime } from "./task-title-opencode.js";
 
 export interface AdvancedMissionModelSelection {
   providerId: string | null;
@@ -91,16 +93,28 @@ export function createCachedModelSelection(options: ResolveAdvancedMissionModelO
 }
 
 
-/** One answer from `opencode run` (text only, no tools). Null when it fails or does not answer in time. */
-export function runOpenCodeText(modelId: string, prompt: string, timeoutMs: number, signal?: AbortSignal): Promise<string | null> {
+/**
+ * One answer from `opencode run` (text only). Null when it fails or does not answer in time.
+ * The prompt can hold a pane's untrusted screen, so the run gets a throwaway home and every tool request is refused, as the title maker's does.
+ */
+export async function runOpenCodeText(modelId: string, prompt: string, timeoutMs: number, signal?: AbortSignal, command?: string): Promise<string | null> {
+  // 22/12: the API's user has no `opencode` on its PATH, so the Room Agent answered nothing whenever Codex was spent.
+  const binary = command ?? await resolveNativeOpenCodeRuntime();
+  if (!binary || signal?.aborted) return null;
+  const root = await fs.mkdtemp(join(tmpdir(), "space-opencode-text-"));
+  const env = isolatedEnvironment(root, { snapshot: false, share: "disabled", instructions: [], plugin: [], mcp: {}, permission: openCodeTitlePermission,
+    agent: { "space-text": { mode: "primary", prompt: "Answer with text only; never use tools.", permission: openCodeTitlePermission } } });
+  // The title's 1500-token cap would cut a long answer.
+  delete env.OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX;
   return new Promise<string | null>((resolve) => {
     let stdout = "";
     let settled = false;
     // --standalone: OpenCode 2 would otherwise start its per-user background service for the run.
-    const child = spawn("opencode", ["run", "--standalone", "--format", "json", "--model", modelId, prompt], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...childProcessEnv(), LANG: "C.UTF-8" }
+    const child = spawn(binary, ["run", "--standalone", "--format", "json", "--model", modelId, "--agent", "space-text"], {
+      cwd: root, env, stdio: ["pipe", "pipe", "ignore"]
     });
+    child.stdin.on("error", () => { /* it exited before reading the prompt; "close" answers */ });
+    child.stdin.end(prompt);
     const finish = (value: string | null) => {
       if (settled) return;
       settled = true;
@@ -117,7 +131,7 @@ export function runOpenCodeText(modelId: string, prompt: string, timeoutMs: numb
       if (code !== 0 && !stdout.trim()) return finish(null);
       finish(openCodeRunAnswer(stdout));
     });
-  });
+  }).finally(() => fs.rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined));
 }
 
 /** The answer in `opencode run --format json` output. */

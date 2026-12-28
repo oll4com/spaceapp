@@ -86,7 +86,7 @@ package.
 | --- | --- | --- |
 | PostgreSQL (`packages/db`) | API, workers | Rooms, panes, sessions, tasks, events, audit chain (`prev_hash`/`chain_hash`), artifact metadata, memory records and `vector` embeddings with HNSW indexes. Migrations: `packages/db/migrations/*.sql` via `packages/db/src/migration-runner.ts` |
 | In-memory store (`packages/runtime/src/store.ts`) | API | Selected by `SPACE_RUNTIME_STORE=memory`, the source default; `postgres` needs `SPACE_DATABASE_URL`. Not durable |
-| Temporal histories | Temporal | Workflow state for the opt-in Room Agent mission supervisor, chat turns, Dot goals and memory jobs (the Room Agent conversation does not use Temporal) |
+| Temporal histories | Temporal | Workflow state for chat turns, Dot goals, memory jobs and missions started before 2026-12-23 |
 | CLI host buffers | Pane host | 8 MiB output ring per session (`SPACE_CLI_HOST_OUTPUT_BUFFER_BYTES`), lost if the host restarts; the API also stores transcript chunks in PostgreSQL (`pane_cli_transcript_chunks`), except for LOGIN sessions |
 | Provider-native sessions | Provider CLIs | Files under the CLI state roots in `/var/lib/spaceapp-user` (for example `~/.codex`); not in PostgreSQL backups |
 | Artifact bytes | API filesystem | Hash-identified files with a reconciliation journal ([upload reconciliation](quality/upload-reconciliation.md)) |
@@ -104,7 +104,7 @@ package.
 | CLI sessions | `apps/api/src/cli-terminal.ts` (`CliTerminalManager`), `packages/cli-host/src/client.ts` | Start, attach, input, resize, interrupt, resume over the pane-host socket |
 | Runtime registry | `apps/api/src/cli-runtime-descriptors.ts` | 15 CLI descriptors: command wrapper, auth mode, state root, native resume arguments, default model |
 | CLI wrappers | `deploy/<runtime>-vscode-parity` installed as `/opt/spaceapp/bin/<runtime>-vscode-parity` | Outer mode as `space` re-executes `sudo -n -u spaceapp-user <wrapper> --run-inner <args>`; inner mode runs the managed CLI from `/opt/spaceapp/var/cli-versions/<runtime>/current`; the droid, muse, omp, qoder and hermes wrappers run a system or home-directory binary instead |
-| Room Agent | `apps/api/src/room-agent-chat.ts` (conversation), `apps/api/src/room-agent.ts` (`TemporalRoomAgentWorkflowCoordinator`, opt-in missions), routes `/api/rooms/:id/room-agent/*` | The conversation is one streamed turn per room in the API process through Space Gateway (`/v1/chat/completions` with tools; `opencode run` text fallback); only the opt-in mission path signals the per-room supervisor workflow |
+| Room Agent | `apps/api/src/room-agent-monitor.ts` (events), `room-agent-autopilot.ts` (prompts), `room-agent.ts` (session), routes `/api/rooms/:id/room-agent/*` | Code-only room monitor and event list; its one model call answers a CLI prompt with Nous's models |
 | Chat and turn dispatch | `apps/api/src/turns.ts` | Starts `codexAppServerTurnWorkflow` and `dummyTurnWorkflow` |
 | Dot goals | `apps/api/src/dot-goals.ts` | Starts `dotGoalWorkflow` |
 | Workers | `apps/worker/src/worker.ts`, `workflows.ts`, `activities.ts` | `roomAgentSupervisorWorkflow`, `roomAgentActionWorkflow`, `codexAppServerTurnWorkflow`, `dotGoalWorkflow`, `dummyTurnWorkflow`; adapters for Codex app-server, OpenCode HTTP and CLI chat |
@@ -207,10 +207,10 @@ flowchart TD
 | --- | --- | --- |
 | Planning, code edits, tool choice inside a CLI | The provider CLI and its model | Provider process; Space sees PTY output and, for some runtimes, native session files (for example Codex rollouts) |
 | Chat replies | The model behind the adapter (Codex app-server, OpenCode, CLI chat) | Worker activities |
-| Room Agent replies | The Space Gateway model the room's tier selects | API process (`apps/api/src/room-agent-chat.ts`) |
+| Room Agent answers to CLI prompts | Nous's models, behind deterministic guardrails | API process (`apps/api/src/room-agent-autopilot.ts`) |
 | Which room actions run | The model proposes `space-room-actions` blocks; Space parses them against the action schemas and the room inventory, and the API authorizes and executes them | `apps/worker/src/room-action-bridge.ts` -> API internal route |
 | Session lifecycle (start, attach, interrupt, resume) | Space | API, pane host, runtime descriptors |
-| Durable multi-step work (Room Agent missions, Dot goals, memory jobs) | Space, through Temporal workflows with fixed retry policies | `apps/worker/src/workflows.ts` |
+| Durable multi-step work (Dot goals, memory jobs) | Space, through Temporal workflows with fixed retry policies | `apps/worker/src/workflows.ts` |
 | Managed Codex plan stages | Space's in-API controller with fenced leases | `apps/api/src/plan-execution-controller.ts` |
 | Safety and routing classifications | Optional remote decision service (Jev); its output gates specific steps | `apps/api/src/decisions-service.ts` |
 | Automatic model routing | Not applied; recorded in shadow mode only | Dots stage 7 |
@@ -259,29 +259,6 @@ sequenceDiagram
 An API restart closes the WebSocket but not the PTY; the browser reconnects and
 the host replays from its buffer. A process exit or a `RUNNING` status is not
 evidence that a task succeeded.
-
-### Room Agent turn
-
-The conversation runs in the API process, not in Temporal (`apps/api/src/room-agent-chat.ts`). The opt-in mission
-supervisor (`roomAgentSupervisorWorkflow`, `SPACE_AGENT_PANE_ENABLED`) is the only Room Agent path through Temporal.
-
-```mermaid
-sequenceDiagram
-  participant UI as Room Agent dock
-  participant API as space-api
-  participant DB as PostgreSQL
-  participant G as Space Gateway
-  participant M as model provider
-  UI->>API: POST /api/rooms/:id/room-agent/messages
-  API->>DB: record message and audit
-  API->>G: POST /v1/chat/completions (stream, tools)
-  G->>M: model request
-  M-->>G: streamed reply and tool calls
-  G-->>API: chat.completion.chunk frames
-  API->>API: run Room Agent tools (room-agent-tools.ts)
-  API-->>UI: frames over the dock's SSE route
-  API->>DB: store the turn; one ROOM_AGENT_UPDATED event
-```
 
 ### Authenticated proof
 
@@ -336,9 +313,9 @@ The detailed table is [state-ownership.md](quality/state-ownership.md). In short
 - Temporal owns workflow progress; activities record outcomes back to
   PostgreSQL.
 - Artifact metadata and bytes have separate owners and a reconciliation journal.
-- The warm-room cache is derived browser state: six warm rooms with the
-  default/maximum 96 connected panes and timed parking disabled.
-- Session revocations are process memory (see [security model](security-model.md)).
+- The warm-room cache is derived browser state: six warm rooms by default, including the active room.
+  The saved Workspace room limit sets residency; the connected-pane setting (default/maximum 96) does not evict rooms. Timed parking stays disabled.
+- Session revocations persist in PostgreSQL and are held in process memory (see [security model](security-model.md)).
 
 ## Feature status
 
@@ -354,17 +331,16 @@ Status labels:
 | Rooms (max 6) and panes (max 16 per room), deterministic names | Implemented | `packages/contracts/src/room-names.ts`, `pane-names.ts`, `packages/runtime/src/store.ts` (`ACTIVE_PANE_CAP`), `POST /api/rooms` | Rooms are not a security boundary |
 | Independent CLI pane host | Implemented | `packages/cli-host`, `deploy/codex-pane-host.service`, `scripts/verify-cli-host-service-restart.mjs` | Authenticated end-to-end continuity proof is open ([failure matrix](quality/failure-matrix.md)) |
 | Terminal reconnect watchdog | Implemented | `TerminalPane.tsx` (`TERMINAL_SOCKET_WATCHDOG_INTERVAL_MS`) | |
-| Warm-room cache (6 rooms, 96 connected panes, parking disabled) | Implemented | `apps/web/src/room-runtime-cache.ts`, `warm-room-settings.ts` | Latency gate failing on live (PERF-001); see [benchmark record](quality/claims-audit.md#warm-room-switch-benchmark) |
+| Warm-room cache (6 rooms, 96 connected panes, parking disabled) | Implemented | `apps/web/src/room-runtime-cache.ts`, `warm-room-settings.ts` | Latency gate failed on 2026-10-11 (PERF-001), passes on stable since; see [benchmark record](quality/claims-audit.md#warm-room-switch-benchmark) |
 | 15 CLI runtime adapters | Implemented | `apps/api/src/cli-runtime-descriptors.ts`, `deploy/*-vscode-parity`, `deploy/*.sudoers`; contract suite `apps/api/tests/cli-adapter-runtime-contract.test.ts` | Declarations are `DECLARED_ONLY` with structured limitations; no live proof per runtime |
 | Exact native resume: Codex, Claude Code, OpenCode, DeepSeek | Implemented | Recorded native references per runtime; `apps/api/tests/cli-resume-launch-admission.test.ts` checks each resume argv against the wrapper filter and sudoers | Live resume proof only where recorded in [runtime compatibility](quality/runtime-compatibility.md) |
 | Targeted native resume: Qwen, Gemini | Experimental | Qwen: `deploy/qwen-task-metadata.mjs` and an anchored sudoers regex; Gemini: the wrapper steers `--continue` to the recorded conversation | No live resume proof yet |
 | Exact native resume: Kimi, Grok, Cursor, Copilot, Hermes, OMP, Qoder, Muse, Droid | Planned | Provider session selection today | Needs sudoers changes and live checks ([native resume matrix](quality/native-resume-matrix.md)) |
 | Root admin shell pane | Implemented (opt-in) | `packages/cli-host/src/admin-main.ts`, `admin-policy.ts` | `SPACE_CLI_ROOT_ENABLED` |
-| Room Agent (Temporal supervisor) | Implemented (opt-in) | `apps/api/src/room-agent.ts`, `roomAgentSupervisorWorkflow` | Needs `SPACE_AGENT_PANE_ENABLED` and `SPACE_ENABLE_CODEX_TURNS`; continuation input bound: CORE-008 is recorded as fixed in `review-findings.json` but still listed open in the failure matrix |
+| Room Agent (Temporal supervisor) | Retired 2026-12-23 (code kept for missions in flight and replay) | `apps/api/src/room-agent.ts`, `roomAgentSupervisorWorkflow` | Needs `SPACE_AGENT_PANE_ENABLED` and `SPACE_ENABLE_CODEX_TURNS`; continuation input bound: CORE-008 is recorded as fixed in `review-findings.json` but still listed open in the failure matrix |
 | Room pane commands | Experimental | `SPACE_ROOM_PANE_COMMANDS_ENABLED` | Off by default; room-agent v3 notes. The Room Agent's mini router was removed on 2026-10-13: its conversation (Room Agent v2) runs every message that is not a direct command. |
 | Chat pane over Codex app-server | Implemented (opt-in) | `codexAppServerTurnWorkflow`, `packages/codex-app-server` | `SPACE_CODEX_APP_SERVER_ENABLED`, `SPACE_ENABLE_CODEX_TURNS` |
 | CLI chat turns | Implemented (opt-in) | `runCliAgentTurn` | `SPACE_ENABLE_CLI_CHAT_TURNS`; one attempt per turn |
-| Swarm execution | Experimental | `apps/api/src/swarm-routes.ts` | `SPACE_SWARM_EXECUTION_ENABLED`; stdio Codex turns only |
 | Space Dots stages 1 and 3 (identity, tool catalog) | Implemented | `apps/api/src/dots-routes.ts`, `dot-tools-gateway.ts` | Needs the PostgreSQL store; see roadmap |
 | Space Dots stage 4 (Goals) | Implemented (opt-in) | `apps/api/src/dot-goals.ts`, `dotGoalWorkflow` | `SPACE_ENABLE_CODEX_TURNS` and the PostgreSQL store |
 | Space Dots stage 2 (Chat UI) | Experimental | Chat pane | Final authenticated proof pending |
@@ -385,10 +361,9 @@ Status labels:
 | Authenticated proof broker | Implemented | `deploy/space-auth-broker`, `scripts/space-authenticated-ui-proof.mjs` | Operator host only; not part of the public installer |
 | Merge queue | Implemented | `scripts/space-queue.mjs` | Operator host only; merge commits from the resolver need owner review |
 | Desktop (Windows, Linux) and Android clients | Implemented | `apps/desktop`, `apps/mobile`, `version.json` pillars | Separate release versions |
-| Persistent session revocation | Planned | — | Today revocation is in memory per API process |
+| Persistent session revocation | Implemented | `apps/api/src/auth.ts` (`SessionRevocationStore`), migration `0154_session_revocations.sql` | While the database is unreachable, new revocations apply in memory only |
 | Per-version CLI canary | Experimental | `scripts/cli-canary.mjs`, `deploy/space-cli-canary.service`/`.timer` (repository only, not installed) | Isolated `--version`/`--help` and launch-gate checks; never promotes ([runtime compatibility](quality/runtime-compatibility.md)) |
 | Real-provider compatibility matrix | Planned | Version and static evidence in [runtime compatibility](quality/runtime-compatibility.md) | Live start/send/interrupt/resume/reconnect proofs per runtime |
 | Temporal time-skipping tests and worker-kill recovery proof | Planned | — | CORE-006 |
 | Distributed tracing, queue and recovery metrics | Planned | — | system topology |
 | Measured production RPO/RTO and full restore | Planned | — | [postgres proofs](quality/postgres-proofs.md) |
-| PERF-001 warm latency fix | Planned | — | Operator-approved bisect on an isolated staging origin |

@@ -9,8 +9,10 @@ import type { LabDns } from "./lab.js";
 export const DISPOSABLE_DOMAINS: ReadonlySet<string> = new Set(["mailinator.com", "guerrillamail.com", "guerrillamail.net", "sharklasers.com", "10minutemail.com", "tempmail.com",
   "temp-mail.org", "yopmail.com", "trashmail.com", "getnada.com", "dispostable.com", "maildrop.cc", "throwawaymail.com", "fakeinbox.com", "mintemail.com", "emailondeck.com", "mohmal.com", "tempr.email"]);
 /** Addresses nobody reads, or that must never get bulk mail. */
+// format: mail-header
 const NEVER_LOCAL = /^(no-?reply|do-?not-?reply|donotreply|postmaster|abuse|mailer-daemon|bounces?|hostmaster)$/;
 /** Shared role mailboxes: fine for B2B outreach, RISKY for consent lists (the reason says so). */
+// format: mail-header
 const ROLE_LOCAL = /^(info|sales|admin|support|contact|office|hello|marketing|billing|accounts?|team|hr|jobs|orders|shop|eshop|service)$/;
 /** Common misspellings of big providers (suggested in the reason, never fixed silently). */
 export const DOMAIN_TYPOS: Readonly<Record<string, string>> = { "gmial.com": "gmail.com", "gmai.com": "gmail.com", "gmail.co": "gmail.com", "gmail.con": "gmail.com", "gmaill.com": "gmail.com",

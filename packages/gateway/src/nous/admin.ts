@@ -6,7 +6,7 @@ import { openTenantPeriod } from "./ledger.js";
 import { NOUS_TASKS } from "./routing.js";
 import { registerSwitchRoutes } from "./switches.js";
 import { deleteTenant, deleteTenantRows } from "./tenants.js";
-import { changeTenantPlan, issueTenantKey, setTenantKeyStatus, withTenant } from "./tenant-keys.js";
+import { changeTenantPlan, FirstKeyIncompleteError, issueTenantKey, setTenantKeyStatus, withTenant } from "./tenant-keys.js";
 
 /**
  * The Nous Gateway's admin listener (plan clipboard:_0qBSFCftZuD step 4, K5-admin; install plan §5 "Admin plane"): its own port on the
@@ -57,6 +57,7 @@ const statusBody = z.object({ status: z.enum(["ACTIVE", "FROZEN", "REVOKED"]), r
 const planBody = z.object({ plan: z.enum(["TRIAL", "PERSONAL", "PRO", "ULTRA"]), allowanceMicros: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
 const periodBody = z.object({ start: z.iso.datetime(), end: z.iso.datetime(), allowanceMicros: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   topupMicros: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0) }).strict();
+// format: id-prefix
 const poolBody = z.object({ pool: z.string().regex(/^[a-z0-9-]{2,16}:(paid|trial)$/), fiveHourCapacityMicros: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict();
 const billingBody = z.object({ stripeCustomerId: z.string().regex(/^cus_[A-Za-z0-9]{1,64}$/) }).strict();
 const routeBody = z.object({ models: z.array(z.string().regex(/^[a-z0-9][a-z0-9.-]{1,79}$/)).min(1) }).strict();
@@ -108,7 +109,7 @@ export async function startAdminListener(options: AdminListenerOptions, listen: 
       return reply.code(201).header("cache-control", "no-store").send({ key: plainKey, id: key.id, plan: key.plan, region: key.region, riskTier: key.riskTier,
         rotatedFrom: key.rotatedFrom });
     } catch (error) {
-      if (error instanceof Error && /first key needs/.test(error.message)) return reply.code(400).send({ error: { code: "invalid_request", message: error.message } });
+      if (error instanceof FirstKeyIncompleteError) return reply.code(400).send({ error: { code: "invalid_request", message: error.message } });
       throw error;
     }
   });

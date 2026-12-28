@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { Client, Connection, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError } from "@temporalio/client";
+import { Client, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError } from "@temporalio/client";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import {
   createDotGoalInputSchema,
@@ -16,6 +16,7 @@ import {
 } from "@space/contracts";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import type { DotGoalsRepository, DotsRepository } from "@space/db";
+import { connectTemporal } from "./temporal-client.js";
 import { traceparentForTraceId, workflowCorrelationMemo } from "./trace-context.js";
 
 /**
@@ -36,7 +37,7 @@ export interface DotGoalWorkflowCoordinator {
 export class TemporalDotGoalWorkflowCoordinator implements DotGoalWorkflowCoordinator {
   constructor(private readonly options: { address: string; namespace: string; taskQueue: string }) {}
   private async client<T>(action: (client: Client) => Promise<T>): Promise<T> {
-    const connection = await Connection.connect({ address: this.options.address, connectTimeout: "5s" });
+    const connection = await connectTemporal(this.options.address);
     try { return await action(new Client({ connection, namespace: this.options.namespace })); }
     finally { await connection.close(); }
   }
@@ -161,7 +162,7 @@ export function createDotGoalService(deps: DotGoalServiceDeps) {
     const goal = await deps.goals.getOwned(owner, dotId, goalId);
     if (!goal) throw new DotGoalError(404, "DOT_GOAL_NOT_FOUND", "Goal was not found.");
     const next = await deps.goals.addSteering(goalId, text);
-    if (!next) throw new DotGoalError(409, "DOT_GOAL_STATE", "Guidance can be added only to an open Goal, up to 50 notes.");
+    if (!next) throw new DotGoalError(409, "DOT_GOAL_STATE", "Guidance can be added only to an open Goal.");
     await deps.workflow?.wake(goalId).catch(() => undefined);
     await deps.audit(request, "dot.goal.steer", goal.roomId, { dotId, goalId });
     return next;

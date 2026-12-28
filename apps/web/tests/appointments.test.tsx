@@ -86,8 +86,8 @@ it("lists upcoming appointments by day with their link and source, shows past on
   fireEvent.change(within(form).getByLabelText("Starts time"), { target: { value: "12:00" } });
   // The notes start with the sections the server requires (nous_msg:a6016259).
   const notesBox = within(form).getByLabelText("Notes") as HTMLTextAreaElement;
-  expect(notesBox.value).toBe("WHAT IT IS: \nTIME: \nHOW TO JOIN: \nWHY IT MATTERS: \nWHAT YOU NEED: \nSOURCE: ");
-  const filled = "WHAT IT IS: QNC quick chat\nHOW TO JOIN: Teams, no sign-in\nWHY IT MATTERS: stage 1\nWHAT YOU NEED: CV\nSOURCE: mail";
+  expect(notesBox.value).toBe("WHAT IT IS: \nTIME: \nHOW TO JOIN: \nACCOUNT: \nWHY IT MATTERS: \nWHAT YOU NEED: \nSOURCE: ");
+  const filled = "WHAT IT IS: QNC quick chat\nHOW TO JOIN: Teams\nACCOUNT: no sign-in\nWHY IT MATTERS: stage 1\nWHAT YOU NEED: CV\nSOURCE: mail";
   fireEvent.change(notesBox, { target: { value: filled } });
   fireEvent.click(within(form).getByRole("button", { name: "Add" }));
   await waitFor(() => expect(calls.find((call) => call.method === "POST")?.body).toEqual({ title: "QNC Engineering quick chat", startsAt: "2026-11-04T05:00:00.000Z",
@@ -521,8 +521,8 @@ it("opens an appointment's whole record from its row: every section, its links, 
     fireEvent.click(await screen.findByRole("button", { name: "Future Health workshop: open details" }));
     const record = screen.getByRole("article", { name: "Future Health workshop: details" });
     expect(within(record).getByText(/17:00–?\s*\(Asia$1Jakarta\) · 14:00 Asia\/Dubai/)).toBeTruthy();
-    expect([...record.querySelectorAll("dt")].map((item) => item.textContent)).toEqual(["ΤΙ ΕΙΝΑΙ", "ΩΡΑ", "ΕΙΣΟΔΟΣ", "ΓΙΑΤΙ ΑΞΙΖΕΙ", "ΤΙ ΧΡΕΙΑΖΕΣΑΙ", "ΠΗΓΗ", "PREP FILE"]);
-    expect(within(record).getByText(/Λογαριασμός: lab@example.invalid/)).toBeTruthy();
+    expect([...record.querySelectorAll("dt")].map((item) => item.textContent)).toEqual(["ΤΙ ΕΙΝΑΙ", "ΩΡΑ", "ΕΙΣΟΔΟΣ", "Λογαριασμός", "ΓΙΑΤΙ ΑΞΙΖΕΙ", "ΤΙ ΧΡΕΙΑΖΕΣΑΙ", "ΠΗΓΗ", "PREP FILE"]);
+    expect(within(record).getByText(/lab@example.invalid/)).toBeTruthy();
     const links = within(record).getAllByRole("link", { name: "https://hack2skill.com/event/futurehealthchallenge/dashboard/interactions" });
     expect(links.length).toBeGreaterThan(1);
     expect(links.every((link) => link.getAttribute("target") === "_blank")).toBe(true);

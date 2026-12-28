@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { cliToggleRuntimeIds, systemHealthServiceSchema } from "@space/contracts";
 import { cliCanaryHealth, cliHealthChecks } from "../src/cli-canary-health.js";
 
 // ADAPTER-001: System Health shows each CLI's newest weekly canary verdict, so a BLOCKED or stale one is seen.
@@ -32,7 +33,7 @@ describe("CLI canary health check", () => {
       expect(health.status).toBe("warning");
       expect(health.detail).toBe("Needs review: kimi verdict 17 days old; qwen BLOCKED (PATCH_REBASE_REQUIRED)");
       expect(health.values).toEqual([
-        { label: "Last run", value: "2026-10-25T02:00:00.000Z" },
+        { label: "Last run", value: "2026-10-25T02:00:00.000Z", at: "2026-10-25T02:00:00.000Z" },
         { label: "claude", value: "PASS · 2.1.323" },
         { label: "codex", value: "PASS · 2.0.0 (runs 1.0.0)" },
         { label: "gemini", value: "PASS · 1.5.7" },
@@ -40,6 +41,16 @@ describe("CLI canary health check", () => {
         { label: "kimi", value: "PASS · 2.0.0 (runs 1.0.0)" },
         { label: "qwen", value: "BLOCKED · 0.26.1 (runs 0.23.2-space.2)" }
       ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("shows every CLI, past the eleventh too, in System Health's own schema", async () => {
+    const dir = await reportsDir(cliToggleRuntimeIds.map((id) => verdict(id.slice("cli:".length), "2026-10-25T02:00:00Z")));
+    try {
+      const health = systemHealthServiceSchema.parse({ id: "cli-canary", label: "CLI canary", checkedAt: new Date(now).toISOString(), ...await cliCanaryHealth(dir, now) });
+      expect(health.values).toHaveLength(cliToggleRuntimeIds.length + 1);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

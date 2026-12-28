@@ -30,14 +30,16 @@ export function ClockWidget({
     loadWidgetConfig("clock", DEFAULT_CLOCK_CONFIG)
   );
 
+  // The minimized and docked clocks show no seconds, so they render once a minute.
+  const showsSeconds = config.showSeconds && !state.minimized && !state.dockedToRail;
   useEffect(() => {
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        setTime(new Date());
-      }
+      if (document.visibilityState !== "visible") return;
+      const now = new Date();
+      setTime((prev) => (showsSeconds || Math.floor(now.getTime() / 60_000) !== Math.floor(prev.getTime() / 60_000) ? now : prev));
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [showsSeconds]);
 
   const updateConfig = (patch: Partial<ClockWidgetConfig>) => {
     setConfig((prev) => {

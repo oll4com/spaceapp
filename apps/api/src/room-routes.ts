@@ -173,6 +173,8 @@ export type RoomDeleteDeps = {
   /** The pane close guard (pane-routes DELETE /api/panes/:id): a room whose pane may not close is not deleted, closed panes included (they reopen when due). */
   assertPaneMayClose?: (pane: Pane) => Promise<void>;
   publish?: (event: Event) => void;
+  /** Φ1.4: each open pane's close chain runs before the room goes (its cards, plan steps and requests would be left behind otherwise). */
+  closePaneWork?: { current: ((roomId: string, paneId: string) => Promise<void>) | null };
 };
 
 /** Deletes a room the one way: stop its browsers, delete it, drop proof state, audit room.delete, then detach its CLIs in the background. */
@@ -181,7 +183,7 @@ export async function deleteRoomWithTeardown(deps: RoomDeleteDeps, roomId: strin
   audit: (input: { action: string; targetType: string; targetId: string; metadata: Record<string, unknown> }) => Promise<void>;
 }): Promise<Room> {
   const { config, store, browserSessionManager, cliTerminalManager, cliRenderAi, youtubePlaybackStore, youtubeAccountStore, browserAccountStore } = deps;
-  const panes = await store.listPanes(roomId, true);
+  const panes = await store.listPanes(roomId, true, true);
   if (!ctx.force) for (const pane of panes) await deps.assertPaneMayClose?.(pane);
   const cliSessions: PaneCliSession[] = [];
   const browserSessions: PaneBrowserSession[] = [];
@@ -205,6 +207,10 @@ export async function deleteRoomWithTeardown(deps: RoomDeleteDeps, roomId: strin
     browserStopSkippedHostDown += 1;
     ctx.log.warn({ err: error, roomId, paneId: session.paneId }, "browser session stop skipped during room delete: the Browser Host is unavailable");
   })));
+  // Awaited, not published: the cascade deletes the panes, and the room's owner the chain reads, right after.
+  for (const pane of panes.filter((entry) => !entry.isClosed)) {
+    await deps.closePaneWork?.current?.(roomId, pane.id).catch((error: unknown) => ctx.log.warn({ err: error, roomId, paneId: pane.id }, "A deleted room's pane work could not end."));
+  }
   const room = await store.deleteRoom(roomId);
   // Published, not stored: open room lists reload; a stored unknown type would break older code reading the events table.
   deps.publish?.(eventSchema.parse({ id: makeSpaceId("event"), roomId: null, paneId: null, turnId: null, workflowId: null,
@@ -262,6 +268,7 @@ export function registerRoomManagementRoutes(app: FastifyInstance, options: {
   browserAccountStore: YouTubeAccountStore;
   assertPaneMayClose?: (pane: Pane) => Promise<void>;
   publish?: (event: Event) => void;
+  closePaneWork?: { current: ((roomId: string, paneId: string) => Promise<void>) | null };
   /** An urgent line in the room owner's Nous inbox (its turn starts within seconds). */
   nousNotice?: (owner: string, key: string, line: string) => Promise<void>;
 }) {

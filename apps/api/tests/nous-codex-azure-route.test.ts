@@ -4,7 +4,7 @@ import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { nousProviderRooms } from "../src/nous/tokens.js";
 import { codexAzureOpen } from "../src/nous/codex-azure-route.js";
 
-vi.mock("../src/gateway/managed-codex-catalog.js", () => ({ readManagedCatalog: vi.fn() }));
+vi.mock("../src/gateway/managed-codex-catalog.js", async (original) => ({ ...await original<typeof import("../src/gateway/managed-codex-catalog.js")>(), readManagedCatalog: vi.fn() }));
 const { readManagedCatalog } = await import("../src/gateway/managed-codex-catalog.js");
 
 /** Operator 15/12 «ανοιξε codex με azure provider», 16/12 «γιατί ανοίγεις opencode και οχι codex»: Codex subscription at 0%, Azure serves. */

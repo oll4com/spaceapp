@@ -10,11 +10,12 @@ const sweepCommand = "/usr/bin/sudo";
 const sweepExecutable = `${SPACE_INSTALL_ROOT}/bin/space-cli-process-sweep`;
 const sweepTimeoutMs = 60_000;
 
-export const cliProcessSweepExclusionPatterns: readonly RegExp[] = [
-  /chrome[_-]devtools[_-]mcp/i,
-  /deepseek[_-]harness/i,
-  /\bdsh\b/i
-];
+/** Programs whose command line may name a runtime but which no sweep ends. */
+const excludedPrograms = ["chrome-devtools-mcp", "deepseek-harness"];
+const isExcluded = (args: string): boolean => {
+  const line = args.toLowerCase();
+  return excludedPrograms.some((name) => line.replaceAll("_", "-").includes(name)) || line.split(/\W+/).includes("dsh");
+};
 
 export interface RuntimeProcessTableRow {
   pid: number;
@@ -47,7 +48,7 @@ const scriptInterpreters = new Set(["node", "nodejs", "bun", "deno", "python", "
 export function matchRuntimeProcessArgs(runtimeId: string | null | undefined, args: string): boolean {
   const descriptor = runtimeId ? findCliRuntimeDescriptor(runtimeId) : null;
   if (!descriptor) return false;
-  if (cliProcessSweepExclusionPatterns.some((pattern) => pattern.test(args))) return false;
+  if (isExcluded(args)) return false;
   if (args.includes(descriptor.commandName)) return true;
   // Only the runtime's own executable (or the script an interpreter runs) and the broker's exec target count. A word
   // or path elsewhere in a command line (a commit message, `space-mail-copilot-mcp.mjs`, `cat .../droid-log.json`, an

@@ -570,10 +570,8 @@ export function createCliBrowserCdpTargetFilter(sendToChrome: (message: Record<s
         }
         return null;
       }
-      const head = text.slice(0, 32);
-      const reply = /^\{"id":(\d+)/.exec(head);
-      if (reply) {
-        const id = Number(reply[1]);
+      if (typeof outer.id === "number") {
+        const id = outer.id;
         if (objectRequests.size > 0) {
           try {
             const message = JSON.parse(text) as { sessionId?: unknown; result?: { result?: { objectId?: unknown }; object?: { objectId?: unknown }; exceptionDetails?: unknown } };
@@ -611,7 +609,7 @@ export function createCliBrowserCdpTargetFilter(sendToChrome: (message: Record<s
           return JSON.stringify({ ...message, result: { ...message.result, targetInfos: message.result.targetInfos.filter((info) => !isForeignPage(info)) } });
         } catch { return text; }
       }
-      if (text.startsWith('{"method":"Runtime.executionContextCreated"')) {
+      if (outer.method === "Runtime.executionContextCreated") {
         // The mask goes in before the client learns of the world, so Chrome runs it ahead of the client's first call there.
         try {
           const event = JSON.parse(text) as { method?: unknown; params?: { context?: { id?: unknown; name?: unknown; uniqueId?: unknown; auxData?: { isDefault?: unknown } } }; sessionId?: unknown };
@@ -630,7 +628,7 @@ export function createCliBrowserCdpTargetFilter(sendToChrome: (message: Record<s
         } catch { /* not a frame this filter reads */ }
         return text;
       }
-      if (text.startsWith('{"method":"Runtime.executionContextDestroyed"') || text.startsWith('{"method":"Runtime.executionContextsCleared"')) {
+      if (outer.method === "Runtime.executionContextDestroyed" || outer.method === "Runtime.executionContextsCleared") {
         try {
           const event = JSON.parse(text) as { method?: string; sessionId?: string; params?: { executionContextId?: number; executionContextUniqueId?: string } };
           if (event.sessionId) {
@@ -648,7 +646,7 @@ export function createCliBrowserCdpTargetFilter(sendToChrome: (message: Record<s
         } catch { /* not a frame this filter reads */ }
         return text;
       }
-      if (!head.startsWith('{"method":"Target.')) return text;
+      if (!outer.method?.startsWith("Target.")) return text;
       let event: { method: string; params?: Record<string, unknown>; sessionId?: unknown };
       try { event = JSON.parse(text); } catch { return text; }
       const params = event.params ?? {};
@@ -763,7 +761,7 @@ export function createCliBrowserCdpProxy(options: CliBrowserCdpProxyOptions): Cl
     }
     // A plain CLI pane (the wrapper sends its own id) drives its own browser pane, the one space_browser_start uses; never another agent's.
     if (pane.id === claims.paneId && !options.isBrowserPane(pane)) {
-      const own = ownBrowserPane(await options.store.listPanes(claims.roomId, false), claims.paneId, options.controlActivity);
+      const own = ownBrowserPane(await options.store.listPanes(claims.roomId, false, true), claims.paneId, options.controlActivity);
       if (!own) return { refused: "PANE_NOT_FOUND", reason: "This pane has no browser of its own and the room's browsers are other agents': start yours with space_browser_start." };
       pane = own;
     }
@@ -858,6 +856,8 @@ export function createCliBrowserCdpProxy(options: CliBrowserCdpProxyOptions): Cl
       after?.();
     };
     socket.on("message", (data, isBinary) => {
+      // A refused client may keep sending until its close frame: nothing of it is kept.
+      if (socket.readyState !== socket.OPEN) return;
       if (upstream && upstream.readyState === upstream.OPEN) forward(data, isBinary);
       else pending.push({ data, isBinary });
     });

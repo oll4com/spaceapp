@@ -51,11 +51,17 @@ export const nousContactsQuerySchema = z.object({ q: z.string().trim().max(200).
 export const nousContactMessagesQuerySchema = z.object({ address: nousContactAddressSchema, before: z.string().max(400).optional() });
 
 /** Mailbox providers: an address there is a person, never a company domain. */
-const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|mac|aol|proton|protonmail|pm|gmx|web|mail|yandex|zoho|tutanota|tuta|fastmail|hey|qq|163|126|naver|libero|virgilio|otenet|windowslive|rocketmail|inbox|seznam|wp|o2|t-online|orange|free|laposte|btinternet|comcast|verizon|att|sbcglobal)\.[a-z.]+$/;
-export const nousContactFreeMail = (domain: string) => FREE_MAIL.test(domain.toLowerCase());
+const FREE_MAIL = new Set(["gmail", "googlemail", "yahoo", "ymail", "hotmail", "outlook", "live", "msn", "icloud", "me", "mac", "aol", "proton", "protonmail", "pm", "gmx", "web", "mail", "yandex", "zoho",
+  "tutanota", "tuta", "fastmail", "hey", "qq", "163", "126", "naver", "libero", "virgilio", "otenet", "windowslive", "rocketmail", "inbox", "seznam", "wp", "o2", "t-online", "orange", "free", "laposte",
+  "btinternet", "comcast", "verizon", "att", "sbcglobal"]);
+/** By the registrable domain's own name: gmail.com and yahoo.co.uk, not mail.anthropic.com. */
+export const nousContactFreeMail = (domain: string) => FREE_MAIL.has(nousContactRegistrable(domain).split(".")[0]!);
 /** Automatic senders (sign-in links, receipts robots, bounces): listed per company under «Αυτόματα», apart from people. */
-const AUTOMATIC = /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|automated|auto[-_.]?confirm)([-+_.].*)?$/;
-export const nousContactAutomatic = (address: string) => AUTOMATIC.test(address.toLowerCase().split("@")[0] ?? "");
+const AUTOMATIC = new Set(["noreply", "donotreply", "mailerdaemon", "postmaster", "bounce", "bounces", "notification", "notifications", "notify", "automated", "autoconfirm"]);
+export const nousContactAutomatic = (address: string) => {
+  const parts = (address.toLowerCase().split("@")[0] ?? "").split(/[-+_.]/);
+  return parts.some((_, end) => AUTOMATIC.has(parts.slice(0, end + 1).join("")));
+};
 export const nousContactDomainOf = (address: string): string => address.toLowerCase().split("@")[1] ?? "";
 /** The registrable domain (mail.anthropic.com → anthropic.com); the host itself when it has no public suffix. */
 export function nousContactRegistrable(host: string): string {
@@ -79,11 +85,14 @@ export function nousContactNameFromDomain(domain: string): string {
   const label = nousContactRegistrable(domain).split(".")[0] ?? domain;
   return label.split("-").map((part) => part ? part[0]!.toUpperCase() + part.slice(1) : part).join(" ");
 }
-const AI = /\b(anthropic|openai|deepmind|mistral|cohere|xai|x\.ai|groq|deepseek|perplexity|hugging ?face|together ?ai|fireworks|replicate|openrouter|elevenlabs|stability|moonshot|minimax|cerebras|sambanova|ai21|nvidia)\b/i;
-const CLOUD = /\b(aws|amazon web services|azure|google cloud|gcp|digitalocean|hetzner|ovh\w*|oracle cloud|scaleway|vultr|linode|akamai|ibm cloud|alibaba cloud|cloudflare|upcloud|vercel|netlify|render|fly\.io|railway)\b/i;
+const AI = new Set(["anthropic.com", "claude.com", "claude.ai", "openai.com", "deepmind.com", "mistral.ai", "cohere.com", "x.ai", "groq.com", "deepseek.com", "perplexity.ai", "huggingface.co", "together.ai",
+  "fireworks.ai", "replicate.com", "openrouter.ai", "elevenlabs.io", "stability.ai", "moonshot.ai", "kimi.ai", "minimax.io", "cerebras.ai", "sambanova.ai", "ai21.com", "nvidia.com"]);
+const CLOUD = new Set(["amazonaws.com", "azure.com", "digitalocean.com", "hetzner.com", "ovhcloud.com", "ovh.com", "ovh.net", "scaleway.com", "vultr.com", "linode.com", "akamai.com", "alibabacloud.com",
+  "cloudflare.com", "upcloud.com", "vercel.com", "netlify.com", "render.com", "fly.io", "railway.com", "railway.app"]);
 /** A first category for a company found by Space; the operator changes it. */
-export function nousContactCategoryGuess(name: string, source: NousContactSource): NousContactCategory {
-  if (AI.test(name)) return "AI_PROVIDER";
-  if (CLOUD.test(name)) return "CLOUD";
+export function nousContactCategoryGuess(domains: string[], source: NousContactSource): NousContactCategory {
+  const own = domains.map(nousContactRegistrable);
+  if (own.some((domain) => AI.has(domain))) return "AI_PROVIDER";
+  if (own.some((domain) => CLOUD.has(domain))) return "CLOUD";
   return source === "INVESTORS" ? "INVESTOR" : source === "PROGRAMS" ? "PROGRAM" : "OTHER";
 }

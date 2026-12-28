@@ -35,7 +35,7 @@ const WEEK_CHIPS = 4;
 // -1 back, 1 on, 0 when the move is short or mostly vertical (the page and the list below keep their vertical scroll).
 const horizontalStep = (dx: number, dy: number) => (Math.abs(dx) >= 50 && Math.abs(dx) > 2 * Math.abs(dy) ? Math.sign(dx) : 0);
 const kindStyle = (kind: Appointment["kind"]) => ({ "--appt-kind": APPOINTMENT_KIND_COLORS[kind] }) as CSSProperties;
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ς/g, "σ");
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ς", "σ");
 
 /** Keyword search (operator 7/11 11:57 BKK, nous_msg:a36ca9d47a2f4a349f5fc378): every word, case- and accent-free, somewhere in the title, the
  * place or link, the notes (company, contacts, links), the source, or the kind and format names in English or the interface language. */

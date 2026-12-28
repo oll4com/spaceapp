@@ -31,6 +31,8 @@ describe("Security Copilot contracts", () => {
     const id = `sha256:${"d".repeat(64)}`;
     const vuln = { id: "CVE-2026-53612", pkg: "bsdutils", installed: "1:2.41-5", fixed: "2.41.5-0+deb13u1", severity: "HIGH" };
     expect(securityInventorySchema.parse({ ...inventory, images: [{ ref: "pgvector/pgvector:0.8.3", id, vulns: [vuln] }] }).images![0]!.vulns).toHaveLength(1);
+    // A live image had 2,106 findings on 23/12: past the old 3,000 the rest was cut without a word.
+    expect(securityImageScanSchema.parse({ alias: "local", images: [{ id, vulns: Array(3001).fill(vuln) }] }).images[0]!.vulns).toHaveLength(3001);
     expect(securityInventorySchema.safeParse({ ...inventory, images: [{ ref: "pg; reboot", id }] }).success).toBe(false);
     expect(securityImageScanSchema.safeParse({ alias: "local", images: [{ id, vulns: [{ ...vuln, pkg: "$(curl x)" }] }] }).success).toBe(false);
     expect(securityImageScanSchema.safeParse({ alias: "local", images: [] }).success).toBe(false);

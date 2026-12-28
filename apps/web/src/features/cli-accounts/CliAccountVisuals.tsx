@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import "./cli-accounts.css";
 import { Check } from "../ui-theme/app-icons.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import {
   CLI_ACCOUNT_BLOCKED_COLOR,
   cliAccountAvailabilityColor,
@@ -68,12 +69,13 @@ export function CliAccountMeter({ availability }: { availability: CliAccountAvai
 
 // Explains the colour scale once: empty to full quota, red when the account cannot be used now.
 export function CliAccountColorLegend() {
+  const t = useUiText();
   return (
     <span className="cli-account-legend" aria-hidden="true">
       <span className="cli-account-legend-dot is-blocked" />
-      <span>Unavailable</span>
+      <span>{t("Unavailable")}</span>
       <span className="cli-account-legend-scale" />
-      <span>Full quota</span>
+      <span>{t("Full quota")}</span>
     </span>
   );
 }

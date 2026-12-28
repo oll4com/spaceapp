@@ -22,7 +22,6 @@ const exhausted = (state: AccountState, nowSec: number) =>
 // 4/12-6/12: Google answers 403 VALIDATION_REQUIRED "Verify your account to continue." for gemini-4-hydrogen-high on every account (no success since
 // 4/12 07:58Z) while gemini-4-hydrogen serves on the same accounts, so the account rests for that model only; with none left the model list hides it.
 const VERIFY_REST_MS = 30 * 60_000;
-const VERIFY_REQUIRED = /VALIDATION_REQUIRED|Verify your account/i;
 
 export function createAntigravityPoolAccess(options: { pool: AccountPool; repository: GatewayRepository; sticky: StickyStore; now: () => number }) {
   const { pool, sticky, now } = options;
@@ -72,12 +71,13 @@ export function createAntigravityPoolAccess(options: { pool: AccountPool; reposi
    */
   async function recordFailure(account: GatewayAccountRecord, group: AntigravityQuotaGroup, status: number, text: string, model: string | null = null):
     Promise<{ failover: boolean; retryWith?: GatewayAccountRecord | null }> {
-    let message: string;
-    try { message = String(((JSON.parse(text) as Json).error as Json | undefined)?.message ?? ""); } catch { message = text.slice(0, 300); }
+    let error: Json | undefined;
+    try { error = (JSON.parse(text) as Json).error as Json | undefined; } catch { /* not Google's JSON: only the HTTP status decides */ }
+    // Google's ErrorInfo reasons: VALIDATION_REQUIRED, TOS_VIOLATION (its own Gemini CLI reads the same ones).
+    const reasons = (Array.isArray(error?.details) ? error.details as Json[] : []).map((detail) => detail?.reason);
     if (status === 429) {
-      const resetIn = parseResetsIn(message);
-      const quota = /quota|RESOURCE_EXHAUSTED/i.test(message) || text.includes("RESOURCE_EXHAUSTED");
-      if (quota) {
+      const resetIn = parseResetsIn(String(error?.message ?? ""));
+      if (error?.status === "RESOURCE_EXHAUSTED") {
         const resetAt = new Date(now() + (resetIn ?? 3600) * 1000).toISOString();
         const windows: Array<{ quotaKey: AntigravityQuotaGroup; window: "PRIMARY" | "SECONDARY"; usedPercent: number; resetAt: string; windowMinutes: number }> = [
           { quotaKey: group, window: "PRIMARY", usedPercent: 100, resetAt, windowMinutes: 300 }
@@ -96,11 +96,11 @@ export function createAntigravityPoolAccess(options: { pool: AccountPool; reposi
     // A free account answers 404 NOT_FOUND for a model offered only on paid plans: try another account.
     if (status === 404 && isGatewayFreePlan(account.planType)) return { failover: true };
     // Google suspends the account itself (25/11: every Pro-only call failed with this); retrying it only adds traffic, so it leaves rotation.
-    if (status === 403 && /violation of Terms of Service|disabled in this account/i.test(message)) {
+    if (status === 403 && reasons.includes("TOS_VIOLATION")) {
       await pool.markPermanentFailure(account, "account_suspended", false);
       return { failover: true };
     }
-    if (status === 403 && model && VERIFY_REQUIRED.test(text)) verifyRest.set(`${account.id}\n${model}`, now() + VERIFY_REST_MS);
+    if (status === 403 && model && reasons.includes("VALIDATION_REQUIRED")) verifyRest.set(`${account.id}\n${model}`, now() + VERIFY_REST_MS);
     if (status === 403 || status >= 500) {
       pool.markTransientError(account.id);
       return { failover: true };

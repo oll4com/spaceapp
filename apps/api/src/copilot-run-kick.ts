@@ -1,4 +1,5 @@
 import type { Pane, Room } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { atEmptyPrompt } from "./room-agent-autopilot.js";
 import { noteModelState } from "./model-unavailable.js";
 import type { RoomPaneObservation } from "./room-pane-control.js";
@@ -100,8 +101,12 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
     try {
       for (const room of await deps.store.listRooms()) {
         if (!room.ownerUserId) continue;
+        let panes: Pane[];
         // Closed panes too: nobody works on their run, and without an end it reads RUNNING for good.
-        for (const pane of (await deps.store.listPanes(room.id, true)).filter((candidate) => candidate.mode === deps.mode)) {
+        try { panes = await deps.store.listPanes(room.id, true); }
+        // A temporary room may be deleted between the two reads.
+        catch (error) { if (error instanceof SpaceNotFoundError) continue; throw error; }
+        for (const pane of panes.filter((candidate) => candidate.mode === deps.mode)) {
           try {
             if (pane.isClosed) {
               const { run } = await deps.runView(room.ownerUserId, pane);

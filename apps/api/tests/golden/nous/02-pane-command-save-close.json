@@ -106,7 +106,7 @@
         "closed": true,
         "state": "IDLE",
         "prompts": [
-          "Run the unit tests and report the result.",
+          "Run the unit tests and report the result.\n\n(Space: when this work is done, after your last report (space-progress), save what changed to Space Memory (space-memory-save) before you end the turn.)",
           "save to memory"
         ]
       }

@@ -22,6 +22,7 @@ import {
 } from "../ui-theme/app-icons.js";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { formatAppTime } from "../date-time-settings/date-time-settings.js";
 import { errorMessage } from "./admin-operation-utils.js";
 import { startCliUpdateRun, useCliUpdatePanelOpen, useCliUpdateRun } from "./cli-update-run.js";
 
@@ -52,8 +53,10 @@ function presentCustom(entry: { custom: CliUpdateAllEndpoint["custom"] }) {
   return entry.custom.filter((item) => item.present);
 }
 
-function versionState(entry: CliUpdateAllEndpoint): { tone: string; label: string } {
+function versionState(entry: CliUpdateAllEndpoint): { tone: string; label: string; title?: string } {
   if (entry.updateAvailable) return { tone: "warn", label: "Update available" };
+  if (entry.updateHeld) return { tone: "muted", label: "Newer version on hold",
+    title: `${entry.availableVersion} is out. Space keeps ${entry.installedVersion} until its own changes are ready for the new version.` };
   if (!entry.managed) return { tone: "muted", label: "Standalone" };
   if (!entry.installedVersion) return { tone: "muted", label: "Not installed" };
   if (!entry.availableVersion) return { tone: "muted", label: "Latest unknown" };
@@ -71,7 +74,7 @@ function plural(count: number, noun: string) {
 }
 
 function clock(iso: string) {
-  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return formatAppTime(iso, { hour: "2-digit", minute: "2-digit" });
 }
 
 function StatusIcon({ status }: { status: CheckStatus }) {
@@ -169,6 +172,7 @@ export function CliUpdateAllPanel({
     () => cliTypes.filter((entry) => entry.updateAvailable && entry.managed && entry.installedVersion),
     [cliTypes]
   );
+  const heldUpdates = cliTypes.filter((entry) => entry.updateHeld);
   const allSelected = managedTypes.length > 0 && managedTypes.every((entry) => selected.has(entry.key));
 
   const filteredCliTypes = useMemo(() => {
@@ -215,6 +219,7 @@ export function CliUpdateAllPanel({
             <small>
               Checked {clock(detection.detectedAt)} · {plural(cliTypes.length, "CLI type")} ·{" "}
               {plural(presentCustomCount, "custom procedure")} protected in {plural(customTypes.length, "CLI")}
+              {heldUpdates.length ? ` · ${heldUpdates.map((entry) => entry.displayName).join(", ")} on hold: Space must adapt the newer version first` : ""}
             </small>
           ) : null}
         </div>
@@ -361,7 +366,7 @@ export function CliUpdateAllPanel({
                       </>
                     ) : null}
                   </span>
-                  <span className={`cli-upd-tag ${state.tone}`}>
+                  <span className={`cli-upd-tag ${state.tone}`} title={state.title}>
                     {state.tone === "ok" ? <Check aria-hidden="true" /> : state.tone === "warn" ? <ArrowUp aria-hidden="true" /> : null}
                     {state.label}
                   </span>

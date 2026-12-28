@@ -2,10 +2,11 @@ import { sentryWebBuild } from "./vite.sentry.js";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { searchForWorkspaceRoot } from "vite";
+import { searchForWorkspaceRoot, type Rollup } from "vite";
 import { defineConfig } from "vitest/config";
 import { retainOpenTabAssets } from "./vite.asset-retention.js";
 import { chunkFingerprints } from "./vite.chunk-fingerprints.js";
+import { entrySharedChunk, stableImports } from "./vite.stable-imports.js";
 import react from "@vitejs/plugin-react";
 import { demoBundleBoundaryPlugin } from "./vite.demo-boundary.js";
 
@@ -32,8 +33,9 @@ export function serverFsAllow(): string[] {
 
 export default defineConfig(async ({ command }) => {
   const sentry = await sentryWebBuild(process.env, command);
+  const entryShared = entrySharedChunk();
   return {
-  plugins: [react(), demoBundleBoundaryPlugin(), retainOpenTabAssets(), chunkFingerprints(), ...sentry.plugins],
+  plugins: [react(), demoBundleBoundaryPlugin(), stableImports(), retainOpenTabAssets(), chunkFingerprints(), ...sentry.plugins],
   // The icon package ships as source; the alias keeps worktrees (which share live node_modules) resolving this checkout.
   resolve: { alias: [{ find: /^@space\/icons$/, replacement: fileURLToPath(new URL("../../packages/icons/src/app-icons.tsx", import.meta.url)) }] },
   build: {
@@ -42,7 +44,7 @@ export default defineConfig(async ({ command }) => {
     cssCodeSplit: true,
     rollupOptions: {
       output: {
-        manualChunks: manualChunkForModule
+        manualChunks: (id: string, api: Rollup.ManualChunkMeta) => manualChunkForModule(id) ?? entryShared(id, api)
       }
     }
   },

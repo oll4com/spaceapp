@@ -1,3 +1,4 @@
+import { CLAUDE_POOL_AT_LIMIT } from "./claude-proxy.js";
 import type { FastifyInstance } from "fastify";
 import type { GatewayRepository, GatewayApiKeyRecord, GatewayAccountRecord, GatewayRequestLogQuery } from "@space/db";
 import { createAdminGuard } from "../../admin/codex-sign-in.js";
@@ -19,7 +20,7 @@ export function registerClaudeRecoveryProbe(app: FastifyInstance, input: { repos
     const latest: GatewayRequestLogQuery & { project: string } = { project: pane, limit: 1, filter: { from: new Date(Date.parse(start)).toISOString(), providers: ["CLAUDE"] } };
     const [log] = await input.repository.listRequestLogs(latest);
     if (!log?.apiKeyId || log.project !== pane || log.errorCode !== "usage_limit_reached" || Date.parse(log.requestedAt) > Date.parse(stop)
-      || !/Claude accounts? in Space Gateway reached (?:its|their) usage limit/.test(log.errorMessage ?? "")) return { ready: false };
+      || !CLAUDE_POOL_AT_LIMIT.some((said) => log.errorMessage?.includes(said))) return { ready: false };
     const key = (await input.repository.listApiKeys()).find(k => k.id === log.apiKeyId);
     if (!key?.isActive || (key.enforcedModel && key.enforcedModel !== log.model) || (key.expiresAt && Date.parse(key.expiresAt) <= input.now()) || (key.allowedProviders?.length && !key.allowedProviders.includes("claude"))) return { ready: false };
     try { const model = key.enforcedModel ?? log.model; assertModelAllowed(key, model); checkKeyLimits(key, model, new Date(input.now()).toISOString()); }

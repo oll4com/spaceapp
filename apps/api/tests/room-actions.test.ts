@@ -632,7 +632,7 @@ describe("Room action executor", () => {
     expect(sendInput).toHaveBeenCalledWith(cliSession.sessionId, "\u001b", "req:stop-mission", null, expect.any(String));
     expect(interrupt).not.toHaveBeenCalled();
     expect(store.getActivePaneCliSession(cliPane.id)).toMatchObject({ sessionId: cliSession.sessionId, isActive: true });
-    expect(result.results).toMatchObject([{ status: "BLOCKED", statusReason: "Stopped by operator." }]);
+    expect(result.results).toMatchObject([{ status: "BLOCKED", statusReason: "Stopped by operator.", evidence: { failureCode: "TASK_INTERRUPTED" } }]);
     expect(store.listRoomAgentActions(mission.id)[0]).toMatchObject({
       status: "BLOCKED",
       statusReason: "Stopped by operator."

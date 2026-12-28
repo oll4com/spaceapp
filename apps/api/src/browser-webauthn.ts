@@ -29,8 +29,10 @@ export const parseBridgedCredential = (value: unknown) => {
   const credential = value && typeof value === "object" ? jsonObject(value) : null;
   return credential && typeof credential.id === "string" && credential.response && typeof credential.response === "object" ? credential : null;
 };
-/** Only an error's name reaches the page (NotAllowedError when the name is not a plain DOMException-like name). */
-export const bridgedErrorName = (value: unknown) => typeof value === "string" && /^[A-Za-z]{1,40}Error$/.test(value) ? value : "NotAllowedError";
+/** The error names navigator.credentials gives a page (WebAuthn Level 3) and the bridge's own timeout; only these reach the page. */
+const WEBAUTHN_ERRORS = new Set(["AbortError", "ConstraintError", "DataError", "EncodingError", "InvalidStateError", "NotAllowedError", "NotReadableError", "NotSupportedError",
+  "OperationError", "SecurityError", "TimeoutError", "TypeError", "UnknownError"]);
+export const bridgedErrorName = (value: unknown) => typeof value === "string" && WEBAUTHN_ERRORS.has(value) ? value : "NotAllowedError";
 export interface WebAuthnReport { id: number; kind: "get" | "create"; state: "start" | "settled" | "cancelled" }
 
 /** Names of the binding and the page global, random per browser host so a page cannot count on them. */
@@ -71,7 +73,8 @@ export const webAuthnShowExpression = (key: string, text: { message: string; can
 /**
  * Page-world script (Page.addScriptToEvaluateOnNewDocument, main world): wraps navigator.credentials.get/create, reports start and
  * settle through the binding, and while a request is open shows a notice whose Cancel rejects it with NotAllowedError, as a user's
- * cancel does. A conditional (autofill) request waits by design and is left alone.
+ * cancel does. Chrome gets the request only at the host's show(), sent after its WebAuthn.enable (a CDP session that left the page had
+ * turned it off, 23/12). A conditional (autofill) request waits by design and is left alone.
  */
 export function webAuthnPageScript(names: { binding: string; key: string }): string {
   return `(() => {
@@ -121,7 +124,7 @@ export function webAuthnPageScript(names: { binding: string; key: string }): str
     (document.body || document.documentElement).append(host);
     button.focus();
   };
-  Object.defineProperty(globalThis, KEY, { value: Object.freeze({ show(message, cancel) { text = { message, cancel }; render(); },
+  Object.defineProperty(globalThis, KEY, { value: Object.freeze({ show(message, cancel) { text = { message, cancel }; render(); for (const request of pending.values()) request.start(); },
     options(id) { const request = pending.get(id); return request ? JSON.stringify(toJson(request.publicKey)) : null; },
     answer(id, json, error) { const request = pending.get(id); if (!request) return false;
       if (error) request.cancel(error); else request.resolve(credential(request.kind, json)); return true; } }) });
@@ -130,9 +133,10 @@ export function webAuthnPageScript(names: { binding: string; key: string }): str
     const id = ++next, controller = new AbortController();
     if (options.signal) options.signal.addEventListener("abort", () => controller.abort(options.signal.reason), { once: true });
     const settle = (state) => { if (pending.delete(id)) { report({ id, kind, state }); render(); } };
-    let resolveOutside, rejectOutside;
+    let resolveOutside, rejectOutside, start;
+    const started = new Promise((resolve) => { start = resolve; });
     const outside = new Promise((resolve, reject) => { resolveOutside = resolve; rejectOutside = reject; });
-    pending.set(id, { kind, publicKey: options.publicKey,
+    pending.set(id, { kind, publicKey: options.publicKey, start,
       cancel(name = "NotAllowedError") {
         settle("cancelled");
         rejectOutside(new DOMException("The operation either timed out or was not allowed.", name));
@@ -140,7 +144,8 @@ export function webAuthnPageScript(names: { binding: string; key: string }): str
       },
       resolve(value) { resolveOutside(value); controller.abort(); } });
     report({ id, kind, state: "start" });
-    return Promise.race([original.call(this, { ...options, signal: controller.signal }), outside])
+    if (!globalThis[BINDING]) start();
+    return Promise.race([started.then(() => original.call(this, { ...options, signal: controller.signal })), outside])
       .then((value) => { settle("settled"); return value; }, (error) => { settle("settled"); throw error; });
   };
   for (const kind of ["get", "create"]) {

@@ -52,32 +52,38 @@ function scenarios(make: (now: () => string) => Promise<EngineerCopilotRepositor
     }
     const blocker = await repo.submit(owner, submit("Touches area 0 again", { areas: ["apps/api/src/area-0/service.ts"], priority: 0 }), "READY");
     const leased = [];
-    for (let slot = 0; slot < 10; slot += 1) leased.push(await repo.leaseNext(owner, LEASE));
+    for (let slot = 0; slot < 10; slot += 1) leased.push(await repo.leaseNext(owner, LEASE, "claude:opus"));
     expect(leased.every(Boolean)).toBe(true);
     expect(new Set(leased.map((project) => project!.id)).size).toBe(10);
     expect(await repo.countActive(owner)).toBe(10);
     // Priority 0 went first; "Project 0" (same area) waits while the eleventh and twelfth slots still fill.
     expect(leased[0]!.id).toBe(blocker.project.id);
     expect(leased.map((project) => project!.title)).not.toContain("Project 0");
-    const more = [await repo.leaseNext(owner, LEASE), await repo.leaseNext(owner, LEASE)];
+    const more = [await repo.leaseNext(owner, LEASE, "claude:opus"), await repo.leaseNext(owner, LEASE, "claude:opus")];
     expect(more.map((project) => project?.title)).toEqual(["Project 10", "Project 11"]);
-    expect(await repo.leaseNext(owner, LEASE)).toBeNull();
+    expect(await repo.leaseNext(owner, LEASE, "claude:opus")).toBeNull();
     // Once the holder finishes, the waiting project leases.
     await repo.move(owner, blocker.project.id, "RUNNING", { paneId: "pane:worker0001" }, LEASE);
     await repo.move(owner, blocker.project.id, "DONE", {}, LEASE);
-    expect((await repo.leaseNext(owner, LEASE))?.title).toBe("Project 0");
+    expect((await repo.leaseNext(owner, LEASE, "claude:opus"))?.title).toBe("Project 0");
   });
 
   it("moves only as allowed and records pane, ticket and finish time", async () => {
     const repo = await make(clock().now);
     const { project } = await repo.submit(owner, submit("Upgrade", { kind: "UPGRADE" }), "QUEUED");
     expect(await repo.move(owner, project.id, "RUNNING", {}, LEASE)).toBeNull();
-    expect(await repo.triage(owner, project.id, { areas: ["packages/db/**"], priority: 1 })).toMatchObject({ status: "READY", priority: 1, areas: ["packages/db/**"] });
-    const leased = await repo.leaseNext(owner, LEASE);
+    expect(await repo.triage(owner, project.id, { areas: ["packages/db/**"], priority: 1, model: "gpt-6-astra" })).toMatchObject({ status: "READY", priority: 1, areas: ["packages/db/**"], model: "gpt-6-astra" });
+    expect(await repo.leaseNext(owner, LEASE, "claude:opus")).toBeNull();
+    expect((await repo.submit(owner, submit("Astra at submit", { model: "gpt-6-astra" }), "READY")).project.model).toBe("gpt-6-astra");
+    expect(await repo.triage(owner, project.id, { model: null })).toMatchObject({ model: null });
+    expect(await repo.triage(owner, project.id, { priority: 1 })).toMatchObject({ model: null });
+    expect(await repo.triage(owner, project.id, { model: "gpt-6-astra" })).toMatchObject({ model: "gpt-6-astra" });
+    expect(await repo.triage(owner, project.id, { priority: 1 })).toMatchObject({ model: "gpt-6-astra" });
+    const leased = await repo.leaseNext(owner, LEASE, "gpt-6-astra");
     expect(leased).toMatchObject({ id: project.id, status: "LEASED" });
     expect(leased!.leaseUntil).not.toBeNull();
-    const running = await repo.move(owner, project.id, "RUNNING", { paneId: "pane:worker0001", model: "claude-opus-5-5", branch: "feat/x" }, LEASE);
-    expect(running).toMatchObject({ status: "RUNNING", paneId: "pane:worker0001", model: "claude-opus-5-5", branch: "feat/x" });
+    const running = await repo.move(owner, project.id, "RUNNING", { paneId: "pane:worker0001", branch: "feat/x" }, LEASE);
+    expect(running).toMatchObject({ status: "RUNNING", paneId: "pane:worker0001", model: "gpt-6-astra", branch: "feat/x" });
     const waiting = await repo.move(owner, project.id, "WAITING_QUEUE", { ticket: "q-20261205-1" }, LEASE);
     expect((await repo.move(owner, project.id, "RUNNING", { ticket: "q-20261205-1" }, LEASE))!.tickets).toEqual(["q-20261205-1"]);
     expect(waiting!.tickets).toEqual(["q-20261205-1"]);
@@ -93,7 +99,7 @@ function scenarios(make: (now: () => string) => Promise<EngineerCopilotRepositor
     const repo = await make(time.now);
     const { project } = await repo.submit(owner, submit("Check", { kind: "CHECK" }), "READY");
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      await repo.leaseNext(owner, LEASE);
+      await repo.leaseNext(owner, LEASE, "claude:opus");
       await repo.move(owner, project.id, "RUNNING", { paneId: "pane:worker0001" }, LEASE);
       expect(await repo.renewLease(owner, project.id, "pane:otherpane1", LEASE)).toBeNull();
       time.advance(20 * 60_000);
@@ -107,11 +113,26 @@ function scenarios(make: (now: () => string) => Promise<EngineerCopilotRepositor
     }
   });
 
+  it("23/12: keeps a project past its lease with its open tab, and blocks it after three", async () => {
+    const time = clock();
+    const repo = await make(time.now);
+    const { project } = await repo.submit(owner, submit("Kept"), "READY");
+    await repo.leaseNext(owner, LEASE, "claude:opus");
+    await repo.move(owner, project.id, "RUNNING", { paneId: "pane:worker0001" }, LEASE);
+    for (const attempts of [1, 2]) {
+      time.advance(31 * 60_000);
+      expect(await repo.expireLeases(["pane:worker0001"])).toMatchObject({ requeued: [], blocked: [], kept: [{ id: project.id, status: "RUNNING", paneId: "pane:worker0001", attempts }] });
+      expect((await repo.expireLeases(["pane:worker0001"])).kept).toHaveLength(0);
+    }
+    time.advance(31 * 60_000);
+    expect(await repo.expireLeases(["pane:worker0001"])).toMatchObject({ kept: [], blocked: [{ id: project.id, status: "BLOCKED", leaseUntil: null }] });
+  });
+
   it("moves a project to its quota successor only from the pane that holds it (13/12 engproj:WcKqrCAp-Kwo)", async () => {
     const time = clock();
     const repo = await make(time.now);
     const { project } = await repo.submit(owner, submit("Handover"), "READY");
-    await repo.leaseNext(owner, LEASE);
+    await repo.leaseNext(owner, LEASE, "claude:opus");
     await repo.move(owner, project.id, "RUNNING", { paneId: "pane:worker0001" }, LEASE);
     time.advance(25 * 60_000);
     expect(await repo.transferPane(owner, project.id, "pane:otherpane1", "pane:worker0002", LEASE)).toBeNull();
@@ -132,8 +153,8 @@ function scenarios(make: (now: () => string) => Promise<EngineerCopilotRepositor
     await repo.submit(owner, submit("A", { areas: ["apps/web/**"] }), "READY");
     time.advance(1000);
     await repo.submit(owner, submit("B", { areas: ["apps/api/src/nous/**"] }), "READY");
-    const a = (await repo.leaseNext(owner, LEASE))!;
-    const b = (await repo.leaseNext(owner, LEASE))!;
+    const a = (await repo.leaseNext(owner, LEASE, "claude:opus"))!;
+    const b = (await repo.leaseNext(owner, LEASE, "claude:opus"))!;
     expect(await repo.widenAreas(owner, a.id, ["apps/api/src/nous/tools.ts"])).toEqual({ conflict: { projectId: b.id, area: "apps/api/src/nous/**" } });
     expect(await repo.widenAreas(owner, a.id, ["packages/contracts/src/nous.ts"])).toMatchObject({ project: { areas: ["apps/web/**", "packages/contracts/src/nous.ts"] } });
   });

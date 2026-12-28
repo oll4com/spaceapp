@@ -14,7 +14,7 @@ import {
 import { type OpenCodeServerControl, parseOpenCodeCompositeModelId } from "@space/opencode-control";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { loadClaudeNativeTurns } from "./claude-native-turns.js";
-import type { OpenCodeCurrentSource } from "./cli-opencode-model-picker.js";
+import type { OpenCodeCurrentSource } from "./cli-adapters/opencode/model-picker.js";
 import type { CliPaneReopener } from "./cli-pane-reopen.js";
 import { codexDirectParityCodexHome, isCodexDirectParityRuntime, isOpenCodeDirectParityRuntime } from "./cli-parity.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
@@ -203,6 +203,8 @@ export function registerPaneCliTerminalRoutes(app: FastifyInstance, options: {
         await assertPaneCliRuntimeEnabled(candidate);
         return candidate;
       });
+      // openConnection rejects a bad ticket before it awaits the pane (Sentry API-2T).
+      pane.catch((error: unknown) => request.log.warn({ err: error, paneId: params.id }, "CLI terminal pane check failed."));
       cliTerminalManager.handleSocket(socket, {
         paneId: params.id,
         pane,

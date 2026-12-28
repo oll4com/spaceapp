@@ -114,6 +114,7 @@ export function JobCopilotPane({ pane, isVisible, terminal, browser }: JobCopilo
   // Go to pane must open an existing question too, including on the first load of a phone's stacked rail.
   useEffect(() => {
     return onPaneTarget(pane.id, (target) => {
+      // format: id-prefix
       setRail((current) => ({ ...current, collapsed: false, tab: /^(?:browser$|url:|tab:)/.test(target) ? "browser" : "activity" }));
     });
   }, [pane.id]);
@@ -262,7 +263,7 @@ export function JobCopilotPane({ pane, isVisible, terminal, browser }: JobCopilo
   return (
     <div ref={paneRef} className="jc-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"} data-browser={browserShown ? "visible" : "hidden"}
       data-handoff={handoff ? handoff.status.toLowerCase() : undefined} style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
-      <CommandBar pane={pane} runtimeOptions={runtimeOptions} counts={counts} stats={data.stats} runState={runState} started={data.run?.started} last24h={data.run?.last24h} progress={progress} paused={paused} layout={layout}
+      <CommandBar pane={pane} runtimeOptions={runtimeOptions} counts={counts} stats={data.stats} runState={runState} started={data.run?.started} now={data.events[0]} last24h={data.run?.last24h} progress={progress} paused={paused} layout={layout}
         railOpen={railOpen} switching={switching} needsYou={pending.length} runBusy={runBusy} onRun={(action) => void runAction(action)}
         onSwitchRuntime={(runtimeId) => void switchAgent(runtimeId)} onNewSession={() => void startNewSession()} onSetDefault={() => void setAsDefault()}
         onTogglePaused={togglePaused} onToggleRail={toggleRail} />

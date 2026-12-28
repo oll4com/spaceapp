@@ -22,7 +22,7 @@ export interface UnifiedInboxDeps {
   };
   /** Nous's decisions (the open ones first); only OPEN ones are shown. */
   decisions(owner: string): Promise<NousDecision[]>;
-  answerDecision(owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
+  answerDecision(request: FastifyRequest, owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
   /** Nous's own inbox (NousState.inboxItems): its work queue, shown read-only under «Σε εξέλιξη». */
   inbox(owner: string): Promise<InboxLine[]>;
   requests?: { page(owner: string, options: { before?: string; limit: number; status?: NousRequestStatus; since?: string; q?: string }): Promise<{ requests: NousOperatorRequest[]; hasMore: boolean }> };
@@ -167,7 +167,7 @@ export function registerUnifiedInboxRoutes(app: FastifyInstance, deps: UnifiedIn
       const choice = input.option?.toUpperCase();
       const answer: NousDecisionAnswerInput = choice === "APPROVE" || choice === "DECLINE" ? { answer: choice, ...(input.text ? { text: input.text } : {}), ...(input.always && choice === "APPROVE" ? { always: true } : {}) }
         : { answer: "ANSWER", text: [input.option, input.text].filter(Boolean).join(": ") };
-      item = noticeOfDecision(await deps.answerDecision(owner, recordId, answer));
+      item = noticeOfDecision(await deps.answerDecision(request, owner, recordId, answer));
     } else {
       throw new SpaceConflictError("Nous's queue and your requests are shown here; they are answered in the conversation.");
     }

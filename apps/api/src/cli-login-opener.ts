@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import type {} from "./request-context.js";
 import type { FastifyRequest } from "fastify";
 import { cliLoginResponseSchema, type Pane, type PaneCliSession } from "@space/contracts";
@@ -12,7 +13,7 @@ import { recordAudit } from "./request-audit.js";
 
 /**
  * Opens a terminal login for a CLI in a room: reuses the room's login pane and its live login session when there is one,
- * else opens a TERMINAL pane and a LOGIN session in /etc, schedules the login timeout and audits room.cli.login.
+ * else opens a TERMINAL pane (with paneId, only that pane is used and none is opened) and a LOGIN session in /etc (the desktop app: its workspace folder), schedules the login timeout and audits room.cli.login.
  * Shared by the CLI account routes and the CLI auth handoff routes.
  */
 export function createCliLoginOpener(options: {
@@ -27,7 +28,8 @@ export function createCliLoginOpener(options: {
   const openCliLogin = async (
     request: FastifyRequest,
     roomId: string,
-    runtimeId: string
+    runtimeId: string,
+    paneId?: string
   ) => {
     const startedAtMs = Date.now();
     await cliRuntimeVisibility.assertEnabled(runtimeId);
@@ -61,16 +63,19 @@ export function createCliLoginOpener(options: {
     let pane: Pane | null = null;
     let latestLoginSession: PaneCliSession | null = null;
     for (const candidate of await store.listPanes(roomId)) {
+      if (paneId && candidate.id !== paneId) continue;
       if (candidate.mode !== "TERMINAL" || candidate.terminalRuntimeId !== runtime.id) continue;
       const activeCandidateSession = await store.getActivePaneCliSession(candidate.id);
       if (activeCandidateSession?.purpose === "NORMAL") continue;
       const candidateLoginSession = (await store.listPaneCliSessions(candidate.id, 20))
         .find((session) => session.runtimeId === runtime.id && session.purpose === "LOGIN");
-      if (!candidateLoginSession) continue;
+      if (!candidateLoginSession && !paneId) continue;
       pane = candidate;
-      latestLoginSession = candidateLoginSession;
+      latestLoginSession = candidateLoginSession ?? null;
       break;
     }
+
+    if (paneId && !pane) throw new SpaceConflictError(`Pane ${paneId} cannot start a login for ${runtimeId}.`);
 
     const reused = pane !== null;
     if (!pane) {
@@ -94,6 +99,9 @@ export function createCliLoginOpener(options: {
       ? latestLoginSession
       : null;
     await cliRuntimeVisibility.assertEnabled(runtime.id);
+    // The desktop app: Windows has no /etc, so the login's CLI could not start there (error 267).
+    const cwd = process.env.SPACE_LOCAL_AUTH_SECRET ? config.cliWorkspaceRoot : "/etc";
+    if (!reusableSession && cwd !== "/etc") await mkdir(cwd, { recursive: true, mode: 0o750 });
     const allocatedAtNs = reusableSession ? null : process.hrtime.bigint();
     const session = reusableSession ?? await store.createPaneCliSession(
       {
@@ -106,7 +114,7 @@ export function createCliLoginOpener(options: {
         reasoningEffort: pane.reasoningEffort,
         launchMode: "FRESH",
         purpose: "LOGIN",
-        cwd: "/etc",
+        cwd,
         codexThreadId: null,
         status: "IDLE",
         statusReason: "CLI login allocated; waiting for terminal transport attach."

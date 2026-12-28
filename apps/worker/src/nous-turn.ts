@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
-import { createNousTurnReader, NOUS_PROMPT_MAX_CHARS, NOUS_SYSTEM_MAX_CHARS, type NousTurnEvent, type NousTurnResult } from "@space/contracts";
+import { createNousTurnReader, NOUS_PROMPT_MAX_CHARS, NOUS_SYSTEM_MAX_CHARS, type NousTurnEvent, type NousTurnResult, type NousTurnStopCode } from "@space/contracts";
 import { CHESS_CLI_WORKSPACE } from "./chess-cli-move.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -35,7 +35,7 @@ export interface NousTurnInput {
   /** Stream the answer's text as it is written (stream-json with partial messages); the API shows it in the dock as a draft. */
   stream: boolean;
   /** Who runs it, tagged on its Space Gateway requests (x-space-project) so the request logs tell turns and helpers apart. */
-  caller: "nous" | "nous-helper" | "nous-operator";
+  caller: "nous" | "nous-helper" | "nous-operator" | "agent-chat";
   /** The Nous turn (or helper) id, sent as x-space-turn-id so the gateway's request log ties each LLM call to its turn; a correlation id, never auth. */
   turnId?: string;
 }
@@ -65,24 +65,25 @@ export const NOUS_FIRST_REPLY_MS = 2 * 60_000;
  */
 export const NOUS_FIRST_ANSWER_MS = 5 * 60_000;
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/;
-const EFFORT_PATTERN = /^(?:none|minimal|low|medium|high|xhigh|max)$/;
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const CLAUDE_PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MCP_URL_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/api\/cli\/nous\/mcp$/;
 const TOKEN_PATTERN = /^[A-Za-z0-9._-]{20,512}$/;
 const TURN_ID_PATTERN = /^[A-Za-z0-9:._-]{1,120}$/;
 
-export class NousTurnInputError extends Error {}
+/** `code` INVALID_PROMPT: the prompt or system prompt is over its bound, the turn's own fault on every route. */
+export class NousTurnInputError extends Error { constructor(message: string, readonly code?: "INVALID_PROMPT") { super(message); } }
 
 export function validateNousTurnInput(raw: unknown): NousTurnInput {
   const input = (raw ?? {}) as Partial<NousTurnInput>;
   const provider = input.provider ?? "claude";
   if (!["claude", "codex", "gemini", "openai", "openrouter", "deepseek", "opencode"].includes(provider)) throw new NousTurnInputError("Invalid Nous provider.");
   const text = (value: unknown, max: number, label: string, allowEmpty = false) => {
-    if (typeof value !== "string" || (!allowEmpty && !value.trim()) || value.length > max) throw new NousTurnInputError(`Invalid ${label}.`);
+    if (typeof value !== "string" || (!allowEmpty && !value.trim()) || value.length > max) throw new NousTurnInputError(`Invalid ${label}.`, "INVALID_PROMPT");
     return value;
   };
   if (typeof input.model !== "string" || !MODEL_PATTERN.test(input.model)) throw new NousTurnInputError("Invalid model.");
-  if (typeof input.effort !== "string" || !EFFORT_PATTERN.test(input.effort)) throw new NousTurnInputError("Invalid reasoning effort.");
+  if (typeof input.effort !== "string" || !EFFORTS.includes(input.effort)) throw new NousTurnInputError("Invalid reasoning effort.");
   const claudeProfile = input.claudeProfile ?? null;
   if (claudeProfile !== null && (typeof claudeProfile !== "string" || !CLAUDE_PROFILE_PATTERN.test(claudeProfile))) throw new NousTurnInputError("Invalid Claude account profile.");
   const fallbackModel = input.fallbackModel ?? null;
@@ -103,6 +104,8 @@ export function validateNousTurnInput(raw: unknown): NousTurnInput {
   };
 }
 
+const coded = (message: string, code: NousTurnStopCode) => Object.assign(new Error(message), { code });
+
 export async function runNousTurn(input: NousTurnInput, signal: AbortSignal, onEvent?: (event: NousTurnEvent) => void): Promise<NousTurnResult> {
   signal.throwIfAborted();
   await mkdir(CHESS_CLI_WORKSPACE, { recursive: true, mode: 0o755 });
@@ -122,7 +125,7 @@ export async function runNousTurn(input: NousTurnInput, signal: AbortSignal, onE
     const silentMs = claude ? NOUS_FIRST_REPLY_MS : NOUS_FIRST_ANSWER_MS;
     const firstReply = input.stream ? setTimeout(() => {
       stop();
-      finish(new Error(`${claude ? "Claude" : input.provider} sent no reply within ${silentMs / 60_000} minutes of the start: the route was unavailable.`));
+      finish(coded(`${claude ? "Claude" : input.provider} sent no reply within ${silentMs / 60_000} minutes of the start: the route was unavailable.`, "NO_REPLY"));
     }, silentMs) : undefined;
     const reader = createNousTurnReader(input.stream, (event) => { clearTimeout(firstReply); onEvent?.(event); });
     let stderr = "";
@@ -138,9 +141,9 @@ export async function runNousTurn(input: NousTurnInput, signal: AbortSignal, onE
       else resolve(result!);
     };
     const stop = () => { try { child.kill("SIGTERM"); } catch { /* already gone */ } };
-    const onAbort = () => { stop(); finish(new Error("The turn was stopped.")); };
+    const onAbort = () => { stop(); finish(coded("The turn was stopped.", "TURN_STOPPED")); };
     let lingering: ReturnType<typeof setTimeout> | undefined;
-    const deadline = setTimeout(() => { stop(); finish(new Error(`No answer within ${Math.round(input.timeoutMs / 60_000)} minutes.`)); }, input.timeoutMs);
+    const deadline = setTimeout(() => { stop(); finish(coded(`No answer within ${Math.round(input.timeoutMs / 60_000)} minutes.`, "TURN_TIMEOUT")); }, input.timeoutMs);
     signal.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");

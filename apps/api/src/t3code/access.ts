@@ -17,7 +17,7 @@ export interface T3PaneScope { userId: string; paneId: string; sessionId: string
 // The session part of every T3 check: the feature is on and the caller is the
 // Space owner account with the ADMIN role (or its ADMIN proof identity).
 // The install owner account: user:operator here, user:owner on a public install (claimOwnerSetup).
-const T3_OWNER_ACCOUNTS = new Set([T3_GATEWAY_OWNER, "user:owner"]);
+export const T3_OWNER_ACCOUNTS = new Set([T3_GATEWAY_OWNER, "user:owner"]);
 
 // `owner` is the T3 upstream identity (its bridge accepts only T3_GATEWAY_OWNER); `account` owns the rooms.
 export function authorizeT3Owner(request: FastifyRequest, options: { enabled: boolean; sessionSecret: string }): { owner: string; account: string; token: string } {

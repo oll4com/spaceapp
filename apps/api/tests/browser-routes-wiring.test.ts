@@ -5,7 +5,7 @@ import { BROWSER_START_GRACE_MS } from "../src/browser-reaper.js";
 
 const { captured, rec } = vi.hoisted(() => {
   const captured = { order: [] as string[], args: {} as Record<string, unknown[]>, proxyCalls: [] as unknown[][], protectedListeners: [] as Array<(paneId: string) => void>,
-    settled: [] as unknown[], settleFails: false, released: [] as unknown[][] };
+    settled: [] as unknown[], settleFails: false, released: [] as unknown[][], workedAt: null as null | ((paneId: string) => number | null) };
   const rec = (name: string, result?: unknown) => (...args: unknown[]) => { captured.order.push(name); captured.args[name] = args; return result; };
   return { captured, rec };
 });
@@ -29,13 +29,13 @@ vi.mock("../src/notifications/browser-handoff.js", async (orig) => ({ ...await o
 
 vi.mock("../src/browser-reaper.js", async (orig) => {
   const real = await orig<typeof import("../src/browser-reaper.js")>();
-  return { ...real, startBrowserReaper: (...args: Parameters<typeof real.startBrowserReaper>) => ({ ...real.startBrowserReaper(...args),
+  return { ...real, startBrowserReaper: (...args: Parameters<typeof real.startBrowserReaper>) => (captured.workedAt = args[0].workedAt ?? null, { ...real.startBrowserReaper(...args),
     releaseOwn: async (...released: unknown[]) => { captured.released.push(released); } }) };
 });
 
 const { registerBrowserRoutes } = await import("../src/browser-routes-wiring.js");
 
-afterEach(() => { Object.assign(captured, { order: [], args: {}, proxyCalls: [], protectedListeners: [], settled: [], settleFails: false, released: [] }); vi.useRealTimers(); });
+afterEach(() => { Object.assign(captured, { order: [], args: {}, proxyCalls: [], protectedListeners: [], settled: [], settleFails: false, released: [], workedAt: null }); vi.useRealTimers(); });
 
 function wire(modules: string[] = ["job-copilot", "mail-copilot", "browser"], overrides: Record<string, unknown> = {}) {
   const warnings: unknown[] = [];
@@ -150,6 +150,12 @@ describe("browser routes wiring (ARCH-001 step 78)", () => {
     }
     await vi.advanceTimersByTimeAsync(BROWSER_START_GRACE_MS - 1);
     expect(captured.released).toEqual([]);
+    // W52 plan step 2: a running Job Copilot run's events keep its own browser from the reaper; its end, stop or pause no longer does.
+    const job = (paneId: string, type: string, createdAt: string) => ({ type: "JOB_APPLY_UPDATED", paneId, createdAt, payload: { event: { type, paneId, ownerUserId: "user:o", createdAt } } });
+    for (const event of [job("pane:j-run", "RUN_STARTED", at), job("pane:j-run", "NOTE", "2026-12-04T06:20:00.000Z"), job("pane:j-paused", "STARTED", at), job("pane:j-paused", "RUN_PAUSED", at)]) {
+      for (const listener of listeners) listener(event);
+    }
+    expect(["pane:j-run", "pane:j-paused", "pane:j-done"].map((paneId) => captured.workedAt?.(paneId))).toEqual([Date.parse("2026-12-04T06:20:00.000Z"), null, null]);
     await vi.advanceTimersByTimeAsync(1);
     await vi.waitFor(() => expect(captured.released).toHaveLength(3));
     expect(captured.released).toEqual(expect.arrayContaining([["pane:m-done", Date.parse(at), "its Marketing Copilot run ended"],

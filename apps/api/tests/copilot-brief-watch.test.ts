@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { createCopilotBriefWatch, lateBriefs, type WaitingBrief } from "../src/copilot-brief-watch.js";
 import { withCopilotWork, type BoardPaneInput } from "../src/nous/pane-board.js";
 import { renderNousWorld } from "../src/nous/digest.js";
@@ -52,6 +53,13 @@ describe("the copilot brief watch (operator 31/10 08:31 BKK: Alex/Emma idle 7 h 
     expect(watch.waiting(emma.id)).toBeNull();
   });
 
+  it("skips a room deleted between the two reads and still tells about the next room's pane", async () => {
+    const watch = createCopilotBriefWatch({ now: () => Date.parse("2026-10-30T18:30:00.000Z"), notice: vi.fn(), label: (pane) => pane.title,
+      store: { listRooms: () => [{ ...room, id: "room:deleted" }, room], listPanes: (id) => { if (id !== room.id) throw new SpaceNotFoundError(id); return [emma]; } },
+      inspect: async () => idleWithRow, log: { warn: vi.fn() }, sources: { APP_STUDIO: { briefs: async () => briefs, held: async () => null } } });
+    expect(await watch.tick()).toBe(1);
+  });
+
   it("R22-1 (1/11, Bruno/Iris: 3 lines 21:39-23:00 UTC while recorded WAITING_DATE until 09:00 BKK): holds the line until the verdict's next check, then names it", async () => {
     let now = Date.parse("2026-10-31T21:39:00.000Z");
     let check: { verdict: string | null; nextCheckAt: string | null; note: string | null } | null = { verdict: "WAITING_DATE", nextCheckAt: "2026-11-01T02:00:00.000Z", note: "S6 push proof held by quiet hours" };
@@ -63,6 +71,8 @@ describe("the copilot brief watch (operator 31/10 08:31 BKK: Alex/Emma idle 7 h 
       now = Date.parse(`2026-10-31T${at}:00.000Z`);
       expect(await watch.tick()).toBe(0);
     }
+    check = { verdict: "WAITING_OTHER", nextCheckAt: "2026-11-01T02:00:00.000Z", note: null };
+    expect(await watch.tick()).toBe(0);
     expect(notice).not.toHaveBeenCalled();
     expect(watch.waiting(emma.id)).toBeNull();
     // OK_WORKING holds nothing.

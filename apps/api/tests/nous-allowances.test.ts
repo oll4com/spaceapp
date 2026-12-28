@@ -3,18 +3,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { nousDecisionKind, nousDecisionRunsWhen, type NousDecision } from "@space/contracts";
 import { InMemoryNousRepository, type NewNousDecision } from "@space/db";
-import { MAY_RESTART_HOLD_LINE, MAY_SEND_HOLD_LINE, MAY_CLEAN_SYSTEM_ANSWER, NEVER_BUY_ANSWER, handsOnlyAsk, operatorReadsFirst, PRICES_LINE, purchaseAsk, mayCleanSystemCovers, mayDeleteOwnCovers, mayDeleteTestCovers, mayPublishCovers, mayRestartHostsCovers, maySendKind, priceTokens, stableQueueIdle, type OwnArtifact, type PublishFacts, type RestartFacts, type TestResourceRecord } from "../src/nous/allowances.js";
+import { MAY_RESTART_HOLD_LINE, MAY_SEND_HOLD_LINE, MAY_CLEAN_SYSTEM_ANSWER, NEVER_BUY_ANSWER, operatorReadsFirst, PRICES_LINE, purchaseCard, mayCleanSystemCovers, mayDeleteOwnCovers, mayDeleteTestCovers, mayPublishCovers, mayRestartHostsCovers, maySendKind, priceTokens, stableQueueIdle, type OwnArtifact, type PublishFacts, type RestartFacts, type TestResourceRecord } from "../src/nous/allowances.js";
 import { createNousService } from "../src/nous/service.js";
+import type { TextClassify } from "../src/text-classifier.js";
 
 const owner = "user:operator";
 const action = { type: "PANE_TEXT" as const, roomId: "room:main0001", paneId: "pane:a0000001", text: "Send offer.md to the address in refs.", mode: "PROMPT" as const };
 const ask = (refs: Partial<NousDecision["refs"]> = {}, title = "Send the pilot offer to Ann?"): NewNousDecision => ({ ownerUserId: owner, category: "EXTERNAL", title, body: "The offer is in offer.md.",
-  options: [], recommendation: "Yes. Πρόβλεψη: ναι (90%)", action, refs: { files: ["active/pilots/offer.md"], sendKind: "pilot-offer", recipients: ["ann@acme.io"], ...refs } });
+  options: [], recommendation: "Yes.", action, refs: { prediction: { optionId: "approve", confidence: 90 }, files: ["active/pilots/offer.md"], sendKind: "pilot-offer", recipients: ["ann@acme.io"], ...refs } });
+
+/** What the model would read of a send (operatorReadsFirst): the title of each funding or investor text these tests send, everything else OTHER. */
+const SENDS: Array<[text: string, kind: "FUNDING" | "INVESTOR"]> = [["startup credits", "FUNDING"], ["Send the OUTSCALE credits", "FUNDING"], ["Send the grant intro?", "FUNDING"], ["Apply to the accelerator?", "FUNDING"],
+  ["examplevc VC", "INVESTOR"], ["pre-seed", "INVESTOR"], ["investor mails", "INVESTOR"], ["Send the VC intro?", "INVESTOR"]];
+const readSend: TextClassify = async ({ kinds, text }) => ({ kind: kinds.find((kind) => kind === (SENDS.find(([part]) => text.includes(part))?.[1] ?? "OTHER"))!, confidence: 0.95 });
 
 function fixture(maySend = true, hashes: Array<{ ref: string; sha256: string | null; size: number | null }> | null = null,
   reviewRequiredBy?: (owner: string, action: unknown) => Promise<{ id: string; text: string } | null>, planTitle?: (owner: string, id: string) => Promise<string | null>,
-  reviewUnsendable?: (owner: string, action: unknown) => Promise<string | null>, reviewSenders?: (owner: string, action: unknown) => Promise<string[]>,
-  planBlockedSteps?: (owner: string, id: string) => Promise<Array<{ order: number; title: string }>>) {
+  reviewUnsendable?: (owner: string, action: unknown) => Promise<{ why: string; replacedBy?: string } | null>, reviewSenders?: (owner: string, action: unknown) => Promise<string[]>,
+  planBlockedSteps?: (owner: string, id: string) => Promise<Array<{ order: number; title: string }>>, classify: TextClassify | undefined = readSend) {
   const repository = new InMemoryNousRepository();
   const raise = vi.fn(async () => ({}) as never);
   const resolve = vi.fn(async () => {});
@@ -24,7 +30,7 @@ function fixture(maySend = true, hashes: Array<{ ref: string; sha256: string | n
   const service = createNousService({ repository, runner: async () => ({ text: "", isError: false }), tools: { execute: vi.fn() } as never,
     world: async () => ({ text: "", overview: { plans: [], needsHands: [], trains: "", planMap: null } }), settings: async () => settings as never,
     saveSettings: async (_owner, value) => { settings = value as never; return value; }, notifications: { raise, resolve } as never, executeAction,
-    sendTexts: texts, ...(hashes ? { fileHashes: async () => hashes } : {}), ...(reviewRequiredBy ? { reviewRequiredBy } : {}), ...(planTitle ? { planTitle } : {}), ...(reviewUnsendable ? { reviewUnsendable } : {}), ...(reviewSenders ? { reviewSenders } : {}), ...(planBlockedSteps ? { planBlockedSteps } : {}), timeZone: async () => "Asia$1Jakarta" });
+    sendTexts: texts, classify, ...(hashes ? { fileHashes: async () => hashes } : {}), ...(reviewRequiredBy ? { reviewRequiredBy } : {}), ...(planTitle ? { planTitle } : {}), ...(reviewUnsendable ? { reviewUnsendable } : {}), ...(reviewSenders ? { reviewSenders } : {}), ...(planBlockedSteps ? { planBlockedSteps } : {}), timeZone: async () => "Asia$1Jakarta" });
   return { repository, raise, resolve, executeAction, service, texts, setSettings: (value: object) => { settings = { ...settings, ...value }; } };
 }
 
@@ -51,7 +57,7 @@ describe("May send: what it covers", () => {
     expect(maySendKind({ category: "EXTERNAL", action: { type: "COPILOT", copilot: "MARKETING", item: "CAMPAIGN", id: "mktcamp:x", decision: "approve" } as never, refs: { sendKind: "x-reply" } })).toBe("x-reply");
     expect(maySendKind({ category: "EXTERNAL", action, refs: {} })).toBeNull();
     expect(maySendKind({ category: "DIRECTION", action, refs: { sendKind: "pilot-offer" } })).toBeNull();
-    expect(priceTokens(["Only €490 / month, 10 % off; η τιμή μένει", null])).toEqual(["10%off", "τιμή", "€490"]);
+    expect(priceTokens(["Only €490 / month or 5 EUR a day, 10 % off; η τιμή μένει", "€490, RTX 4090", null])).toEqual(["5EUR", "€490", "10%"]);
   });
 
   it("goal 7365014c step 2 (6/11): a Space Control batch of pane prompts is a send too; any other step keeps it the operator's", () => {
@@ -150,7 +156,7 @@ describe("May send in the decision flow", () => {
 
   it("queue.md 1219 (decision 7763df63 26/11): a Mail review approve the send would refuse raises no card; a reject, or an unreadable mailbox, goes on", async () => {
     const why = "This thread was written to partners@examplestore.example, which space_mailbox_2@gmail.com cannot send as; … Add the route: add partners@examplestore.example under Gmail's \"Send mail as\".";
-    const unsendable = vi.fn(async () => why);
+    const unsendable = vi.fn(async () => ({ why }));
     const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev25", paneId: "pane:lmItO4Q9x_RZ", decision: "approve" };
     const refs = { files: [], recipients: ["partners@linkwi.se"] };
     const held = fixture(true, null, async () => null, undefined, unsendable);
@@ -163,14 +169,14 @@ describe("May send in the decision flow", () => {
     const unread = fixture(true, null, async () => null, undefined, async () => { throw new Error("gmail down"); });
     expect((await unread.service.ask({ ...ask({}, "Approve the Affinera reply?"), refs, action: review })).status).toBe("APPROVED");
     // Daily Nous errors 05/12 (nous_decision:df5fd93b): a replaced review raises no card and names the newer one to ask about.
-    const replaced = fixture(true, null, async () => null, undefined, async () => "mailrev:exampleRev25 was replaced by mailrev:exampleRev32; nothing was sent.");
+    const replaced = fixture(true, null, async () => null, undefined, async () => ({ why: "A newer draft exists.", replacedBy: "mailrev:exampleRev32" }));
     await expect(replaced.service.ask({ ...ask({}, "Approve the Coffer Wallet follow-up?"), refs, action: review }))
-      .rejects.toThrow(/replaced by mailrev:exampleRev32.*No decision was raised: read the newer review and ask about it with its own id/s);
+      .rejects.toThrow(/A newer draft exists\. No decision was raised: read the newer review mailrev:exampleRev32 and ask about it with its own id/);
     expect(replaced.executeAction).not.toHaveBeenCalled();
   });
 
   it("Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from an account that cannot send as the thread's address raises no card", async () => {
-    const unsendable = vi.fn(async () => "This thread was written to founders@nouscloud.example, which space_mailbox_2@gmail.com cannot send as; …");
+    const unsendable = vi.fn(async () => ({ why: "This thread was written to founders@nouscloud.example, which space_mailbox_2@gmail.com cannot send as; …" }));
     const send = { type: "MAIL_SEND" as const, mail: { account: "space_mailbox_2@gmail.com", to: ["supportmail@techsupport.microsoft.com"], cc: [], bcc: [], subject: "RE: credits", text: "Hi", threadId: "1a21caad12b16db3" } };
     const held = fixture(true, null, async () => null, undefined, unsendable);
     await expect(held.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow(/cannot send as.*No decision was raised: compose it again/s);
@@ -224,6 +230,25 @@ describe("May send in the decision flow", () => {
     expect(replacing).toMatchObject({ status: "OPEN", action: fixed.action, body: expect.stringContaining("offer-v2.md") });
   });
 
+  it("goal ee5a573e (W52): a `once` ask Nous withdrew is not raised again under its title; a plain ask is", async () => {
+    const f = fixture(false);
+    const first = await f.service.ask(ask(undefined, "Not finished: Temu 604355751181898"), { once: true });
+    await f.repository.answerDecision(owner, first.id, { status: "CANCELLED", answer: "Withdrawn by Nous: duplicate" });
+    expect(await f.service.ask(ask(undefined, "Not finished: Temu 604355751181898"), { once: true })).toMatchObject({ id: first.id, status: "CANCELLED" });
+    expect((await f.service.ask(ask(undefined, "Not finished: Temu 604355751181898"))).id).not.toBe(first.id);
+  });
+
+  it("goal ee5a573e (W52): the same copilot item's approve the operator declined is refused, not asked again; reject or a new text is still asked", async () => {
+    const f = fixture(false);
+    const review = (decision: string, text?: string) => ({ ...ask(undefined, `Temu: reply to Lee Example (${decision}${text ? " v2" : ""})?`), category: "DIRECTION" as const,
+      action: { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:ce0KerYWNOWI", paneId: null, decision, ...(text ? { text } : {}) } });
+    const first = await f.service.ask(review("approve"));
+    await f.repository.answerDecision(owner, first.id, { status: "DECLINED", answer: null });
+    await expect(f.service.ask(review("approve"))).rejects.toMatchObject({ holdCode: "ALREADY_DONE", message: expect.stringContaining(first.id) });
+    expect((await f.service.ask(review("reject"))).status).toBe("OPEN");
+    expect((await f.service.ask(review("approve", "Dear Will, a new text."))).status).toBe("OPEN");
+  });
+
   it("sends at once with the allowance on: a first kind, a new recipient, prices, payment and contract words, past the old caps; ledger ALLOWANCE, no card", async () => {
     const f = fixture();
     f.texts.mockImplementation(async (_owner: string, files: string[]) => files.map(() => "Our pricing: €590 a month, 20% off. The invoice and the NDA follow."));
@@ -275,13 +300,13 @@ describe("May send in the decision flow", () => {
     expect([examplevc.status, examplevc.outcome]).toEqual(["OPEN", "operator reads first (rule SLvZ9IZgCRc4)"]);
     // Mail review whose funding/investor signal is only in its body or edited text is held too; reject sends nothing so it is not held.
     const bodyOnly = { ...ask({ sendKind: "mail-review", files: [] }, "Έγκριση follow-up"), body: "Raising a $500K pre-seed SAFE with an investor.", action: mailApprove };
-    expect(operatorReadsFirst(bodyOnly)).toBe(true);
-    expect(operatorReadsFirst({ ...examplevc, action: { ...mailApprove, decision: "reject" } })).toBe(false);
+    expect(await operatorReadsFirst(bodyOnly, readSend)).toBe(true);
+    expect(await operatorReadsFirst({ ...examplevc, action: { ...mailApprove, decision: "reject" } }, readSend)).toBe(false);
     // 23/11 Banggood e9aea0da: Nous's own "not funding" names no funding; a real mention beside it still holds.
     const banggood = { ...ask({ sendKind: "mail-review", files: [] }, "Έγκριση review Banggood (κουπόνια/API follow-up)"), action: mailApprove,
       body: "Affiliate, όχι χρηματοδότηση.\n• Affiliate coupons mail, not funding/investor" };
-    expect(operatorReadsFirst(banggood)).toBe(false);
-    expect(operatorReadsFirst({ ...banggood, body: `${banggood.body}\nWe also ask about startup credits.` })).toBe(true);
+    expect(await operatorReadsFirst(banggood, readSend)).toBe(false);
+    expect(await operatorReadsFirst({ ...banggood, body: `${banggood.body}\nWe also ask about startup credits.` }, readSend)).toBe(true);
     // Ordinary non-funding mail review still runs under maySend.
     const latsis = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Υπενθύμιση στη Latsis για γραπτή προσφορά (FCS-48897)"),
       body: "Ο Mail Copilot ετοίμασε υπενθύμιση για γραπτή προσφορά.", action: { ...mailApprove, itemId: "mailrev:latsis00001" } });
@@ -325,19 +350,26 @@ describe("May send in the decision flow", () => {
     ];
     for (const decision of held) expect(decision.status).toBe("OPEN");
     expect(f.executeAction).toHaveBeenCalledTimes(3);
+    // Plan clipboard:eGnPLOrIPPAU step 21 (49): unread or unsure, the operator reads the send first.
+    for (const classify of [async () => null, async () => { throw new Error("gateway down"); }, async ({ kinds }: { kinds: readonly string[] }) => ({ kind: kinds[2]!, confidence: 0.4 })]) {
+      const unread = fixture(true, null, undefined, undefined, undefined, undefined, undefined, classify as never);
+      expect((await unread.service.ask(ask())).status).toBe("OPEN");
+      expect(unread.executeAction).not.toHaveBeenCalled();
+    }
     // An investor-worded send with no investor kind or plan is unchanged: still read first.
-    expect(operatorReadsFirst(ask({ sendKind: "pilot-offer" }, "Send the VC intro?"))).toBe(true);
+    expect(await operatorReadsFirst(ask({ sendKind: "pilot-offer" }, "Send the VC intro?"), readSend)).toBe(true);
   });
 
   it("2026-12-15 REVIEW: a LinkedIn reply or message to third parties is the operator's card whatever maySend says", async () => {
     const f = fixture();
     const reply = await f.service.ask(ask({ sendKind: "linkedin-reply" }, "Reply to Ann on LinkedIn?"));
     expect([reply.status, reply.outcome, f.executeAction.mock.calls.length]).toEqual(["OPEN", "operator reads first (rule SLvZ9IZgCRc4)", 0]);
-    expect(operatorReadsFirst({ ...ask({ sendKind: "LinkedIn-DM" }), category: "DIRECTION" })).toBe(true);
+    expect(await operatorReadsFirst({ ...ask({ sendKind: "LinkedIn-DM" }), category: "DIRECTION" }, readSend)).toBe(true);
+    expect(await operatorReadsFirst(ask({ sendKind: "marketing-linkedin-page" }), readSend)).toBe(true);
     const marketing = { type: "COPILOT" as const, copilot: "MARKETING" as const, item: "REVIEW" as const, itemId: "mktrev:li0001", paneId: null, decision: "approve" };
-    expect(operatorReadsFirst({ ...ask({ sendKind: "linkedin-message" }), category: "DIRECTION", action: marketing })).toBe(true);
+    expect(await operatorReadsFirst({ ...ask({ sendKind: "linkedin-message" }), category: "DIRECTION", action: marketing }, readSend)).toBe(true);
     // Sending a review back sends nothing, so it still runs.
-    expect(operatorReadsFirst({ ...ask({ sendKind: "linkedin-reply" }), action: { ...marketing, decision: "reject" } })).toBe(false);
+    expect(await operatorReadsFirst({ ...ask({ sendKind: "linkedin-reply" }), action: { ...marketing, decision: "reject" } }, readSend)).toBe(false);
   });
 
   it("operator 3/12 (nous_msg:d2349e51, mailrev:exampleRev30 sent under maySend): an example.invalid customer reply or refs.operatorReadsFirst is the operator's card whatever the allowance", async () => {
@@ -361,7 +393,7 @@ describe("May send in the decision flow", () => {
     f.setSettings({ alwaysApprove: [{ ...nousDecisionKind(again)!, at: "2026-12-01T00:00:00.000Z" }] });
     expect((await f.service.ask(again)).status).toBe("OPEN");
     expect(f.executeAction).not.toHaveBeenCalled();
-    expect(operatorReadsFirst({ ...again, action: review("mailrev:lumora0000003", "reject") }, null, ["info@example.invalid"])).toBe(false);
+    expect(await operatorReadsFirst({ ...again, action: review("mailrev:lumora0000003", "reject") }, readSend, null, ["info@example.invalid"])).toBe(false);
     // A review from another mailbox is still covered.
     f.setSettings({ alwaysApprove: [] });
     const other = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Thank the accountant"), action: review("mailrev:other000001") });
@@ -373,7 +405,7 @@ describe("May send in the decision flow", () => {
     // Nous's own "read it first" holds any send, a pane instruction included.
     const flagged = await f.service.ask(ask({ operatorReadsFirst: true }, "Send the pilot offer to Bob? Read the text first."));
     expect([flagged.status, flagged.body, f.executeAction.mock.calls.length]).toEqual(["OPEN", expect.stringContaining("Nous asked you to read it first"), 2]);
-    expect(operatorReadsFirst({ ...ask({ operatorReadsFirst: true }), category: "DIRECTION" })).toBe(true);
+    expect(await operatorReadsFirst({ ...ask({ operatorReadsFirst: true }), category: "DIRECTION" }, readSend)).toBe(true);
   });
 
   it("23/11 (nous_decision:8bf54f47 Moonstone): a send whose ask says it differs from an operator rule stays OPEN under maySend", async () => {
@@ -485,8 +517,8 @@ describe("R27-1: May delete what Nous created covers test VMs/CTs and snapshots 
     + "Verify: `zfs list -t snapshot | grep sencopy` empty, `qm status 105` running, `pct status 401` running, zfs vmdata usage before/after. Touch nothing else.";
   const targets = [{ host: "pve", vmid: 905 }, { host: "pve", vmid: 105, snapshot: "sencopy-20261101" }];
   const del = (text = text905, testDeletes: NousDecision["refs"]["testDeletes"] = targets): NewNousDecision => ({ ownerUserId: owner, category: "DESTRUCTIVE",
-    title: "Delete test VM 905 and its source snapshots?", body: "Throwaway copy test.", options: [], recommendation: "Yes. Πρόβλεψη: ναι (90%)",
-    action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:zoe00001", text, mode: "PROMPT" }, refs: { testDeletes } });
+    title: "Delete test VM 905 and its source snapshots?", body: "Throwaway copy test.", options: [], recommendation: "Yes.",
+    action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:zoe00001", text, mode: "PROMPT" }, refs: { prediction: { optionId: "approve", confidence: 90 }, testDeletes } });
   const records: TestResourceRecord[] = [{ id: "audit:vm_lab_t", host: "pve", vmid: 905, snapshot: null, paneId: "pane:zoe00001" },
     { id: "audit:snap105", host: "pve", vmid: 105, snapshot: "sencopy-20261101", paneId: "pane:zoe00001" }];
   const check = (decision: NewNousDecision, rows = records) => { const result = mayDeleteTestCovers({ decision, records: rows }); return result.covered ? `covered ${result.ids.join(", ")}` : result.reason; };
@@ -599,9 +631,9 @@ describe("May publish after a green lab proof (brief C)", () => {
 });
 
 describe("May run guarded host restarts (R16-1; operator 31/10 16:07 BKK: no window, commit or HEAD rule, preconditions only wait)", () => {
-  const restart = (text: string) => ({ ownerUserId: owner, category: "RELEASE" as const, title: "Guarded Browser Host restart?", body: "", options: [], recommendation: "Yes. Πρόβλεψη: ναι (95%)", refs: {},
+  const restart = (text: string) => ({ ownerUserId: owner, category: "RELEASE" as const, title: "Guarded Browser Host restart?", body: "", options: [], recommendation: "Yes.", refs: { prediction: { optionId: "approve", confidence: 95 } },
     action: { type: "PANE_TEXT" as const, roomId: "room:main0001", paneId: "pane:bob00001", text, mode: "PROMPT" as const } });
-  const browser = restart("Run the guarded Browser Host restart at 466b7af4ac, then live:verify.");
+  const browser = restart("Run server-ops restart browser-host at 466b7af4ac, then live:verify.");
   const facts = (extra: Partial<RestartFacts> = {}): RestartFacts => ({ stableQueueIdle: true, browsersHeld: 0, panesMidTurn: 0, ...extra });
 
   it("covers a guarded restart of one host; unmet preconditions only make it wait", () => {
@@ -610,23 +642,25 @@ describe("May run guarded host restarts (R16-1; operator 31/10 16:07 BKK: no win
       return check.covered ? `covered ${check.host} ${check.commit}` : `${check.waits ? "waits" : "no"}: ${check.reason}`;
     };
     expect(reason({})).toBe("covered BROWSER_HOST 466b7af4ac");
-    expect(reason({ decision: restart("Run the guarded pane host restart at 466b7af4ac.") })).toBe("covered PANE_HOST 466b7af4ac");
+    expect(reason({ decision: restart("Run server-ops restart pane-hosts at 466b7af4ac.") })).toBe("covered PANE_HOST 466b7af4ac");
     // No commit named, or any commit: covered (no stable-HEAD or per-commit rule).
-    expect(reason({ decision: restart("Run the guarded Browser Host restart now.") })).toBe("covered BROWSER_HOST null");
-    expect(reason({ decision: restart("Run the guarded Browser Host restart at 0123456789.") })).toBe("covered BROWSER_HOST 0123456789");
-    expect(reason({ decision: restart("Restart the Browser Host now.") })).toMatch(/^no: not a guarded restart/);
-    expect(reason({ decision: restart("Guarded restart of the Browser Host and the pane host at 466b7af4ac.") })).toMatch(/^no: not a guarded restart/);
-    // R37-3 (215335c7 went to the operator): the other host named outside the restart phrase does not void it; two restart phrases still do.
-    expect(reason({ decision: restart("Guarded Browser Host restart on stable for OBS-001 (15cd). Then run d-host-restart.sh browser at stable HEAD. "
+    expect(reason({ decision: restart("Επανεκκίνηση: node /opt/spaceapp/scripts/space-admin-action.mjs server-ops restart browser-host") })).toBe("covered BROWSER_HOST null");
+    expect(reason({ decision: restart("Run server-ops restart browser-host at 0123456789.") })).toBe("covered BROWSER_HOST 0123456789");
+    // Only the guarded command counts (Φ6 (38)): prose, a plain systemctl or another service is the operator's card.
+    for (const text of ["Restart the Browser Host now.", "Run the guarded Browser Host restart now.", "systemctl restart space-browser-host.service", "server-ops restart browser-host-old", "server-ops clean-disk"])
+      expect(reason({ decision: restart(text) })).toMatch(/^no: not a guarded restart/);
+    expect(reason({ decision: restart("server-ops restart browser-host and server-ops restart pane-hosts at 466b7af4ac.") })).toMatch(/^no: not a guarded restart/);
+    // R37-3 (215335c7 went to the operator): the other host named outside the command does not void it; two restart commands still do.
+    expect(reason({ decision: restart("Guarded Browser Host restart on stable for OBS-001 (15cd). Run server-ops restart browser-host at stable HEAD. "
       + "Then run the OBS-001 live proof for the Browser Host part; the pane host part waits for decision da790917's restart.") })).toMatch(/^covered BROWSER_HOST/);
-    expect(reason({ decision: restart("Guarded Browser Host restart now, then restart the pane host.") })).toMatch(/^no: not a guarded restart/);
-    expect(reason({ decision: restart("Guarded restart: Browser Host, then pane host.") })).toMatch(/^no: not a guarded restart/);
+    expect(reason({ decision: restart("Run server-ops restart browser-host now, then server-ops restart pane-hosts.") })).toMatch(/^no: not a guarded restart/);
+    expect(reason({ decision: restart("server-ops restart pane-hosts, then server-ops restart browser-host.") })).toMatch(/^no: not a guarded restart/);
     expect(reason({ decision: { ...browser, category: "DESTRUCTIVE" } })).toMatch(/^no: not a guarded restart/);
     expect(reason({ facts: facts({ stableQueueIdle: false }) })).toMatch(/^waits: the stable merge queue has a ticket in flight/);
     expect(reason({ facts: facts({ stableQueueIdle: null }) })).toMatch(/^waits: the stable merge queue could not be read/);
     expect(reason({ facts: facts({ browsersHeld: 2 }) })).toMatch(/^waits: 2 pane browsers hold a handoff/);
     expect(reason({ facts: facts({ browsersHeld: null }) })).toMatch(/^waits: .*census could not be read/);
-    expect(reason({ decision: restart("Run the guarded pane host restart at 466b7af4ac."), facts: facts({ panesMidTurn: 1 }) })).toMatch(/^waits: 1 CLI pane is in a turn/);
+    expect(reason({ decision: restart("Run server-ops restart pane-hosts at 466b7af4ac."), facts: facts({ panesMidTurn: 1 }) })).toMatch(/^waits: 1 CLI pane is in a turn/);
   });
 
   it("waits only for the stable queue: the dev queue never touches stable's hosts (operator 31/10 17:00 BKK)", () => {
@@ -689,6 +723,12 @@ describe("May run guarded host restarts (R16-1; operator 31/10 16:07 BKK: no win
     expect((await later.service.state(owner)).openDecisions).toBe(1);
     expect((await later.service.decisions(owner))[0]!.runsWhen).toBeUndefined();
     expect(later.raise).toHaveBeenCalledWith(expect.objectContaining({ severity: "ATTENTION", body: expect.stringContaining("Held for you") }));
+    // Held before 23/12 by its prose: no command to run it by, so it becomes the operator's card once.
+    const old = run(true, facts());
+    const prose = await old.repository.createDecision({ ...browser, body: `${MAY_RESTART_HOLD_LINE} runs by itself once this clears: x.`, action: { ...browser.action, text: "Run the guarded Browser Host restart." } });
+    expect([await old.service.recheckRestarts(owner), await old.service.recheckRestarts(owner)]).toEqual([0, 0]);
+    expect((await old.repository.getDecision(owner, prose.id))).toMatchObject({ status: "OPEN", outcome: "Held for you: its text has no guarded restart command of one host." });
+    expect([old.raise.mock.calls.length, old.executeAction.mock.calls.length]).toEqual([1, 0]);
     const off = run(false, facts());
     expect((await off.service.ask(browser)).status).toBe("OPEN");
     expect(off.deps.facts).not.toHaveBeenCalled();
@@ -697,93 +737,21 @@ describe("May run guarded host restarts (R16-1; operator 31/10 16:07 BKK: no win
 });
 
 describe("Never buy (audit §4 item 4, operator rule «Ποτέ αγορά, πάντα δωρεάν διαδρομή»)", () => {
-  it("is a question naming a buy word and a paid thing, in English or Greek with or without accents", () => {
-    expect(purchaseAsk("Πόσα Upwork Connects να αγοράσουμε για τις προτάσεις με χαμηλές τιμές;")).toBe(true);
-    expect(purchaseAsk("Plesk του public-host: να περάσουμε σε Web Admin μηνιαίο (~$17/μήνα) αντί για ανανέωση του Web Pro με €280,39 στις 25/11;")).toBe(true);
-    expect(purchaseAsk("Η φόρμα διορθώθηκε στα 20 Connects με $3.72. Θέλεις να περάσεις τα στοιχεία της κάρτας;")).toBe(true);
-    expect(purchaseAsk("Buy 100 Upwork Connects ($18.60)?")).toBe(true);
-    expect(purchaseAsk("Subscribe to the Pro plan?")).toBe(true);
-    expect(purchaseAsk("Renew the TLS certificate now?")).toBe(false);
-    expect(purchaseAsk("Approve the plan step and the price list for shop.example?")).toBe(false);
-    expect(purchaseAsk("Send the pilot offer to Ann for €490 a month?")).toBe(false);
-    // 14/12 (DestockPlus CAPTCHA card): «πληρω»/«αγορ» inside a word (συμπληρωμένα, απαγορεύεται) is no buy.
-    expect(purchaseAsk("Τα πεδία είναι συμπληρωμένα, τιμή 749,40 €")).toBe(false);
-    expect(purchaseAsk("Απαγορεύεται η εκπλήρωση της παραγγελίας χωρίς Connects")).toBe(false);
-    expect(purchaseAsk("Αγγελία πώλησης όλου του στοκ 749 €")).toBe(false);
-    // 20/12 (engproj:9pmNsBIA4U4g): the adverb «πλήρως» is no pay word, in a sale or not; «πληρώστε» still is.
-    expect(purchaseAsk("Η αγγελία στη DestockPlus επανασυμπληρώθηκε πλήρως, τιμή 741,80 EUR")).toBe(false);
-    expect(purchaseAsk("Η φόρμα συμπληρώθηκε πλήρως, σύνολο 741,80 €")).toBe(false);
-    expect(purchaseAsk("Να πληρώσουμε 741,80 € για τη συνδρομή;")).toBe(true);
-    // engproj:2PgZKsEL-m1h: the exact 20/12 card; destock/annonce/gros name a sale.
-    expect(purchaseAsk("Η φόρμα DestockPlus (LumoraGR / CLT2026148446) επανασυμπληρώθηκε πλήρως (Team - 26335 - Patras, Téléphonie, Gros, τίτλος/περιγραφή FR, 741,80 EUR, 3 709 τεμ., 2 φωτογραφίες)")).toBe(false);
-    expect(purchaseAsk("Annonce destock en gros, 741,80 EUR, payment due in 7 days")).toBe(false);
-    expect(purchaseAsk("να πληρώσουμε 49 EUR για συνδρομή")).toBe(true);
-    expect(purchaseAsk("Νέα τιμή 749 € στην αγγελία", "destockplus-listing")).toBe(false);
-    // engproj:Lv09uDlGePNE: sale words in an ask with no kind spare its price and pay words, not a buy of a paid thing.
-    expect(purchaseAsk("Αγγελία πώλησης στοκ 749 €: να πληρώσει ο αγοραστής με έμβασμα;")).toBe(false);
-    expect(purchaseAsk("Stock listing for 749 €: the buyer pays by transfer, payment due in 7 days?")).toBe(false);
-    expect(purchaseAsk("Αγγελία στοκ: αγοράζουμε 100 Connects για 15 $;")).toBe(true);
-    expect(purchaseAsk("Buy the premium plan for the sale listing ($29)?")).toBe(true);
-    expect(purchaseAsk("Αγοράζουμε 100 Connects για 15 $")).toBe(true);
-    expect(purchaseAsk("Πληρώνουμε τη συνδρομή 20 €")).toBe(true);
-    expect(handsOnlyAsk("Λύσε το CAPTCHA στη DestockPlus: η αγγελία 749,40 € είναι έτοιμη")).toBe(true);
-    expect(handsOnlyAsk("Log in and pay $15 for 100 Connects")).toBe(false);
-    expect(handsOnlyAsk("Αγοράζουμε 100 Connects για 15 $")).toBe(false);
-    // 18/11 18:59Z: a reply to a buyer of the operator's stock (αγοραστή, a photo πακέτο) is a sale, not a purchase.
-    expect(purchaseAsk("Shop.example lots: αποστολή ενημερωμένων λιστών & φωτογραφιών στον αγοραστή Example Trading GmbH (info@example.com)\nΝα σταλεί τώρα η απάντηση με τις ενημερωμένες λίστες CSV και το πακέτο δειγμάτων φωτογραφιών ώστε ο αγοραστής να επανέλθει με προσφορά πριν την προθεσμία 26/11.")).toBe(false);
-    expect(purchaseAsk("Να αγοράσουμε το πακέτο των 100 credits;")).toBe(true);
-    // DEV3D-031: the passive verb (αγοραστούν, αγοράστηκε) is a buy, not the noun "buyer".
-    expect(purchaseAsk("Να αγοραστούν 50 Connects;")).toBe(true);
-    expect(purchaseAsk("Αγοράστηκαν τα 50 credits;")).toBe(true);
-    // 19/11 REVIEW (363fd74a): the send's kind names the operator's sale, so no wording of it is a purchase; a kind naming a buy still is.
-    expect(purchaseAsk("Να σταλεί η τιμή αγοράς του πακέτου (€900) στον αγοραστή;", "lot-buyer-reply")).toBe(false);
-    expect(purchaseAsk("Send the buyer the price list for 2,222 pieces at €0.40?", "lumora-lot-reply")).toBe(false);
-    expect(purchaseAsk("Buy 80 Connects for $12?", "connects-purchase")).toBe(true);
-    expect(purchaseAsk("Buy the lot of 80 Connects for $12?", "buy-lot")).toBe(true);
-    // DEV3D-024: a sale kind does not hide a buy of a paid thing.
-    expect(purchaseAsk("Buy 80 Connects to send the proposal?", "upwork-offer")).toBe(true);
-    expect(purchaseAsk("Να ανανεώσουμε τη συνδρομή του εργαλείου πωλήσεων;", "sales-tool")).toBe(true);
-    // DEV3D-042: in a sale the customer pays; its payment words with seats or a licence are the operator's offer, not a buy.
-    expect(purchaseAsk("Pilot terms: 5 seats for 3 months, payment due within 30 days of invoice.", "pilot-offer")).toBe(false);
-    expect(purchaseAsk("Hi, the pilot includes a 12-month licence; payment by bank transfer.", "pilot-offer")).toBe(false);
-    expect(purchaseAsk("Οι άδειες χρήσης: πληρωμή με τιμολόγιο.", "pilot-offer")).toBe(false);
-    expect(purchaseAsk("Pay for 80 Connects to send the proposal?", "upwork-offer")).toBe(true);
-    expect(purchaseAsk("Να πληρώσουμε 80 Connects για την πρόταση;", "upwork-offer")).toBe(true);
-    // DEV3D-050: "renews"/"subscribes"/"pays" describe the customer's licence in a sale; "renew" as an order is still a buy.
-    expect(purchaseAsk("Send Acme the pilot offer: 10 seats, the licence renews yearly at the pilot price.", "pilot-offer")).toBe(false);
-    expect(purchaseAsk("Offer: the customer pays per seat and subscribes yearly to the pro plan.", "pilot-offer")).toBe(false);
-    expect(purchaseAsk("Renew our Upwork membership to send the offer?", "upwork-offer")).toBe(true);
-    expect(purchaseAsk("Purchase 80 Connects to send the proposal?", "upwork-offer")).toBe(true);
-    expect(purchaseAsk("Pay for 80 Connects to send the proposal?")).toBe(true);
-    // 22/11 (d43fff0e + d4924b41, 16/11): free OpenAI Codex OSS grant citing «δεν πληρώνουν» + API credits is not a purchase.
-    expect(purchaseAsk("Codex for Open Source (OpenAI): να υποβληθεί η δωρεάν αίτηση με αυτά ακριβώς τα πεδία;\nΝαι, με τα δύο κουτάκια. Το Codex Security δεν κοστίζει και δίνει έλεγχο ασφαλείας σε κάθε αλλαγή. Τα API credits είναι δωρεάν tokens που δεν πληρώνουν τίποτε άλλο, άρα είναι ακριβώς ο στόχος σου.")).toBe(false);
-    expect(purchaseAsk("Codex for Open Source (OpenAI): να υποβληθεί η φόρμα με αυτά ακριβώς τα πεδία;\nΤα API credits είναι δωρεάν tokens που δεν πληρώνουν τίποτε άλλο.")).toBe(false);
-    expect(purchaseAsk("Free startup credits application — we do not pay anything, no payment required.")).toBe(false);
-    expect(purchaseAsk("Χωρίς πληρωμή: δωρεάν 100 credits για startup.")).toBe(false);
-    // Real purchases stay true, including when another clause negates a different buy.
-    expect(purchaseAsk("Ανανέωση NordVPN για 3 μήνες ($37.47), για να ξαναγυρίσει η διαδρομή Indonesia")).toBe(true);
-    expect(purchaseAsk("Claude Windows app μέσω Space Gateway: να χρεώνεται στο Claude API key (πληρωμένο) με όριο $5/ημέρα;")).toBe(true);
-    expect(purchaseAsk("car.gr: να αγοράσουμε «One-click ανανεώσεις» 4,99 € για 30 ημέρες στην αγγελία του Golf;")).toBe(true);
-    expect(purchaseAsk("We do not buy Connects yet, but renew NordVPN for $37.47.")).toBe(true);
-    expect(purchaseAsk("Αν δεν ανανεώσουμε τη NordVPN ($37.47) σήμερα, χάνουμε τη διαδρομή Indonesia.")).toBe(true);
-    expect(purchaseAsk("If we don't pay $5 today the API key stops.")).toBe(true);
-    // DEV3D-054: a longer conditional or a question is still a buy.
-    for (const ask of ["If we do not pay $49 the account closes.", "If we do not renew the $99 plan today, we lose the route.",
-      "If the team does not pay the $49 invoice, the account closes.", "Unless we really do not pay the $49 invoice, it closes.",
-      "Αν η ομάδα δεν πληρώσει $49, κλείνει ο λογαριασμός.", "Why not buy the $20 Pro plan?", "Whether or not to renew the $99 subscription?"]) expect(purchaseAsk(ask), ask).toBe(true);
-    expect(purchaseAsk("Free credits: we do not pay anything, no payment required.")).toBe(false);
+  it("is a question naming a buy word and a paid thing, in English or Greek with or without accents", async () => {
+    // Since 23/12 the model says so (purchaseCard), about the card's own question; a text that only names a price is none.
+    const classify = vi.fn(async ({ text }: { text: string }) => ({ kind: text.startsWith("Buy") ? "PURCHASE" : "OTHER", confidence: 0.95 }));
+    expect(await purchaseCard("Buy 100 Upwork Connects ($18.60)?", classify as never)).toBe(true);
+    expect(await purchaseCard("Η φόρμα συμπληρώθηκε πλήρως, σύνολο 741,80 €", classify as never)).toBe(false);
+    expect(classify).toHaveBeenLastCalledWith(expect.objectContaining({ kinds: ["PURCHASE", "OTHER"], text: "Η φόρμα συμπληρώθηκε πλήρως, σύνολο 741,80 €" }));
   });
 
-  it("is no purchase for an ask of free, startup-program or grant credits at no cost; real buying next to free words still is (2/12 STACKIT)", () => {
-    for (const ask of ["STACKIT: να δεχτούμε την κλήση συνεργασίας (ISV) ζητώντας δωρεάν credits;\nΝαι. Αν δεχτούν, δεν πληρώνουμε τίποτα: δωρεάν credits για το SpaceApp.",
-      "STACKIT ISV call: ask for free credits instead of buying any; no payment or card, not a purchase.",
-      "Apply to the startup program for $5,000 in credits? No card, no invoice, nothing to pay.",
-      "Να ζητήσουμε επιχορήγηση credits αντί να αγοράσουμε; Χωρίς καμία πληρωμή.",
-      "Grant credits (€0 cost) for the pilot: if accepted, we don't pay anything.",
-      "Free of charge: 100 credits for open source, no subscription."]) expect(purchaseAsk(ask), ask).toBe(false);
-    for (const ask of ["Free trial ends today: subscribe to the Pro plan for $20?", "Buy 100 credits now that the free credits ran out?",
-      "Startup credits are used up; pay the $49 invoice by card?", "Τα δωρεάν credits τελείωσαν: να πληρώσουμε με κάρτα 50 credits;",
-      "Free credits run out; top up 500 credits for $10?"]) expect(purchaseAsk(ask), ask).toBe(true);
+  it("is no purchase for an ask of free, startup-program or grant credits at no cost; real buying next to free words still is (2/12 STACKIT)", async () => {
+    // What the model did not read, or is unsure of, is no purchase: the operator gets the card.
+    const ask = "Free credits run out; top up 500 credits for $10?";
+    expect(await purchaseCard(ask, async () => ({ kind: "PURCHASE", confidence: 0.6 }) as never)).toBe(false);
+    expect(await purchaseCard(ask, async () => null)).toBe(false);
+    expect(await purchaseCard(ask, async () => { throw new Error("gateway down"); })).toBe(false);
+    expect(await purchaseCard(ask)).toBe(false);
   });
 
   it("declines a purchase question at once with the switch on, before May send could approve it (ledger ALLOWANCE, no card); off, it is a card", async () => {
@@ -794,11 +762,16 @@ describe("Never buy (audit §4 item 4, operator rule «Ποτέ αγορά, πά
     f.setSettings({ neverBuy: true });
     f.executeAction.mockClear();
     f.raise.mockClear();
-    const declined = await f.service.ask({ ...buy, title: "Buy 20 Upwork Connects?" });
+    const declined = await f.service.ask({ ...buy, title: "Buy 20 Upwork Connects?" }, { effects: ["PURCHASE"] });
     expect(declined).toMatchObject({ status: "DECLINED", answer: NEVER_BUY_ANSWER });
     expect(f.raise).not.toHaveBeenCalled();
     expect(f.executeAction).not.toHaveBeenCalled();
     expect(await f.repository.listLedger(owner, "2000-01-01T00:00:00Z")).toEqual(expect.arrayContaining([expect.objectContaining({ source: "ALLOWANCE", kind: "never-buy", answer: `DECLINED: ${NEVER_BUY_ANSWER}` })]));
+    // Φ1.6: what the ask declares decides, not its words.
+    expect(await f.service.ask({ ...buy, title: "Συνεχίζουμε με το πακέτο;", recommendation: "Ναι." }, { effects: ["PURCHASE"] })).toMatchObject({ status: "DECLINED", answer: NEVER_BUY_ANSWER });
+    expect((await f.service.ask({ ...buy, title: "Buy 40 Upwork Connects?" }, { effects: [] })).status).not.toBe("DECLINED");
+    // An ask of Space's own declares none and buys nothing.
+    expect((await f.service.ask({ ...buy, title: "Buy 60 Upwork Connects?" })).status).not.toBe("DECLINED");
     // Anything else still runs as before.
     expect((await f.service.ask(ask())).status).toBe("APPROVED");
   });
@@ -808,8 +781,8 @@ describe("May clean regenerable system files (audit §4 item 3, plan clipboard:U
   // Decision 3ca0aa75 (15/11, hz at 97%) asked the operator for exactly this kind of text.
   const text = "Nous: free disk on hz. Run rm -rf /tmp/tmp.* after checking no process uses them, then docker image prune -f and docker builder prune -f. Never touch /opt/spaceapp or the volumes. Report free GB.";
   const clean = (body = text, cleanup: string[] = ["/tmp/tmp.*", "docker image prune", "docker builder prune"]): NewNousDecision => ({ ownerUserId: owner, category: "DESTRUCTIVE",
-    title: "hz disk 97%: clean temp exports and docker caches?", body: "All of it is rebuilt or downloaded again.", options: [], recommendation: "Yes. Πρόβλεψη: ναι (90%)",
-    action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:andy0001", text: body, mode: "PROMPT" }, refs: { cleanup } });
+    title: "hz disk 97%: clean temp exports and docker caches?", body: "All of it is rebuilt or downloaded again.", options: [], recommendation: "Yes.",
+    action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:andy0001", text: body, mode: "PROMPT" }, refs: { prediction: { optionId: "approve", confidence: 90 }, cleanup } });
   const check = (input: NewNousDecision) => { const result = mayCleanSystemCovers(input as never); return result.covered ? "covered" : result.reason; };
 
   it("covers only regenerable targets the text names, and refuses any other delete in the text", () => {

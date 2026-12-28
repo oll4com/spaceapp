@@ -1,11 +1,13 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS build
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential liblzma5 python3 pkg-config \
     && rm -rf /var/lib/apt/lists/*
 COPY . .
+# Trivy does not report CVEs of the Node binary itself, so the version is held to .nvmrc.
+RUN test "$(node -v)" = "v$(cat .nvmrc)"
 # TypeScript survives the prune as @t3-oss/env-core's optional peer; nothing loads it at runtime, and TypeScript 7's Go compiler
 # would ship Go stdlib CVEs in every image.
 RUN npm ci --no-audit --no-fund \
@@ -14,7 +16,7 @@ RUN npm ci --no-audit --no-fund \
     && rm -rf node_modules/typescript node_modules/@typescript \
     && find node_modules -type f \( -name '*.js.map' -o -name '*.mjs.map' -o -name '*.cjs.map' -o -name '*.css.map' \) -delete
 
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS runtime-base
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS runtime-base
 ARG TARGETARCH
 ARG NPM_VERSION=11.21.1
 ENV NODE_ENV=production \
@@ -25,7 +27,7 @@ LABEL org.opencontainers.image.licenses=MIT
 RUN npm install --global --ignore-scripts --no-audit --no-fund "npm@${NPM_VERSION}" \
     && install -d /tmp/npm-security-patches \
     && npm pack --ignore-scripts --no-audit --no-fund --pack-destination /tmp/npm-security-patches \
-      brace-expansion@5.0.12 tar@7.5.24 ip-address@10.7.4 undici@6.29.1 postcss-selector-parser@7.1.6 glob@13.0.7 semver@7.8.6 \
+      brace-expansion@5.0.12 tar@7.5.24 ip-address@10.7.4 undici@6.29.1 postcss-selector-parser@7.1.8 glob@13.0.7 semver@7.8.6 \
     && rm -rf \
       /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
       /usr/local/lib/node_modules/npm/node_modules/tar \
@@ -50,7 +52,7 @@ RUN npm install --global --ignore-scripts --no-audit --no-fund "npm@${NPM_VERSIO
       -C /usr/local/lib/node_modules/npm/node_modules/ip-address --strip-components=1 \
     && tar -xzf /tmp/npm-security-patches/undici-6.29.1.tgz \
       -C /usr/local/lib/node_modules/npm/node_modules/undici --strip-components=1 \
-    && tar -xzf /tmp/npm-security-patches/postcss-selector-parser-7.1.6.tgz \
+    && tar -xzf /tmp/npm-security-patches/postcss-selector-parser-7.1.8.tgz \
       -C /usr/local/lib/node_modules/npm/node_modules/postcss-selector-parser --strip-components=1 \
     && tar -xzf /tmp/npm-security-patches/glob-13.0.7.tgz \
       -C /usr/local/lib/node_modules/npm/node_modules/glob --strip-components=1 \
@@ -87,8 +89,9 @@ COPY --from=build --chown=spaceapp:spaceapp \
   /app/scripts/space-progress.mjs /app/scripts/space-security-copilot-mcp.mjs /app/scripts/space-security-e2b.mjs /app/scripts/space-security-inventory.mjs \
   /app/scripts/space-security-probe.sh /app/scripts/space-security-scanner-setup.mjs /app/scripts/space-site-signins-tools.mjs \
   /app/scripts/space-task.mjs /app/scripts/space-task-triggers.mjs /app/scripts/space-test-resource.mjs /app/scripts/space-video-engine.mjs \
-  /app/scripts/space-video-tools-setup.mjs ./scripts/
-COPY --from=build --chown=spaceapp:spaceapp /app/scripts/lib/mcp-result.mjs /app/scripts/lib/space-chrome-render.mjs /app/scripts/lib/space-design-checks.mjs ./scripts/lib/
+  /app/scripts/space-video-tools-setup.mjs /app/scripts/space-video-worker.py ./scripts/
+COPY --from=build --chown=spaceapp:spaceapp /app/scripts/lib/mcp-result.mjs /app/scripts/lib/space-chrome-render.mjs /app/scripts/lib/space-design-checks.mjs \
+  /app/scripts/lib/space-settings-category.mjs /app/scripts/lib/stated-ask.mjs ./scripts/lib/
 COPY --from=build --chown=spaceapp:spaceapp /app/scripts/design-templates ./scripts/design-templates
 COPY --from=build --chown=spaceapp:spaceapp /app/scripts/video-tools ./scripts/video-tools
 COPY --from=build --chown=spaceapp:spaceapp /app/scripts/android-toolchain ./scripts/android-toolchain
@@ -121,15 +124,18 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=5 \
 ENTRYPOINT ["/app/deploy/docker/core-entrypoint.sh"]
 
 FROM runtime-base AS browser
+# Noto, WenQuanYi (Chinese, Japanese, Korean) and emoji fonts: with Liberation alone a page in those scripts shows boxes.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends chromium fonts-liberation liblzma5 \
+    && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji fonts-noto-core fonts-wqy-zenhei liblzma5 \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o spaceapp -g spaceapp -m 0700 \
       /var/lib/spaceapp \
       /var/lib/spaceapp/artifacts \
       /run/spaceapp-browser
+# This image has no Xvfb: without the switch a browser pane on a Google account asks for a headed Chromium and never opens.
 ENV SPACE_BROWSER_CHROME_PATH=/usr/bin/chromium \
-    SPACE_BROWSER_SESSIONS_CHROME_PATH=/usr/bin/chromium
+    SPACE_BROWSER_SESSIONS_CHROME_PATH=/usr/bin/chromium \
+    SPACE_BROWSER_SESSIONS_XVFB_ENABLED=false
 ENTRYPOINT ["/app/deploy/docker/browser-entrypoint.sh"]
 
 FROM runtime-base AS cli
@@ -138,11 +144,14 @@ COPY --chown=root:root starter-memory/installation-guide.md /etc/spaceapp-instal
 RUN chmod 0644 /etc/AGENTS.md
 ARG TARGETARCH
 # python3-minimal (about 13 MB): agents often check their work with a short python3 script (pilot F18).
-# OpenCode 2 (@opencode/cli): its postinstall picks the native binary for the image's platform.
+# OpenCode 2 (@opencode/cli): its postinstall links the native binary for the image's platform into its own bin/; the platform
+# packages npm leaves beside it (four on x64, about 100 MB of download each) are not used after that.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-minimal \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global --no-audit --no-fund @opencode/cli@2.0.32 \
+    && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules \
+    && test -x "$(readlink -f /usr/local/bin/opencode)" \
     && install -d -o spaceapp -g spaceapp -m 0700 /var/lib/spaceapp-cli/vendor \
     && npm cache clean --force \
     && install -d -o spaceapp -g spaceapp -m 0700 \

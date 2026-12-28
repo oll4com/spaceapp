@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TaskRun, TaskRunListResponse, TaskRunReason, TaskRunStatus } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockState } from "../dock-kit/DockKit.js";
 import { CalendarCheck } from "../ui-theme/app-icons.js";
 import { useNousUiState } from "./nous-ui-state.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./nous-requests.css";
 
 /**
@@ -37,7 +39,7 @@ type RunList = Omit<TaskRunListResponse, "runs"> & { filter: Filter; runs: TaskR
 export function NousTaskRuns({ active }: { active: boolean }) {
   // The filters stay as the operator left them (nous_msg:40a252b1); a task with no run left in the history period reads as all tasks.
   const [filter, setFilter] = useNousUiState("taskRuns.filter", NO_FILTER, isFilter);
-  const [loaded, setList] = useState<RunList | null>(null);
+  const [loaded, setList] = useKeptState<RunList>("taskRuns");
   const list = loaded && sameFilter(loaded.filter, filter) ? loaded : null;
   const runs = list?.runs ?? null;
   const [error, setError] = useState<string | null>(null);
@@ -51,13 +53,12 @@ export function NousTaskRuns({ active }: { active: boolean }) {
       return { ...page, filter, runs: [...page.runs, ...older], hasMore: older.length ? current!.hasMore : page.hasMore };
     });
     setError(null);
-  }, [filter]);
+  }, [filter, setList]);
   useEffect(() => {
     if (!active) return;
     const load = () => void loadLatest().catch((failure: unknown) => setError(messageOf(failure, "The task runs could not be loaded.")));
     load();
-    const timer = window.setInterval(load, POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(load, POLL_MS);
   }, [active, loadLatest]);
   const loadEarlier = async () => {
     const oldest = runs?.at(-1);

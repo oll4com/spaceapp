@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { defaultFreelanceCopilotPaneMetadata, type FreelanceCopilotPaneMetadata, type Pane } from "@space/contracts";
 import { InMemoryFreelanceCopilotRepository } from "@space/db";
 import { createFreelanceCopilotService } from "../src/freelance-copilot/service.js";
+import type { TextRead } from "../src/text-classifier.js";
+import { findingRead } from "./support/text-read-fake.js";
 import { isMailReport, type MailboxFactory, type MailboxMessageSummary } from "../src/job-apply/mailbox.js";
 
 const owner = "user:operator";
@@ -11,7 +13,7 @@ function pane(settings: Partial<FreelanceCopilotPaneMetadata["settings"]> = {}):
   const metadata = defaultFreelanceCopilotPaneMetadata();
   return { id: "pane:fl0000001", roomId: "room:fl0000001", mode: "FREELANCE_COPILOT", title: "Freelance Copilot 1", freelanceCopilotMetadata: { ...metadata, settings: { ...metadata.settings, ...settings } } } as Pane;
 }
-function setup(mail: Array<MailboxMessageSummary & { text: string }> = [], start = "2026-10-14T10:00:00.000Z") {
+function setup(mail: Array<MailboxMessageSummary & { text: string }> = [], start = "2026-10-14T10:00:00.000Z", read: TextRead = findingRead("unpaid-test")) {
   let clock = Date.parse(start);
   const now = () => new Date(clock).toISOString();
   const repository = new InMemoryFreelanceCopilotRepository(now);
@@ -26,7 +28,7 @@ function setup(mail: Array<MailboxMessageSummary & { text: string }> = [], start
         moveTo: async (uids, folder) => { moved.push({ uids, folder }); } };
     }
   };
-  const service = createFreelanceCopilotService({ repository, crypto, mailboxes, now, onEvent: (event) => events.push(event.type) });
+  const service = createFreelanceCopilotService({ repository, read, crypto, mailboxes, now, onEvent: (event) => events.push(event.type) });
   return { service, repository, events, opened, moved, advance: (ms: number) => { clock += ms; } };
 }
 const job = { channel: "UPWORK" as const, url: "https://www.upwork.com/jobs/~021", externalId: "~021", title: "Build an MCP server for our Shopify store", budget: "$2,000 fixed", status: "QUALIFIED" as const, facts: { paymentVerified: true } };
@@ -51,6 +53,47 @@ describe("Freelance Copilot send gate", () => {
     expect(events).toEqual(expect.arrayContaining(["LEAD_ADDED", "MESSAGE_DRAFTED", "SENDING", "SENT"]));
   });
 
+  it("holds a message whose lead or text the model did not read, and reads the lead's texts whole before the next send (Φ6 (46))", async () => {
+    let answers = false;
+    const texts: string[] = [];
+    const { service, repository } = setup(undefined, undefined, async (input) => { texts.push(input.text); return answers ? findingRead("unpaid-test")(input) : null; });
+    const target = pane();
+    const { lead, scamSignals } = await service.addLead(owner, target, { ...job, client: null, description: "A Shopify store.", score: null, notes: null }, "AGENT");
+    expect(scamSignals).toEqual([]);
+    const { message, wordingIssues } = await service.createMessage(owner, target, { leadId: lead.id, kind: "PROPOSAL", body: proposal, bid: null, connects: null });
+    expect(wordingIssues).toEqual(["not-checked", "scam-not-checked"]);
+    await expect(service.beginSend(owner, target, message.id)).rejects.toThrow(/FREELANCE_NEEDS_REVIEW: not-checked, scam-not-checked/);
+    answers = true;
+    expect((await service.beginSend(owner, target, message.id)).status).toBe("SENDING");
+    expect((await repository.getLead(owner, lead.id))!.payload.scamSignals).toEqual([]);
+    // A later message nobody read makes the lead unread again; the next send reads it with the rest.
+    answers = false;
+    await service.recordIncoming(owner, target, { leadId: lead.id, body: "Do an unpaid trial first." });
+    answers = true;
+    const reply = (await service.createMessage(owner, target, { leadId: lead.id, kind: "MESSAGE", body: "Happy to help.", bid: null, connects: null }));
+    expect(texts.at(-1)).toContain("A Shopify store.\nDo an unpaid trial first.");
+    expect(reply.wordingIssues).toEqual(["scam-signals"]);
+  });
+
+  it("never sends a message that takes payment outside the platform, approved or not", async () => {
+    let found: TextRead = findingRead("off-platform-payment");
+    const { service } = setup(undefined, undefined, (input) => found(input));
+    const target = pane();
+    const { lead } = await service.addLead(owner, target, { ...job, client: null, description: null, score: null, notes: null }, "AGENT");
+    const draft = async (body: string) => {
+      const created = await service.createMessage(owner, target, { leadId: lead.id, kind: "MESSAGE", body, bid: null, connects: null });
+      await service.requestReview(owner, target, { messageId: created.message.id });
+      await service.decideReview(owner, target, created.message.id, { decision: "approve" });
+      return created;
+    };
+    const paid = await draft("Off the record: wire it to my bank.");
+    expect(paid.wordingIssues).toEqual(["off-platform-payment"]);
+    await expect(service.beginSend(owner, target, paid.message.id)).rejects.toThrow(/FREELANCE_OFF_PLATFORM: off-platform-payment; Upwork work is paid only through Upwork/);
+    // Nobody read it: the operator's approval stands.
+    found = async () => null;
+    expect((await service.beginSend(owner, target, (await draft("Happy to help.")).message.id)).status).toBe("SENDING");
+  });
+
   it("refuses off-platform contact, scam leads, Assist channels, caps and the Connects budget", async () => {
     const { service } = setup();
     const target = pane({ connectsBudget: { perDay: 20, perMonth: 2000 }, channels: { ...defaultFreelanceCopilotPaneMetadata().settings.channels, FIVERR: { enabled: true, autonomyCap: "ASSIST", dailyCap: 20 }, CONTRA: { enabled: true, autonomyCap: "FULL", dailyCap: 1 } } });
@@ -67,7 +110,7 @@ describe("Freelance Copilot send gate", () => {
     const second = (await service.createMessage(owner, target, { leadId: lead.id, kind: "MESSAGE", body: proposal, bid: null, connects: 8 })).message;
     await expect(service.beginSend(owner, target, second.id)).rejects.toThrow(/FREELANCE_CONNECTS: the daily Connects budget \(20\)/);
     const scam = (await service.addLead(owner, target, { ...job, externalId: "~022", url: null, description: "Unpaid test task first, then Telegram.", client: null, score: null, notes: null }, "AGENT"));
-    expect(scam.scamSignals).toEqual(["move-to-messenger", "unpaid-test"]);
+    expect(scam.scamSignals).toEqual(["unpaid-test"]);
     const scamProposal = (await service.createMessage(owner, target, { leadId: scam.lead.id, kind: "PROPOSAL", body: proposal, bid: null, connects: null })).message;
     await expect(service.beginSend(owner, target, scamProposal.id)).rejects.toThrow(/scam-signals/);
     const fiverr = (await service.addLead(owner, target, { ...job, channel: "FIVERR", externalId: "f1", url: null, client: null, description: null, score: null, notes: null }, "AGENT")).lead;
@@ -160,6 +203,35 @@ describe("Freelance Copilot send gate", () => {
     expect(await take()).toMatchObject({ kind: "FOLLOW_UP", lead: { id: lead.id } });
   });
 
+  it("ends a follow-up nobody can write after three takes (30 minutes, then a day), and a send starts the next round fresh (22/12: 60 empty runs a day)", async () => {
+    const { service, repository, advance } = setup();
+    const target = pane();
+    const { lead } = await service.addLead(owner, target, { ...job, client: null, description: null, score: null, notes: null }, "AGENT");
+    const send = async (kind: "PROPOSAL" | "FOLLOW_UP") => {
+      const { id } = (await service.createMessage(owner, target, { leadId: lead.id, kind, body: proposal, bid: null, connects: null })).message;
+      await service.beginSend(owner, target, id);
+      await service.finishSend(owner, target, { messageId: id, url: "https://www.upwork.com/nx/proposals/3" });
+    };
+    const due = async () => (await service.followUpsDue(owner, target)).length;
+    const take = async () => { await service.startRun(owner, target.id, "SCHEDULE"); return service.nextItem(owner, target, { waitMs: 0 }); };
+    await send("PROPOSAL");
+    advance(3 * 86_400_000 + 1000);
+    expect(await take()).toMatchObject({ kind: "FOLLOW_UP" });
+    advance(30 * 60_000 + 1000);
+    expect(await take()).toMatchObject({ kind: "FOLLOW_UP" });
+    advance(60 * 60_000);
+    expect(await due()).toBe(0);
+    advance(23 * 3_600_000 + 1000);
+    expect(await take()).toMatchObject({ kind: "FOLLOW_UP" });
+    expect((await repository.listEvents(owner, { types: ["NOTE"] }))[0]?.message).toContain("Last try of the follow-up");
+    advance(30 * 86_400_000);
+    expect(await due()).toBe(0);
+    await send("FOLLOW_UP");
+    expect((await service.getLead(owner, lead.id)).payload).not.toHaveProperty("followUpTakes");
+    advance(4 * 86_400_000 + 1000);
+    expect(await due()).toBe(1);
+  });
+
   it("holds a follow-up approved for later until its lead's follow-up time: briefs first, the run ends meanwhile, SEND when due (13/11 Dino/Emma)", async () => {
     const { service, advance } = setup();
     const target = pane();
@@ -219,11 +291,15 @@ describe("Freelance Copilot mail poll: DMARC reports", () => {
     const target = pane();
     await service.connectMailbox(owner, { host: "example.invalid", port: 993, secure: true, user: "work@example.invalid", password: "secret" });
     expect(await service.pollMail(owner, target)).toBe(0);
+    // A report filed on its own is no line in the Activity.
+    mail.push(report(6));
+    expect(await service.pollMail(owner, target)).toBe(0);
+    expect(await repository.listEvents(owner, { types: ["NOTE"] })).toEqual([]);
     // A report that became an item before the rule.
     const old = await repository.createEvent({ ownerUserId: owner, paneId: target.id, runId: null, leadId: null, messageId: null, type: "MAIL", status: "PENDING", message: "Mail: Report domain", payload: { uid: 5, ...google } });
-    mail.push(report(6), { uid: 7, from: "anna@acme.example", subject: "Website migration", receivedAt: "2026-10-14T10:01:00.000Z", snippet: "Hi", text: "Hi" });
+    mail.push(report(8), { uid: 7, from: "anna@acme.example", subject: "Website migration", receivedAt: "2026-10-14T10:01:00.000Z", snippet: "Hi", text: "Hi" });
     expect(await service.pollMail(owner, target)).toBe(1);
-    expect(moved).toEqual([{ uids: [6, 5], folder: "DMARC" }]);
+    expect(moved).toEqual([{ uids: [6], folder: "DMARC" }, { uids: [8, 5], folder: "DMARC" }]);
     const open = await repository.listEvents(owner, { types: ["MAIL"], status: ["PENDING", "TAKEN"] });
     expect(open.map((item) => item.payload.uid)).toEqual([7]);
     expect(open.some((item) => item.id === old.id)).toBe(false);

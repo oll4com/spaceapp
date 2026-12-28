@@ -157,7 +157,7 @@ it('persists upper rail drag order and isolates upper and lower rail drag-and-dr
   view.unmount();
 });
 
-it('normalizes hidden rail ids and refuses non-hideable expand', () => {
+it('normalizes hidden rail ids and drops the retired expand id', () => {
   expect(normalizeHiddenRailIds(['music', 'music', 'unknown', 'expand'], LOWER_RAIL_IDS, LOWER_RAIL_NON_HIDEABLE)).toEqual(['music']);
   expect(normalizeHiddenRailIds(['cpu', 'rtt'], UPPER_RAIL_IDS, UPPER_RAIL_NON_HIDEABLE)).toEqual(['cpu', 'rtt']);
 });
@@ -176,7 +176,7 @@ function VisibilityRail() {
   );
 }
 
-it('persists rail icon visibility and keeps expand visible', () => {
+it('persists rail icon visibility and ignores the retired expand id', () => {
   const view = render(<VisibilityRail />);
   fireEvent.click(screen.getByText('Hide music'));
   expect(screen.getByTestId('music-visible').textContent).toBe('false');

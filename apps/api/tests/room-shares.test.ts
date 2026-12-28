@@ -2,11 +2,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createCanonicalSpaceMemoryBridge, InMemorySpaceStore } from "@space/runtime";
+import { createCanonicalSpaceMemoryBridge, InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import type { AuthUser } from "@space/contracts";
 import { createApp } from "../src/app.js";
 import { cookieName, csrfHeaderName, signSession } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
+import { publishNousEvent } from "../src/nous/stream-events.js";
 import { createRoomShareAccess } from "../src/room-shares.js";
 
 const sessionSecret = "room-shares-test-session-secret";
@@ -31,8 +32,10 @@ async function createTestApp(multiUserEnabled: boolean) {
     spaceMemoryLockPath: join(memoryRoot, "memory.lock")
   };
   const store = new InMemorySpaceStore();
+  const eventBus = new SpaceEventBus();
   const app = await createApp({
     store,
+    eventBus,
     config,
     canonicalMemory: createCanonicalSpaceMemoryBridge({ indexPath, monthlyPath }),
     auth: { sessionSecret, devLogin: true, secureCookies: false },
@@ -44,7 +47,7 @@ async function createTestApp(multiUserEnabled: boolean) {
     const csrf = (await app.inject({ url: "/api/auth/csrf", headers: { cookie } })).json().csrfToken as string;
     return { cookie, headers: { cookie, [csrfHeaderName]: csrf } };
   };
-  return { app, store, session };
+  return { app, store, session, eventBus };
 }
 
 describe("room sharing (multi-user step 3)", () => {
@@ -131,8 +134,8 @@ describe("room sharing (multi-user step 3)", () => {
     }
   });
 
-  it("streams a shared room's events to the shared user until the share is removed", async () => {
-    const { app, session } = await createTestApp(true);
+  it("streams a shared room's events to the shared user until the share is removed, and a personal event only to its owner", async () => {
+    const { app, session, eventBus } = await createTestApp(true);
     const controller = new AbortController();
     try {
       const alice = await session({ id: "user:alice", email: "alice@space.local", role: "USER" });
@@ -164,6 +167,12 @@ describe("room sharing (multi-user step 3)", () => {
       const own = (await panes(bobRoom)).json().data[0].id as string;
       await readUntil(own);
       expect(text).not.toContain(hidden);
+      for (const ownerUserId of ["user:alice", "user:bob"]) publishNousEvent(eventBus, { type: "NOUS_UPDATED", message: "Nous updated", payload: { ownerUserId } });
+      publishNousEvent(eventBus, { type: "ROOM_DELETED", message: "For everyone.", payload: {} });
+      await readUntil("For everyone.");
+      expect(text.match(/event: NOUS_UPDATED/g)).toHaveLength(1);
+      expect(text).toContain('"ownerUserId":"user:bob"');
+      expect(text).not.toContain('"ownerUserId":"user:alice"');
     } finally {
       controller.abort();
       await app.close();
@@ -185,8 +194,7 @@ describe("room sharing (multi-user step 3)", () => {
         for (const [method, url] of [["PATCH", "/api/tasks/codex-goals/thread-1"], ["POST", "/api/providers"], ["PATCH", `/api/swarm/tasks/x?roomId=${room.id}`]] as const) {
           expect((await app.inject({ method, url, headers: alice.headers, payload: {} })).statusCode, `${method} ${url}`).toBe(404);
         }
-        // Swarm and Review of the user's own room stay open.
-        expect((await app.inject({ method: "GET", url: `/api/swarm?roomId=${room.id}`, headers: alice.headers })).statusCode).toBe(200);
+        // Review of the user's own room stays open.
         expect((await app.inject({ method: "GET", url: `/api/reviews/state?roomId=${room.id}`, headers: alice.headers })).statusCode).not.toBe(404);
       } finally {
         await app.close();

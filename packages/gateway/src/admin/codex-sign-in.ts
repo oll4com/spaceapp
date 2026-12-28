@@ -20,8 +20,9 @@ import { refreshCodexAccountUsage, storeCodexUsage } from "../providers/codex/us
  */
 const FLOW_TTL_MS = 15 * 60_000;
 
-interface DeviceFlow { kind: "device"; deviceAuthId: string; userCode: string; expiresAt: number }
-interface BrowserFlow { kind: "browser"; verifier: string; state: string; expiresAt: number }
+/** A code works once: the tokens it gave stay on the flow until the account is saved, so a failed save can be retried. */
+interface DeviceFlow { kind: "device"; deviceAuthId: string; userCode: string; expiresAt: number; tokens?: CodexTokens | null }
+interface BrowserFlow { kind: "browser"; verifier: string; state: string; expiresAt: number; tokens?: CodexTokens }
 
 /** Test and usage refresh for accounts of other providers, served on the same account routes. */
 export interface ProviderAccountActions {
@@ -131,20 +132,23 @@ export function registerCodexSignInRoutes(app: FastifyInstance, options: CodexSi
     try {
       const device = await requestDeviceCode({ fetchImpl: options.fetchImpl });
       const flowId = randomBytes(16).toString("hex");
-      flows.set(flowId, { kind: "device", deviceAuthId: device.deviceAuthId, userCode: device.userCode, expiresAt: now() + Math.min(device.expiresInSeconds * 1000, FLOW_TTL_MS) });
-      return { flowId, verificationUrl: device.verificationUrl, userCode: device.userCode, intervalSeconds: device.intervalSeconds, expiresInSeconds: device.expiresInSeconds };
+      const expiresInSeconds = Math.min(device.expiresInSeconds, FLOW_TTL_MS / 1000);
+      flows.set(flowId, { kind: "device", deviceAuthId: device.deviceAuthId, userCode: device.userCode, expiresAt: now() + expiresInSeconds * 1000 });
+      return { flowId, verificationUrl: device.verificationUrl, userCode: device.userCode, intervalSeconds: device.intervalSeconds, expiresInSeconds };
     } catch (error) { return fail(reply, error); }
   });
 
   app.post("/__space-gateway/admin/codex/device/:flowId/poll", async (request, reply) => {
     if (!(await guard(request, reply))) return reply;
-    const flow = flows.get((request.params as { flowId: string }).flowId);
+    const flowId = (request.params as { flowId: string }).flowId;
+    const flow = flows.get(flowId);
     if (!flow || flow.kind !== "device" || flow.expiresAt < now()) return { status: "EXPIRED" };
     try {
-      const tokens = await exchangeDeviceToken({ deviceAuthId: flow.deviceAuthId, userCode: flow.userCode, fetchImpl: options.fetchImpl });
-      if (!tokens) return { status: "PENDING" };
-      flows.delete((request.params as { flowId: string }).flowId);
-      return { status: "CONNECTED", account: publicAccountSummary(await saveAccount(tokens, "OAUTH", null, null)) };
+      flow.tokens ??= await exchangeDeviceToken({ deviceAuthId: flow.deviceAuthId, userCode: flow.userCode, fetchImpl: options.fetchImpl });
+      if (!flow.tokens) return { status: "PENDING" };
+      const account = await saveAccount(flow.tokens, "OAUTH", null, null);
+      flows.delete(flowId);
+      return { status: "CONNECTED", account: publicAccountSummary(account) };
     } catch (error) { return fail(reply, error); }
   });
 
@@ -168,9 +172,10 @@ export function registerCodexSignInRoutes(app: FastifyInstance, options: CodexSi
     try {
       const callback = parseAuthorizationCallback(String((request.body as { callbackUrl?: unknown } | null)?.callbackUrl ?? ""));
       if (callback.state !== flow.state) throw new CodexOAuthError("state_mismatch", "This address belongs to a different sign-in. Start again.");
-      const tokens = await exchangeAuthorizationCode({ code: callback.code, codeVerifier: flow.verifier, fetchImpl: options.fetchImpl });
+      flow.tokens ??= await exchangeAuthorizationCode({ code: callback.code, codeVerifier: flow.verifier, fetchImpl: options.fetchImpl });
+      const account = await saveAccount(flow.tokens, "OAUTH", null, null);
       flows.delete(flowId);
-      return { status: "CONNECTED", account: publicAccountSummary(await saveAccount(tokens, "OAUTH", null, null)) };
+      return { status: "CONNECTED", account: publicAccountSummary(account) };
     } catch (error) { return fail(reply, error); }
   });
 

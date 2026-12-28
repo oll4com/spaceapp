@@ -1,3 +1,4 @@
+import { codexCompactionSummary } from "./cli-adapters/codex/wording.js";
 import { droidNativeSessionIdPattern } from "./droid-native-session.js";
 import { promptFrom } from "./prompt-senders.js";
 import { hermesNativeSessionIdPattern, qwenNativeSessionIdPattern, type NativeTaskTitles } from "./task-title-native.js";
@@ -46,6 +47,8 @@ import {
   TaskTitleProviders,
   TitleProviderFailure,
 } from "./task-title-providers.js";
+import { SPACE_CONTEXT_OPENINGS } from "./attachment-context.js";
+import { WORKSPACE_DIRECTORY } from "./space-lines.js";
 
 /** Fixed categories only: never log provider messages, prompts, URLs or SQL. */
 export function taskTitleFailureCode(error: unknown): string {
@@ -140,6 +143,7 @@ export function submittedTaskRequests(
 }
 /** Plan handoff prompts end with "Plan ID: <clipboard item id>" (see TerminalPane). */
 export function extractReferencedPlanId(request: string): string | null {
+  // format: id-prefix
   const match = /Plan ID:\s*([A-Za-z0-9][A-Za-z0-9._:-]{7,127})/i.exec(request);
   const id = match?.[1]?.replace(/[.:]+$/, "");
   return id && id.length >= 8 ? id : null;
@@ -241,18 +245,24 @@ const writableNativeTitleRuntimes = new Set(["cli:codex", "codex", "cli:opencode
  */
 const trustedFirstTitleRuntimes = new Set(["cli:claude", "cli:codex", "codex", "cli:opencode", "opencode"]);
 // Defaults, and envelope tags such as "<send_user_message_question_reply>".
-const placeholderNativeTitle = /^(?:New|Child) session|Untitled|^CLI \d|^<[^<>]+>$/i;
+const placeholderTitles = new Set(["new session", "child session", "untitled", "cli"]);
+// format: iso-date
+const openCodeDefaultTitle = /^(?:New|Child) session - \d{4}-\d\d-\d\dT/;
+// format: html
+const envelopeTag = /^<[^<>]+>$/;
+const placeholderNativeTitle = (title: string) =>
+  placeholderTitles.has(title.replace(/\s+\d+$/, "").toLowerCase()) || openCodeDefaultTitle.test(title) || envelopeTag.test(title);
 /** A CLI title usable as a pane title: short, not a placeholder, not an echo of the prompt. */
 export function usableNativeTitle(context: Pick<TaskTitleContext, "nativeTitle" | "nativeManual" | "requests">, ownTitle?: string | null) {
   const native = context.nativeTitle;
-  if (!native || shortTaskTitle(native) !== native || placeholderNativeTitle.test(native)) return null;
+  if (!native || shortTaskTitle(native) !== native || placeholderNativeTitle(native)) return null;
   if (!context.nativeManual && native !== ownTitle && titleEchoesRequest(native, context.requests)) return null;
   return native;
 }
 /** The CLI's saved title as shown to the user (may be longer than a pane title). */
 export function displayedNativeTitle(context: Pick<TaskTitleContext, "nativeTitle" | "nativeManual" | "requests">, ownTitle?: string | null) {
   const native = context.nativeTitle ? boundedTaskText(cleanTaskText(context.nativeTitle), 160) : "";
-  if (!native || placeholderNativeTitle.test(native)) return null;
+  if (!native || placeholderNativeTitle(native)) return null;
   if (!context.nativeManual && native !== ownTitle && titleEchoesRequest(native, context.requests)) return null;
   return native;
 }
@@ -387,7 +397,7 @@ export class TaskTitleService {
   }
   private async panesIfRoomPresent(roomId: string): Promise<Pane[]> {
     try {
-      return await this.options.store.listPanes(roomId);
+      return await this.options.store.listPanes(roomId, false, true);
     } catch (error) {
       if (!(error instanceof SpaceNotFoundError)) throw error;
       try {
@@ -624,14 +634,14 @@ export class TaskTitleService {
       ]);
       if (history.status === "fulfilled") {
         nativeTitle = history.value.title;
-        if (pane.mode !== "CHAT" && isSubstantiveTaskRequest(history.value.firstUserMessage ?? ""))
+        if (pane.mode !== "CHAT" && isSubstantiveTaskRequest(history.value.firstUserMessage ?? "") && !codexCompactionSummary(history.value.firstUserMessage!))
           requests = [history.value.firstUserMessage!];
       }
       if (thread.status === "fulfilled") {
         const native = thread.value.items
           .filter((i) => i.kind === "message" && i.role === "user")
           .map((i) => i.content)
-          .filter(isSubstantiveTaskRequest);
+          .filter((text) => isSubstantiveTaskRequest(text) && !codexCompactionSummary(text));
         if (pane.mode !== "CHAT" && native.length) requests = native;
       }
       // Codex's native /resume name is separate from the legacy SQLite title.
@@ -644,9 +654,9 @@ export class TaskTitleService {
       // Native Chat receives a tool envelope before the real user prompt. Its
       // automatic first-line title must not become the pane title. Durable Chat
       // user messages are authoritative, including intentional operator quotes.
-      const envelopeHeading = /^(?:Space (?:private clipboard|private task|shared chat|managed browser) tools selected|Space workspace directory|Attached Space artifacts for this user message)(?:[:\s]|$)/;
-      if (pane.mode === "CHAT" && nativeTitle && envelopeHeading.test(nativeTitle)
-        && !requests.some(request => envelopeHeading.test(request.trim()))) nativeTitle = null;
+      const envelopeHeading = (text: string) => [...SPACE_CONTEXT_OPENINGS, WORKSPACE_DIRECTORY].some((opening) => text.startsWith(opening.slice(0, -1)));
+      if (pane.mode === "CHAT" && nativeTitle && envelopeHeading(nativeTitle)
+        && !requests.some(request => envelopeHeading(request.trim()))) nativeTitle = null;
     }
     // A reused pane that switched native sessions must never inherit mutable metadata.
     if (nativeId) key = `native:${runtimeId}:${accountKey}:${nativeId}`;
@@ -746,7 +756,7 @@ export class TaskTitleService {
       context.pane.titleSource !== "manual" &&
       // Once only: a failed retry must not repeat on every observation.
       previous?.metadata.generationStatus === "ready" &&
-      placeholderNativeTitle.test(previous?.title ?? "");
+      placeholderNativeTitle(previous?.title ?? "");
     if (repair) force = true;
     if (!force && previous?.requestHash === requestHash) {
       const topics = previous.metadata.topics ?? [];
@@ -964,7 +974,7 @@ export class TaskTitleService {
     const policy = await this.options.repository.getSettings();
     if (!policy.enabled) return;
     for (const room of await this.options.store.listRooms())
-      for (const pane of await this.options.store.listPanes(room.id)) {
+      for (const pane of await this.options.store.listPanes(room.id, false, true)) {
         if (
           pane.isClosed ||
           !pane.taskMetadata ||

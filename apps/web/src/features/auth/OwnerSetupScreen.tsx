@@ -110,9 +110,11 @@ export function OwnerSetupScreen({ expiresAt, onClaim }: OwnerSetupScreenProps) 
         </div>
 
         <p className="setup-intro">
-          Use the one-time token shown at the end of <code>spaceapp install</code>, then choose the
+          {/* Mac rc6f: no global spaceapp command is installed; these are the commands the launcher itself prints. */}
+          Use the one-time token shown at the end of <code>npx --yes run-spaceapp@latest install</code>, then choose the
           email and password you will use to sign in. If the token expires, run{" "}
-          <code>spaceapp owner rotate-setup-token</code> and paste the new token here.
+          <code>npx --yes run-spaceapp@latest owner rotate-setup-token</code> and paste the new token here.
+          If Windows PowerShell blocks npx, type <code>npx.cmd</code> instead.
         </p>
 
         <div className="setup-security-note">

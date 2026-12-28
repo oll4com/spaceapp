@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { copilotRunStartSchema } from "./copilot.js";
+import { copilotNextStartSchema, copilotRunStartSchema } from "./copilot.js";
 import { needsYouAboutWhy } from "./notifications.js";
 import { atLeastOneField } from "./update-rules.js";
 
@@ -24,7 +24,7 @@ export const mailCopilotPaneSettingsSchema = z.object({
   /** The copilot opens no new work item while paused; the mail client keeps working. */
   paused: z.boolean().default(false),
   /** Google accounts this pane works with; empty means every account allowed for Space. */
-  accounts: z.array(emailSchema).max(20).default([]),
+  accounts: z.array(emailSchema).default([]),
   /** How far back a fresh run looks for untriaged inbox mail. */
   backlogHours: z.number().int().min(1).max(24 * 14).default(24),
   /** The hour (owner's working time zone) of the daily organize run over the whole inbox. */
@@ -39,7 +39,7 @@ export const mailCopilotPaneSettingsSchema = z.object({
     needsYou: z.boolean().default(true),
     telegram: z.boolean().default(false),
     /** Accounts whose new mail raises no notification (the copilot still sees it). */
-    mutedAccounts: z.array(emailSchema).max(20).default([])
+    mutedAccounts: z.array(emailSchema).default([])
   }).strict().default({ newMail: true, needsYou: true, telegram: false, mutedAccounts: [] })
 }).strict();
 export type MailCopilotPaneSettings = z.infer<typeof mailCopilotPaneSettingsSchema>;
@@ -234,13 +234,15 @@ export const mailAccountSummarySchema = z.object({
   inPane: z.boolean(),
   /** INBOX unread count when the account answered; null when it did not. */
   unread: z.number().int().min(0).nullable(),
+  /** Every INBOX conversation, read or not; absent when the account did not answer. */
+  total: z.number().int().min(0).optional(),
   error: z.string().max(300).nullable(),
-  /** A read-only IMAP mailbox (no Gmail labels, archive, drafts or sending). */
+  /** An IMAP mailbox: read and archive only (no Gmail labels, trash, drafts or sending). */
   imap: z.literal(true).optional()
 }).strict();
 export type MailAccountSummary = z.infer<typeof mailAccountSummarySchema>;
 
-/** Connect a read-only IMAP mailbox (plan clipboard:c9d6Ld3lwEvJ); the password is sealed and never returned. */
+/** Connect an IMAP mailbox, read and archive only (plan clipboard:c9d6Ld3lwEvJ); the password is sealed and never returned. */
 export const mailImapAccountInputSchema = z.object({
   email: emailSchema,
   host: z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.-]+$/),
@@ -255,7 +257,9 @@ export const mailLabelSchema = z.object({
   id: z.string().min(1).max(200),
   name: z.string().min(1).max(300),
   type: z.enum(["system", "user"]),
-  unread: z.number().int().min(0).nullable()
+  unread: z.number().int().min(0).nullable(),
+  /** INBOX only: every conversation in it, read or not. */
+  total: z.number().int().min(0).optional()
 }).strict();
 export type MailLabel = z.infer<typeof mailLabelSchema>;
 
@@ -282,6 +286,8 @@ export const mailThreadSummarySchema = z.object({
   labelIds: z.array(z.string()),
   /** The newest message's own labels (labelIds is the whole thread's): whether it is a DRAFT or SENT. */
   newestLabelIds: z.array(z.string()).optional(),
+  /** Φ3.1: the newest message's headers say no person wrote it (apps/api mail-copilot/automated-mail.ts). */
+  automated: z.boolean().optional(),
   /** The thread's own (user) labels by name, for the list's chips. */
   labels: z.array(mailThreadLabelSchema).optional()
 }).strict();
@@ -307,7 +313,8 @@ export const mailThreadsPageSchema = z.object({
 export type MailThreadsPage = z.infer<typeof mailThreadsPageSchema>;
 
 export const mailAttachmentSchema = z.object({
-  attachmentId: z.string().min(1).max(400),
+  // Gmail ids run to several hundred characters; the API router takes the same length (routerOptions.maxParamLength in app.ts).
+  attachmentId: z.string().min(1).max(2000),
   filename: z.string().max(300),
   mimeType: z.string().max(200),
   size: z.number().int().min(0),
@@ -340,7 +347,9 @@ export const mailMessageSchema = z.object({
   html: z.string().max(2_000_000).nullable(),
   /** The sanitized HTML references remote images that were not loaded. */
   blockedImages: z.boolean(),
-  attachments: z.array(mailAttachmentSchema)
+  attachments: z.array(mailAttachmentSchema),
+  /** Φ3: a delivery failure report by its structure (apps/api mail-copilot/automated-mail.ts deliveryReport); failed = its X-Failed-Recipients. */
+  bounce: z.object({ failed: z.array(z.string().max(320)) }).strict().optional()
 }).strict();
 export type MailMessage = z.infer<typeof mailMessageSchema>;
 
@@ -352,7 +361,9 @@ export const mailThreadSchema = z.object({
 }).strict();
 export type MailThread = z.infer<typeof mailThreadSchema>;
 
-const addressListSchema = z.array(z.string().trim().email().max(320)).max(50);
+/** A mail to more people is a bulk mail: Mail Campaigns sends those, once the operator approves the campaign. */
+export const MAIL_RECIPIENTS_MAX = 50;
+const addressListSchema = z.array(z.string().trim().email().max(320)).max(MAIL_RECIPIENTS_MAX);
 export const mailComposeInputSchema = z.object({
   account: emailSchema,
   to: addressListSchema.min(1),
@@ -479,6 +490,7 @@ export interface MailHabitSender {
   lastAt: string;
 }
 
+// format: mail-header
 const REPLY_PREFIX = /^\s*(re|fwd?|aw|wg|απ|σχετ|πρθ)(?:\s*\[\d+\])?\s*:\s*/iu;
 /**
  * The shape of a subject, so mail of one kind groups together: lowercase, reply prefixes dropped, every run of
@@ -678,10 +690,12 @@ export const mailCopilotRunViewSchema = z.object({
   backlog: z.number().int().min(0),
   /** Operator 19/12: every run of this pane active in the last 24 hours, summed, so the header does not drop to 0 on each new run. */
   last24h: mailCopilotRunCountersSchema.optional(),
-  started: copilotRunStartSchema.nullable().optional()
+  started: copilotRunStartSchema.nullable().optional(),
+  next: copilotNextStartSchema.nullable().optional()
 }).strict();
 export type MailCopilotRunView = z.infer<typeof mailCopilotRunViewSchema>;
 
+export const MAIL_COPILOT_REPORT_ALERTS = ["SECURITY_ALERT", "PAYMENT_FAILED"] as const;
 export const MAIL_COPILOT_REPORT_OUTCOMES = ["replied", "drafted", "archived", "labeled", "skipped", "needs_user", "learned", "fixed"] as const;
 export const mailCopilotReportOutcomeSchema = z.enum(MAIL_COPILOT_REPORT_OUTCOMES);
 export const mailCopilotNextRequestSchema = z.object({ waitMs: z.number().int().min(0).max(120_000).default(60_000) }).strict();
@@ -694,12 +708,17 @@ export const mailCopilotReportRequestSchema = z.object({
   ask: z.string().trim().min(1).max(300).optional(),
   // Plan clipboard:CHtRG1NBudx_ 3.3: needs_user again after the matching rules and memories came back, saying in why they do not fit.
   afterRules: z.boolean().optional(),
+  // 21/12 (8b7c85b4): needs_user without ask whose question another thread's card of the same account already asks: that thread's id, so it is not asked again.
+  askedIn: z.string().trim().min(1).max(200).optional(),
+  // Φ3 (11): needs_user without ask about a security alert or a failed payment: Space asks its own question (mailMustAsk), typed, never read from the summary.
+  alert: z.enum(MAIL_COPILOT_REPORT_ALERTS).optional(),
   ...needsYouAboutWhy
 }).strict();
 
 export const mailCopilotQuestionAskSchema = z.object({
   question: z.string().trim().min(1).max(1000),
-  options: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
+  /** Technical: the Needs you card shows 6 buttons (`makeNeedsYouAsk`); a seventh is refused, never left out silently. */
+  options: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
   /** R20-asks-3 parity with Marketing/Freelance: the option the copilot recommends, so the operator's answer can be scored. */
   recommended: z.string().trim().min(1).max(200).optional(),
   accountEmail: z.string().trim().toLowerCase().email().max(320).optional(),
@@ -719,6 +738,8 @@ export const mailCopilotReviewRequestSchema = z.object({
   reasoning: z.string().max(2000).optional(),
   /** nous_msg:8f84e7e6: the operator's own message to Nous (under 48 hours old) ordering this reply; a memory that forbids it no longer blocks the review. */
   operatorOrder: z.string().regex(/^nous_msg:[A-Za-z0-9_-]{6,80}$/).optional(),
+  /** Open reviews of the same mail this one replaces: they close as superseded (Sproutcamp 1/12). */
+  replaces: z.array(z.string().regex(/^mailrev:[\w-]{1,80}$/)).max(50).optional(),
   /** The Gmail message (of the same account) whose attachments go out with the reply, such as the thread's draft holding a CV. */
   attachmentsFrom: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/).optional(),
   /** Operator 3/12 nous_msg:ce8cce07: a shop customer's payment, deposit, delivery or refund reply names the bank check (FOUND: bank, date, amount). */
@@ -767,7 +788,9 @@ export function answeredMail(thread: MailThread, inReplyTo?: string | null): Mai
     ?? [...thread.messages].reverse().find((message) => message.from.address.toLowerCase() !== account);
 }
 
+// format: mail-header (the mark or attribution line a mail program writes above a quote)
 const QUOTED_FROM = /^(?:>|-{2,}\s*Original Message\s*-{2,}|_{10,}$)|(?:wrote|έγραψε|a écrit|schrieb|escribió|ha scritto):$/i;
+// format: mail-header (how an attribution line starts)
 const QUOTE_INTRO = /^(?:On|Στις|Le|Am|El|Il)\s/;
 /** A mail's own words and its quoted history ("On … wrote:", "> ", Outlook's Original Message), so a card shows the words and folds the rest. */
 export function mailQuoteSplit(text: string): { text: string; quoted: string } {

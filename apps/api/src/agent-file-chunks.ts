@@ -122,6 +122,7 @@ async function sweepStaleParts(directory: string, keep: string) {
   const cutoff = Date.now() - STALE_PART_MS;
   for (const name of await readdir(directory).catch(() => [] as string[])) {
     const file = path.join(directory, name);
+    // format: file-path
     if (file === keep || !/\.(part|done)$/.test(name)) continue;
     const info = await stat(file).catch(() => null);
     if (info && info.mtimeMs < cutoff) await unlink(file).catch(() => undefined);

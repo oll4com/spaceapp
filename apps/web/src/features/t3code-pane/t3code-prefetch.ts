@@ -1,3 +1,5 @@
+import { publicInstall } from "../pane-visibility/server-modules.js";
+
 // Warms the browser cache with the T3 Code client bundle while the Space page
 // is idle, so even the first T3 pane opens from cache. Immutable files that
 // are already cached resolve locally without a request.
@@ -29,7 +31,7 @@ const REFRESH_MS = 30 * 60_000;
 export function scheduleT3BundlePrefetch(delayMs = 8_000) {
   if (scheduled || typeof window === "undefined" || window.location.pathname.startsWith("/demoappnew")) return;
   scheduled = true;
-  const run = () => { void prefetchT3Bundle().catch(() => {}); };
+  const run = () => { if (!publicInstall()) void prefetchT3Bundle().catch(() => {}); };
   const whenIdle = () => {
     // A test environment can be torn down before the 8 s timer fires.
     if (typeof window === "undefined") return;

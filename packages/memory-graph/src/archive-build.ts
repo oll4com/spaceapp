@@ -1,9 +1,9 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { buildMemoryGraphSnapshot } from "./parser.js";
 import { createMemoryGraphSnapshotStore } from "./snapshot-store.js";
 import type { MemoryGraphSnapshot, MemoryGraphSource } from "./types.js";
-import { MONTHLY_MEMORY_FILE_PATTERN } from "./memory-files.js";
+import { MONTHLY_MEMORY_FILE_PATTERN, readMemoryFile } from "./memory-files.js";
 
 export const ALL_MONTHS_SNAPSHOT_FILENAME = "snapshot-all-months.json";
 
@@ -18,11 +18,12 @@ export async function listMonthlyMemorySourcePaths(memoryDir: string): Promise<s
 export async function readMemoryGraphArchiveSources(input: {
   indexPath: string;
   memoryDir: string;
+  monthlyPath?: string;
 }): Promise<MemoryGraphSource[]> {
-  const monthlyPaths = await listMonthlyMemorySourcePaths(input.memoryDir);
+  const monthlyPaths = input.monthlyPath ? [input.monthlyPath] : await listMonthlyMemorySourcePaths(input.memoryDir);
   const [indexContent, ...monthlyContents] = await Promise.all([
-    readFile(input.indexPath, "utf8"),
-    ...monthlyPaths.map((path) => readFile(path, "utf8"))
+    readMemoryFile(input.indexPath),
+    ...monthlyPaths.map((path) => readMemoryFile(path))
   ]);
   return [
     { path: input.indexPath, kind: "INDEX", content: indexContent },
@@ -30,18 +31,20 @@ export async function readMemoryGraphArchiveSources(input: {
   ];
 }
 
+// monthlyPath builds from that one file instead of every month (the API's current snapshot).
 // Building the all-months snapshot is expensive (every canonical source plus semantic analysis and
 // layout), so it is only exposed as an explicit build step: the API delegates to the CLI in a child
 // process and the memory maintenance worker runs the same builder in its own service.
 export async function buildMemoryGraphArchiveSnapshot(input: {
   indexPath: string;
   memoryDir: string;
+  monthlyPath?: string;
   rootDir: string;
   generatedAt: string;
   previousSnapshot?: MemoryGraphSnapshot | null;
   filename?: string;
 }): Promise<MemoryGraphSnapshot> {
-  const sources = await readMemoryGraphArchiveSources({ indexPath: input.indexPath, memoryDir: input.memoryDir });
+  const sources = await readMemoryGraphArchiveSources(input);
   const store = createMemoryGraphSnapshotStore({
     rootDir: input.rootDir,
     filename: input.filename ?? ALL_MONTHS_SNAPSHOT_FILENAME

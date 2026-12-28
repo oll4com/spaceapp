@@ -44,7 +44,7 @@
     },
     {
       "domain": "copilots",
-      "pattern": "^(job_apply|job_application|site_sign_ins$|mail_copilot_|mail_campaign|mail_open_|marketing_copilot_|freelance_copilot_|security_copilot_|monitoring_copilot_|engineer_copilot_|app_studio_|design_|video_|custom_agents$)"
+      "pattern": "^(job_apply|job_application|site_sign_ins$|mail_copilot_|mail_campaign|mail_open_|mail_hit_kinds$|marketing_copilot_|freelance_copilot_|security_copilot_|monitoring_copilot_|engineer_copilot_|app_studio_|design_|video_|custom_agents$)"
     },
     {
       "domain": "gateway",

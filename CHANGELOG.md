@@ -5,6 +5,67 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-24
+
+- ship latest sanitized Space app source @ bf4d226b87 (7495 files, sanitized);
+- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
+
+
+### Fixed
+
+- A backup with more than about 40,000 files restores; its file list has no size limit.
+- A second `restore` takes the same backup again instead of undoing the first one, and the confirmation names the backup. `restore <backup-id>` restores a chosen backup, also the pre-restore one.
+- First setup says that the free OpenCode usage limit is reached instead of showing a general failure.
+- Setup check waits for a busy CLI container instead of reporting that a login changed.
+- A browser pane on a Google account opens in Docker installs; its browser runs without a visible window there.
+- `init`, `rollback`, `uninstall` and `reinstall` exit 1 instead of 0 when they refuse a change because there is no terminal.
+- Opening the memory graph on a large database no longer stops the whole app; the graph is built in its own process.
+- A backup on Docker Desktop for Windows writes its database dump in large writes and no longer reads its files back for their checksums.
+- A new Windows installation uses `%APPDATA%\SpaceApp-Server`, apart from the desktop client's data. An installation already in `%APPDATA%\SpaceApp` stays there.
+- On Windows, `install`, `update` and `repair` exit 3010 instead of 0 when Windows must restart first, and name the real reason for the restart.
+- Setup that continues after the Windows restart no longer depends on npm's cache.
+- `install` over an old configuration warns when its Docker volumes are missing, and says why `auto` keeps the old profile.
+- `install` names the argument it does not accept.
+- `doctor` on Windows reports a pending restart and a setup scheduled to continue at sign-in.
+- `update` works when the database dump is larger than 2 GiB.
+- `restore` no longer stops on a link whose target is missing, such as the lock file a browser profile leaves behind.
+- A backup stopped with Ctrl+C, or one whose pause fails halfway, starts the paused containers again.
+- Renaming a file to a name that exists is refused instead of replacing the other file.
+
+### Security
+
+- The app no longer follows links placed in the shared memory folder, so an agent cannot use one to read the core's secrets.
+
+## [1.3.1] - 2026-12-23
+
+- ship latest sanitized Space app source @ 8002c342e0 (7381 files, sanitized);
+- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
+
+
+### Security
+
+- The web proxy runs as its own user (uid 10002), outside the group that reads the container secrets (SEC-014).
+- Temporal moved to its own internal network, shared only with the core and Postgres; the agents' CLI and the browser no longer reach it (EXT121-C2).
+- Node.js 26.15.1 (CVE-2026-143945) and postcss-selector-parser 7.1.8 (CVE-2026-144684) in the images.
+
+### Added
+
+- `run-spaceapp selftest [--json]`; unattended `restore` with explicit answers.
+- Turn optional modules on and off in Settings → Maintenance → Modules, without editing `config.json`.
+
+### Changed
+
+- The CLI image downloads about 300 MB less: it keeps only the OpenCode binary it runs.
+
+### Fixed
+
+- Signing in to Claude Code, Codex, Gemini and the other account CLIs opens from Create in a Docker install that has no login yet.
+- After that sign-in, the CLI starts in the room's folder instead of `/etc`.
+- Pages in Chinese, Japanese, Korean, Arabic, Hindi and other scripts, and emoji, show their characters in the browser pane instead of boxes.
+- `run-spaceapp rollback` waits for `/readyz` and exits 1 when the runtime is not ready.
+- The model picker works for OpenCode panes in Docker installs, also for team accounts.
+- `uninstall --purge-data` says that `secrets`, backups and checkpoints stay on disk, and how to delete them.
+
 ## [1.3.0] - 2026-12-19
 
 - ship latest sanitized Space app source @ 56333e6ace (7199 files, sanitized);

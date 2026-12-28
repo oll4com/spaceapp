@@ -75,6 +75,16 @@ describe("Dot computer", () => {
     expect(computer.browsers).toEqual([]);
     await expect(service.read("user:2", dotId)).rejects.toMatchObject({ status: 404 });
   });
+  it("shows and stops all of a Dot's work (23/12: 20 runs and goals; a 21st browser room failed the whole card)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "dot-computer-")); roots.push(root);
+    const { service, dots, goals } = fixture(root);
+    const many = <T,>(make: (index: number) => T) => Array.from({ length: 21 }, (_, index) => make(index));
+    dots.listActiveRuns.mockResolvedValue(many((index) => run(`run:${index}`, `many${index}`, null)));
+    dots.listDotBrowserPanes.mockResolvedValue(many((index) => ({ roomId: `room:${index}`, roomName: "Room", paneId: `pane:b${index}` })));
+    goals.list.mockResolvedValue(many((index) => ({ goalId: `dot_goal:many${index}`, objective: "Ship", status: "PAUSED", sessionId: "s2", usage: { steps: 1 }, budget: { maxSteps: 2 } })));
+    const computer = await service.read("user:1", dotId);
+    expect([computer.runs.length, computer.goals.length, computer.browsers.length]).toEqual([21, 21, 21]);
+  });
   it("names each browser's open session and whether it runs, so the card's picture never starts a browser", async () => {
     const root = await mkdtemp(join(tmpdir(), "dot-computer-")); roots.push(root);
     const { service, dots, deps } = fixture(root);

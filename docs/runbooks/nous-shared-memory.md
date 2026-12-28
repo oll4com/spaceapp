@@ -8,7 +8,7 @@ Administrators manage entries in Settings → Assistants & AI → Nous → Share
 
 The daily built-in task is **Nous shared memory: daily upgrade**. With Nous and daily upgrade enabled, the minute lifecycle queues it for an enabled ADMIN's Nous, once per team/day in that administrator's working time zone. The completed-day receipt is durable. An interrupted task stays due after a restart; no successful receipt is written until its turn completes. It may propose a generalized lesson or report that no new lesson is appropriate. It never copies private memory into the seed or bypasses admin review.
 
-The same conservative privacy screen applies to writes, activation, prompt rendering, import and export: generic know-how only, with no names, contact information, hosts/IPs, secrets, money, mail or private business facts. Admin review remains the default because contextual privacy cannot be decided reliably by syntax alone. A release export adds a human review of the complete diff.
+The same conservative format screen applies to writes, activation, prompt rendering, import and export, and the model reads every proposal, write and activation for what no format shows (a lower-case name, a price or a secret in words); an unread proposal waits as PROPOSED: generic know-how only, with no names, contact information, hosts/IPs, secrets, money, mail or private business facts. Admin review remains the default because contextual privacy cannot be decided reliably by syntax alone. A release export adds a human review of the complete diff.
 
 ## Release captain checklist (run-spaceapp 1.2.0 and every later version)
 

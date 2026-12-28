@@ -7,44 +7,17 @@
   opacity: 0.5;
 }
 
-.ui-theme-icon-preview {
-  display: grid;
-  gap: 2px;
-  padding: 2px 0 10px;
-}
-
-.ui-theme-icon-preview > div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 8px;
-  border-radius: 8px;
-}
-
-.ui-theme-icon-preview > div.is-current {
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-
-.ui-theme-icon-preview span {
-  flex: 0 0 10rem;
-  font-size: 0.75rem;
-  opacity: 0.75;
-}
-
-.ui-theme-icon-preview svg {
-  width: 18px;
-  height: 18px;
-  flex: none;
-}
-
 /* Theme and background previews: a miniature room (rooms dock, toolbar, two panes, the target one ringed)
    in each theme's own palette, or the background itself. */
 .ui-theme-previews {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7.25rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
   gap: 8px;
   padding: 2px 0 12px;
 }
+
+/* The fold's indent left the dock room for one column only. */
+.ui-theme-more > .ui-theme-previews { margin-inline-start: 0; }
 
 .ui-theme-preview {
   display: grid;
@@ -52,21 +25,42 @@
   min-width: 0;
   padding: 6px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--space-radius-md);
   background: transparent;
   color: inherit;
-  font-size: 0.75rem;
+  font-size: var(--space-font-size-xs);
   text-align: left;
   cursor: pointer;
+}
+
+.ui-theme-icon-packs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 6px;
+  padding: 2px 0 12px;
+}
+
+.ui-theme-icon-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ui-theme-icon-samples svg {
+  width: 18px;
+  height: 18px;
 }
 
 .ui-theme-preview:hover {
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
 
-.ui-theme-preview[aria-pressed="true"] {
-  border-color: var(--modern-accent, #4ac6b2);
-  background: color-mix(in srgb, var(--modern-accent, #4ac6b2) 10%, transparent);
+/* Outranks the dock-wide button colours in modern-theme.css, which hid the selection. */
+:is(.space-shell, .desktop-navigation-menu) .agent-settings-dock .ui-theme-preview[aria-pressed="true"] {
+  border-color: var(--modern-accent, #8fabff);
+  background: color-mix(in srgb, var(--modern-accent, #8fabff) 10%, transparent);
+  /* The themes' own button rules repaint border and background, so the ring marks the chosen tile. */
+  box-shadow: 0 0 0 2px var(--modern-accent, #8fabff);
 }
 
 .ui-theme-preview-art {
@@ -76,84 +70,60 @@
   aspect-ratio: 16 / 10;
   padding: 6%;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--space-radius-md);
   background: var(--preview-bg, #0b1015);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .ui-theme-preview-art > i {
-  border-radius: 3px;
+  border-radius: var(--space-radius-sm);
   background: var(--preview-surface, #17212b);
 }
 
 .ui-theme-preview-art > i:nth-child(1) { grid-area: side; background: var(--preview-chrome, var(--preview-surface, #17212b)); }
 .ui-theme-preview-art > i:nth-child(2) { grid-area: bar; background: var(--preview-chrome, var(--preview-surface, #17212b)); }
-.ui-theme-preview-art > i:nth-child(3) { grid-area: a; box-shadow: inset 0 0 0 1.5px var(--preview-accent, #61d2c3); }
+.ui-theme-preview-art > i:nth-child(3) { grid-area: a; box-shadow: inset 0 0 0 1.5px var(--preview-accent); }
 .ui-theme-preview-art > i:nth-child(4) { grid-area: b; }
 
-[data-theme-preview="classic"] { --preview-bg: #101112; --preview-surface: #1b1c1d; --preview-accent: #4ac6b2; }
-[data-theme-preview="modern"] { --preview-bg: #0b1015; --preview-surface: #17212b; --preview-accent: #61d2c3; }
-[data-theme-preview="codex"] { --preview-bg: #090909; --preview-surface: #1c1c1c; --preview-accent: #82aaff; }
-[data-theme-preview="motion"] { --preview-bg: #08090a; --preview-surface: #141718; --preview-accent: #ffe600; }
-
-[data-theme-preview="aurora"],
-[data-background-preview="aurora"] {
-  --preview-surface: rgba(10, 13, 31, 0.84);
-  --preview-accent: #5eead4;
-  background:
-    radial-gradient(ellipse 60% 45% at 18% 0%, rgba(45, 212, 191, 0.55), transparent 70%),
-    radial-gradient(ellipse 55% 45% at 88% 0%, rgba(139, 92, 246, 0.6), transparent 70%),
-    radial-gradient(ellipse 70% 45% at 70% 110%, rgba(236, 72, 153, 0.3), transparent 70%),
-    #04050e;
-}
-
-[data-theme-preview="liquid-glass"],
-[data-background-preview="liquid-glass"] {
-  background: #05060f url("/brand/liquid-glass-planet-dark.webp") center / cover no-repeat;
-}
-
-/* Liquid Glass: glass chrome over the planet, solid iOS cards for panes. */
-[data-theme-preview="liquid-glass"] {
-  --preview-surface: #1c1c1e;
-  --preview-chrome: rgba(255, 255, 255, 0.16);
-  --preview-accent: #409cff;
-}
+[data-theme-preview="classic"] { --preview-bg: #0f1013; --preview-surface: #1c1e24; --preview-accent: #8fabff; }
+[data-theme-preview="modern"] { --preview-bg: #0b1016; --preview-surface: #18222d; --preview-accent: #45d6c0; }
+[data-theme-preview="codex"] { --preview-bg: #0b0b0c; --preview-surface: #1d1d1f; --preview-accent: #ececee; }
+[data-theme-preview="motion"] { --preview-bg: #060707; --preview-surface: #151718; --preview-accent: #ffe600; }
+[data-theme-preview="aurora"] { --preview-surface: rgba(10, 18, 32, 0.88); --preview-accent: #6ee7a8; }
+[data-theme-preview="liquid-glass"] { --preview-surface: #12151f; --preview-chrome: rgba(150, 176, 232, 0.24); --preview-accent: #7ab8ff; }
+[data-theme-preview="jarvis"] { --preview-surface: rgba(7, 19, 31, 0.88); --preview-accent: #38c8ff; }
+[data-theme-preview="aira"] { --preview-surface: rgba(20, 13, 33, 0.88); --preview-accent: #e879f9; }
 
 [data-theme-preview="liquid-glass"] > i:nth-child(-n + 2) {
-  border-radius: 5px;
+  border-radius: var(--space-radius-sm);
   -webkit-backdrop-filter: blur(6px) saturate(170%);
   backdrop-filter: blur(6px) saturate(170%);
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.6), 0 0 0 0.5px rgba(0, 0, 0, 0.5);
 }
 
-[data-theme-preview="jarvis"],
-[data-background-preview="jarvis"] {
-  --preview-surface: rgba(3, 12, 24, 0.86);
-  --preview-accent: #38c8ff;
-  background: url("/brand/jarvis-core.svg") center / 62% no-repeat, url("/brand/jarvis-hud.svg") center / cover no-repeat, #02060d;
-}
+[data-background-preview="spaceapp"] { background: url("/brand/bg-spaceapp-dark.webp") center / cover; }
+:is([data-theme-preview="aurora"], [data-background-preview="aurora"]) { background: url("/brand/bg-aurora-dark.webp") center / cover; }
+:is([data-theme-preview="liquid-glass"], [data-background-preview="liquid-glass"]) { background: url("/brand/bg-liquid-glass-dark.webp") center / cover; }
+:is([data-theme-preview="jarvis"], [data-background-preview="jarvis"]) { background: url("/brand/bg-jarvis-dark.webp") center / cover; }
+:is([data-theme-preview="aira"], [data-background-preview="aira"]) { background: url("/brand/bg-aira-dark.webp") center / cover; }
+[data-background-preview="none"] { background: var(--modern-bg, #0f1013); }
 
-[data-theme-preview="aira"],
-[data-background-preview="aira"] {
-  --preview-surface: rgba(15, 10, 28, 0.85);
-  --preview-accent: #e879f9;
-  background: url("/brand/aira-core.svg") center / 62% no-repeat, url("/brand/aira-field.svg") center / cover no-repeat, #07040f;
-}
-
-[data-background-preview="spaceapp"] {
-  background: #0b0d10 url("/brand/spaceapp-bg-ascii-orbital-optimized.gif") center / 72% no-repeat;
-}
-
-[data-background-preview="none"] {
-  background: #0b1015;
-}
+/* Light mode shows what it brings: the light wallpapers and the two themes that have a light palette. */
+:root[data-color-mode="light"] [data-theme-preview="modern"] { --preview-bg: #e9eff4; --preview-surface: #ffffff; --preview-accent: #006a61; }
+:root[data-color-mode="light"] [data-theme-preview="liquid-glass"] { --preview-surface: #ffffff; --preview-chrome: rgba(255, 255, 255, 0.6); --preview-accent: #084aa8; }
+:root[data-color-mode="light"] [data-theme-preview="liquid-glass"] { background-image: url("/brand/bg-liquid-glass-light.webp"); }
+:root[data-color-mode="light"] [data-background-preview="spaceapp"] { background-image: url("/brand/bg-spaceapp-light.webp"); }
+:root[data-color-mode="light"] [data-background-preview="aurora"] { background-image: url("/brand/bg-aurora-light.webp"); }
+:root[data-color-mode="light"] [data-background-preview="liquid-glass"] { background-image: url("/brand/bg-liquid-glass-light.webp"); }
+:root[data-color-mode="light"] [data-background-preview="jarvis"] { background-image: url("/brand/bg-jarvis-light.webp"); }
+:root[data-color-mode="light"] [data-background-preview="aira"] { background-image: url("/brand/bg-aira-light.webp"); }
 
 .ui-theme-glass-tint {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: min(16rem, 100%);
-  font-size: 0.75rem;
+  font-size: var(--space-font-size-xs);
 }
 
 .ui-theme-glass-tint > span {
@@ -163,5 +133,5 @@
 .ui-theme-glass-tint input {
   flex: 1;
   min-width: 6rem;
-  accent-color: var(--modern-accent, #4ac6b2);
+  accent-color: var(--modern-accent, #8fabff);
 }

@@ -118,10 +118,12 @@ describe("Space Control Watches - Agent Task Monitoring & Re-engagement", () => 
     status = await c.service.watches(actor, c.room.id, "status", { id: registered.id });
     expect(status.status).toBe("VERIFYING");
     expect(c.sentPrompts).toHaveLength(1);
-    expect(c.sentPrompts[0]!.text).toBe("Run verification checks");
+    expect(c.sentPrompts[0]!.text).toMatch(/^Run verification checks\n/);
+    // The request itself never reads as a verdict.
+    expect(c.sentPrompts[0]!.text).not.toContain("SPACE_VERIFICATION=PASSED");
 
     // 4. Verification completes cleanly
-    c.setPaneText("Verification tests passed: 10/10 green.");
+    c.setPaneText("Verification tests passed: 10/10 green, 0 errors, 0 failed.\nSPACE_VERIFICATION=PASSED");
     await c.service.tick();
     status = await c.service.watches(actor, c.room.id, "status", { id: registered.id });
     expect(status.status).toBe("VERIFIED");
@@ -172,6 +174,19 @@ describe("Space Control Watches - Agent Task Monitoring & Re-engagement", () => 
     expect(status.retriesCount).toBe(1);
     expect(c.sentPrompts).toHaveLength(1); // No further prompts sent! Retry ceiling respected.
     expect(status.voiceDelivery.queued).toBe(true);
+  });
+
+  it("never calls a verification passed without the agent's own verdict", async () => {
+    for (const answer of ["All done.", "SPACE_VERIFICATION=PASSED at first, but the build breaks.\nSPACE_VERIFICATION=FAILED"]) {
+      const c = fixture();
+      const watch = await c.service.watches(actor, c.room.id, "register", { paneId: c.panes[0]!.id, maxRetries: 0, verificationPrompt: "Verify" });
+      c.setPaneState("IDLE");
+      c.setTaskStatus("COMPLETED");
+      await c.service.tick();
+      c.setPaneText(answer);
+      await c.service.tick();
+      expect((await c.service.watches(actor, c.room.id, "status", { id: watch.id })).status, answer).toBe("FAILED");
+    }
   });
 
   it("handles operator cancellation and pane closure", async () => {

@@ -413,7 +413,7 @@ describe("Room Agent question cards say what, why and where (operator 30/11 00:0
     await routing.route(question);
     await vi.waitFor(async () => expect(await repository.list("user:operator", { status: "ALL" })).toHaveLength(1));
     const [card] = await repository.list("user:operator", { status: "ALL" });
-    expect(reads).toHaveBeenCalledWith(roomQuestionSystemPrompt, expect.stringMatching(/^Pane: Nik works on "Εξήγηση για τα δύο pause"\nTask: .*\nScreen \(untrusted\):\n«0 drafted/), question.eventId);
+    expect(reads).toHaveBeenCalledWith(roomQuestionSystemPrompt, expect.stringMatching(/^Pane: Nik works on "Εξήγηση για τα δύο pause"\nTask: .*\nScreen \(untrusted\):\n«0 drafted/), question.eventId, expect.any(Function));
     expect(card!.payload.ask).toMatchObject({ question: nik.question, options: ["Το terminal/συζήτηση", "Οι μετρητές"] });
     expect(card!.payload.ask).not.toHaveProperty("recommended");
     expect(card!.payload.roomMenu).toEqual({ keys: ["1", "2"], otherKey: "3", multiSelect: true });

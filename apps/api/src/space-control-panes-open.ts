@@ -1,6 +1,6 @@
-import { withHoldCode } from "@space/contracts";
+import { holdCodeOf, panesTowardCap, withHoldCode } from "@space/contracts";
 import { appendFile, mkdir } from "node:fs/promises";
-import { PANE_CATALOG_VERSION, SPACE_INSTALL_ROOT, paneCountsSchema, PANE_TYPES, isAgentRuntimeReady, type AntigravityUsageAccountList, type Pane } from "@space/contracts";
+import { PANE_CATALOG_VERSION, paneCountsSchema, PANE_TYPES, isAgentRuntimeReady, type AntigravityUsageAccountList, type Pane } from "@space/contracts";
 import { SpaceConflictError, makeSpaceId, type SpaceStore } from "@space/runtime";
 import type { createCliSessionAccounts } from "./cli-session-account-profile.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
@@ -31,6 +31,7 @@ export function paneCountsByName(counts: unknown) {
 }
 
 type SpaceControlPanesOpenDeps = {
+  installRoot: string;
   store: SpaceStore;
   cliTerminalManager: CliTerminalManager;
   cliRuntimeRegistryCache: Pick<ReturnType<typeof createAgentRuntimeRegistryCache>, "read" | "readFresh">;
@@ -48,12 +49,12 @@ type SpaceControlPanesOpenDeps = {
  * an incident report (also kept in the live voice logs) instead of an error.
  */
 export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
-  const { store, cliTerminalManager, cliRuntimeRegistryCache, cliRuntimeVisibility, gatewayCliAccounts, antigravityUsageProvider, roomPaneCommands,
+  const { installRoot, store, cliTerminalManager, cliRuntimeRegistryCache, cliRuntimeVisibility, gatewayCliAccounts, antigravityUsageProvider, roomPaneCommands,
     youtubePlaybackStore, controlSend } = deps;
   async function openControlPanes(actor: ControlActor, roomId: string, action: ResourceAction, requestId?: string) {
     const recordDebugIncident = async (incident: Record<string, unknown>) => {
       try {
-        const dir = `${SPACE_INSTALL_ROOT}/var/live-voice-logs`;
+        const dir = `${installRoot}/var/live-voice-logs`;
         await mkdir(dir, { recursive: true });
         await appendFile(`${dir}/debug-incidents.jsonl`, JSON.stringify(incident) + "\n", "utf8");
       } catch (err) {
@@ -101,7 +102,7 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
     let registry = cachedRegistry;
     const activePanes = allPanes.filter(p => !p.isClosed);
     const totalRequested = Object.values(originalCounts).reduce((s, c) => s + (typeof c === "number" ? c : 0), 0);
-    const slots = Math.max(0, room.paneCap - activePanes.length);
+    const slots = Math.max(0, room.paneCap - panesTowardCap(activePanes));
     if (slots <= 0) {
       const overMsg = `Room capacity exceeded: room currently has ${activePanes.length} open panes, maximum capacity is ${room.paneCap} panes. No free slots for ${totalRequested} requested panes.`;
       const incidentId = `dbg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -226,9 +227,9 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
               agentHandoffPrompt: `Space agent incident report ${incidentId}: All Google accounts exhausted for Gemini CLI in room ${roomId}.${resetMsg}`
             };
             void recordDebugIncident(diagnosis);
-            return { status: "FAILED", isError: true, error: errMsg, debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
+            return { status: "FAILED", isError: true, error: errMsg, holdCode: "GEMINI_NO_QUOTA", debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
           }
-          throw new SpaceConflictError(errMsg);
+          throw withHoldCode(new SpaceConflictError(errMsg), "GEMINI_NO_QUOTA");
         }
         availableAccounts.sort((a, b) => (b.gemini?.fiveHourRemainingPercent ?? 0) - (a.gemini?.fiveHourRemainingPercent ?? 0));
         const best = availableAccounts[0]!;
@@ -260,7 +261,7 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
       };
       void recordDebugIncident(diagnosis);
       if (isDebug) {
-        return { status: "FAILED", isError: true, error: errDetail, debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
+        return { status: "FAILED", isError: true, error: errDetail, holdCode: holdCodeOf(err), debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
       }
       throw err;
     }

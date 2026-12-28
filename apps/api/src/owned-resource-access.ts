@@ -16,7 +16,7 @@ export interface OwnedResourceRefusal {
 // A USER reaches only these route families, with or without multi-user (deny by default; operator decisions 2026-10-17,
 // security review MU-001). Each is confined to the user's rooms by the check below or keeps its own owner check; everything
 // else (Space Memory, Shared Chat, audit, Council, Space Control, /api/admin, providers, settings, files, Codex history,
-// CLI tasks, Nous, ...) has no owner yet and answers 404. Swarm, Review and the turn list read only a named room.
+// CLI tasks, Nous, ...) has no owner yet and answers 404. Review and the turn list read only a named room.
 // Nous stays denied except its team-scoped shared-memory routes, whose writes require an ADMIN person.
 const userRoutes: ReadonlyArray<{ prefix: string; methods?: readonly string[]; namesRoom?: true }> = [
   { prefix: "/api/nous/shared-memory" },
@@ -33,7 +33,7 @@ const userRoutes: ReadonlyArray<{ prefix: string; methods?: readonly string[]; n
   { prefix: "/api/space-vault" },
   { prefix: "/api/cli/runtimes", methods: ["GET"] }, { prefix: "/api/cli/runtime-settings", methods: ["GET"] },
   { prefix: "/api/cli/client-events", methods: ["POST"] }, { prefix: "/api/model-capabilities", methods: ["GET"] },
-  { prefix: "/api/swarm", methods: ["GET"], namesRoom: true }, { prefix: "/api/reviews", methods: ["GET"], namesRoom: true }
+  { prefix: "/api/reviews", methods: ["GET"], namesRoom: true }
 ];
 const under = (routePath: string, prefix: string) => routePath === prefix || routePath.startsWith(`${prefix}/`);
 

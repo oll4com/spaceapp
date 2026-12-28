@@ -3,7 +3,7 @@ import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { saveUserSettingDebounced } from "../user-settings/user-settings-manager.js";
 
 export const RAIL_ORDER_KEY = 'space:room-rail-order:v1';
-export const RAIL_IDS = ['previous', 'next', 'rooms', 'nous', 'notifications', 'create', 'layout', 'sticky', 'keyboard', 'music', 'snip-tool', 'live-model', 'quick-links', 'docks', 'tools', 'fullscreen', 'expand'];
+export const RAIL_IDS = ['previous', 'next', 'rooms', 'nous', 'notifications', 'create', 'layout', 'pane-filters', 'sticky', 'keyboard', 'music', 'snip-tool', 'live-model', 'quick-links', 'docks', 'tools', 'fullscreen'];
 
 export const UPPER_RAIL_ORDER_KEY = 'space:upper-rail-order:v1';
 export const UPPER_RAIL_IDS = ['minimized-bar', 'agents-dashboard', 'accounts', 'codex-reset', 'cli', 'memory', 'cpu', 'rtt'];
@@ -20,14 +20,6 @@ export function normalizeRailOrder(value: unknown, allowedIds: string[] = RAIL_I
     return ['minimized-bar', ...withoutMinBar, ...missing];
   }
   const missing = allowedIds.filter(id => !existing.includes(id));
-  if (missing.length === 0) return existing;
-  const expandIndex = existing.indexOf('expand');
-  if (expandIndex !== -1) {
-    const result = [...existing];
-    result.splice(expandIndex, 0, ...missing.filter(id => id !== 'expand'));
-    if (!result.includes('expand')) result.push('expand');
-    return result;
-  }
   return [...existing, ...missing];
 }
 export function moveRailIcon(order: string[], from: string, to: string, after: boolean): string[] {

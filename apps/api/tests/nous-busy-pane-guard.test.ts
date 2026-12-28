@@ -3,7 +3,7 @@ import type { Pane, Room } from "@space/contracts";
 import type { NousToolDeps } from "../src/nous/tool-deps.js";
 import { InMemoryControlRepository, InMemoryRoomAgentMonitorRepository } from "@space/db";
 import { createRoomAgentMonitor, openOverlapNames } from "../src/room-agent-monitor.js";
-import { ADDRESSED_TO_PANE, busyPaneGuard, busyPaneReason, freshPanes, glmCodeGuard, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
+import { ADDRESSED_TO_PANE, busyPaneGuard, busyPaneReason, freshPanes, glmCodeGuard, ownWorkPanes, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
 
 // Operator 28/11 22:16 BKK (nous_msg:347b005c): Finn mid-way through a SEN analysis, Jack and Kate after a quota handover got unrelated briefs queued.
 const idle: BusyPaneFacts = { running: false, queued: 0, reports: [], plans: [], tasks: [] };
@@ -62,6 +62,16 @@ describe("busy-pane guard", () => {
       expect(busyPaneReason({ ...idle, reports: [{ status, summary: "SEN analysis waits for the OK" }] }, NEW)).toContain("its last report is");
     }
     expect(busyPaneReason({ ...idle, plans: [{ id: "clipboard:abcDEF123456", step: "2. Write it (PENDING)" }] }, NEW)).toBe("plan clipboard:abcDEF123456 has open step 2. Write it (PENDING)");
+  });
+
+  it("knows a text naming any message merged into the pane's open request, by full id or first 8 characters, as its own work", async () => {
+    const [first, merged] = ["nous_msg:aaaa1111bbbb2222", "nous_msg:cccc3333dddd4444"] as const;
+    const request = (entry: object) => ({ key: "request-done:open:r1", text: JSON.stringify({ summary: "x", turnId: "t", openedAt: "2026-12-22T10:00:00.000Z", reportedAt: "2026-12-22T10:00:00.000Z", pane: "pane:own", ...entry }) });
+    const own = async (text: string, entry: object) => [...await ownWorkPanes({ plans: { list: async () => [] }, tasks: { list: async () => [] }, listNotes: async () => [request(entry)] } as unknown as NousToolDeps,
+      [{ id: "pane:own" }, { id: "pane:other" }] as Pane[], text, { owner: "user:operator" } as never)];
+    for (const id of [first, merged, first.slice(0, 17), merged.slice(0, 17)]) expect(await own(`Next step of ${id}.`, { messageId: first, messageIds: [first, merged] }), id).toEqual(["pane:own"]);
+    expect(await own(`Next step of ${first}.`, { messageId: first })).toEqual(["pane:own"]);
+    expect(await own(`Next step of ${merged}.`, { messageId: first })).toEqual([]);
   });
 
   // 20/12 Bob: Nous's answer to his open needs-decision 90560 named its id but went to new panes (Hugo, Iris).
@@ -250,6 +260,32 @@ describe("busy-pane guard: an open report the closeout tick reads settled", () =
     expect((await guard(blocked, turnEnd, "2026-12-11T10:35:00.000Z", "RUNNING"))?.text).toContain("its turn is running");
   });
 
+  describe("operator 22/12 Finn: an idle pane whose turn ended after its own started report", () => {
+    const started = { status: "STARTED", at: "2026-12-11T10:00:00.000Z", summary: "Close/save guard: typed reason." };
+    const answer = "Yes: once Jack's tickets (1f0f, e4e0, ce26) are deployed, go on without Cody's.";
+    const send = (text: string, { work = started as object, newest = turnEnd as object, state = "IDLE", deps = {} } = {}) => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-11T10:09:00.000Z") });
+      return busyPaneGuard({ inspectPane: async () => ({ state }), plans: { list: async () => [] }, tasks: { list: async () => [] }, queuedPrompts: async () => new Map(),
+        paneLastWorkReport: async () => work, paneLastReport: async () => newest, ...deps } as unknown as NousToolDeps, [pane], text, ctx, pane.roomId);
+    };
+    it.each([answer, "Yes, after q-20261222-150239-1f0f.", "Yes, after commit 943378144f.", "Yes, as on DestockPlus."])("takes: %s", async (text) => {
+      expect(await send(text)).toBeNull();
+      expect(await send(text, { work: { ...started, status: "PROGRESS" } })).toBeNull();
+    });
+    it.each([NEW, "Νέα εργασία: έλεγξε το DestockPlus.", "Go on with clipboard:other0000.", "Yes, after engproj:YH3A1y1PRUpV.", "Run task:other00001 now."])("holds declared or other work: %s", async (text) => {
+      expect((await send(text))?.held).toEqual([pane]);
+    });
+    const plan = { id: "clipboard:own000001", paneId: pane.id, type: "PLAN", steps: [{ order: 1, title: "Build", status: "PENDING" }] };
+    it.each(Object.entries({
+      running: { state: "RUNNING" }, unknown: { state: "UNKNOWN" }, "no turn end": { newest: started }, "older turn end": { newest: { ...turnEnd, at: "2026-12-11T09:59:00.000Z" } }, heartbeat: { newest: { ...started, status: "HEARTBEAT", at: "2026-12-11T10:05:00.000Z" } },
+      blocked: { work: { ...started, status: "BLOCKED" } }, "needs you": { work: { ...started, status: "NEEDS_YOU" }, newest: { ...started, status: "NEEDS_YOU" } },
+      queued: { deps: { queuedPrompts: async () => new Map([[pane.id, 1]]) } }, plan: { deps: { plans: { list: async () => [plan] } } },
+      "no queue reader": { deps: { queuedPrompts: undefined } }, "unread queue": { deps: { queuedPrompts: async () => { throw new Error("down"); } } }, "unread plans": { deps: { plans: { list: async () => { throw new Error("down"); } } } }
+    }))("holds the same answer: %s", async (_name, held) => {
+      expect((await send(answer, held))?.held).toEqual([pane]);
+    });
+  });
+
   it("14/12 DestockPlus: a running pane takes a text naming the plan of its settled work report as its own, never a new pane", async () => {
     const waiting = { status: "WAITING", at: "2026-12-11T10:00:00.000Z", summary: "Form filled, only the image code is left.", planId: "clipboard:-VCYK0c2heK9" };
     const send = (work: object) => { vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-11T10:35:00.000Z") });
@@ -259,6 +295,14 @@ describe("busy-pane guard: an open report the closeout tick reads settled", () =
     expect(await send(waiting)).toBeNull();
     // Another plan's settled report does not make this work its own.
     expect((await send({ ...waiting, planId: "clipboard:other0000" }))?.held).toEqual([pane]);
+  });
+
+  it("operator 22/12: a pane that waits on a deploy takes other work at once; a wait that asks the operator, a running turn or another open report holds it", async () => {
+    const waiting = { status: "WAITING", source: "AGENT", at: "2026-12-11T10:00:00.000Z", summary: "q-1 is in the queue, waits for its deploy." };
+    expect(await guard(waiting, waiting, "2026-12-11T10:01:00.000Z")).toBeNull();
+    expect((await guard({ ...waiting, needs: "A or B?" }, waiting, "2026-12-11T10:01:00.000Z"))?.held).toEqual([pane]);
+    expect((await guard(waiting, waiting, "2026-12-11T10:01:00.000Z", "RUNNING"))?.held).toEqual([pane]);
+    expect((await guard({ ...waiting, status: "PROGRESS" }, waiting, "2026-12-11T10:01:00.000Z"))?.held).toEqual([pane]);
   });
 
   it("keeps holding on needs-you and question reports however old", async () => {
@@ -307,10 +351,20 @@ describe("busy-pane guard: a continuation naming the busy pane's topic (14/12 De
 
 it("14/12 07:27Z: two hand-offs at once each take only the pane they opened (Kate's text also reached Max, opened for Bob)", async () => {
   const panes: Pane[] = [];
-  const open = async () => { await new Promise((resolve) => setTimeout(resolve, 5)); panes.push({ id: `pane:new${panes.length + 1}`, isClosed: false } as Pane); return { ok: true, display: "", result: "" }; };
+  const open = async () => { await new Promise((resolve) => setTimeout(resolve, 5)); const id = `pane:new${panes.length + 1}`; panes.push({ id, isClosed: false } as Pane); return { ok: true, display: "", result: "", paneIds: [id] }; };
   const held = [{ id: "pane:kate", terminalRuntimeId: "cli:claude" } as Pane];
   const [a, b] = await Promise.all([freshPanes(held, open, async () => [...panes]), freshPanes(held, open, async () => [...panes])]);
   expect([a.opened.map((pane) => pane.id), b.opened.map((pane) => pane.id)]).toEqual([["pane:new1"], ["pane:new2"]]);
+});
+
+it("19/12 engproj:cwW5JLrLpk73: a hand-off takes only the panes its own open returned, never a pane another sender opened meanwhile", async () => {
+  const panes = [{ id: "pane:other", isClosed: false } as Pane];
+  const open = async () => { panes.push({ id: "pane:mine", isClosed: false } as Pane, { id: "pane:alsoOther", isClosed: false } as Pane); return { ok: true, display: "", result: "", paneIds: ["pane:mine"] }; };
+  const fresh = await freshPanes([{ id: "pane:kate", terminalRuntimeId: "cli:claude" } as Pane], open, async () => [...panes]);
+  expect(fresh.opened.map((pane) => pane.id)).toEqual(["pane:mine"]);
+  // An open that returns no ids hands nothing on rather than guessing from the room.
+  expect(await freshPanes([{ id: "pane:kate", terminalRuntimeId: "cli:claude" } as Pane], async () => ({ ok: true, display: "", result: "" }), async () => [...panes]))
+    .toEqual({ opened: [], note: " No new pane opened for it (claude: the open returned no pane ids)." });
 });
 
 it("14/12 07:13Z: the Engineer worker's own project id is its own work, not a new pane's", async () => {
@@ -329,4 +383,22 @@ it("queues an answer, rule change or follow-up on a busy pane's own project behi
     "Αλλαγή κανόνα από τον χειριστή (nous_msg:71b409654ab64d368d319483), για τη δουλειά OVH που έχεις: πληρωμή μόνο μετά από needs-decision."]) expect(busyPaneReason(kate, text)).toBeNull();
   for (const text of ["Implement the following plan. Plan ID: clipboard:7ZnOYezmkbMi.", "Νέα εργασία: έλεγξε το Honeycomb.", "Πλάνο clipboard:SzUQxpr8eu8z, Honeycomb Pro500: κάνε reset.",
     "Συνέχισε τον έλεγχο του aggelies247.", "Διερεύνησε το εύρημα (task 3-xN0995qjcx).", "space-queue promote"]) expect(busyPaneReason(kate, text)).toContain("its turn is running");
+});
+
+it("engproj:cwW5JLrLpk73: through the room tools, a busy pane's new work reaches only the pane its open returned, not one opened beside it", async () => {
+  const { createScenario } = await import("./support/nous-scenario.js");
+  const world = await createScenario({ rooms: [{ name: "Main", panes: [{ name: "Andy", state: "RUNNING" }] }] });
+  try {
+    const andy = await world.pane("Main", "Andy");
+    const create = world.store.createPane.bind(world.store);
+    // Another sender opens Zed in the same room while this hand-off opens its own pane.
+    world.store.createPane = (async (input: Parameters<typeof create>[0]) => { const made = await create(input), zed = await create({ ...input, title: "Zed", paneName: "Zed" } as never);
+      world.host.set(zed.id, { state: "IDLE", sessionId: `cli_session:${zed.id.slice(5)}`, prompts: [], quota: false }); return made; }) as typeof create;
+    world.script({ calls: [{ name: "space_send_to_pane", args: { room: "Main", panes: ["Andy"], text: "New task: write the release notes for 0.2.6.", newWork: true } }], text: "Sent." });
+    await world.say("Write the release notes for 0.2.6.");
+    const panes = await world.store.listPanes(andy.roomId, true), zed = panes.find((pane) => pane.paneName === "Zed")!, mine = panes.find((pane) => pane.paneName?.startsWith("New"))!;
+    expect(world.host.get(mine.id)?.prompts.join("\n")).toContain("release notes");
+    expect(world.host.get(zed.id)?.prompts ?? []).toEqual([]);
+    expect(world.host.get(andy.id)?.prompts ?? []).toEqual([]);
+  } finally { await world.close(); }
 });

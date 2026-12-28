@@ -14,6 +14,7 @@ import {
   parseTaskSummary,
   notePromptFrom,
   promptFrom,
+  usableNativeTitle,
   titleSummaryPrompt,
   titlePromptMaxBytes,
   type TaskTitleContext,
@@ -149,7 +150,7 @@ describe("task title coordinator", () => {
     const listPanes = vi.spyOn(f.store, "listPanes");
     try {
       await expect(f.service.reconcile()).resolves.toBeUndefined();
-      expect(listPanes).toHaveBeenCalledWith(remaining.id);
+      expect(listPanes).toHaveBeenCalledWith(remaining.id, false, true);
       expect(f.onError).not.toHaveBeenCalled();
     } finally { await f.service.close(); }
   });
@@ -1050,6 +1051,14 @@ describe("summarized task title lines", () => {
     await f.service.close();
   });
 });
+describe("CLI placeholder titles", () => {
+  it("skips a CLI's default title and an envelope tag, never a real title that names one", () => {
+    const usable = (nativeTitle: string) => usableNativeTitle({ nativeTitle, nativeManual: false, requests: [] });
+    for (const title of ["New session - 2026-08-12T08:11:40.492Z", "Child session", "Untitled", "untitled 2", "CLI 12", "<send_user_message_question_reply>"]) expect(usable(title), title).toBeNull();
+    for (const title of ["Fix the Untitled plan label", "New session picker", "CLI 2 upgrade"]) expect(usable(title), title).toBe(title);
+  });
+});
+
 describe("task input boundaries", () => {
   it("bounds the prompt for multibyte and oversized graphemes without losing the latest request", async () => {
     const f = fixture();

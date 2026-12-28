@@ -12,8 +12,8 @@ import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
 import { PoolModels } from "./PoolModels.js";
 import { AzureModelLimits } from "./AzureModelLimits.js";
 import {
-  accountName, accountStatusLabel, accountStatusTone, chipStatus, formatAgo, formatCostPrecise, formatCountdown, formatDateTime, formatPercent, formatTokens,
-  gatewayAccountAvailability, planLabel, providerLabel
+  accountName, accountStatusLabel, accountStatusTone, chipStatus, formatAgo, formatCostPrecise, formatTimeLeft, formatDateTime, formatPercent, formatTokens,
+  gatewayAccountAvailability, planLabel, providerLabel, maskEmails, reportsLimits, formatRequestsCost
 } from "./space-gateway-model.js";
 
 const quotaGroupLabels: Record<string, string> = { gemini: "Gemini", claude: "Claude and GPT" };
@@ -36,6 +36,7 @@ function UsageWindows({ account, windows, now, compact = false }: {
   account: GatewayAccount; windows: GatewaySettings["displayAccountWindows"]; now: number; compact?: boolean;
 }) {
   if (account.provider === "AZURE_OPENAI") return <span className="space-gateway-note">{account.azureCredit ? gatewaySharedCreditLine(account.azureCredit) : "No verified billing balance for this account."}</span>;
+  if (!reportsLimits(account)) return <span className="space-gateway-note">No 5-hour or weekly limit reported.</span>;
   if (account.quotaGroups && account.quotaGroups.length > 0) {
     return (
       <div className="gw-quota-groups">
@@ -66,15 +67,15 @@ function tokenExpiry(expiresAt: string | null, now: number, status: GatewayAccou
   const ms = Date.parse(expiresAt) - now;
   if (!Number.isFinite(ms)) return "Unknown";
   if (ms <= 0) return status === "REAUTH_REQUIRED" ? "Rejected or expired: sign in again" : "Expired (refreshed on next use)";
-  return `Valid, ${formatCountdown(expiresAt, now).replace(/^Resets in/, "expires in")}`;
+  return `Valid, expires in ${formatTimeLeft(ms)}`;
 }
 
 /** On unless paused or deactivated; a deactivated account comes back only by signing in again. */
-function AccountSwitch({ account, compact = false, disabled = false, detail, onChange }: {
-  account: GatewayAccount; compact?: boolean; disabled?: boolean; detail?: string; onChange: (enabled: boolean) => void;
+function AccountSwitch({ account, name = accountName(account), compact = false, disabled = false, detail, onChange }: {
+  account: GatewayAccount; name?: string; compact?: boolean; disabled?: boolean; detail?: string; onChange: (enabled: boolean) => void;
 }) {
   const deactivated = account.status === "DEACTIVATED";
-  return <SpaceToggle compact={compact} className={compact ? "gw-row-switch" : undefined} label={compact ? "" : "In use"} ariaLabel={compact ? `Use ${accountName(account)}` : undefined}
+  return <SpaceToggle compact={compact} className={compact ? "gw-row-switch" : undefined} label={compact ? "" : "In use"} ariaLabel={compact ? `Use ${name}` : undefined}
     title={deactivated ? "Sign the account in again to reactivate it" : undefined} detail={detail}
     checked={account.status !== "PAUSED" && !deactivated} disabled={disabled || deactivated} onChange={onChange} />;
 }
@@ -141,7 +142,8 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
     }
   }
 
-  const name = accountName(account);
+  const shown = (text: string) => (hideEmails ? maskEmails(text) : text);
+  const name = shown(accountName(account));
   const downloadExport = () => {
     if (!exported) return;
     const url = URL.createObjectURL(new Blob([exported], { type: "application/json" }));
@@ -157,7 +159,7 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
       <header className="gw-detail-head">
         <div>
           <h3>{name}</h3>
-          <span className="space-gateway-note">{account.alias ? `${account.label} · ` : ""}{account.email ? (hideEmails ? "Email hidden" : account.email) : "No email"}</span>
+          <span className="space-gateway-note">{account.alias ? `${shown(account.label)} · ` : ""}{account.email === accountName(account) ? "Named after its email" : account.email ? shown(account.email) : "No email"}</span>
         </div>
         <div className="gw-chips">
           <span className="space-gateway-chip">{providerLabel(account.provider)}</span>
@@ -237,7 +239,7 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
         void run(async () => { await client.updateAccount(account.id, { alias: alias.trim() || null }); return alias.trim() ? `Alias saved: ${alias.trim()}.` : "Alias removed."; }, "Could not save the alias.");
       }}>
         <label className="space-gateway-field">Alias
-          <input value={alias} maxLength={80} placeholder={account.label} onChange={(event) => setAlias(event.target.value)} />
+          <input value={alias} maxLength={80} placeholder={shown(account.label)} onChange={(event) => setAlias(event.target.value)} />
         </label>
         <button type="submit" className="space-gateway-button" disabled={pending || alias.trim() === (account.alias ?? "")}>Save alias</button>
       </form>
@@ -253,19 +255,19 @@ function AccountDetail({ account, client, settings, hideEmails, now, openSignIn,
         <>
           <dl className="space-gateway-stats gw-compact-stats" aria-label="Request totals">
             <div className="space-gateway-stat"><dt>Requests (all time)</dt><dd>{formatTokens(detail.lifetime.requests)}</dd>
-              <span>{formatTokens(detail.last7d.requests)} in 7 days · {detail.last7d.errors} errors</span></div>
+              <span>{formatTokens(detail.last7d.requests)} in 7 days · {detail.last7d.errors} failed</span></div>
             <div className="space-gateway-stat"><dt>Tokens (all time)</dt><dd>{formatTokens(detail.lifetime.inputTokens + detail.lifetime.outputTokens)}</dd>
               <span>{formatTokens(detail.lifetime.cachedInputTokens)} cached input</span></div>
-            <div className="space-gateway-stat"><dt>Cost (all time)</dt><dd>{formatCostPrecise(detail.lifetime.costUsd)}</dd>
-              <span>{formatCostPrecise(detail.last7d.costUsd)} in 7 days</span></div>
+            <div className="space-gateway-stat"><dt>API value (all time)</dt><dd>{formatRequestsCost(detail.lifetime.costUsd, detail.lifetime.requests, formatCostPrecise)}</dd>
+              <span>{detail.lifetime.requests > 0 && detail.lifetime.costUsd <= 0 ? "Its models have no known price" : `${formatCostPrecise(detail.last7d.costUsd)} in 7 days`}</span></div>
           </dl>
-          <div className="gw-detail-block">
+          {reportsLimits(account) ? <div className="gw-detail-block">
             <h4>Remaining over 7 days</h4>
             <TrendChart label={`${name} remaining quota over 7 days`} percent timeFormat={timeFormat} formatValue={(value) => formatPercent(value)}
               series={[{ id: "primary", label: "5h", points: detail.trend.primary }, { id: "secondary", label: "Weekly", points: detail.trend.secondary },
                 { id: "plan", label: "Weekly plan", points: detail.trend.secondaryScheduled, muted: true }]} />
             <span className="space-gateway-note">Weekly plan: what would be left if the week were used evenly until its reset.</span>
-          </div>
+          </div> : null}
           <dl className="gw-facts" aria-label="Sign-in status">
             <dt>Access token</dt><dd>{tokenExpiry(detail.tokenStatus.accessExpiresAt, now, account.status)}</dd>
             <dt>Refresh token</dt><dd>{yesNo(detail.tokenStatus.refreshStored, "Stored", "Missing")}</dd>
@@ -346,6 +348,7 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
   const [planFilter, setPlanFilter] = useState("ALL");
   const [availability, setAvailability] = useState<AccountAvailabilityFilter>("all");
   const [hideEmails, setHideEmails] = useState(true);
+  const shown = (text: string) => (hideEmails ? maskEmails(text) : text);
   const [adding, setAdding] = useState(initialAdd !== null);
   const [selectedId, setSelectedId] = useState<string | null>(initialAccountId ?? null);
   const [signInRequest, setSignInRequest] = useState<{ id: string; at: number } | null>(null);
@@ -366,7 +369,7 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
     setSwitching(account.id);
     try {
       await client.setAccountPaused(account.id, !enabled);
-      setNotice(`${accountName(account)} ${enabled ? "resumed" : "paused"}.`);
+      setNotice(`${shown(accountName(account))} ${enabled ? "resumed" : "paused"}.`);
       await load();
       onChanged();
     } catch (reason) { setError(errorText(reason, "Could not update the account.")); }
@@ -442,18 +445,18 @@ export function GatewayAccountsTab({ client, settings, initialAccountId, initial
                     if ((event.target as HTMLElement).closest("[data-sign-in]")) setSignInRequest({ id: account.id, at: Date.now() });
                     if ((event.target as HTMLElement).closest("[data-verify]")) setVerifyRequest({ id: account.id, at: Date.now() });
                   }}>
-                  <span className="gw-list-title"><strong>{accountName(account)}</strong>
+                  <span className="gw-list-title"><strong title={shown(accountName(account))}>{shown(accountName(account))}</strong>
                     <span className={`space-gateway-chip tone-${accountStatusTone(chipStatus(account))}${needsSignIn(account) || needsVerify(account) ? " is-action" : ""}`}
                       data-sign-in={needsSignIn(account) ? "" : undefined}
                       data-verify={needsVerify(account) ? "" : undefined}
                       title={needsSignIn(account) ? "Sign this account in again" : needsVerify(account) ? "Verify this Google account" : undefined}>
                       {accountStatusLabel(chipStatus(account))}</span></span>
-                  <span className="space-gateway-note">{providerLabel(account.provider)} · {planLabel(account.planType)}{account.email ? ` · ${hideEmails ? "Email hidden" : account.email}` : ""}</span>
+                  <span className="space-gateway-note">{providerLabel(account.provider)} · {planLabel(account.planType)}{account.email && account.email !== accountName(account) ? ` · ${shown(account.email)}` : ""}</span>
                   {/* 17/12: an Active account Google refuses ("Verify your account") says so in the list too. */}
                   {account.status === "ACTIVE" && account.statusReason ? <span className="space-gateway-account-reason">{account.statusReason}</span> : null}
                   <UsageWindows account={account} windows={windows} now={now} compact />
                 </button>
-                <AccountSwitch account={account} compact disabled={switching === account.id} onChange={(enabled) => void setEnabled(account, enabled)} />
+                <AccountSwitch account={account} name={shown(accountName(account))} compact disabled={switching === account.id} onChange={(enabled) => void setEnabled(account, enabled)} />
               </li>
             ))}
           </ul>

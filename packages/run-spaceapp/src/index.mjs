@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
@@ -11,6 +12,7 @@ import {
   stat,
   writeFile
 } from "node:fs/promises";
+import { createServer, isIP } from "node:net";
 import { availableParallelism, homedir, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -137,6 +139,7 @@ const CONFIG_KEYS = new Set([
   "optionalModules",
   "installId",
   "webRelay",
+  "trustedProxies",
   "users"
 ]);
 
@@ -165,7 +168,10 @@ export function resolveSpaceAppHome({
     return resolve(env.SPACEAPP_HOME);
   }
   if (platform === "win32") {
-    return resolve(env.APPDATA || join(home, "AppData", "Roaming"), "SpaceApp");
+    const roaming = env.APPDATA || join(home, "AppData", "Roaming");
+    // The desktop client keeps its own data in this folder; an installation already there stays, because its Compose project and volumes are named after the path.
+    const shared = resolve(roaming, "SpaceApp");
+    return ["config.json", "secrets"].some((name) => existsSync(join(shared, name))) ? shared : resolve(roaming, "SpaceApp-Server");
   }
   if (platform === "darwin") {
     return resolve(home, "Library", "Application Support", "SpaceApp");
@@ -382,6 +388,9 @@ export function validateConfig(config) {
   if (config.optionalModules !== undefined && !OPTIONAL_MODULES_PATTERN.test(config.optionalModules)) {
     throw new Error("optionalModules must be all, none or a comma-separated list of module names.");
   }
+  if (config.trustedProxies !== undefined && !validTrustedProxies(config.trustedProxies)) {
+    throw new Error("SPACE_TRUSTED_PROXIES must be a comma-separated list of IP addresses or CIDR ranges.");
+  }
   // Optional: only installations whose owner said Yes to telemetry have one.
   if (config.installId !== undefined && (typeof config.installId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(config.installId))) {
     throw new Error("installId must be 8-64 letters, digits, '-' or '_'.");
@@ -442,6 +451,24 @@ function userOf(config, userId) {
  * "install" ping by it, so its daily active pings never counted (item 47, 2026-10-28). It gets one, kept in
  * config.json beside the opt-in; an install that never opted in gets nothing.
  */
+function validTrustedProxies(value) {
+  return typeof value === "string" && (value === "" || value.split(",").every((entry) => {
+    const [address, bits, extra] = entry.split("/");
+    const family = isIP(address);
+    return family !== 0 && extra === undefined && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (family === 4 ? 32 : 128)));
+  }));
+}
+
+// SPACE_TRUSTED_PROXIES at install or update is kept in config.json, so later updates keep it; set it empty to clear it.
+export function withTrustedProxies(config, env = process.env) {
+  if (env.SPACE_TRUSTED_PROXIES === undefined) return config;
+  const trustedProxies = env.SPACE_TRUSTED_PROXIES.split(",").map((entry) => entry.trim()).filter(Boolean).join(",");
+  if (trustedProxies === (config.trustedProxies ?? "")) return config;
+  const next = { ...config, trustedProxies };
+  validateConfig(next);
+  return next;
+}
+
 export function withTelemetryInstallId(config) {
   return config.telemetry === true && !config.installId ? { ...config, installId: randomUUID() } : config;
 }
@@ -658,6 +685,15 @@ export const BROWSER_MEMORY_SHARE = 0.25;
 export const CLI_MEMORY_SHARE = 0.5;
 export const CORE_MEMORY_SHARE = 0.5;
 
+// shortcut: macOS lets a 127.0.0.1 listen succeed beside another program's 0.0.0.0 listener; Docker then reports it at start.
+export function portAvailable(port, host) {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", (error) => (error.code === "EADDRINUSE" ? resolve(false) : reject(error)));
+    server.listen(port, host, () => server.close(() => resolve(true)));
+  });
+}
+
 export function memoryShareLimit(profileLimit, share, memoryBytes) {
   const profileMiB = Number.parseFloat(profileLimit) * (profileLimit.endsWith("g") ? 1024 : 1);
   const shareMiB = Math.floor((memoryBytes * share) / 1024 ** 2);
@@ -698,6 +734,7 @@ export function renderRuntimeEnv(config, imageLock = PACKAGE_IMAGE_LOCK, recorde
     `SPACEAPP_COMPANIONS_ENABLED=${config.companionsEnabled ? "true" : "false"}`,
     `SPACEAPP_OPTIONAL_MODULES=${config.optionalModules ?? "all"}`,
     `SPACEAPP_WEB_RELAY_URL=${config.webRelay === true ? WEB_RELAY_URL : ""}`,
+    `SPACEAPP_TRUSTED_PROXIES=${safeEnv(config.trustedProxies ?? "")}`,
     ""
   ].join("\n");
 }
@@ -774,12 +811,13 @@ export function renderWorkspaceCompose(config, { cliSandbox = false } = {}) {
       "      SPACE_CLI_HOST_SOCKET: /run/spaceapp-cli/host.sock",
       "    volumes:",
       `      - spaceapp-cli-state-${slug}:/var/lib/spaceapp-cli`,
+      `      - spaceapp-opencode-control-${slug}:/var/lib/spaceapp-cli/providers/opencode/state/opencode/space-cli-control`,
       `      - spaceapp-memory-${slug}:/var/lib/spaceapp/memory`,
       `      - spaceapp-cli-socket-${slug}:/run/spaceapp-cli`,
       `      - spaceapp-workspaces-${slug}:/workspaces`,
       `      - ./secrets/users/${slug}/providers:/run/spaceapp-secrets/providers:ro`,
       ...user.workspaces.flatMap(bind),
-      // Its own network: internet only, never the owner's internal services (temporal, companions) or other users.
+      // Its own network: internet and the core's web port, never the owner's internal services (temporal, companions) or other users.
       "    networks:",
       `      - spaceapp-user-${slug}`
     ];
@@ -793,13 +831,19 @@ export function renderWorkspaceCompose(config, { cliSandbox = false } = {}) {
     "    volumes:",
     ...(mounts.length > 0 ? mounts : []),
     "      - ./cli-hosts.json:/etc/spaceapp/cli-hosts.json:ro",
-    ...users.map((user) => `      - spaceapp-cli-socket-${userSlug(user.id)}:/run/spaceapp-cli-users/${userSlug(user.id)}`),
+    ...users.flatMap((user) => [
+      `      - spaceapp-cli-socket-${userSlug(user.id)}:/run/spaceapp-cli-users/${userSlug(user.id)}`,
+      `      - spaceapp-opencode-control-${userSlug(user.id)}:/run/spaceapp-opencode-users/${userSlug(user.id)}/opencode/space-cli-control:ro`
+    ]),
+    // Compose adds these to the core's own networks: the model picker calls the OpenCode server in the user's container.
+    ...(users.length > 0 ? ["    networks:"] : []),
+    ...users.map((user) => `      - spaceapp-user-${userSlug(user.id)}`),
     "  spaceapp-cli:",
     ...service,
     ...(cliSandbox ? CLI_SANDBOX_OPTIONS : []),
     ...userServices,
     ...(users.length > 0 ? ["volumes:"] : []),
-    ...users.flatMap((user) => ["cli-state", "memory", "cli-socket", "workspaces"].map((kind) => `  spaceapp-${kind}-${userSlug(user.id)}: {}`)),
+    ...users.flatMap((user) => ["cli-state", "opencode-control", "memory", "cli-socket", "workspaces"].map((kind) => `  spaceapp-${kind}-${userSlug(user.id)}: {}`)),
     ...(users.length > 0 ? ["networks:"] : []),
     ...users.map((user) => `  spaceapp-user-${userSlug(user.id)}: {}`),
     ""
@@ -975,14 +1019,17 @@ export function composeProjectName(root) {
   return `spaceapp-${createHash("sha256").update(resolve(root)).digest("hex").slice(0, 12)}`;
 }
 
-export async function selectLatestBackupId(root) {
+// Marks the backup "restore" makes of the data it replaces.
+export const PRE_RESTORE_MARKER = "pre-restore";
+
+export async function selectLatestBackupId(root, { skipPreRestore = false } = {}) {
   validateHome(root);
   const entries = await readdir(join(root, "backups"), { withFileTypes: true });
-  const backupId = entries
+  const ids = entries
     .filter((entry) => entry.isDirectory() && BACKUP_ID_PATTERN.test(entry.name))
     .map((entry) => entry.name)
-    .sort()
-    .at(-1);
+    .sort();
+  const backupId = (skipPreRestore && ids.findLast((id) => !existsSync(join(root, "backups", id, PRE_RESTORE_MARKER)))) || ids.at(-1);
   if (!backupId) {
     throw new Error(
       `No portable backup exists. Run "${UNIVERSAL_COMMAND} backup" before restore.`

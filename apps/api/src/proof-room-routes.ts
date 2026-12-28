@@ -232,7 +232,7 @@ export function registerProofRoomRoutes(app: FastifyInstance, deps: {
       const aiCwd=profile === "CLI_RENDER_AI" ? await createCliRenderAiRepository(config.browserEvidenceArtifactRoot,room.id) : null;
       if (profile === "CLI_RENDER") {
         for (const runtimeId of renderRuntimeIds) await cliRuntimeVisibility.assertEnabled(runtimeId);
-      } else if (input.paneCount > 0) await cliRuntimeVisibility.assertEnabled("cli:codex");
+      } else if (input.paneCount > 0) await cliRuntimeVisibility.assertEnabled(cliInputRuntime?.id ?? "cli:codex");
       panes = await store.createPanes(
         mixedProfile ? warmMixedProofManifests[mixedProfile].map((mode) => ({
           roomId:room.id, title:`Mixed ${mixedProfile.slice(-1)}`, mode,

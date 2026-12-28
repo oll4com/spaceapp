@@ -54,8 +54,8 @@ so it must not pretend its container shell is the host.
   data and require an explicit informed owner request.
 
 Persistent host config: Linux `~/.config/spaceapp`, macOS
-`~/Library/Application Support/SpaceApp`, Windows `%APPDATA%/SpaceApp`, or
-`SPACEAPP_HOME`. Persistent app/DB/agent data lives in Docker volumes. Never remove
+`~/Library/Application Support/SpaceApp`, Windows `%APPDATA%/SpaceApp-Server`
+(older installations: `%APPDATA%/SpaceApp`), or `SPACEAPP_HOME`. Persistent app/DB/agent data lives in Docker volumes. Never remove
 volumes or run Docker system prune as routine troubleshooting.
 
 ## Durable completion record

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { NousLaneStats, NousLaneView } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockState } from "../dock-kit/DockKit.js";
@@ -10,6 +11,7 @@ import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { keepSame } from "./keep-same.js";
 import { NousLaneLog } from "./NousLaneLog.js";
 import { useNousUiState } from "./nous-ui-state.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./nous-lanes.css";
 
 /**
@@ -49,11 +51,11 @@ function LaneChart({ stats, label }: { stats: NousLaneStats; label: string }) {
         return (
           <g key={index}>
             <title>{`${bucketLabel(stats, index)}: ${stats.lanes.map((lane) => `${lane.title} ${lane.series[index] ?? 0}`).join(", ")}`}</title>
-            <rect className="nous-lanes-chart-slot" x={index * width + 1} y={0} width={width - 2} height={100} rx={1.5} />
+            <rect className="nous-lanes-chart-slot" x={index * width + 1} y={0} width={width - 2} height={100} />
             {stats.lanes.map((lane) => {
               const height = ((lane.series[index] ?? 0) / most) * 96;
               top -= height;
-              return height ? <rect key={lane.id} className={`nous-lanes-bar is-${lane.id}`} x={index * width + 1} y={top} width={width - 2} height={height} rx={1.5} /> : null;
+              return height ? <rect key={lane.id} className={`nous-lanes-bar is-${lane.id}`} x={index * width + 1} y={top} width={width - 2} height={height} /> : null;
             })}
           </g>
         );
@@ -65,22 +67,21 @@ function LaneChart({ stats, label }: { stats: NousLaneStats; label: string }) {
 export function NousLanes({ active }: { active: boolean }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [lanes, setLanes] = useState<NousLaneView[] | null>(null);
-  const [stats, setStats] = useState<NousLaneStats | null>(null);
+  const [lanes, setLanes] = useKeptState<NousLaneView[]>("lanes");
   const [error, setError] = useState<string | null>(null);
   const [chosen, setRange] = useNousUiState<LaneRange>("lanes.range", "today", isRange);
   const historyDays = useHistoryPeriodDays();
   const range = rangeFits(chosen, historyDays) ? chosen : "today";
+  const [stats, setStats] = useKeptState<NousLaneStats>(`lanes.stats.${range}`);
   // One start per range: the log reads from it; the stats read their own at each poll.
   const since = useMemo(() => rangeQuery(range).since, [range]);
   const load = useCallback(async () => {
     try { setLanes(keepSame<NousLaneView[] | null>((await api.nousLanes()).lanes)); setError(null); } catch (failure) { setError(messageOf(failure, "The lanes could not be loaded.")); }
-  }, []);
+  }, [setLanes]);
   useEffect(() => {
     if (!active) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), POLL_MS);
   }, [active, load]);
   useEffect(() => {
     if (!active) return;
@@ -89,11 +90,10 @@ export function NousLanes({ active }: { active: boolean }) {
       const { since, bucket } = rangeQuery(range);
       void api.nousLaneStats(since, bucket).then(({ stats: next }) => { if (!stopped) setStats(next); }, (failure: unknown) => { if (!stopped) setError(messageOf(failure, "The lane statistics could not be read.")); });
     };
-    setStats(null);
     read();
-    const timer = window.setInterval(read, STATS_POLL_MS);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, [active, range]);
+    const stopPoll = startVisiblePoll(read, STATS_POLL_MS);
+    return () => { stopped = true; stopPoll(); };
+  }, [active, range, setStats]);
 
   if (error && !lanes) return <div className="nous-decisions nous-lanes"><p role="alert">{t(error)}</p><DockButton onClick={() => void load()}>{t("Retry")}</DockButton></div>;
   if (!lanes) return <div className="nous-decisions nous-lanes"><DockState kind="loading" icon={Route} title={t("Loading the lanes")} /></div>;
@@ -163,7 +163,7 @@ export function NousLanes({ active }: { active: boolean }) {
           );
         })}
       </div>
-      <NousLaneLog active={active} since={since} lanes={lanes} />
+      <NousLaneLog active={active} range={range} since={since} lanes={lanes} />
     </div>
   );
 }

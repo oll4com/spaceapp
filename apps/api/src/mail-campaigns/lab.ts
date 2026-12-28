@@ -1,5 +1,6 @@
 import { Resolver } from "node:dns/promises";
 import type { MailCheckStatus, MailSender, MailTemplateContent } from "@space/contracts";
+import type { TextClassify } from "../text-classifier.js";
 import { mailSite } from "./site.js";
 
 // The deliverability lab (plan clipboard:IJ2ovfLg1Lbw step 6), the server's own checks: DNS authentication of the sender's domain for its
@@ -48,7 +49,7 @@ export async function dnsCheck(dns: LabDns, sender: Pick<MailSender, "domain" | 
   const spf = (await dns.txt(sender.domain)).filter((record) => /^v=spf1\b/i.test(record));
   if (spf.length !== 1) { fails++; findings.push(spf.length ? "more than one SPF record" : "no SPF record"); fixes.push(`publish one TXT "v=spf1 ... ${what} ~all" on ${sender.domain}`); }
   else if (!auth.spf(spf[0]!, egressIp)) { fails++; findings.push(`SPF does not allow this route (${what})`); fixes.push(`add ${what} to the SPF record of ${sender.domain}`); }
-  else if (/\+all/.test(spf[0]!)) { fails++; findings.push("SPF ends in +all (anyone may send)"); fixes.push("end the SPF record with ~all or -all"); }
+  else if (spf[0]!.toLowerCase().split(/\s+/).some((term) => term === "+all" || term === "all")) { fails++; findings.push("SPF ends in +all (anyone may send)"); fixes.push("end the SPF record with ~all or -all"); }
   const selector = sender.config.route === "SMTP" && sender.config.dkim ? sender.config.dkim.selector : auth.selector;
   const dkim = (await dns.txt(`${selector}._domainkey.${sender.domain}`)).find((record) => /(^|;)\s*p=[A-Za-z0-9+/]/.test(record));
   if (!dkim) { fails++; findings.push(`no DKIM key at ${selector}._domainkey.${sender.domain}`); fixes.push(`publish the route's DKIM key (selector ${selector}) for ${sender.domain}`); }
@@ -90,7 +91,7 @@ export async function dnsblCheck(dns: LabDns, sender: Pick<MailSender, "domain" 
     const reversed = egressIp.split(".").reverse().join(".");
     for (const list of IP_LISTS) if (await listed(reversed, list)) { fails++; findings.push(`${egressIp} is listed on ${list}`); fixes.push(`request delisting of ${egressIp} at ${list} and find what sent spam from it`); }
   }
-  for (const domain of [...new Set([sender.domain, ...linkDomains])].slice(0, 10)) {
+  for (const domain of new Set([sender.domain, ...linkDomains])) {
     for (const list of DOMAIN_LISTS) if (await listed(domain, list)) { fails++; findings.push(`${domain} is listed on ${list}`); fixes.push(`remove links to ${domain} or get it delisted at ${list}`); }
   }
   if (unknown.length) findings.push(`not answered (needs a registered resolver): ${[...new Set(unknown)].join(", ")}`);
@@ -98,9 +99,7 @@ export async function dnsblCheck(dns: LabDns, sender: Pick<MailSender, "domain" 
 }
 
 const SHORTENERS = /^(bit\.ly|t\.co|tinyurl\.com|goo\.gl|ow\.ly|is\.gd|buff\.ly|rebrand\.ly|cutt\.ly|shorturl\.at|tiny\.cc)$/i;
-// Word edges by letters, not \b (which knows only ASCII), on accent-folded text so «ΔΩΡΕΑΝ» and «δωρεάν» both match.
-const SPAM_WORDS = /(?<!\p{L})(free|δωρεαν|act now|click here|πατηστε εδω|winner|κερδισατε|guarantee|εγγυημενο|risk[- ]free|no obligation|cash|μετρητα|urgent|επειγον|limited time|viagra|crypto|bitcoin)(?!\p{L})/iu;
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "");
+const WORDING_QUESTION = `The text is the subject and the visible text of one marketing mail, in any language. BAIT: a spam filter or a wary reader would take its wording for spam: pressure to act at once, exaggerated or unbelievable promises, prizes, easy money, "free" as the lure, or miracle, gambling or crypto pitches. OTHER: it says plainly what is offered, also when it names a price, a discount, free shipping or an end date once.`;
 /** The domains every https link points at (in HTML links or plain text). */
 export function linkDomains(content: string): string[] {
   return [...new Set([...content.matchAll(/https:\/\/([^/"'?#:\s<>]+)/gi)].map((match) => match[1]!.toLowerCase().replace(/[.,;)]+$/, "")))];
@@ -115,27 +114,28 @@ export function mimeText(raw: Buffer): string {
 /** The template version's content and, with `sent` (plan vxtgxdSGE586 step 7b), the built message: one-click unsubscribe and no host of the
  * shared endpoints in mail from a domain with its own (operator 23/11: examplestore.example mail never names oll4.com). Authentication and ARC are
  * the DNS check and the seed verdict. */
-export function lintCheck(content: Pick<MailTemplateContent, "subject" | "preheader" | "html" | "text">, senderDomain: string, sent?: { text: string; foreignHosts: string[] }): LabCheck {
+export async function lintCheck(content: Pick<MailTemplateContent, "subject" | "preheader" | "html" | "text">, senderDomain: string, sent?: { text: string; foreignHosts: string[] }, classify?: TextClassify): Promise<LabCheck> {
   const findings: string[] = []; const fixes: string[] = []; let fails = 0; let warns = 0;
   const htmlBytes = Buffer.byteLength(content.html, "utf8");
   if (htmlBytes > 90_000) { fails++; findings.push(`HTML is ${Math.round(htmlBytes / 1024)} KB`); fixes.push("cut the HTML under 90 KB (Gmail clips at 102 KB and hides the unsubscribe line)"); }
-  const visible = content.html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
-  const images = (content.html.match(/<img\b/gi) ?? []).length;
+  const visible = content.html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim(); // format: html
+  const images = (content.html.match(/<img\b/gi) ?? []).length; // format: html
   if (images && visible.length < 200) { warns++; findings.push(`${images} image(s) with only ${visible.length} characters of text`); fixes.push("write the offer in real text; images alone read as spam and show nothing when images are off"); }
   if (content.text.trim().length < Math.min(200, visible.length / 3)) { warns++; findings.push("the plain-text part is much shorter than the HTML"); fixes.push("make the plain-text part say what the HTML says"); }
-  if (/<img\b(?![^>]*\balt=)/i.test(content.html)) { warns++; findings.push("images without alt text"); fixes.push("give every image an alt text"); }
+  if (/<img\b(?![^>]*\balt=)/i.test(content.html)) { warns++; findings.push("images without alt text"); fixes.push("give every image an alt text"); } // format: html
   const domains = linkDomains(`${content.html}\n${content.text}`);
   const short = domains.filter((domain) => SHORTENERS.test(domain));
   if (short.length) { fails++; findings.push(`link shorteners: ${short.join(", ")}`); fixes.push("link to the real page on our own domain"); }
   const foreign = domains.filter((domain) => !domain.endsWith(senderDomain) && !SHORTENERS.test(domain));
   if (foreign.length > 3) { warns++; findings.push(`links to ${foreign.length} other domains`); fixes.push("keep links on the brand's own domain"); }
-  if (/(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(px)?\b)/i.test(content.html)) { fails++; findings.push("hidden text in the template"); fixes.push("remove hidden text (the server adds the preheader itself)"); }
+  if (/(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(px)?\b)/i.test(content.html)) { fails++; findings.push("hidden text in the template"); fixes.push("remove hidden text (the server adds the preheader itself)"); } // format: html
   if (content.subject.length > 78) { warns++; findings.push(`the subject is ${content.subject.length} characters`); fixes.push("keep the subject under about 60 characters"); }
   const letters = content.subject.replace(/[^\p{L}]/gu, "");
   if (letters.length >= 8 && letters === letters.toUpperCase()) { warns++; findings.push("the subject is in capitals"); fixes.push("write the subject in sentence case"); }
   if (/[!?]{2,}|€€|\$\$/.test(content.subject)) { warns++; findings.push("repeated punctuation or currency signs in the subject"); fixes.push("one exclamation mark at most, no repeated symbols"); }
-  const trigger = SPAM_WORDS.exec(fold(`${content.subject} ${visible}`));
-  if (trigger) { warns++; findings.push(`spam-trigger wording ("${trigger[0]}")`); fixes.push("say the offer plainly without trigger words"); }
+  const wording = await classify?.({ question: WORDING_QUESTION, kinds: ["BAIT", "OTHER"], text: `${content.subject}\n${visible}` }).catch(() => null);
+  if (!wording) findings.push("the wording was not checked for spam bait (no answer from the model)");
+  else if (wording.kind === "BAIT" && wording.confidence >= 0.8) { warns++; findings.push("the wording reads as spam bait"); fixes.push("say the offer plainly, without pressure or big promises"); }
   if (!content.preheader) { warns++; findings.push("no preheader"); fixes.push("add a preheader: the line inboxes show after the subject"); }
   if (sent) {
     if (!/^List-Unsubscribe: <https:/m.test(sent.text) || !/^List-Unsubscribe-Post: List-Unsubscribe=One-Click\r?$/m.test(sent.text)) { warns++; findings.push("no one-click unsubscribe (mailto only)"); fixes.push("give the instance an https unsubscribe endpoint (SPACE_MAIL_UNSUBSCRIBE_BASE_URL or _URLS)"); }

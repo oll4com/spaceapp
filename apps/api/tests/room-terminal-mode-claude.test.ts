@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { projectRoomTerminalScreen, roomAnswerInput, roomComposerEmpty, roomComposerHolds, roomComposerNotReady, roomTerminalMode } from "../src/room-terminal-screen.js";
+import { projectRoomTerminalScreen } from "../src/room-terminal-screen.js";
+import { roomAnswerInput, roomComposerEmpty, roomComposerHolds, roomComposerNotReady, roomTerminalMode } from "../src/cli-adapters/screen.js";
 
 // Footers as Claude Code 2.1.296 draws them; background shells replace the "(shift+tab to cycle)" hint.
 const prompt = ["────", "❯ ", "────"];

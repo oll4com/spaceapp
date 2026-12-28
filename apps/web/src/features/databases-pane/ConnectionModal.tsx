@@ -100,7 +100,7 @@ export function ConnectionModal({
   };
 
   return (
-    <div className="db-modal-overlay">
+    <div className="db-modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="db-modal-header">
           <span id={titleId}>{initialConnection ? t("Edit Connection") : t("New Database Connection")}</span>

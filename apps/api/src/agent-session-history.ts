@@ -60,7 +60,7 @@ function computeIntervalCutoff(
 ): number | null {
   const maxRetentionCutoff =
     maxAgeDays !== null && maxAgeDays !== undefined ? nowMs - maxAgeDays * 86_400_000 : null;
-  if (!interval || interval === "all" || interval === "7d") {
+  if (!interval || interval === "all") {
     return maxRetentionCutoff;
   }
   if (interval === "today") {
@@ -77,7 +77,7 @@ function computeIntervalCutoff(
     const threeDaysMs = nowMs - 3 * 86_400_000;
     return maxRetentionCutoff !== null ? Math.max(threeDaysMs, maxRetentionCutoff) : threeDaysMs;
   }
-  return maxRetentionCutoff;
+  return Math.max(nowMs - 7 * 86_400_000, maxRetentionCutoff ?? 0);
 }
 
 function mapCodexItem(item: CodexHistoryItem, activeThreadIds: Set<string>): AgentSessionHistoryItem {

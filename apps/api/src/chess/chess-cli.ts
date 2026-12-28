@@ -1,3 +1,4 @@
+import { cliExitOutcome } from "../cli-adapters/notices.js";
 import { randomBytes } from "node:crypto";
 import { access, constants } from "node:fs/promises";
 import { request } from "node:http";
@@ -122,6 +123,8 @@ export interface CliAgentChatInput {
   signal: AbortSignal;
   /** The caller's own id (Council run, chess game, pane board run), written on the worker's worker.socket_request line (OBS-006). */
   traceId?: string;
+  /** "review": a council or review panel turn carrying a whole diff; the worker runs it as agent-review with the larger prompt bound. */
+  scope?: "review";
 }
 
 /** Runs one CLI move and returns the answer text. */
@@ -182,6 +185,7 @@ export function createWorkerCliMoveRunner(
         claudeProfile: input.claudeProfile ?? null,
         prompt: input.prompt,
         timeoutMs: WORKER_MOVE_TIMEOUT_MS,
+        ...(input.scope ? { scope: input.scope } : {}),
         ...(input.traceId ? { traceId: input.traceId } : {}),
         ...(span ? { traceparent: span.traceparent } : {}),
       });
@@ -203,14 +207,17 @@ export function createWorkerCliMoveRunner(
             data += chunk;
           });
           response.on("end", () => {
-            let payload: { text?: unknown; error?: unknown } = {};
+            let payload: { text?: unknown; error?: unknown; code?: unknown; stdout?: unknown; stderr?: unknown } = {};
             try {
               payload = JSON.parse(data) as typeof payload;
             } catch {
               // Not JSON: the HTTP status below names the failure.
             }
+            const outcome = payload.code === "EXIT" ? cliExitOutcome(String(payload.stdout ?? ""), String(payload.stderr ?? "")) : null;
             if (response.statusCode === 200 && typeof payload.text === "string") finish(null, payload.text);
-            else finish(new Error(typeof payload.error === "string" ? payload.error : `Worker answered HTTP ${response.statusCode ?? 0}.`));
+            else if (outcome === "ANSWER") finish(null, payload.stdout as string);
+            else finish(Object.assign(new Error(typeof payload.error === "string" ? payload.error : `Worker answered HTTP ${response.statusCode ?? 0}.`),
+              outcome === "QUOTA" || payload.code === "TIMEOUT" ? { code: outcome ?? payload.code } : {}));
           });
         }
       );

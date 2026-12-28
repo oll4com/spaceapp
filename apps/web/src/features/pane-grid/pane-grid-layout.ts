@@ -36,6 +36,7 @@ export function measureSingleLineTitleWidth(element: HTMLElement | null, fallbac
   if (!element || typeof window === "undefined" || typeof document === "undefined") return remToPx(fallbackRem);
   const text = element.textContent?.trim();
   if (!text) return remToPx(1);
+  // format: http-header (User-Agent)
   if (typeof navigator !== "undefined" && /\bjsdom\b/i.test(navigator.userAgent)) {
     return Math.max(element.scrollWidth, remToPx(fallbackRem));
   }

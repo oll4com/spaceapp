@@ -1,5 +1,5 @@
 // Speed audit 14/11: the monthly memory files are read again only when one changed, and a memory save stems its new entry only.
-import { appendFile, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -34,6 +34,21 @@ describe("memory text kept between reads", () => {
       expect(operatorRules(changed).map((entry) => entry.title)).toEqual(["October rule"]);
       await rm(october);
       expect(ids(await readMemoryEntries(november))).toEqual(["space_memory:4", "space_memory:3"]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("never reads through a link a CLI agent plants in the shared folder (review 2026-12-24)", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "space-memory-"));
+    try {
+      const november = join(directory, "space_memory_2026-11.md"), secret = join(directory, "session-secret");
+      await writeFile(november, block("1", "Rule", "operator-fact"));
+      await writeFile(secret, "planted-secret");
+      await symlink(secret, join(directory, "space_memory_2099-02.md"));
+      const entries = await readMemoryEntries(november);
+      expect(entries.map((entry) => entry.id)).toEqual(["space_memory:1"]);
+      expect(JSON.stringify(entries)).not.toContain("planted-secret");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

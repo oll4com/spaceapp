@@ -2,6 +2,7 @@ import type { NousToolOutcome } from "./tool-deps.js";
 
 /** Tools that only read (their descriptions say so); an act repeated keeps its own answer. */
 // Queue.md 9/12 REVIEW (step log 9-10/12: open_requests, nous_decisions, copilot_state, ops views, conversation, mail_search sent again in full, 400k+ chars).
+// format: id-prefix
 const READS = /^space_(?:queue_status|mail_read|mail_search|mail_campaigns|git|pane_board|pane_reports|plan_read|files_list|files_read|appointments|read_pane|token_state|notifications|world|db_query|copilot_items|copilot_state|room_status|plans|goals|tasks|nous_decisions|conversation|tool_result|browser_tabs|web_read|vault_list|ops_\w+)$/;
 /** Queue.md 3/12 REVIEW (space_programs read again in its turn word for word): the read actions of tools that also write. */
 const readAction = (name: string, args: Record<string, unknown> | undefined) =>

@@ -30,7 +30,6 @@ import type { CliAccountBalancer } from "./cli-account-balancer.js";
 import type { SourceControlService } from "./source-control/service.js";
 import type { VaultOverrides } from "./vault/wiring.js";
 import type { SystemHealthMonitor } from "./system-health-service.js";
-import type { SystemTopologyService } from "./system-topology-service.js";
 import type { MemoryEmbeddingBackfill } from "./memory-embedding-backfill.js";
 import type { CodexAppServerSocketControlService } from "@space/codex-app-server";
 import type {
@@ -86,7 +85,6 @@ import type { SystemServicesRunner } from "./service-services.js";
 import type { InvalidatableProvider, KernelCacheReclaimResult } from "./toolbar-system-services.js";
 import type { ToolbarModelStatsCollector } from "./toolbar-model-stats.js";
 import type { SystemAnalyticsService } from "./system-analytics-service.js";
-import type { OpencodeModelBenchService } from "./opencode-model-bench.js";
 import type { StreamingService } from "./streaming-service.js";
 import type { StreamingBotService } from "./streaming-bot-service.js";
 import type { CoreServiceRestarter, DeepSeekHarnessServiceController } from "./service-restarts.js";
@@ -98,7 +96,6 @@ import type { MemoryMutationCoordinator } from "./memory-mutation-coordinator.js
 import type { SpaceCapabilityInventoryCollector } from "./space-capability-inventory.js";
 import type { SpaceAgentAdapter, SpaceAgentControl } from "./space-agent.js";
 import type { RoomAgentWorkflowCoordinator } from "./room-agent.js";
-import type { RoomAgentChatModel } from "./room-agent-chat.js";
 import type { RoomActionExecutor } from "./room-actions.js";
 import type { RoomPlanInventoryProvider } from "./room-plan-inventory.js";
 import type { RoomTaskEvaluator } from "./room-task-evaluator.js";
@@ -124,6 +121,8 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   store?: SpaceStore;
   t3CodeServiceController?: T3CodeServiceController;
   agentFileDocxNormalizer?: AgentFileDocxNormalizer;
+  browserPageClassify?: import("./text-classifier.js").TextClassify;
+  copilotWordingRead?: import("./text-classifier.js").TextRead;
   appDiagnosticsService?: AppDiagnosticsService;
   activityLogService?: ActivityLogService;
   eventBus?: SpaceEventBus;
@@ -132,6 +131,8 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   browserEvidenceCapture?: BrowserEvidenceCaptureHandler;
   browserSessionManager?: BrowserSessionManager;
   memoryEmbeddingGenerator?: (input: string, purpose?: "document" | "query") => Promise<number[]>;
+  /** Set by server.ts only: a test writing here as another user would turn the cache off for the live API. */
+  memoryParseCacheDir?: string;
   /** null turns the backfill off (tests); absent builds it from the config. */
   memoryEmbeddingBackfill?: MemoryEmbeddingBackfill | null;
   spaceAgentAdapter?: SpaceAgentAdapter;
@@ -141,8 +142,6 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   dotEvalsRepository?: DotEvalsRepository;
   /** Stage 6 tests: Slack and Teams threads without a database. */
   channelsRepository?: ChannelsRepository;
-  /** Room Agent conversation model; tests inject a scripted stream. */
-  roomAgentChatModel?: RoomAgentChatModel;
   nousRunner?: NousRunner;
   /** Nous Computer's headless hub: Nous turns run in the owner's tenant cell (server.ts gives it with SPACE_CELLS_* set). */
   nousComputer?: NousWiringOptions["computer"];
@@ -240,14 +239,12 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   mailCopilotRepository?: MailCopilotRepository;
   vault?: VaultOverrides; marketingCopilotRepository?: MarketingCopilotWiring["repository"]; marketingCopilotKickoff?: MarketingCopilotWiring["kickoff"]; marketingCopilotScheduler?: boolean; marketingCopilotMetrics?: boolean; freelanceCopilotRepository?: FreelanceCopilotWiring["repository"]; freelanceCopilotKickoff?: FreelanceCopilotWiring["kickoff"]; freelanceCopilotScheduler?: boolean; freelanceCopilotMailboxes?: FreelanceCopilotWiring["mailboxes"];
   /** Tests replace the Design pane's repository, gateway client, template renderer and CLI kickoff. */
-  designRepository?: DesignWiring["repository"]; designGenerate?: DesignWiring["generate"]; designRender?: DesignWiring["render"]; designKickoff?: DesignWiring["kickoff"]; appStudioRepository?: AppStudioWiring["repository"]; appStudioKickoff?: AppStudioWiring["kickoff"]; securityCopilotRepository?: SecurityCopilotWiring["repository"]; securityCopilotFeeds?: SecurityCopilotWiring["feeds"]; securityCopilotKickoff?: SecurityCopilotWiring["kickoff"]; securityCopilotWatch?: boolean; monitoringCopilotRepository?: MonitoringCopilotWiring["repository"]; monitoringCopilotCollector?: MonitoringCopilotWiring["collector"]; monitoringCopilotKickoff?: MonitoringCopilotWiring["kickoff"]; monitoringCopilotWatch?: boolean; mailCampaignsRepository?: import("@space/db").MailCampaignsRepository; mailCampaignsSmtp?: import("./mail-campaigns/transports.js").MailTransportDeps["smtp"]; mailCampaignsSender?: boolean; mailOpenLookup?: typeof import("./mail-campaigns/open-tracking.js").lookupIp; videoRepository?: VideoWiring["repository"]; videoEngine?: VideoWiring["engine"]; videoKickoff?: VideoWiring["kickoff"];
+  designRepository?: DesignWiring["repository"]; designGenerate?: DesignWiring["generate"]; designRender?: DesignWiring["render"]; designKickoff?: DesignWiring["kickoff"]; appStudioRepository?: AppStudioWiring["repository"]; appStudioKickoff?: AppStudioWiring["kickoff"]; securityCopilotRepository?: SecurityCopilotWiring["repository"]; securityCopilotFeeds?: SecurityCopilotWiring["feeds"]; securityCopilotKickoff?: SecurityCopilotWiring["kickoff"]; securityCopilotWatch?: boolean; monitoringCopilotRepository?: MonitoringCopilotWiring["repository"]; monitoringCopilotCollector?: MonitoringCopilotWiring["collector"]; monitoringCopilotKickoff?: MonitoringCopilotWiring["kickoff"]; monitoringCopilotWatch?: boolean; mailCampaignsRepository?: import("@space/db").MailCampaignsRepository; mailCampaignsSmtp?: import("./mail-campaigns/transports.js").MailTransportDeps["smtp"]; mailCampaignsSender?: boolean; mailOpenLookup?: typeof import("./mail-campaigns/open-tracking.js").lookupIp; mailHitClassify?: import("./text-classifier.js").TextClassify; jobApplyMailClassify?: import("./text-classifier.js").TextClassify; jobApplyMailRead?: import("./text-classifier.js").TextRead; mailCopilotClassify?: import("./text-classifier.js").TextClassify; videoRepository?: VideoWiring["repository"]; videoEngine?: VideoWiring["engine"]; videoKickoff?: VideoWiring["kickoff"];
   /** Tests replace the pane CLI kickoff of a Mail Copilot run. */
   mailCopilotKickoff?: (pane: Pane, run: MailCopilotRun) => Promise<void>;
   /** false: no Gmail history polling (tests call the sync themselves). */
   mailCopilotSync?: boolean;
-  opencodeModelBenchService?: OpencodeModelBenchService | null;
   healthMonitor?: SystemHealthMonitor;
-  systemTopologyService?: SystemTopologyService;
   streamingService?: StreamingService;
   streamingBotService?: StreamingBotService;
   toolbarCliSessionReaper?: () => Promise<CliHostReapAggregate>;

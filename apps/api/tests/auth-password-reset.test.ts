@@ -35,8 +35,8 @@ async function resetApp(options: { env?: Record<string, string>; ownerRow?: bool
     } });
   let ip = 1;
   const freshIp = () => `10.0.0.${ip++}`;
-  const ask = async (email: string, remoteAddress = freshIp()) => {
-    const response = await app.inject({ method: "POST", url: "/api/auth/password-reset/request", headers: { host }, remoteAddress, payload: { email } });
+  const ask = async (email: string, remoteAddress = freshIp(), browserBind?: string) => {
+    const response = await app.inject({ method: "POST", url: "/api/auth/password-reset/request", headers: { host, ...(browserBind ? { cookie: `space_pwreset=${browserBind}` } : {}) }, remoteAddress, payload: { email } });
     await vi.waitFor(async () => { await new Promise((resolve) => setImmediate(resolve)); });
     await new Promise((resolve) => setTimeout(resolve, 30));
     return { response, bind: response.cookies.find((cookie) => cookie.name === "space_pwreset")?.value };
@@ -133,7 +133,7 @@ describe("Forgot password by mail", () => {
     expect(JSON.stringify(audit)).not.toContain(token);
   });
 
-  it("2: an expired link, a link opened in another browser, a superseded link and one older than a password change fail closed", async () => {
+  it("2: an expired link, and a link opened in another browser fail closed", async () => {
     const t = await resetApp(); close = () => t.app.close();
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -143,12 +143,33 @@ describe("Forgot password by mail", () => {
     } finally { vi.useRealTimers(); }
 
     const second = await t.ask("owner@example.test");
-    const third = await t.ask("owner@example.test");
-    expect((await t.complete(t.tokenOf(t.mails[1]!), second.bind)).json()).toMatchObject({ error: { code: "RESET_LINK_INVALID" } });
     // Without the asking browser's cookie the link is refused and says where it works; it stays usable there (desktop app, 17/11).
-    expect((await t.complete(t.tokenOf(t.mails[2]!), undefined)).json()).toMatchObject({ error: { code: "RESET_LINK_INVALID", message: expect.stringMatching(/same browser.*desktop app, paste/) } });
+    expect((await t.complete(t.tokenOf(t.mails[1]!), undefined)).json()).toMatchObject({ error: { code: "RESET_LINK_INVALID", message: expect.stringMatching(/same browser.*desktop app, paste/) } });
     expect((await t.login("owner@example.test", oldPassword)).statusCode).toBe(200);
-    expect((await t.complete(t.tokenOf(t.mails[2]!), third.bind)).json()).toEqual({ ok: true });
+    expect((await t.complete(t.tokenOf(t.mails[1]!), second.bind)).json()).toEqual({ ok: true });
+  });
+
+  // Operator 23/12 (EXT121-G4): anyone who knows the owner's address could void the owner's link by asking for another.
+  it("2: a link asked for elsewhere voids no other, each works only in its own browser, and using one voids the rest", async () => {
+    const t = await resetApp(); close = () => t.app.close();
+    const mine = await t.ask("owner@example.test");
+    const stranger = await t.ask("owner@example.test");
+    const [myToken, strangerToken] = t.mails.map(t.tokenOf) as [string, string];
+    expect((await t.complete(strangerToken, mine.bind)).json()).toMatchObject({ error: { code: "RESET_LINK_INVALID" } });
+    expect((await t.complete(myToken, stranger.bind)).json()).toMatchObject({ error: { code: "RESET_LINK_INVALID" } });
+    expect((await t.complete(myToken, mine.bind)).json()).toEqual({ ok: true });
+    expect((await t.complete(strangerToken, stranger.bind)).json()).toMatchObject({ error: { code: "RESET_LINK_INVALID" } });
+    expect((await t.login("owner@example.test", newPassword)).statusCode).toBe(200);
+  });
+
+  it("2: a browser that asks twice can use its first link, and keeps its cookie value for any address", async () => {
+    const t = await resetApp(); close = () => t.app.close();
+    const first = await t.ask("owner@example.test");
+    const second = await t.ask("owner@example.test", undefined, first.bind);
+    const unknown = await t.ask("someone@example.test", undefined, first.bind);
+    expect([second.bind, unknown.bind]).toEqual([first.bind, first.bind]);
+    expect((await t.ask("someone@example.test", undefined, "short")).bind).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await t.complete(t.tokenOf(t.mails[0]!), first.bind)).json()).toEqual({ ok: true });
   });
 
   it("2: any password change voids a pending link", async () => {

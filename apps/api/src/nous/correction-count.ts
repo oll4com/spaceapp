@@ -1,10 +1,11 @@
 import type { NousTurnFacts } from "@space/contracts";
 import { NEEDS_YOU_ASKED_BACK_NOTE } from "../notifications/needs-you-back.js";
 import { byShortId } from "./short-id.js";
+import { CARD_ANSWER } from "../space-lines.js";
 
 /** An operator message sent from a Needs you card or pane board: their answer to Nous's own question. */
 /** A card with no pane and no plan sends it with no "[Room · Pane]" label (pane-board-routes.ts toNous). */
-export const NOUS_CARD_ANSWER = /^(?:\[[^\]]*\]\s*)?My answer to\b/;
+export const NOUS_CARD_ANSWER = new RegExp(`^(?:\\[[^\\]]*\\]\\s*)?${CARD_ANSWER} to\\b`);
 /** A card answer answers Nous's own question, so it is never a correction; one that asks back (12/12 stage 4) says the card was unclear, and may be. */
 export const cardAnswerOnly = (content: string) => NOUS_CARD_ANSWER.test(content) && !content.includes(NEEDS_YOU_ASKED_BACK_NOTE);
 

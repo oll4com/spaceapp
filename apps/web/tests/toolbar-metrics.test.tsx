@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodexEnvironment, SystemAnalyticsModelsResponse, ToolbarModelStats } from "@space/contracts";
+import { createDemoFixture } from "../src/demo/demo-fixture.js";
 import { SpaceApiError } from "../src/api.js";
 import { AccountQuotaCard, ApiProviderCard, sortApiProvidersBySize } from "../src/features/toolbar-metrics/AccountQuotaCards.js";
 import { cliAccountForecasts } from "../src/features/cli-accounts/cli-account-availability.js";
@@ -349,7 +350,7 @@ describe("ToolbarMetrics", () => {
     expect(within(oneCard).getByRole("meter", { name: "5h remaining" }).getAttribute("aria-valuenow")).toBe("70");
     expect(within(oneCard).getByRole("meter", { name: "Week remaining" }).getAttribute("aria-valuenow")).toBe("60");
     expect(within(twoCard).getByRole("meter", { name: "Week remaining" }).getAttribute("aria-valuenow")).toBe("30");
-    expect(within(oneCard).getByText("Available")).toBeTruthy();
+    expect(oneCard.querySelector(".account-availability-pill")).toBeNull();
     expect(client.usageAccounts).toHaveBeenCalledTimes(1);
     expect(client.resetCredits).toHaveBeenCalledTimes(1);
 
@@ -389,7 +390,12 @@ describe("ToolbarMetrics", () => {
     });
 
     expect(await within(panel).findByRole("button", { name: "Resets 2" })).toBeTruthy();
-    expect((within(panel).getByRole("button", { name: "Resets 0" }) as HTMLButtonElement).disabled).toBe(true);
+    const none = within(panel).getByRole("button", { name: "Resets 0" }) as HTMLButtonElement;
+    expect(none.disabled).toBe(true);
+    // Operator 23/12: an icon and its count, the words on hover.
+    expect([none.textContent, none.querySelectorAll("svg").length, none.title]).toEqual(["0", 1, expect.stringMatching(/^No reset credits left for /)]);
+    const two = within(panel).getByRole("button", { name: "Resets 2" });
+    expect([two.textContent, two.title]).toEqual(["2", expect.stringMatching(/: 2 week resets \(a fresh week\)$/)]);
   });
 
   it("redeems with one click, locks duplicate clicks, and refreshes real provider samples", async () => {
@@ -446,6 +452,7 @@ describe("ToolbarMetrics", () => {
     const panel = await screen.findByRole("region", { name: "Account usage details" });
     const fable = await within(panel).findByRole("button", { name: "Fable usage only" });
     expect(fable.getAttribute("title")).toBe("Use the earliest-expiring reset credit for crew: 1 Fable reset (Fable usage only, never a week)");
+    expect(fable.textContent).toBe("1");
     expect(within(panel).queryByRole("button", { name: /^Resets \d/ })).toBeNull();
     fireEvent.click(fable);
     await waitFor(() => expect(client.redeemResetCredit).toHaveBeenCalledWith(claudeId, expect.any(String)));
@@ -453,9 +460,23 @@ describe("ToolbarMetrics", () => {
     expect(await within(panel).findByText("Reset credit spent. Cleared: 5-hour window, Fable's weekly allowance. The week was not reset. Usage and credits were refreshed.")).toBeTruthy();
   });
 
+  it("shows one icon with its count per kind of reset (operator 23/12)", async () => {
+    const client = createClient();
+    client.resetCredits = vi.fn(async () => ({
+      data: [{ accountId: "account:one", availableCreditCount: 3, grants: [{ kind: "full" as const, left: 1 }, { kind: "weekly" as const, left: 2 }, { kind: "session" as const, left: 4 }, { kind: "fable" as const, left: 1 }] }],
+      source: "space-gateway" as const, isStale: false, error: null, checkedAt: sampledAt,
+    }));
+    render(<ToolbarMetrics environment={environment} client={client} />);
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "ALL 62%" }));
+    const button = await screen.findByRole("button", { name: "Resets 3" });
+    expect([...button.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent)).toEqual(["3", "4", "1"]);
+    expect(button.querySelectorAll("svg")).toHaveLength(3);
+    expect(button.title).toContain("1 full reset (5-hour window and a fresh week), 2 week resets (a fresh week), 4 session resets (5-hour window only), 1 Fable reset (Fable usage only, never a week)");
+  });
+
   it("redeems a reset credit in User mode too (operator 2/11: Resets 2 was greyed out)", async () => {
     const client = createClient();
-    render(<ToolbarMetrics environment={environment} client={client} allowChanges={false} />);
+    render(<ToolbarMetrics environment={environment} client={client} />);
 
     fireEvent.mouseEnter(screen.getByRole("button", { name: "ALL 62%" }));
     const panel = await screen.findByRole("region", { name: "Account usage details" });
@@ -540,6 +561,18 @@ describe("ToolbarMetrics", () => {
 
     expect(await screen.findByRole("region", { name: "Account usage details" })).toBeTruthy();
     await waitFor(() => expect(client.usageAccounts).toHaveBeenCalledTimes(1));
+  });
+
+  it("lists every CLI session with its model, CPU and RAM, not the first eight", async () => {
+    const fixture = createDemoFixture().systemAnalyticsCliSessions;
+    const sessions = Array.from({ length: 12 }, (_, index) => ({ ...fixture.sessions[0]!, sessionId: `cli_session:${index}`, paneTitle: `Pane ${index}`, modelId: `model-${index}` }));
+    render(<ToolbarMetrics environment={environment} client={{ ...createClient(), analyticsCliSessions: async () => ({ ...fixture, sessions }) }} />);
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /CLI 3 running, 2 attached, 1 detached/ }));
+    const panel = await screen.findByRole("region", { name: "CLI session details" });
+    await waitFor(() => expect(within(panel).getAllByRole("listitem")).toHaveLength(12));
+    const last = within(panel).getByText(/^Pane 11 · /).closest("li")!;
+    expect(last.textContent).toContain("model-11");
+    expect(last.textContent).toMatch(/CPU [\d.]+% \(avg [\d.]+%, max [\d.]+%\) · RAM avg/);
   });
 
   it("shows CLI telemetry and requires confirmation before server-authoritative cleanup", async () => {
@@ -767,7 +800,7 @@ describe("model stats MDL badge", () => {
     expect(cards().map((card) => card.querySelector(".account-quota-title")?.textContent)).toEqual(["bo", "in1", "pir", "wk"]);
     expect(cards().map((card) => card.dataset.availability)).toEqual(["available", "available", "soon", "exhausted"]);
     const card = (label: string) => within(section).getByText(label, { selector: ".account-quota-title" }).closest("li") as HTMLElement;
-    expect(within(card("bo")).getByText("Available")).toBeTruthy();
+    expect(card("bo").querySelector(".account-availability-pill")).toBeNull();
     expect(within(card("pir")).getByText(/^Back in 2h · \d\d:\d\d$/)).toBeTruthy();
     expect(within(card("wk")).getByText("Week exhausted")).toBeTruthy();
     expect(within(card("bo")).getByText(/^back in 52m · \d\d:\d\d$/)).toBeTruthy();
@@ -863,7 +896,7 @@ describe("model stats MDL badge", () => {
     expect(titles()).toEqual(["lab", "space_owner", "dev", "api", "ops"]);
     const card = (label: string) => within(section).getByText(label, { selector: ".account-quota-title" }).closest("li") as HTMLElement;
     expect(within(card("lab")).getByText("lab@example.test · Team · Max 5x")).toBeTruthy();
-    expect(within(card("lab")).getByText("Available")).toBeTruthy();
+    expect(card("lab").querySelector(".account-availability-pill")).toBeNull();
     expect(within(card("lab")).getByText("Week · Fable")).toBeTruthy();
     expect(within(card("lab")).getByRole("meter", { name: "5h remaining" }).getAttribute("aria-valuenow")).toBe("20");
     expect(within(card("space_owner")).getByText(/^Back in 47m · \d\d:\d\d$/)).toBeTruthy();
@@ -928,6 +961,8 @@ describe("model stats MDL badge", () => {
     const pickerPercent = Math.round(claudeForecast!.percent ?? -1);
     expect(lines(header("claude"))).toEqual([`At reset${pickerPercent}% free · ahead of pace`]);
     expect(pickerPercent).toBe(68);
+    // The pool row is no account of its own (23/12: the card said 6/7 beside chips saying 5 of 6).
+    expect(within(section("claude")).getByText("1/4 ready")).toBeTruthy();
     const probe = document.createElement("b");
     probe.style.color = claudeForecast!.color;
     expect(within(header("claude")).getByText("68%").style.color).toBe(probe.style.color);
@@ -948,10 +983,10 @@ describe("model stats MDL badge", () => {
     // Codex: an account without a weekly reset says so.
     expect(lines(card("codex", "two@example.test"))).toEqual(["At resetunknown (no current weekly figure)"]);
 
-    // API providers never report a reset.
+    // API providers never report a reset, so their cards carry no such line (operator 23/12).
     fireEvent.click(within(panel).getByRole("tab", { name: "API Providers" }));
     const api = await within(panel).findByText("OpenRouter");
-    expect(lines(api.closest("li") as HTMLElement)).toEqual(["At resetunknown (paid per token, the provider reports no reset)"]);
+    expect(lines(api.closest("li") as HTMLElement)).toEqual([]);
     expect(within(panel).queryByText("DeepSeek")).toBeNull();
 
     // The Claude tab counts its four accounts, not the gateway profile.
@@ -1006,8 +1041,9 @@ describe("model stats MDL badge", () => {
     fireEvent.mouseEnter(screen.getByRole("button", { name: "ALL 62%" }));
     const panel = await screen.findByRole("region", { name: "Account usage details" });
     await within(panel).findByRole("tab", { name: "API Providers" });
-    // API providers live only on their own tab (operator 17/12).
-    expect(panel.querySelector('.toolbar-metric-provider-section[data-provider="api"]')).toBeNull();
+    // All shows the API providers too (operator 23/12, over the 17/12 "only on their own tab").
+    expect(await within(panel).findByText("OpenRouter")).toBeTruthy();
+    expect(panel.querySelector('.toolbar-metric-provider-section[data-provider="codex"]')).toBeTruthy();
     fireEvent.click(within(panel).getByRole("tab", { name: "API Providers" }));
     const claude = (await within(panel).findByText("Claude API (Anthropic)")).closest("li") as HTMLElement;
     // Largest first: the Claude API's $363.10 spend before OpenRouter's $2.40 balance; the header sums the balances.

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { listDirectory, readFileContent, searchFiles, writeFileContent, createEntry } from "../files-service.js";
-import { unlinkWorkspaceFile } from "../workspace-filesystem.js";
+import { withStagedBufferUpload, withPersistedUpload } from "../multipart-upload.js";
+import { openWorkspacePath, unlinkWorkspaceFile } from "../workspace-filesystem.js";
 
 describe("workspace filesystem containment", () => {
   let fixture: string;
@@ -121,5 +122,60 @@ describe("workspace filesystem containment", () => {
     const result = await readFileContent({ targetPath: path.join(outside, "secret.txt"), workspaceRoot: root,
       mode: "admin", user: { id: "operator", email: "operator@example.test", role: "ADMIN" } });
     expect(result.content).toBe("OUTSIDE_SENTINEL");
+  });
+
+  describe.each(["darwin", "win32"] as const)("SpaceApp Native on %s", (platform) => {
+    beforeEach(() => {
+      vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "x".repeat(32));
+      vi.stubEnv("SPACE_API_HOST", "127.0.0.1");
+    });
+    afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+    it("lists, reads, uploads and unlinks inside the workspace", async () => {
+      await writeFile(path.join(root, "a.txt"), "INSIDE");
+      expect((await listDirectory({ workspaceRoot: root })).entries.map((entry) => entry.name)).toEqual(["a.txt"]);
+      expect((await readFileContent({ targetPath: path.join(root, "a.txt"), workspaceRoot: root })).content).toBe("INSIDE");
+      const destination = path.join(root, "new", "deep", "b.txt");
+      await withStagedBufferUpload(root, { buffer: Buffer.from("UPLOADED"), filename: "b.txt", mimeType: "text/plain" },
+        (staged) => withPersistedUpload(root, staged, destination, () => undefined));
+      expect(await readFile(destination, "utf8")).toBe("UPLOADED");
+      await unlinkWorkspaceFile(root, destination);
+      expect(await readdir(path.dirname(destination))).toEqual([]);
+    });
+
+    it("refuses links, and creates nothing through one", async () => {
+      await symlink(outside, path.join(root, "escape"));
+      await symlink(path.join(outside, "secret.txt"), path.join(root, "link.txt"));
+      for (const target of ["link.txt", "escape/secret.txt"]) {
+        await expect(openWorkspacePath(root, path.join(root, target))).rejects.toMatchObject({ code: "PATH_UNSAFE" });
+      }
+      await expect(openWorkspacePath(root, path.join(root, "escape", "made"), true, true)).rejects.toMatchObject({ code: "PATH_UNSAFE" });
+      await expect(unlinkWorkspaceFile(root, path.join(root, "escape", "secret.txt"))).rejects.toMatchObject({ code: "PATH_UNSAFE" });
+      expect((await readdir(outside)).sort()).toEqual(["nested", "secret.txt"]);
+    });
+
+    it("refuses traversal out of the workspace", async () => {
+      for (const target of [`${root}/../outside/secret.txt`, `${root}/nested/../../outside/secret.txt`, path.join(outside, "secret.txt"), `${root}-sibling/a.txt`]) {
+        await expect(openWorkspacePath(root, target)).rejects.toMatchObject({ code: "PATH_UNSAFE" });
+        await expect(readFileContent({ targetPath: target, workspaceRoot: root })).rejects.toMatchObject({ statusCode: 403 });
+      }
+      await expect(openWorkspacePath(root, `${root}/../outside/made`, true, true)).rejects.toMatchObject({ code: "PATH_UNSAFE" });
+      expect((await readdir(outside)).sort()).toEqual(["nested", "secret.txt"]);
+    });
+
+    it("stays closed when the API is not the desktop app's", async () => {
+      vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "");
+      await expect(listDirectory({ workspaceRoot: root })).rejects.toMatchObject({ statusCode: 503 });
+    });
+  });
+
+  it("refuses a Windows stream name of a hidden file", async () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "x".repeat(32));
+    try {
+      await writeFile(path.join(root, ".env::$DATA"), "SECRET");
+      await expect(openWorkspacePath(root, path.join(root, ".env::$DATA"))).rejects.toMatchObject({ code: "PATH_UNSAFE" });
+    } finally { vi.unstubAllEnvs(); vi.restoreAllMocks(); }
   });
 });

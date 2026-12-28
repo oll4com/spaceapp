@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRuntimeRegistry, BrowserHandoffRequest, FreelanceCopilotPaneMetadata, FreelanceEvent, FreelanceFunnel, FreelanceLead, FreelanceRunView, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { withRefreshTimeout } from "../copilot-kit/refresh-timeout.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { subscribeFreelanceCopilotLiveEvents } from "./live-events.js";
@@ -42,6 +43,10 @@ export function useFreelanceCopilotData(pane: Pane, enabled: boolean): Freelance
   const languageRef = useRef(language);
   languageRef.current = language;
 
+  // Not shown from the kept copy: the settings (an edit would save old ones back), a handoff and what waits for the operator (it may be over).
+  const show = useCallback(({ run, events, leads, funnel }: Pick<FreelanceCopilotData, "run" | "events" | "leads" | "funnel">) => { setRun(run && { ...run, pending: [] }); setEvents(events); setLeads(leads); setFunnel(funnel); }, []);
+  const { keep } = useKeptAnswer(`freelance:${pane.id}`, enabled, show);
+
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
@@ -64,6 +69,7 @@ export function useFreelanceCopilotData(pane: Pane, enabled: boolean): Freelance
           if (leadsResponse) setLeads(leadsResponse.leads);
           if (funnelResponse) setFunnel(funnelResponse);
           setHandoff(handoffResponse?.handoff ?? null);
+          if (runResponse && eventsResponse && leadsResponse && funnelResponse) keep({ run: runResponse, events: eventsResponse.events, leads: leadsResponse.leads, funnel: funnelResponse });
         }
         setError(null);
       } catch (caught) {
@@ -74,7 +80,7 @@ export function useFreelanceCopilotData(pane: Pane, enabled: boolean): Freelance
       }
     })();
     return inFlight.current;
-  }, [pane.id]);
+  }, [keep, pane.id]);
 
   useEffect(() => {
     if (!enabled) return;

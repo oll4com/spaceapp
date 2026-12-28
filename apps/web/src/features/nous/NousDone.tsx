@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { requestDonePayloadSchema, type DeployQueueTicket, type SpaceNotification } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockState } from "../dock-kit/DockKit.js";
@@ -31,7 +32,7 @@ const visible = (item: SpaceNotification) => isDoneRequest(item) && pending(item
 /** Read and unread both wait for Seen it. A notification-store update also refreshes the count while another view is open. */
 export function useDoneRequests(active: boolean) {
   const { items } = useNotificationStore();
-  const [requests, setRequests] = useState<SpaceNotification[] | null>(null);
+  const [requests, setRequests] = useKeptState<SpaceNotification[]>("done");
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -52,9 +53,9 @@ export function useDoneRequests(active: boolean) {
       if (!cancelled) { setRequests(found); setError(null); }
     })().catch((failure: unknown) => { if (!cancelled) setError(failure instanceof Error ? failure.message : "Completed requests could not be loaded. Try again."); });
     return () => { cancelled = true; };
-  }, [active, items, revision]);
+  }, [active, items, revision, setRequests]);
   const retry = useCallback(() => setRevision((value) => value + 1), []);
-  const acknowledged = useCallback((next: SpaceNotification) => setRequests((current) => current?.filter((item) => item.id !== next.id) ?? null), []);
+  const acknowledged = useCallback((next: SpaceNotification) => setRequests((current) => current?.filter((item) => item.id !== next.id) ?? null), [setRequests]);
   return { requests, error, count: requests?.filter(pending).length ?? 0, acknowledged, retry };
 }
 

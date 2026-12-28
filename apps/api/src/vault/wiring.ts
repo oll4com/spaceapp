@@ -1,6 +1,6 @@
 import type { SiteSigninsRepository } from "@space/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { AuthUser, Pane, VaultHostFillResult, VaultHostTarget } from "@space/contracts";
+import type { AuthUser, GatewayFreeKeyProvider, Pane, VaultHostFillResult, VaultHostTarget } from "@space/contracts";
 import { PostgresVaultRepository } from "@space/db";
 import type { BrowserControlActivity } from "../browser-control-activity.js";
 import { cookieName, verifySession } from "../auth.js";
@@ -32,7 +32,7 @@ export function registerVault(app: FastifyInstance, deps: {
     getPane(paneId: string): Promise<Pane> | Pane;
     getRoom(roomId: string): Promise<{ ownerUserId?: string | null }> | { ownerUserId?: string | null };
     getPaneOwner?(paneId: string): Promise<string | null> | string | null;
-    listPanes(roomId: string): Promise<Pane[]> | Pane[];
+    listPanes(roomId: string, includeClosed?: boolean, withTabs?: boolean): Promise<Pane[]> | Pane[];
     listGoogleAccounts?(userId: string): Promise<Array<{ id: string; email: string }>> | Array<{ id: string; email: string }>;
   };
   /** The Google account a pane's browser opens with (its id), or null. */
@@ -57,9 +57,9 @@ export function registerVault(app: FastifyInstance, deps: {
   /** Seals the API keys the operator hands to agents (plan clipboard:-qvpC_Q0rAVg). */
   crypto: ConnectorCrypto;
   /** A key just saved (an agent's key-save, the dock's Add key): Space Gateway takes the free ones (gatewayKeyJoiner). */
-  keySaved?(owner: string, key: { label: string; value: string }): void;
+  keySaved?(owner: string, key: { label: string; value: string; gatewayProvider: GatewayFreeKeyProvider | null }): void;
   /** The kept keys, opened, at start and every six hours: Space Gateway takes the free ones that never joined (gatewayVaultKeyReconciler). */
-  reconcileKeys?(keys: Array<{ owner: string; id: string; label: string; value: string }>): Promise<unknown>;
+  reconcileKeys?(keys: Array<{ owner: string; id: string; label: string; value: string; gatewayProvider: GatewayFreeKeyProvider }>): Promise<unknown>;
 }): VaultModule {
   const { config, overrides = {}, browser } = deps;
   const siteSignins = deps.siteSignins ?? registerSiteSignins(app, deps.store, config.databaseUrl);
@@ -72,9 +72,9 @@ export function registerVault(app: FastifyInstance, deps: {
     app.addHook("onClose", async () => { clearInterval(prune); await (repository as PostgresVaultRepository).dispose(); });
     if (deps.reconcileKeys) {
       const reconcile = async () => {
-        const sealed = await (repository as PostgresVaultRepository).listKeptKeySeals();
+        const sealed = await (repository as PostgresVaultRepository).listGatewayKeySeals();
         const keys = sealed.flatMap((key) => {
-          try { return [{ owner: key.owner, id: key.id, label: key.label, value: deps.crypto.open(key.valueSealed, connectorSealContext("vault-handoff-key", key.owner, key.id)) }]; }
+          try { return [{ owner: key.owner, id: key.id, label: key.label, gatewayProvider: key.gatewayProvider, value: deps.crypto.open(key.valueSealed, connectorSealContext("vault-handoff-key", key.owner, key.id)) }]; }
           catch { return []; }
         });
         await deps.reconcileKeys!(keys);
@@ -122,7 +122,7 @@ export function registerVault(app: FastifyInstance, deps: {
       return (await deps.store.upsertUser(request.user)).id;
     }
   });
-  const agent = createVaultAgent({ siteSignins, repository, broker, protection, browser, paneOwner, crypto: deps.crypto, keySaved: deps.keySaved, listPanes: async (roomId) => deps.store.listPanes(roomId), controlActivity: deps.controlActivity,
+  const agent = createVaultAgent({ siteSignins, repository, broker, protection, browser, paneOwner, crypto: deps.crypto, keySaved: deps.keySaved, listPanes: async (roomId) => deps.store.listPanes(roomId, false, true), controlActivity: deps.controlActivity,
     googleAccounts: deps.store.listGoogleAccounts ? async (owner) => deps.store.listGoogleAccounts!(owner) : undefined, paneAccount: deps.paneAccount, documentDirty: deps.documentDirty, documentDirtiedBy: deps.documentDirtiedBy, paneLatchedBy: deps.paneLatchedBy, openerDirtiedBy: deps.openerDirtiedBy });
   return { repository, protection, broker, agent };
 }

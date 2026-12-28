@@ -4,9 +4,11 @@ import type { RoomAgentTools } from "../room-agent-tools.js";
 import { confirmedOpenCodeModel } from "./held-opencode.js";
 import { PAID_OPEN_MODEL } from "./free-zen-guard.js";
 import type { HeldDelivery } from "./held-dispatch.js";
-import { cliModelUnavailable, modelUnavailable } from "../model-unavailable.js";
+import { modelUnavailable } from "../model-unavailable.js";
+import { cliModelUnavailable } from "../cli-adapters/activity.js";
 import { paneLabel } from "./digest.js";
-import { failedGatewayModel, gatewayBlockSummary, gatewayModelRecovered, openCodeNoAccountsScreen, reportedGatewayModel } from "./gateway-no-accounts.js";
+import { openCodeNoAccountsScreen } from "../cli-adapters/opencode/no-accounts-screen.js";
+import { failedGatewayModel, gatewayBlockSummary, gatewayModelRecovered, openCodeRouteServes, reportedGatewayModel, routeClosedText } from "./gateway-no-accounts.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
 
 type SendChecks = Pick<NousToolDeps, "inspectPane" | "paneActivity" | "paneLastReport" | "ops">;
@@ -25,7 +27,7 @@ export async function unavailableSendTarget(panes: Pane[], owner: string, deps: 
     const observed = await deps.inspectPane(pane).catch(() => null);
     const screen = observed?.screenText || observed?.text || "";
     const unavailable = screen.trim() ? cliModelUnavailable(screen) : modelUnavailable(pane.id)?.model;
-    if (unavailable) return { ok: false, refused: true, display: "Model unavailable",
+    if (unavailable) return { ok: false, refused: true, holdCode: "MODEL_UNAVAILABLE", display: "Model unavailable",
       result: `Nothing sent or queued. ${paneLabel(pane)} cannot run ${unavailable}. Keep the work pending until the model is available; do not switch models automatically.` };
 
     const detail = await deps.paneActivity?.(pane).catch(() => null);
@@ -45,10 +47,11 @@ export async function unavailableSendTarget(panes: Pane[], owner: string, deps: 
         since = observed?.tasks?.at(-1)?.timing?.completedAt ?? detail?.since ?? null;
       }
     }
-    if (!model || (current && current !== model && !model.endsWith(`/${current}`))) continue;
-    if (await gatewayModelRecovered(deps.ops?.gatewayAdmin, model, since)) continue;
-    return { ok: false, refused: true, display: "Space Gateway unavailable",
-      result: `Nothing sent or queued. ${paneLabel(pane)}: ${gatewayBlockSummary(model)}` };
+    if (model && (!current || current === model || model.endsWith(`/${current}`)) && !await gatewayModelRecovered(deps.ops?.gatewayAdmin, model, since))
+      return { ok: false, refused: true, holdCode: "MODEL_UNAVAILABLE", display: "Space Gateway unavailable",
+        result: `Nothing sent or queued. ${paneLabel(pane)}: ${gatewayBlockSummary(model)}` };
+    if (current && PAID_OPEN_MODEL.test(current) && !await openCodeRouteServes(deps.ops?.gatewayAdmin, current))
+      return { ok: false, refused: true, holdCode: "MODEL_UNAVAILABLE", display: "Space Gateway unavailable", result: `Nothing sent or queued. ${paneLabel(pane)}: ${routeClosedText(current)}` };
   }
   return null;
 }

@@ -1,10 +1,21 @@
 import { constants } from "node:fs";
-import { mkdir, open, readlink, realpath, unlink, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, readlink, realpath, unlink, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { FilesystemError, filesystemError } from "./filesystem-error.js";
+import { localAuthSecret } from "./local-auth.js";
+
+/** Windows and macOS have no /proc/self/fd: there a folder's handle keeps the path it was opened by. */
+const openedPaths = new WeakMap<FileHandle, string>();
 
 export function descriptorPath(handle: FileHandle): string {
-  return `/proc/self/fd/${handle.fd}`;
+  return openedPaths.get(handle) ?? `/proc/self/fd/${handle.fd}`;
+}
+
+/** Open a folder the caller already allowed, for use with descriptorPath. */
+export async function openDirectory(directory: string): Promise<FileHandle> {
+  const handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+  if (process.platform !== "linux") openedPaths.set(handle, directory);
+  return handle;
 }
 
 function contains(root: string, target: string): boolean {
@@ -12,14 +23,47 @@ function contains(root: string, target: string): boolean {
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
+/** The desktop app on Windows and macOS. Every part must carry its real name: a link, a junction, a short name (SECRET~1)
+ * or another letter case would otherwise pass the rules the caller checked on the text (secrets, .env).
+ * The opened object is checked again, so a folder swapped for a link during the open is refused.
+ * shortcut: Node has no handle-relative open here, so work inside a folder handle goes by path; use handles if panes ever run as another user. */
+async function openNamedPath(root: string, target: string, directory: boolean, createDirectories: boolean): Promise<FileHandle> {
+  const unsafe = () => new FilesystemError("Symlinks and path aliases are not allowed in workspace mode.", 403, "PATH_UNSAFE");
+  const relative = path.relative(path.resolve(root), path.resolve(target));
+  if (process.platform === "win32" && relative.includes(":")) throw unsafe(); // .env::$DATA is .env
+  let handle: FileHandle | undefined;
+  try {
+    let current = await realpath(root);
+    for (const part of relative.split(path.sep).filter(Boolean)) {
+      current = path.join(current, part);
+      if (directory && createDirectories) {
+        await mkdir(current, { mode: 0o750 }).catch((failure: NodeJS.ErrnoException) => { if (failure.code !== "EEXIST") throw failure; });
+      }
+      if (await realpath(current) !== current) throw unsafe();
+    }
+    const stats = await lstat(current, { bigint: true });
+    if (directory ? !stats.isDirectory() : !stats.isFile()) {
+      throw new FilesystemError(directory ? "Path is not a directory." : "Only regular files can be read.", 400);
+    }
+    handle = directory ? await openDirectory(current) : await open(current, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    // The file id only: Windows can report another `dev` for the same file by path and by handle.
+    if ((await handle.stat({ bigint: true })).ino !== stats.ino || await realpath(current) !== current) throw unsafe();
+    return handle;
+  } catch (error) {
+    await handle?.close();
+    throw filesystemError(error);
+  }
+}
+
 /** Linux API containers support descriptor-relative, no-follow traversal. Other
- * platforms fail closed instead of substituting a check-then-open pathname. The
+ * platforms fail closed, except the single-user desktop app (openNamedPath). The
  * configured root is trusted; this is not a sandbox against a privileged host. */
 export async function openWorkspacePath(root: string, target: string, directory = false, createDirectories = false): Promise<FileHandle> {
   if (!contains(path.resolve(root), path.resolve(target))) {
     throw new FilesystemError("Path is outside the workspace.", 403, "PATH_UNSAFE");
   }
   if (process.platform !== "linux") {
+    if (localAuthSecret(process.env)) return openNamedPath(root, target, directory, createDirectories);
     throw new FilesystemError("Workspace access requires the Linux filesystem backend.", 503, "TOOL_UNAVAILABLE");
   }
   const handles: FileHandle[] = [];

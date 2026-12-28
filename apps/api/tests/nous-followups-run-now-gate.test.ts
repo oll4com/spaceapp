@@ -1,7 +1,7 @@
 // Engineer projects veS4V2tF1IoR (14/12) and 2oBuNiIf7jaV (REVIEW 20/12, Nous answer A; operator order 7e946cdd: no refusal): a time follow-up
 // over an hour with no typed waitsOn is set, with the memory note, and its note carries NO_HOLD_MARK; the words no longer decide.
 import { describe, expect, it } from "vitest";
-import { deferralLines, NO_HOLD_MARK } from "../src/nous/daily-review.js";
+import { deferralLines, NO_HOLD_MARK, renderDailyReview } from "../src/nous/daily-review.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 const ctx = { owner: "user:operator", turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" };
@@ -35,11 +35,18 @@ describe("space_nous_followup: a long time wait without waitsOn is set and marke
   it("refuses an unknown waitsOn", async () => {
     expect(await tools().execute({ op: "add", note: "x", at: in3h(), waitsOn: "SOMEDAY" })).toMatchObject({ ok: false });
   });
-  it("the daily review judges a follow-up by its waitsOn; older rows without the field by their words", () => {
+  it("the daily review judges a follow-up by its waitsOn; rows from before the field are not judged", () => {
     const at = "2026-12-13T05:00:00.000Z", until = "2026-12-13T08:00:00.000Z", since = "2026-12-13T00:00:00.000Z";
     const line = (extra: object, what = "Check progress") => deferralLines([{ at, kind: "FOLLOWUP", id: "nous_followup:a", until, what, ...extra }], since).join("\n");
-    expect(line({ waitsOn: null }, "Wait for the operator")).toContain("COULD HAVE RUN TODAY");
+    // engproj:F7nxWaZBx0nl: a typed waitsOn null (the NO_HOLD_MARK case) is no code item, so the REVIEW never sees it.
+    expect(line({ waitsOn: null }, "Wait for the operator")).toBe("- none\n- Could have run today: 0 of 0");
+    expect(renderDailyReview({ facts: [], decisions: [], since, day: "2026-12-13", hour: 3 })).toContain("Never a line for follow-ups set with no waitsOn");
+    const mixed = deferralLines([{ waitsOn: null }, { waitsOn: null }, {}, { waitsOn: "TIME" }, { waitsOn: "QUOTA_RESET" }].map((extra, n) =>
+      ({ at, kind: "FOLLOWUP" as const, id: `nous_followup:m${n}`, until, what: "Check progress", ...extra })), since);
+    expect(mixed).toHaveLength(3);
+    expect(mixed.at(-1)).toBe("- Could have run today: 0 of 2");
     expect(line({ waitsOn: "THIRD_PARTY" })).toContain("justified (waits on THIRD_PARTY)");
-    expect(line({}, `Check progress ${NO_HOLD_MARK}`)).toContain("COULD HAVE RUN TODAY");
+    expect(line({}, "Wait for the operator")).toBe("- none\n- Could have run today: 0 of 0");
+    expect(line({ kind: "PLAN", waitsOn: null }, "Wait for the operator")).toContain("COULD HAVE RUN TODAY");
   });
 });

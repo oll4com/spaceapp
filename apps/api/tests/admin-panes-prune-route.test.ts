@@ -26,6 +26,10 @@ describe("POST /api/admin/panes/prune", () => {
 
       const inRoom = await app.inject({ method: "POST", url: "/api/admin/panes/prune", headers: headers("ADMIN"), payload: { olderThanHours: 2, roomId: "room:x" } });
       expect(inRoom.json()).toEqual({ deletedPanes: 0, olderThanHours: 2, roomId: "room:x" });
+      // A wrong value is refused: "168" used to prune with the 24 hour default, "" every room, -1 every closed pane.
+      for (const payload of [{ olderThanHours: "168" }, { roomId: "" }, { olderThanHours: -1 }, { olderThanHour: 168 }]) {
+        expect((await app.inject({ method: "POST", url: "/api/admin/panes/prune", headers: headers("ADMIN"), payload })).statusCode).toBe(422);
+      }
       expect((await store.listAuditEvents()).filter((event) => event.action === "pane.prune").map((event) => event.targetId).sort()).toEqual(["global", "room:x"]);
     } finally {
       await app.close();

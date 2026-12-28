@@ -72,6 +72,6 @@ describe("InfoTip (Settings ⓘ help)", () => {
     render(<><SettingsLabel label="Provider" help="About {label}" /><SpaceToggle label="Voice input" help="About {label}" checked={false} onChange={() => {}} /></>);
     expect(screen.getByText("Πάροχος")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Σχετικά με: Πάροχος" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Σχετικά με: Voice input" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Σχετικά με: Φωνητική εισαγωγή" })).toBeTruthy();
   });
 });

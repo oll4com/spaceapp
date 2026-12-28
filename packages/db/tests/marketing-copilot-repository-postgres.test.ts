@@ -116,6 +116,31 @@ describe.skipIf(unavailable !== null)(`marketing copilot repository on PostgreSQ
     expect(await repository.listRules(owner, ["APPROVED"])).toHaveLength(1);
   });
 
+  it("reads every rule and campaign (23/12: an approved rule past the newest 500 never applied)", async () => {
+    const many = "user:marketing-many";
+    await pool.query("INSERT INTO users(id, email, role) VALUES ($1, $2, 'OPERATOR')", [many, "marketing-many@space.local"]);
+    await Promise.all([
+      ...Array.from({ length: 501 }, (_, index) => repository.createRule({ ownerUserId: many, name: `Rule ${index}`, channel: "GITHUB", kinds: [], campaignId: null, status: "APPROVED", evidence: [], proposedBy: "USER" })),
+      ...Array.from({ length: 201 }, (_, index) => repository.createCampaign({ ownerUserId: many, name: `Campaign ${index}`, goal: null, channels: ["X"], status: "ACTIVE", startsAt: null, endsAt: null, proposedBy: "AGENT", payload: {} }))
+    ]);
+    expect(await repository.listRules(many, ["APPROVED"])).toHaveLength(501);
+    expect(await repository.listCampaigns(many)).toHaveLength(201);
+  });
+
+  it("pages events back with before (1/11: the admin read stopped at the newest 500)", async () => {
+    const paneId = "pane:mktpage001";
+    const made: string[] = [];
+    for (const [index, at] of ["2026-11-01T08:00:00.000Z", "2026-11-01T09:00:00.000Z", "2026-11-01T10:00:00.000Z"].entries()) {
+      const event = await repository.createEvent({ ownerUserId: owner, paneId, runId: null, postId: null, campaignId: null, type: "NOTE", status: null, message: `note ${index}`, payload: {} });
+      await pool.query("UPDATE marketing_copilot_events SET created_at=$2 WHERE id=$1", [event.id, at]);
+      made.push(event.id);
+    }
+    const first = await repository.listEvents(owner, { paneId, limit: 2 });
+    expect(first.map((event) => event.id)).toEqual([made[2], made[1]]);
+    const next = await repository.listEvents(owner, { paneId, limit: 2, before: first.at(-1)!.createdAt });
+    expect(next.map((event) => event.id)).toEqual([made[0]]);
+  });
+
   it("keeps one value per day, source and key and reads days as written", async () => {
     await repository.recordMetrics(owner, [{ day: "2026-10-13", source: "GITHUB", key: "stars", value: 100 }, { day: "2026-10-14", source: "GITHUB", key: "stars", value: 105 }]);
     await repository.recordMetrics(owner, [{ day: "2026-10-14", source: "GITHUB", key: "stars", value: 107 }]);

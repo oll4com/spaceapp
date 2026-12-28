@@ -230,12 +230,18 @@ export class AccountPool {
   async markSuccess(accountId: string) {
     const runtime = this.state(accountId);
     // The balancer lifts an expired block in memory only, so storage can still show a limit the account no longer has.
-    const stored = (await this.accounts()).find((account) => account.id === accountId)?.status;
+    const account = (await this.accounts()).find((item) => item.id === accountId);
+    const stored = account?.status;
     const wasBlocked = (runtime.status !== null && runtime.status !== "ACTIVE") || stored === "RATE_LIMITED" || stored === "QUOTA_EXCEEDED";
     runtime.errorCount = 0;
     runtime.lastErrorAt = null;
     runtime.cooldownUntil = null;
-    if (wasBlocked) {
+    // An answer proves an API key works: also undo the rejection stored as an expiry, or it stays signed out for good.
+    if (account?.source === "API_KEY" && stored === "REAUTH_REQUIRED") {
+      runtime.status = "ACTIVE";
+      await this.options.repository.withAccountCredentialLock(accountId, async () => ({ status: "ACTIVE", statusReason: null, credentialsExpiresAt: null }));
+      this.invalidate();
+    } else if (wasBlocked) {
       runtime.status = "ACTIVE";
       runtime.resetAt = null;
       await this.options.repository.recordAccountState(accountId, { status: "ACTIVE", statusReason: null, blockedUntil: null });

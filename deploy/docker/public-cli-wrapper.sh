@@ -164,7 +164,8 @@ case "${1:-}" in
     exit 1
     ;;
   credential-observation)
-    credential_ready || exit 1
+    # Not signed in yet is an answer, not a failure: the API opens a CLI's login only after one (cli-terminal.ts).
+    credential_ready || { printf 'OBSERVATION:MISSING\n'; exit 0; }
     printf 'OBSERVATION:%s\n' \
       "$(printf '%s' "$runtime_name:ready" | sha256sum | cut -d ' ' -f 1)"
     exit 0
@@ -173,7 +174,11 @@ case "${1:-}" in
     credential_ready || exit 1
     if [ "$runtime_name" = "opencode" ]; then
       ensure_runtime_dirs
-      node /app/deploy/docker/opencode-first-run.mjs
+      status=0
+      node /app/deploy/docker/opencode-first-run.mjs || status=$?
+      # 75 is opencode-first-run.mjs's QUOTA_EXIT_CODE.
+      if [ "$status" -eq 75 ]; then printf 'SPACE_OPENCODE_QUOTA_LIMITED\n'; exit 0; fi
+      [ "$status" -eq 0 ] || exit "$status"
     fi
     printf '%s\n' "SPACE_$(printf '%s' "$runtime_name" | tr '[:lower:]' '[:upper:]')_OK"
     exit 0
@@ -286,18 +291,25 @@ fi
 
 if [ "$opencode_pane" = 1 ]; then
   server_url=""
+  session_id=""
   while IFS='=' read -r key value; do
     case "$key" in
       OPENCODE_SERVER_URL) server_url="$value" ;;
       OPENCODE_SERVER_USERNAME) export OPENCODE_SERVER_USERNAME="$value" ;;
       OPENCODE_SERVER_PASSWORD) export OPENCODE_SERVER_PASSWORD="$value" ;;
+      OPENCODE_SESSION_ID) session_id="$value" ;;
     esac
-  done < <(node /app/deploy/docker/opencode-shared-server.mjs || true)
+  done < <(node /app/deploy/docker/opencode-shared-server.mjs "$PWD" "$$" "${1:-}" || true)
   if [ -z "$server_url" ]; then
     echo "SpaceApp could not start OpenCode. Reopen this pane; run spaceapp doctor if it keeps failing." >&2
     exit 69
   fi
-  set -- --server "$server_url" "$@" "$PWD"
+  # The pane opens its own session (fresh, or the latest one for --continue), which the core's model picker controls.
+  if [ -n "$session_id" ]; then
+    set -- --server "$server_url" --session "$session_id" "$PWD"
+  else
+    set -- --server "$server_url" "$@" "$PWD"
+  fi
 fi
 
 exec "$command_name" "$@"

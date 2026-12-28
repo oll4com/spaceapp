@@ -42,21 +42,13 @@ export class MockServices {
   private epochs: Record<string, number> = {};
   private browserStates = new Map<string, BrowserState>();
   private bookmarks = new Map<string, Bookmark[]>();
-  private roomMessages = new Map<string, Record<string, unknown>[]>();
   private playback = new Map<string, unknown>();
   private copilots = new MockCopilots();
   private nous = new MockNous();
 
-  constructor(private readonly fixture: () => DemoFixture) {
-    if (fixture().rooms.some(room => room.id === "room:showcase-remote")) {
-      this.roomMessages.set("room:demo-launch", [
-        { id: "room_message:showcase-user", role: "user", content: "Help me organize this room for a project review.", status: "COMPLETED", createdAt: now() },
-        { id: "room_message:showcase-agent", role: "assistant", content: "Keep the coding agents together in Build. Use Research for sources, Create for demos and voice, and Remote for desktop access. Your notes and outputs are available in the workspace docks.", status: "COMPLETED", createdAt: now() }
-      ]);
-    }
-  }
+  constructor(private readonly fixture: () => DemoFixture) {}
   snapshot() { return { sequence: this.sequence, selection: this.selection, run: this.run, messages: this.messages, files: [...this.files], sessions: this.sessions, models: [...this.modelSettings],
-    liveItems: this.liveItems, epochs: this.epochs, browsers: [...this.browserStates], bookmarks: [...this.bookmarks], roomMessages: [...this.roomMessages], playback: [...this.playback] }; }
+    liveItems: this.liveItems, epochs: this.epochs, browsers: [...this.browserStates], bookmarks: [...this.bookmarks], playback: [...this.playback] }; }
   restore(raw: unknown) {
     if (!raw || typeof raw !== "object") return;
     const value = raw as Partial<ReturnType<MockServices["snapshot"]>>;
@@ -67,7 +59,7 @@ export class MockServices {
     if (Array.isArray(value.sessions)) this.sessions = value.sessions;
     if (Array.isArray(value.liveItems)) this.liveItems = value.liveItems;
     if (value.epochs && typeof value.epochs === "object") this.epochs = value.epochs;
-    for (const [key, name] of [["files", "files"], ["models", "modelSettings"], ["browsers", "browserStates"], ["bookmarks", "bookmarks"], ["roomMessages", "roomMessages"], ["playback", "playback"]] as const) {
+    for (const [key, name] of [["files", "files"], ["models", "modelSettings"], ["browsers", "browserStates"], ["bookmarks", "bookmarks"], ["playback", "playback"]] as const) {
       const rows: unknown = value[key];
       if (Array.isArray(rows) && rows.every((row: unknown) => Array.isArray(row) && row.length === 2 && typeof row[0] === "string")) (this as unknown as Record<typeof name, Map<string, unknown>>)[name] = new Map(rows as [string, unknown][]);
     }
@@ -139,7 +131,7 @@ export class MockServices {
       case "ackWatch": value = { ok: true }; break;
       case "getLiveRoomContext": case "getLiveRoomActivity": {
         const roomId = String(args[0]), room = this.fixture().rooms.find(r => r.id === roomId);
-        value = { roomId, name: room?.name ?? "Demo room", description: null, objective: null,
+        value = { roomId, name: room?.name ?? "Demo room", description: null,
           revision: "mock-context-v1", checkedAt: now(), panes: this.fixture().panes.filter(p => p.roomId === roomId && !p.isClosed).map(p => ({ id: p.id, title: p.title, mode: p.mode, runtimeId: p.terminalRuntimeId ?? null, status: p.status, configuredModelId: null, effectiveModelId: null, reasoningEffort: null, modelVerification: "SIMULATED", task: null })) }; break;
       }
       case "clearVoiceRealtimeLogs": {
@@ -169,13 +161,7 @@ export class MockServices {
         })).then(files => ({ ok: true, uploadedCount: files.length, files })) };
       }
       case "roomAgentHistory": value = { data: [], pagination: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 } }; break;
-      case "roomAgent": case "sendRoomAgentMessage": case "clearRoomAgentTranscript": case "stopRoomAgent": case "controlRoomAgent": case "acknowledgeRoomAgentCommand": {
-        const roomId = String(args[0]); let messages = this.roomMessages.get(roomId) ?? [];
-        if (method === "sendRoomAgentMessage") messages = [...messages, { id: this.id("room_message"), role: "user", content: String(args[1]), status: "COMPLETED", createdAt: now() }, { id: this.id("room_message"), role: "assistant", content: "Your request is recorded in this local demo. Use Create and Workspace to explore the available tools.", status: "COMPLETED", createdAt: now() }];
-        if (method === "clearRoomAgentTranscript") messages = [];
-        this.roomMessages.set(roomId, messages);
-        value = { roomId, paneId: null, sessionId: `room_agent:demo:${roomId}`, threadId: `thread:demo:${roomId}`, status: "IDLE", statusReason: "Local demo conversation", modelId: "gpt-6.1-sol", reasoningEffort: "high", messages, ...(this.fixture().rooms.some(room => room.id === "room:showcase-remote") ? { roomInventory: { totalPanes: this.fixture().panes.filter(pane => pane.roomId === roomId).length, pendingPlans: 0, pausedPlans: 0, runningPlans: 0 } } : {}), activeMission: null, queuedMissionCount: 0, currentPaneId: null, activePaneIds: this.fixture().rooms.some(room => room.id === "room:showcase-remote") ? this.fixture().panes.filter(pane => pane.roomId === roomId).map(pane => pane.id) : [], progress: { totalSteps: 0, completedSteps: 0, runningSteps: 0, queuedSteps: 0, blockedSteps: 0, peakConcurrency: 0, elapsedMs: 0 }, capabilities: { canSend: true, canPause: false, canResume: false, canStop: false, canClear: true } }; break;
-      }
+      case "roomAgent": case "clearRoomAgentTranscript": value = { roomId: String(args[0]), messages: [], monitor: { enabled: true, autopilot: true } }; break;
       case "sharedChatMessages": value = { data: this.messages, nextCursor: null }; break;
       case "sendSharedChatMessage": {
         const message = { id: this.id("message"), senderType: "user", senderId: "user:demo-user", senderLabel: "Demo user", roomId: input.roomId ?? null, kind: "message", content: String(input.content), metadata: {}, replyToId: null, createdAt: now() };

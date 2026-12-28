@@ -102,5 +102,10 @@ describe("Nous step-log problems (operator 8/12)", () => {
     problems = [];
     await service.watch();
     expect(resolved).toEqual(["monitoring:nous:turn-failed"]);
+    // 22/12: back while its brief waits, it raises its card again and briefs nobody twice.
+    problems = [{ key: "turn-failed", title: "4 Nous turns failed in the last hour", body: "HTTP 403." }];
+    await service.watch();
+    expect(raised).toHaveLength(3);
+    expect((await repository.listEvents("user:operator", pane.id, { types: ["BRIEF"] }))).toHaveLength(1);
   });
 });

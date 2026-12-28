@@ -10,6 +10,9 @@ export const defaultDeployQueueRoot = `${SPACE_INSTALL_ROOT}/var/merge-queue`;
 const ACTIVE = new Set(["AWAITING_APPROVAL", "QUEUED", "INTEGRATING", "VERIFYING", "DEPLOYING"]);
 const HEARTBEAT_STALE_MS = 90_000;
 
+/** A promote ships the dev checkout itself, so its ticket is the one on branch `dev`; every other ticket comes from a worktree's own branch. */
+export const isPromotion = (ticket: Pick<DeployQueueTicket, "branch">): boolean => ticket.branch === "dev";
+
 type JsonRecord = Record<string, unknown>;
 
 /** Resolves a submitter's pane and room names; null when they no longer exist. */
@@ -27,7 +30,7 @@ function text(value: unknown, max: number): string {
 }
 
 function stringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 50).map((item) => item.slice(0, 300)) : [];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").map((item) => item.slice(0, 300)) : [];
 }
 
 /** True when `pid` is a live space-queue.mjs process; reading its cmdline also rules out a reused pid. */
@@ -83,7 +86,7 @@ function toTicket(raw: JsonRecord): DeployQueueTicket | null {
     id,
     status: status.data,
     branch: text(raw.branch, 200),
-    summary: text(raw.summary, 240),
+    summary: text(raw.summary, Infinity), // whole: the merge queue keeps it whole since 1/11
     sha: text(raw.sha, 40),
     submittedAt: text(raw.submittedAt, 40),
     updatedAt,
@@ -109,7 +112,7 @@ function toBatch(raw: JsonRecord | null, tickets: Map<string, DeployQueueTicket>
   if (!raw) return null;
   const batchId = text(raw.batchId, 80);
   const phase = text(raw.phase, 20);
-  const ticketIds = stringList(raw.tickets).slice(0, 20);
+  const ticketIds = stringList(raw.tickets);
   // Every ticket of a batch changes status together; the earliest change is when this phase began.
   const phaseTimes = ticketIds.map((id) => tickets.get(id)).filter((ticket) => ticket?.status === phase)
     .map((ticket) => ticket!.statusSince).filter((at): at is string => Boolean(at)).sort();

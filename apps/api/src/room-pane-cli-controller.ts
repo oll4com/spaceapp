@@ -6,7 +6,7 @@ import { unlink } from "node:fs/promises";
 import { discoverAntigravityProfiles } from "./antigravity-usage-services.js";
 import { gatewayCliAccountProfiles } from "./gateway/gateway-cli-accounts.js";
 import { switchClaudePaneAccount, type ClaudeAccountSwitchDeps } from "./claude-account-switch.js";
-import { findNativeCliModel } from "./cli-native-model-picker.js";
+import { findNativeCliModel } from "./cli-adapters/model-picker.js";
 import { hasExactNativeTaskResume } from "./cli-native-task-resume.js";
 import { isCodexDirectParityRuntime, isDirectOperatorParityRuntime, isOpenCodeDirectParityRuntime } from "./cli-parity.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
@@ -21,12 +21,12 @@ import type { createOpenCodePaneModel } from "./opencode-pane-model.js";
 import { roomOpenCodeTasks } from "./opencode-room-inspection.js";
 import type { createOpenCodeServerControlResolver } from "./opencode-server-control.js";
 import type { createPaneCliModel } from "./pane-cli-model.js";
-import type { createPaneCliResume } from "./pane-cli-resume.js";
+import { NativeResumeUnavailableError, type createPaneCliResume } from "./pane-cli-resume.js";
 import { applyUnmanagedCodexModelSettings } from "./plan-execution-mutations.js";
 import type { createRoomCliControl } from "./room-cli-control.js";
 import { resumeRoomCliFromMenu } from "./room-cli-menu.js";
 import { createRoomPaneController } from "./room-pane-control.js";
-import { roomTerminalInterruptKey, roomTerminalMode } from "./room-terminal-screen.js";
+import { roomTerminalInterruptKey, roomTerminalMode } from "./cli-adapters/screen.js";
 import type { SpaceAgentAdapter } from "./space-agent.js";
 import { CliTaskNotResumableError, type UnifiedCliTaskRegistry } from "./unified-cli-task-registry.js";
 
@@ -175,11 +175,23 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
         const before = await inspectRoomCli(pane);
         if (before.nativeMode !== mode) {
           if (before.modes && !before.modes.includes(mode)) throw new SpaceConflictError("The requested mode is not advertised by this CLI.");
-          if (mode === "plan" && ["cli:codex", "cli:gemini", "cli:qwen"].includes(session.runtimeId)) {
+          // Antigravity's /plan is a prompt that starts a turn (1.6.1), so its Plan comes from the Shift+Tab cycle below.
+          if (mode === "plan" && ["cli:codex", "cli:qwen"].includes(session.runtimeId)) {
             await commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: session.sessionId, command: "/plan", when: action.when }, traceId);
-          } else if ((session.runtimeId === "cli:omp" || session.runtimeId === "cli:qoder") && (mode === "plan" || before.nativeMode === "plan")) {
-            // Plan is a /plan toggle here; Shift+Tab changes thinking effort (Oh My Pi) or permissions (Qoder).
-            await commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: session.sessionId, command: "/plan", when: action.when }, traceId);
+          } else if (session.runtimeId === "cli:omp" || (session.runtimeId === "cli:qoder" && (mode === "plan" || before.nativeMode === "plan")) || (session.runtimeId === "cli:grok" && mode === "plan")) {
+            // Plan is a /plan toggle here; Shift+Tab changes thinking effort (Oh My Pi) or permissions (Qoder). Grok's /plan only turns it on.
+            // Oh My Pi steps plan → paused → build → plan (19.1), so it may take more than one.
+            let current = before.nativeMode;
+            for (let send = 0; current !== mode && send < (session.runtimeId === "cli:omp" ? 3 : 1); send++) {
+              await commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: session.sessionId, command: "/plan", when: action.when }, traceId);
+              const previous = current;
+              for (let poll = 0; current === previous && poll < 20; poll++) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                await roomCliSession(pane, action.expectedSessionId);
+                current = (await inspectRoomCli(pane)).nativeMode ?? previous;
+              }
+              if (current === previous) break;
+            }
           } else {
             if (!before.nativeMode) throw new SpaceConflictError("The current native mode is not visible; inspect the CLI menu before switching.");
             let previous = before.nativeMode;
@@ -310,7 +322,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
             const resumed = await cliTerminalManager.ensurePaneControlReady(result.pane, traceId);
             return { paneId: pane.id, sessionId: resumed.sessionId, mode: result.mode, state: resumed.status };
           } catch (error) {
-            if (!(error instanceof SpaceConflictError) || !error.message.startsWith("Exact native resume is unavailable")) throw error;
+            if (!(error instanceof NativeResumeUnavailableError)) throw error;
           }
         }
         const ready = await cliTerminalManager.ensurePaneControlReady(pane, traceId);

@@ -3,11 +3,13 @@ import { useVoiceInput } from "./VoiceInputProvider.js";
 import { SENSEVOICE_GREEK_NOTE, senseVoiceForGreek, writeVoiceComposerSettings, type VoiceComposerSettings } from "../../voice-settings.js";
 import { Mic, RefreshCw } from "../ui-theme/app-icons.js";
 import { SettingsActionMenu } from "../settings/SettingsActionMenu.js";
-import { SettingsLabel } from "../settings/SettingsLabel.js";
+import { SettingsFold, SettingsLabel } from "../settings/SettingsLabel.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import { browserSpeechEngine, browserSpeechLang } from "./browser-speech.js";
 
 export function VoiceSettingsCard() {
+  const t = useUiText();
   const voiceInput = useVoiceInput();
   const settings = voiceInput.settings;
   const serverSettings = voiceInput.serverSettings;
@@ -40,24 +42,21 @@ export function VoiceSettingsCard() {
   const statusToneValue = ready ? "ok" : "warn";
   const statusText = !browser
     ? serverSettings?.statusReason ?? (loading ? "Voice settings loading" : "Voice settings unavailable")
-    : speechEngine === "desktop"
-      ? "Free: Whisper on this PC, Greek or English (a one-time 590 MB download). No Space key, no tokens."
-      : browserSupported
-        ? "Free: this browser's own speech recognition, Greek or English. No Space key, no tokens."
-        : "spaceDesktop" in window
-          ? "This SpaceApp Desktop version has no free speech recognition: update SpaceApp, or choose the Space voice relay."
-          : "This browser has no speech recognition: use Chrome, or choose the Space voice relay.";
+    : "spaceDesktop" in window
+      ? "This SpaceApp Desktop version has no free speech recognition: update SpaceApp, or choose the Space voice relay."
+      : "This browser has no speech recognition: use Chrome, or choose the Space voice relay.";
 
   return (
-    <section className="provider-settings-card settings-flat-card voice-settings-card" aria-label="Voice input settings">
-      <div className="agent-settings-section-title settings-flat-heading">
+    <section className="agent-settings-card settings-flat-card voice-settings-card" aria-label="Voice input settings">
+      {/* The browser engine that works needs no status: nothing to connect or refresh. */}
+      {browser && ready ? null : <div className="agent-settings-section-title settings-flat-heading">
         <Mic aria-hidden="true" />
         <span>
-          <strong>Voice input</strong>
-          <small>{statusText}</small>
+          <strong>{t("Voice input")}</strong>
+          <small>{t(statusText)}</small>
         </span>
         <div className="settings-flat-heading-actions">
-          <span className={`status ${statusToneValue}`}>{statusLabel}</span>
+          <span className={`status ${statusToneValue}`}>{t(statusLabel)}</span>
           <SettingsActionMenu
             label="Voice input actions"
             disabled={loading}
@@ -69,7 +68,7 @@ export function VoiceSettingsCard() {
             }]}
           />
         </div>
-      </div>
+      </div>}
       {error ? (
         <div className="validation-result bad" role="alert">
           <strong>VOICE_SETTINGS_ERROR</strong>
@@ -85,10 +84,10 @@ export function VoiceSettingsCard() {
         onChange={(enabled) => updateVoiceSettings({ enabled })}
       />
       <label className="settings-flat-row">
-        <SettingsLabel label="Engine" help="Browser speech recognition is free; the Space voice relay bills Space's provider key." />
+        <SettingsLabel label="Engine" help="Browser speech recognition is free (the desktop app downloads its 590 MB model once); the Space voice relay bills Space's provider key." />
         <select name="voice-input-engine" value={settings.engine} onChange={(event) => updateVoiceSettings({ engine: event.target.value as VoiceComposerSettings["engine"] })}>
-          <option value="browser">Browser speech recognition (free)</option>
-          <option value="relay">Space voice relay (paid)</option>
+          <option value="browser">{t("Browser speech recognition (free)")}</option>
+          <option value="relay">{t("Space voice relay (paid)")}</option>
         </select>
       </label>
       {browser ? null : <>
@@ -139,17 +138,17 @@ export function VoiceSettingsCard() {
         <select name="voice-input-language" value={settings.language} onChange={(event) => updateVoiceSettings({ language: event.target.value as VoiceComposerSettings["language"] })}>
           {languageOptions.map((language) => (
             <option key={language} value={language}>
-              {language === "auto" ? "Auto" : language === "el" ? "Greek" : "English"}
+              {t(language === "auto" ? "Auto" : language === "el" ? "Greek" : "English")}
             </option>
           ))}
         </select>
       </label>
-      {!browser && senseVoiceForGreek(settings) ? <p className="settings-flat-note voice-settings-help" role="note">{SENSEVOICE_GREEK_NOTE}</p> : null}
+      {!browser && senseVoiceForGreek(settings) ? <p className="settings-flat-note voice-settings-help" role="note">{t(SENSEVOICE_GREEK_NOTE)}</p> : null}
       <label className="settings-flat-row">
         <SettingsLabel label="Insert mode" help="How finished speech enters the prompt: added after what you typed, or replacing it." />
         <select name="voice-input-insert-mode" value={settings.insertMode} onChange={(event) => updateVoiceSettings({ insertMode: event.target.value as VoiceComposerSettings["insertMode"] })}>
-          <option value="append">Append</option>
-          <option value="replace">Replace</option>
+          <option value="append">{t("Append")}</option>
+          <option value="replace">{t("Replace")}</option>
         </select>
       </label>
       {browser ? null : <>
@@ -161,82 +160,77 @@ export function VoiceSettingsCard() {
         checked={settings.prewarm}
         onChange={(prewarm) => updateVoiceSettings({ prewarm })}
       />
-      <div className="voice-advanced-settings" style={{ margin: "6px 0" }}>
-        <details className="settings-flat-details" style={{ cursor: "pointer" }}>
-          <summary className="settings-flat-summary" style={{ color: "var(--room-text, #f4efe5)", fontSize: "0.78rem", padding: "4px 0" }}>
-            <strong>Live model & delegation settings</strong>
-          </summary>
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" }}>
-            <label className="settings-flat-row">
-              <SettingsLabel label="Opening" help="Optional first words the voice session starts with." />
-              <input
-                type="text"
-                name="voice-input-opening"
-                value={settings.opening}
-                placeholder="Optional first words..."
-                onChange={(event) => updateVoiceSettings({ opening: event.target.value })}
-              />
-            </label>
-            <label className="settings-flat-row">
-              <SettingsLabel label="System prompt" help="The instructions the voice model follows in the voice session." />
-              <input
-                type="text"
-                name="voice-input-prompt"
-                value={settings.prompt}
-                placeholder="Instructions for voice model..."
-                onChange={(event) => updateVoiceSettings({ prompt: event.target.value })}
-              />
-            </label>
-            <label className="settings-flat-row">
-              <SettingsLabel label="Delegated model" help="The backend model the voice session hands reasoning to." />
-              <select
-                name="voice-delegated-model"
-                value={settings.delegatedModel}
-                onChange={(event) => updateVoiceSettings({ delegatedModel: event.target.value })}
-              >
-                <option value="gpt-6-astra">gpt-6-astra</option>
-                <option value="gpt-4o">gpt-4o</option>
-                <option value="gpt-4o-mini">gpt-4o-mini</option>
-              </select>
-            </label>
-            <label className="settings-flat-row">
-              <SettingsLabel label="Reasoning effort" help="How deeply the delegated model reasons." />
-              <select
-                name="voice-reasoning-effort"
-                value={settings.delegatedReasoningEffort}
-                onChange={(event) => updateVoiceSettings({ delegatedReasoningEffort: event.target.value as VoiceComposerSettings["delegatedReasoningEffort"] })}
-              >
-                <option value="minimal">minimal</option>
-                <option value="low">low</option>
-                <option value="medium">medium</option>
-                <option value="high">high</option>
-                <option value="xhigh">xhigh</option>
-              </select>
-            </label>
-            <SpaceToggle
-              className="settings-flat-row settings-flat-toggle-row voice-toggle"
-              name="voice-delegated-web-search"
-              label="Web search"
-              help="Allows the delegated model to search the web."
-              checked={settings.delegatedWebSearch}
-              onChange={(delegatedWebSearch) => updateVoiceSettings({ delegatedWebSearch })}
-            />
-            <label className="settings-flat-row">
-              <SettingsLabel label="Delegated prompt" help="Instructions for the delegated backend model." />
-              <input
-                type="text"
-                name="voice-delegated-prompt"
-                value={settings.delegatedPrompt}
-                placeholder="Add instructions for backend model..."
-                onChange={(event) => updateVoiceSettings({ delegatedPrompt: event.target.value })}
-              />
-            </label>
-          </div>
-        </details>
-      </div>
+      <SettingsFold label="Live model & delegation settings" help="What the voice session says first, the instructions it follows and the model it hands reasoning to.">
+        <label className="settings-flat-row">
+          <SettingsLabel label="Opening" help="Optional first words the voice session starts with." />
+          <input
+            type="text"
+            name="voice-input-opening"
+            value={settings.opening}
+            placeholder={t("Optional first words...")}
+            onChange={(event) => updateVoiceSettings({ opening: event.target.value })}
+          />
+        </label>
+        <label className="settings-flat-row">
+          <SettingsLabel label="System prompt" help="The instructions the voice model follows in the voice session." />
+          <input
+            type="text"
+            name="voice-input-prompt"
+            value={settings.prompt}
+            placeholder={t("Instructions for voice model...")}
+            onChange={(event) => updateVoiceSettings({ prompt: event.target.value })}
+          />
+        </label>
+        <label className="settings-flat-row">
+          <SettingsLabel label="Delegated model" help="The backend model the voice session hands reasoning to." />
+          <select
+            name="voice-delegated-model"
+            value={settings.delegatedModel}
+            onChange={(event) => updateVoiceSettings({ delegatedModel: event.target.value })}
+          >
+            <option value="gpt-6-astra">gpt-6-astra</option>
+            <option value="gpt-4o">gpt-4o</option>
+            <option value="gpt-4o-mini">gpt-4o-mini</option>
+          </select>
+        </label>
+        <label className="settings-flat-row">
+          <SettingsLabel label="Reasoning effort" help="How deeply the delegated model reasons." />
+          <select
+            name="voice-reasoning-effort"
+            value={settings.delegatedReasoningEffort}
+            onChange={(event) => updateVoiceSettings({ delegatedReasoningEffort: event.target.value as VoiceComposerSettings["delegatedReasoningEffort"] })}
+          >
+            <option value="minimal">minimal</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+            <option value="xhigh">xhigh</option>
+          </select>
+        </label>
+        <SpaceToggle
+          className="settings-flat-row settings-flat-toggle-row voice-toggle"
+          name="voice-delegated-web-search"
+          label="Web search"
+          help="Allows the delegated model to search the web."
+          checked={settings.delegatedWebSearch}
+          onChange={(delegatedWebSearch) => updateVoiceSettings({ delegatedWebSearch })}
+        />
+        <label className="settings-flat-row">
+          <SettingsLabel label="Delegated prompt" help="Instructions for the delegated backend model." />
+          <input
+            type="text"
+            name="voice-delegated-prompt"
+            value={settings.delegatedPrompt}
+            placeholder={t("Add instructions for backend model...")}
+            onChange={(event) => updateVoiceSettings({ delegatedPrompt: event.target.value })}
+          />
+        </label>
+      </SettingsFold>
       </>}
       <p className="settings-flat-note voice-settings-help">
-        {browser ? `Uses ${speechEngine === "desktop" ? "Whisper on this PC" : "this browser's speech recognition"} (${speechEngine === "desktop" && settings.language === "auto" ? "Greek or English, heard per take" : browserSpeechLang(settings.language)}).` : `Uses ${providerDescriptor?.displayName || currentProvider} ${settings.model} (${settings.voice}).`} Finished speech is submitted immediately.
+        {t("Uses {engine} ({detail}). Finished speech is submitted immediately.", browser
+          ? { engine: t(speechEngine === "desktop" ? "Whisper on this PC" : "this browser's speech recognition"), detail: speechEngine === "desktop" && settings.language === "auto" ? t("Greek or English, heard per take") : browserSpeechLang(settings.language) }
+          : { engine: `${providerDescriptor?.displayName || currentProvider} ${settings.model}`, detail: settings.voice })}
       </p>
     </section>
   );

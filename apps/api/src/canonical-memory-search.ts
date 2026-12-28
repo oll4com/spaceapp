@@ -92,9 +92,11 @@ export class CanonicalMemorySearch {
     // evidence window. Searching the list projection would miss late evidence.
     // Every keyword match and every vector hit above the noise floor (until 31/10 the first 100 of each); the route pages them.
     const lexical = query.q ? await this.options.canonical.list({ ...query, searchMode: "keyword" }) : [];
-    const merged = new Map(lexical.map(e => [e.id, e]));
-    for (const entry of semantic) if (!merged.has(entry.id)) merged.set(entry.id, entry);
-    return [...merged.values()];
+    // A match on only some of the words goes after the vectors: on 22/12 four of them hid the right answers on stable.
+    // Loaded here: the graph stays out of startup (tests/memory-graph-startup.test.ts).
+    const whole = query.q ? (await import("@space/memory-graph")).wholeMemoryMatches(lexical, query.q) : [];
+    const ranked = [...whole, ...semantic, ...lexical];
+    return [...new Map(ranked.map(e => [e.id, e])).values()];
   }
 
   start() {

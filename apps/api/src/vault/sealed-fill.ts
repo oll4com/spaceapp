@@ -16,6 +16,7 @@ import { pngPixels } from "./png-pixels.js";
 
 export interface SealedFillCdp {
   send<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<T>;
+  onEvent?(listener: (event: { method: string; params?: Record<string, unknown>; sessionId?: string }) => void): () => void;
 }
 export interface SealedFillPage {
   cdp: SealedFillCdp;
@@ -279,6 +280,43 @@ async function locate(page: SealedFillPage, at: Where, role: Role, late: Set<Rol
   return present;
 }
 
+/** The page's own requests while a fill runs (ids only, never an address or a body). `quiet`: none open, and none began or ended for VAULT_PAGE_QUIET_MS. */
+function watchRequests(page: SealedFillPage): { quiet(): boolean; stop(): void } {
+  const open = new Set<unknown>();
+  let last = Infinity; // Until the reload's own request is seen nothing proves the page quiet.
+  const stop = page.cdp.onEvent?.(({ method, params, sessionId }) => {
+    if (sessionId !== page.sessionId) return;
+    if (method === "Network.requestWillBeSent") open.add(params?.requestId);
+    else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") open.delete(params?.requestId);
+    else return;
+    last = Date.now();
+  });
+  return { quiet: () => open.size === 0 && Date.now() - last >= VAULT_PAGE_QUIET_MS, stop: () => stop?.() };
+}
+
+/**
+ * An app draws its form after the reloaded document is ready (Workday's Create Account, 22/12): waits until every role's field has
+ * stayed found for VAULT_DRAWN_QUIET_MS, or the page is `quiet` without them, or `deadline`; the caller then looks as on any page.
+ * A new password found without its retype box waits up to `confirmMs` for one. False: the document went away meanwhile.
+ * shortcut: a form drawn by a timer or worker after VAULT_PAGE_QUIET_MS with no request reads as lost; watch the DOM if a site does that.
+ */
+async function fieldsDrawn(page: SealedFillPage, at: Where, roles: Role[], deadline: number, quiet: () => boolean, confirmMs: number): Promise<boolean> {
+  try {
+    for (let since = 0, seen = 0; ;) {
+      const still = quiet(); // Read before the look: one a busy page answered late never ends the wait by itself.
+      let all = true;
+      for (const role of roles) if (!await locate(page, at, role, new Set())) { all = false; break; }
+      if (!all && (still || Date.now() >= deadline)) return true;
+      const found = all ? await withConfirm(page, at, roles, new Set()) : [];
+      if (found.length !== seen) { seen = found.length; since = Date.now(); }
+      const alone = found.includes("NEW_PASSWORD") && !found.includes("CONFIRM_PASSWORD");
+      const held = Date.now() - since;
+      if (all && held >= VAULT_DRAWN_QUIET_MS && (!alone || held >= confirmMs || Date.now() >= deadline)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } catch { return false; }
+}
+
 /** A sign-up's or change's retype field gets the same password even when the call named only NEW_PASSWORD (SuccessFactors, 30/10). */
 async function withConfirm(page: SealedFillPage, at: Where, roles: Role[], late: Set<Role>): Promise<Role[]> {
   if (!roles.includes("NEW_PASSWORD") || roles.includes("CONFIRM_PASSWORD")) return roles;
@@ -314,7 +352,7 @@ async function cardFields(page: SealedFillPage, frames: VaultFrame[], roles: Rol
   return { typed, at };
 }
 
-/** The stored MM/YY as the box asks for it, read like Chrome's autofill does: its length limit and placeholder ("MM/YYYY", "MMYY", "YY"). */
+/** The stored MM/YY as the box asks for it, read like Chrome's autofill does: its length limit and placeholder ("MM/YYYY", "MMYY", "YY"; one letter four times is a full year in any language). */
 export function cardExpiry(role: Role, stored: string | undefined, box: Record<string, unknown>): string | null {
   const [, month, year] = /^(\d{2})\/(\d{2})$/.exec(stored ?? "") ?? [];
   if (!month || !year) return null;
@@ -322,7 +360,7 @@ export function cardExpiry(role: Role, stored: string | undefined, box: Record<s
   const placeholder = String(box.placeholder ?? "");
   if (role === "CARD_EXPIRY_MONTH") return month;
   if (role === "CARD_EXPIRY_YEAR") return max === 2 || /^\W*(yy|aa|jj)\W*$/i.test(placeholder) ? year : `20${year}`;
-  return month + (max === 4 || max === 6 ? "" : "/") + (max === 6 || max === 7 || /yyyy|aaaa|jjjj/i.test(placeholder) ? `20${year}` : year);
+  return month + (max === 4 || max === 6 ? "" : "/") + (max === 6 || max === 7 || /(\p{L})\1{3}/iu.test(placeholder) ? `20${year}` : year);
 }
 
 /**
@@ -334,9 +372,16 @@ type Answer = (status: VaultHostFillResult["status"], reason: string | null, sea
 const answering = (document: () => string | null): Answer => (status, reason, sealedGenerated = null, typed = false, fields) =>
   ({ status, reason, sealedGenerated, typed, document: document(), ...(fields && { fields }) });
 
-/** How long the reload before a fill may take; a page that never settles (a beforeunload dialog, a dead server) stops the fill. */
+/** How long the reload before a fill and the drawing of its fields may take together; a page that never settles (a beforeunload dialog, a dead server) stops the fill. */
 export const VAULT_FILL_RELOAD_TIMEOUT_MS = 15_000;
-/** How long a disabled field may take to open once the fields before it are typed; one still shut is named in the answer's `fields.disabled`. */
+/** How long the fields of a reloaded page must stay found before the fill trusts its form. */
+const VAULT_DRAWN_QUIET_MS = 500;
+/** How long a reloaded page must go without a request before a field it does not show counts as lost. */
+const VAULT_PAGE_QUIET_MS = 3_000;
+/**
+ * How long a disabled field may take to open once the fields before it are typed (one still shut is named in the answer's
+ * `fields.disabled`), and a new password's retype box to be drawn after it.
+ */
 export const VAULT_LATE_FIELD_WAIT_MS = 3_000;
 export interface SealedFillOptions { reloadTimeoutMs?: number; lateFieldWaitMs?: number }
 
@@ -372,15 +417,17 @@ async function formResult(page: SealedFillPage): Promise<boolean> {
 }
 
 export async function runSealedFill(page: SealedFillPage, broker: SealedFillBroker, rawRequest: unknown, now = new Date(), options: SealedFillOptions = {}): Promise<VaultHostFillResult> {
-  if ((rawRequest as { mode?: unknown } | null)?.mode === "SIGNUP") return runSealedSignup(page, broker, rawRequest, options);
   if ((rawRequest as { mode?: unknown } | null)?.mode === "OTP_QR") return runOtpQrRead(page, rawRequest);
   if ((rawRequest as { mode?: unknown } | null)?.mode === "KEY_CAPTURE") return runKeyCapture(page, rawRequest);
   const attached: string[] = [];
-  try { return await sealedFill(page, broker, rawRequest, now, options, attached); }
-  finally { for (const sessionId of attached) await page.cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined); }
+  const requests = watchRequests(page);
+  try {
+    if ((rawRequest as { mode?: unknown } | null)?.mode === "SIGNUP") return await runSealedSignup(page, broker, rawRequest, options, requests.quiet);
+    return await sealedFill(page, broker, rawRequest, now, options, attached, requests.quiet);
+  } finally { requests.stop(); for (const sessionId of attached) await page.cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined); }
 }
 
-async function sealedFill(page: SealedFillPage, broker: SealedFillBroker, rawRequest: unknown, now: Date, options: SealedFillOptions, attached: string[]): Promise<VaultHostFillResult> {
+async function sealedFill(page: SealedFillPage, broker: SealedFillBroker, rawRequest: unknown, now: Date, options: SealedFillOptions, attached: string[], quiet: () => boolean): Promise<VaultHostFillResult> {
   let document: string | null = null;
   const result = answering(() => document);
   const parsed = vaultHostFillRequestSchema.safeParse(rawRequest);
@@ -408,7 +455,9 @@ async function sealedFill(page: SealedFillPage, broker: SealedFillBroker, rawReq
   // session scripted (freshDocument: false) is filled as it is, so a login that lives in one document keeps its step.
   const reloaded = request.freshDocument !== false;
   if (reloaded && await formResult(page)) return result("BLOCKED", "RELOAD_WOULD_RESUBMIT");
-  document = reloaded ? await freshDocument(page, claims.frameId, options.reloadTimeoutMs ?? VAULT_FILL_RELOAD_TIMEOUT_MS) : (await readVaultTarget(page)).document ?? null;
+  const reloadMs = options.reloadTimeoutMs ?? VAULT_FILL_RELOAD_TIMEOUT_MS;
+  const drawnBy = Date.now() + reloadMs;
+  document = reloaded ? await freshDocument(page, claims.frameId, reloadMs) : (await readVaultTarget(page)).document ?? null;
   if (reloaded && !document) return result("BLOCKED", "NO_FRESH_DOCUMENT");
   const after = await sameTarget();
   if (after !== "OK") return after === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", after);
@@ -426,6 +475,12 @@ async function sealedFill(page: SealedFillPage, broker: SealedFillBroker, rawReq
     at = (role) => found.at.get(role)!;
   } else {
     const top: Where = { sessionId: page.sessionId, contextId: await isolatedWorld(page, claims.frameId) };
+    // shortcut: one-time codes (computed for the call's start) and cards (the branch above) are looked for once; wait for them too if a reloaded page draws them late.
+    if (reloaded && request.mode !== "TOTP") {
+      if (!await fieldsDrawn(page, top, roles, drawnBy, quiet, options.lateFieldWaitMs ?? VAULT_LATE_FIELD_WAIT_MS)) return result("BLOCKED", "NO_FRESH_DOCUMENT");
+      const drawn = await sameTarget();
+      if (drawn !== "OK") return drawn === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", drawn);
+    }
     const roleAt = new Map<Role, Where>();
     at = (role) => roleAt.get(role) ?? top;
     for (const role of roles) {
@@ -585,7 +640,7 @@ async function typeIn(page: SealedFillPage, at: (role: Role) => Where, roles: Ro
  * the inbox key (returned as is) and to this call's one-time reply key (opened here only to type it). A broker refusal comes
  * back as its reason code (DAILY_CAP, EXPIRED, REVOKED, ORIGIN_MISMATCH, ...).
  */
-export async function runSealedSignup(page: SealedFillPage, broker: SealedFillBroker, rawRequest: unknown, options: SealedFillOptions = {}): Promise<VaultHostFillResult> {
+async function runSealedSignup(page: SealedFillPage, broker: SealedFillBroker, rawRequest: unknown, options: SealedFillOptions, quiet: () => boolean): Promise<VaultHostFillResult> {
   let document: string | null = null;
   const result = answering(() => document);
   const parsed = vaultHostSignupRequestSchema.safeParse(rawRequest);
@@ -598,12 +653,19 @@ export async function runSealedSignup(page: SealedFillPage, broker: SealedFillBr
   if (before !== "OK") return result("ORIGIN_MISMATCH", before);
   const reloaded = request.freshDocument !== false;
   if (reloaded && await formResult(page)) return result("BLOCKED", "RELOAD_WOULD_RESUBMIT");
-  document = reloaded ? await freshDocument(page, request.frameId, options.reloadTimeoutMs ?? VAULT_FILL_RELOAD_TIMEOUT_MS) : (await readVaultTarget(page)).document ?? null;
+  const reloadMs = options.reloadTimeoutMs ?? VAULT_FILL_RELOAD_TIMEOUT_MS;
+  const drawnBy = Date.now() + reloadMs;
+  document = reloaded ? await freshDocument(page, request.frameId, reloadMs) : (await readVaultTarget(page)).document ?? null;
   if (reloaded && !document) return result("BLOCKED", "NO_FRESH_DOCUMENT");
   const after = await sameTarget();
   if (after !== "OK") return after === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", after);
   const roles: Role[] = request.roles;
   const top: Where = { sessionId: page.sessionId, contextId: await isolatedWorld(page, request.frameId) };
+  if (reloaded) {
+    if (!await fieldsDrawn(page, top, roles, drawnBy, quiet, options.lateFieldWaitMs ?? VAULT_LATE_FIELD_WAIT_MS)) return result("BLOCKED", "NO_FRESH_DOCUMENT");
+    const drawn = await sameTarget();
+    if (drawn !== "OK") return drawn === "NOT_ELIGIBLE" ? result("BLOCKED", "NO_WEB_ORIGIN") : result("ORIGIN_MISMATCH", drawn);
+  }
   const constraints = new Map<Role, Record<string, unknown>>();
   const late = new Set<Role>();
   for (const role of roles) {

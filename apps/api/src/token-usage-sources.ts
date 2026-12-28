@@ -76,7 +76,7 @@ export function gatewayLogEvent(log: GatewayRequestLog, updatedAt: string): Syst
     ttftMs: log.firstTokenMs, durationMs: log.latencyMs, updatedAt,
     route: "GATEWAY", accountKey: log.accountId,
     costUsd: log.costUsd ?? (log.provider === "ANTIGRAVITY" ? geminiCostUsd({ promptTokens: log.inputTokens, cachedTokens: log.cachedInputTokens,
-      outputTokens: log.outputTokens, thoughtsTokens: log.reasoningTokens }, log.model)
+      outputTokens: log.outputTokens, thoughtsTokens: log.reasoningTokens }, log.model, Date.parse(log.requestedAt))
       : log.provider === "CODEX" ? costUsd(log, log.model, log.serviceTier) : null),
     tokensCacheRead: log.cachedInputTokens,
     tokensCacheWrite: log.cacheCreationTokens ?? null
@@ -124,7 +124,7 @@ const claudeUsageSchema = z.object({
   schema: z.literal(2),
   generatedAt: z.string().datetime(),
   profiles: z.array(z.object({ profileId: z.string().max(80), email: z.string().max(200).nullable(),
-    lastSessionIds: z.array(z.string().max(120)).max(500).optional() })).max(200),
+    lastSessionIds: z.array(z.string().max(120)).optional() })).max(200),
   messages: z.array(z.object({
     id: z.string().max(120), at: z.string().datetime(), sessionId: z.string().max(120).nullable(), model: z.string().max(160),
     requestId: z.string().max(120).nullable(), inputTokens: count, cacheReadInputTokens: count, cacheCreationInputTokens: count,

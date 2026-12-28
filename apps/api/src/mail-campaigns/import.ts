@@ -30,10 +30,8 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-const ADDRESS_HEADER = /^(e-?mail(\s*address)?|mail|address|διεύθυνση(\s*email)?|email_address)$/i;
-const NAME_HEADER = /^(name|full\s*name|όνομα|ονοματεπώνυμο|company|εταιρεία)$/i;
-const FIRST_HEADER = /^(first\s*_?name|firstname|όνομα)$/i;
-const LAST_HEADER = /^(last\s*_?name|lastname|surname|επώνυμο)$/i;
+/** The CSV columns the caller names by their exact header (Φ3 (10): no header word decides); the address column is otherwise found by its contents. */
+export interface CsvColumns { address?: string; name?: string; firstName?: string; lastName?: string }
 const attributeKey = (header: string) => header.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/[^A-Za-z0-9]+(.)?/g, (_, next: string | undefined) => (next ?? "").toUpperCase())
   .replace(/^[^A-Za-z]+/, "").replace(/^[A-Z]/, (first) => first.toLowerCase()).slice(0, 40);
 
@@ -50,22 +48,28 @@ function collect(entries: Array<{ address: string; name: string; attributes: Rec
   return { contacts, invalid, duplicates };
 }
 
-export function contactsFromCsv(text: string): ParsedContacts {
+export function contactsFromCsv(text: string, columns: CsvColumns = {}): ParsedContacts {
   const rows = parseCsv(text);
   if (!rows.length) return { contacts: [], invalid: 0, duplicates: 0 };
   const headers = rows[0]!.map((cell) => cell.trim());
-  let addressColumn = headers.findIndex((header) => ADDRESS_HEADER.test(header));
-  const hasHeader = addressColumn >= 0 || !headers.some((cell) => cell.includes("@"));
-  if (addressColumn < 0) addressColumn = (hasHeader ? rows[1] : rows[0])?.findIndex((cell) => cell.includes("@")) ?? -1;
-  if (addressColumn < 0) throw new Error("No e-mail column found: name it email, or put the addresses in a column of their own.");
-  const nameColumn = hasHeader ? headers.findIndex((header) => NAME_HEADER.test(header)) : -1;
-  const firstColumn = hasHeader ? headers.findIndex((header) => FIRST_HEADER.test(header)) : -1;
-  const lastColumn = hasHeader ? headers.findIndex((header) => LAST_HEADER.test(header)) : -1;
+  const named = (header: string | undefined) => {
+    if (header === undefined) return -1;
+    const index = headers.indexOf(header.trim());
+    if (index < 0) throw new Error(`No column "${header}" in the CSV's first row: ${headers.join(", ")}.`);
+    return index;
+  };
+  // Without a named one, the address column is the one with the most cells that are addresses.
+  const counts = headers.map((_, index) => rows.filter((row) => normalizeMailAddress(row[index] ?? "")).length);
+  const best = Math.max(...counts);
+  const addressColumn = columns.address !== undefined ? named(columns.address) : best > 0 ? counts.indexOf(best) : -1;
+  if (addressColumn < 0) throw new Error("No e-mail column found: put the addresses in a column of their own, or name it in columns.address.");
+  const hasHeader = !normalizeMailAddress(headers[addressColumn] ?? "");
+  const nameColumn = named(columns.name), firstColumn = named(columns.firstName), lastColumn = named(columns.lastName);
   const used = new Set([addressColumn, nameColumn, firstColumn, lastColumn]);
-  const attributeColumns = hasHeader ? headers.map((header, index) => [index, attributeKey(header)] as const).filter(([index, key]) => !used.has(index) && key).slice(0, 40) : [];
+  const attributeColumns = hasHeader ? headers.map((header, index) => [index, attributeKey(header)] as const).filter(([index, key]) => !used.has(index) && key) : [];
   return collect((hasHeader ? rows.slice(1) : rows).map((row) => {
     const name = nameColumn >= 0 ? row[nameColumn] ?? "" : [firstColumn >= 0 ? row[firstColumn] : "", lastColumn >= 0 ? row[lastColumn] : ""].filter(Boolean).join(" ");
-    const attributes = Object.fromEntries(attributeColumns.map(([index, key]) => [key, (row[index] ?? "").trim().slice(0, 500)]).filter(([, value]) => value));
+    const attributes = Object.fromEntries(attributeColumns.map(([index, key]) => [key, (row[index] ?? "").trim()]).filter(([, value]) => value));
     return { address: row[addressColumn] ?? "", name, attributes };
   }));
 }

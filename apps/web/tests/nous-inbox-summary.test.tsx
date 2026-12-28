@@ -9,7 +9,7 @@ import { liveRuntime } from "../src/live/live-runtime.js";
 import { readNeedsYouCards } from "./needs-you-cards.mjs";
 
 const apiMock = vi.hoisted(() => ({
-  inbox: vi.fn(), inboxThread: vi.fn(async () => ({ thread: null, events: [] })), actInbox: vi.fn(),
+  inbox: vi.fn(), inboxThread: vi.fn(async () => ({ thread: {}, events: [] })), actInbox: vi.fn(),
   notificationsPending: vi.fn(async () => ({ total: 0, bySource: {}, byRoom: {}, byPane: {}, latest: [] })), notifications: vi.fn(async () => ({ notifications: [] })),
   nousPaneBoard: vi.fn(async () => ({ board: { rooms: [], settings: {} } })),
   // Pane-report text renders AgentFileMentions, which reads the Agent Files index.
@@ -57,7 +57,7 @@ describe("Nous › Inbox tabs: no dead controls (plan clipboard:LkwKdOOh2mXK ste
     const shown = card.querySelector(".inbox-thread-report")!;
     expect(shown.textContent).toBe(answer);
     // The answer is the card's first block after its heading (the progress line and the bar), before tickets, asks and buttons.
-    expect(shown.previousElementSibling?.matches("progress, .inbox-thread-head")).toBe(true);
+    expect(shown.previousElementSibling?.matches(".inbox-work, .inbox-thread-head")).toBe(true);
     expect(card.querySelector(".inbox-thread-head")!.textContent).toContain("Done · 100%: Plan done: step 6");
   });
 });
@@ -79,7 +79,7 @@ describe("Nous › Inbox: a one-card Thread's History", () => {
     const agent = card("notification:agent000001", { body: "The Apple enrolment form asks for your legal name, phone and home address, which I do not have.",
       payload: { ask: { question: "Fill your details on the identity page, then Continue", options: ["Go now", "Failed"], recommended: "Go now", answer: { kind: "PANE" } } } });
     for (const [item, others] of [[copilot, []], [agent, [event(agent, "PROGRESS", { title: "Dana reported", body: "Waiting on the identity page." })]]] as const) {
-      apiMock.inboxThread.mockResolvedValueOnce({ thread: null, events: [event(item, "ALERT"), event(item, "ASK"), ...others] } as never);
+      apiMock.inboxThread.mockResolvedValueOnce({ thread: {}, events: [event(item, "ALERT"), event(item, "ASK"), ...others] } as never);
       resetNotificationStore("user:me");
       apiMock.inbox.mockResolvedValue({ threads: [thread(item.id, { title: `Thread ${item.title}`, waitingFor: "OPERATOR", openAsks: [event(item, "ASK", { ask: { open: true, forOperator: true, kind: "QUESTION", options: [] } as never })] })],
         cursor: null, summary: { operator: 1, unseen: 0, working: 0, held: 0, tabs: { needs: 1, done: 0, updates: 0, requests: 0 } }, badge: 1, attention: true });

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { NOUS_GOAL_HISTORY_KINDS, type NousGoal, type NousGoalHistoryEntry, type NousGoalHistoryKind, type NousGoalHistoryPage, type NousGoalsView, type NousOverview } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockIconButton, DockNotice, DockState, useDockConfirm } from "../dock-kit/DockKit.js";
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Pause, Pencil, Play, Plus, RotateCcw, Target, Trash2, X } from "../ui-theme/app-icons.js";
 import { useNousUiIds, useNousUiState } from "./nous-ui-state.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Nous Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the operator's standing objectives in priority order, with
@@ -32,7 +34,7 @@ const isHistoryKind = (value: unknown): value is NousGoalHistoryKind | "ALL" => 
 function GoalHistory({ goalId, open, onToggle, onOpenPlan }: { goalId: string; open: boolean; onToggle: (open: boolean) => void; onOpenPlan?: (id: string) => void }) {
   // Each goal's kind stays as the operator left it (nous_msg:40a252b1); a kind the goal no longer has reads as All.
   const [kind, setKind] = useNousUiState<NousGoalHistoryKind | "ALL">(`goals.history.${goalId}`, "ALL", isHistoryKind);
-  const [page, setPage] = useState<NousGoalHistoryPage | null>(null);
+  const [page, setPage] = useKeptState<NousGoalHistoryPage>(kind === "ALL" ? `goals.history.${goalId}` : null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   // Only the newest request lands: a filter switched mid-read never shows the other filter's page.
@@ -46,7 +48,7 @@ function GoalHistory({ goalId, open, onToggle, onOpenPlan }: { goalId: string; o
       if (call === latest.current) setPage((current) => before && current ? { ...next, entries: [...current.entries, ...next.entries] } : next);
     } catch (err) { if (call === latest.current) setError(messageOf(err, "The work history could not be loaded.")); }
     finally { if (call === latest.current) setLoading(false); }
-  }, [goalId, kind]);
+  }, [goalId, kind, setPage]);
   useEffect(() => { if (open) void load(); }, [open, load]);
   useEffect(() => { if (page && kind !== "ALL" && !page.counts[kind]) setKind("ALL"); }, [page, kind, setKind]);
   const total = page ? Object.values(page.counts).reduce((sum, count) => sum + count, 0) : null;
@@ -86,7 +88,7 @@ function GoalHistoryEntry({ entry, onOpenPlan }: { entry: NousGoalHistoryEntry; 
 }
 
 export function NousGoals({ active, overview, onChanged, onOpenPlan }: { active: boolean; overview: NousOverview | null; onChanged?: () => void; onOpenPlan?: (id: string) => void }) {
-  const [view, setView] = useState<NousGoalsView | null>(null);
+  const [view, setView] = useKeptState<NousGoalsView>("goals");
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -97,14 +99,14 @@ export function NousGoals({ active, overview, onChanged, onOpenPlan }: { active:
   useNousUiIds("goals.history", goalIds);
   const load = useCallback(async () => {
     try { setView((await api.nousGoals()).view ?? null); } catch (err) { setError(messageOf(err, "The goals could not be loaded.")); }
-  }, []);
+  }, [setView]);
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
     const tick = async () => { if (!cancelled) await load(); };
     void tick();
-    const timer = window.setInterval(() => void tick(), 10_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const stopPoll = startVisiblePoll(() => void tick(), 10_000);
+    return () => { cancelled = true; stopPoll(); };
   }, [active, load]);
   const act = async (work: () => Promise<unknown>, fallback: string) => {
     setBusy(true);

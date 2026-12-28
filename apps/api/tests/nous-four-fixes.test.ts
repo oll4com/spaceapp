@@ -3,6 +3,7 @@ import { createNousProviderCatalog } from "../src/nous/providers.js";
 import { SPACE_DEFECT_NOTE, spaceDefectNote } from "../src/nous/lessons.js";
 import { createNousTools, isClosedPane, sendWorkKeys, type NousToolDeps } from "../src/nous/tools.js";
 import type { Pane, Room } from "@space/contracts";
+import { OWN_SAVE_NOTE } from "../src/nous/work-own-save.js";
 
 const room: Room = {
   id: "room:dev",
@@ -252,6 +253,7 @@ describe("Four SpaceApp fixes", () => {
         paneLastWorkReport: async () => ({
           status: "DONE",
           summary: "Task complete",
+          left: [],
           at: new Date().toISOString()
         } as never),
         paneLastReport: async () => ({
@@ -337,7 +339,7 @@ describe("Four SpaceApp fixes", () => {
         "send_to_pane",
         expect.objectContaining({
           panes: ["pane:new_open"],
-          text: "echo hello"
+          text: `echo hello${OWN_SAVE_NOTE}`
         }),
         expect.anything()
       );

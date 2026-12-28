@@ -1,6 +1,6 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import Fastify from "fastify";
 import type { AgentRuntimeRegistry } from "@space/contracts";
 import { describe, expect, it, vi } from "vitest";
@@ -144,6 +144,35 @@ describe("CLI credential status cache", () => {
       expect(probe).toHaveBeenCalledTimes(2);
     } finally {
       await rm(commandDir, { recursive: true, force: true });
+    }
+  });
+
+  it("on the desktop, sees a CLI its pane just installed at the next registry refresh", async () => {
+    const data = await mkdtemp(join(tmpdir(), "space-desktop-cli-"));
+    const tool = join(data, "cli-tools/gemini");
+    vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "x".repeat(32));
+    vi.stubEnv("PATH", "/nonexistent");
+    vi.stubEnv("HOME", data);
+    try {
+      await mkdir(join(data, "cli-bin"));
+      await writeFile(join(data, "cli-bin/gemini-vscode-parity"), "", { mode: 0o755 });
+      await writeFile(join(data, "cli-bin/qwen-vscode-parity"), "#!/bin/sh\nexit 64\n", { mode: 0o755 });
+      let nowMs = 0;
+      const cache = createCliRuntimeRegistryCache({ ...getApiConfig({ SPACE_CLI_ENABLED: "true", SPACE_CLI_COMMAND_PATH: join(data, "cli-bin") }), publicDistribution: true }, { now: () => nowMs });
+      const reason = async () => findRuntime(await cache.read(), "cli:gemini")?.statusReason;
+      expect(await reason()).toBe("Gemini CLI is not installed on this computer yet. Open it for the next step.");
+      const qwen = findRuntime(await cache.read(), "cli:qwen");
+      expect([qwen?.authState, qwen?.statusReason]).toEqual(["SETUP_REQUIRED", "Qwen Code CLI is not installed on this computer yet. Open it for the next step."]);
+
+      const binary = join(tool, "1.0.0/agy");
+      await mkdir(dirname(binary), { recursive: true });
+      await writeFile(binary, "", { mode: 0o755 });
+      await writeFile(join(tool, "current"), "1.0.0");
+      nowMs += 10_001;
+      expect(await reason()).toBe("Gemini is ready.");
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(data, { recursive: true, force: true });
     }
   });
 });

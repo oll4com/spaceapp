@@ -7,7 +7,7 @@ import {
   vaultDelegationCertificateSchema, vaultDigest, verifyVaultCertificate, verifyVaultMessage, vaultOperatorRequestMessage,
   vaultSignupGrantCertificateSchema, vaultSignupGrantIdSchema, vaultSignupGrantRequestSchema, VAULT_SIGNUP_GRANT_LIMITS, VAULT_BROKER_API_MAX_BYTES,
   vaultItemBatchRequestSchema, vaultItemDeleteRequestSchema, vaultSiteCheckRequestSchema, type VaultAuditEvent, type VaultOperatorSignedKind,
-  newVaultHandle, vaultHandoffKeyCreateRequestSchema, vaultHandoffKeyIdSchema, vaultHandoffKeyRevealRequestSchema, vaultHandoffKeyUpdateRequestSchema
+  newVaultHandle, vaultHandoffKeyCreateRequestSchema, vaultHandoffKeyIdSchema, vaultHandoffKeyRevealRequestSchema, vaultHandoffKeyUpdateRequestSchema, type GatewayFreeKeyProvider
 } from "@space/contracts";
 import { VaultConflictError, type PostgresVaultRepository, type VaultState } from "@space/db";
 import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js";
@@ -59,7 +59,7 @@ export interface VaultRouteDependencies {
   /** Seals the API keys the operator hands to agents (server-readable by design, unlike logins). */
   crypto: ConnectorCrypto;
   /** A key just added (Space Gateway takes the free ones). */
-  keySaved?(owner: string, key: { label: string; value: string }): void;
+  keySaved?(owner: string, key: { label: string; value: string; gatewayProvider: GatewayFreeKeyProvider | null }): void;
 }
 
 export function registerVaultRoutes(app: FastifyInstance, deps: VaultRouteDependencies): void {
@@ -374,11 +374,11 @@ export function registerVaultRoutes(app: FastifyInstance, deps: VaultRouteDepend
     const id = newVaultHandle("vault_key");
     const createdAt = new Date();
     const expiresAt = body.expiresInHours === null ? null : new Date(createdAt.getTime() + body.expiresInHours * 3_600_000).toISOString();
-    const stored = await repository().addHandoffKey(owner, { id, label: body.label, valueSealed: deps.crypto.seal(body.value, connectorSealContext("vault-handoff-key", owner, id)), expiresAt, kept: body.kept });
+    const stored = await repository().addHandoffKey(owner, { id, label: body.label, valueSealed: deps.crypto.seal(body.value, connectorSealContext("vault-handoff-key", owner, id)), expiresAt, kept: body.kept, gatewayProvider: body.gatewayProvider });
     if (!stored) throw new GitControlError("VAULT_KEY_NOT_STORED", "The key could not be stored.", 409);
     await repository().appendAudit(owner, { actor: "OPERATOR", action: "KEY_HANDOFF", result: "OK", reason: "ADDED" });
-    deps.keySaved?.(owner, { label: body.label, value: body.value });
-    return reply.code(201).send({ key: { id, label: body.label, createdAt: createdAt.toISOString(), expiresAt, takenAt: null, takenByPaneId: null, usedAt: null, usedByPaneId: null, hasValue: true, kept: body.kept, savedBy: null } });
+    deps.keySaved?.(owner, { label: body.label, value: body.value, gatewayProvider: body.gatewayProvider });
+    return reply.code(201).send({ key: { id, label: body.label, createdAt: createdAt.toISOString(), expiresAt, takenAt: null, takenByPaneId: null, usedAt: null, usedByPaneId: null, hasValue: true, kept: body.kept, savedBy: null, gatewayProvider: body.gatewayProvider } });
   });
   app.get(route("/keys"), routeOptions, async (request) => ({ keys: await repository().listHandoffKeys(await deps.owner(request)) }));
   app.delete(route("/keys/:id"), routeOptions, async (request) => {
@@ -401,9 +401,11 @@ export function registerVaultRoutes(app: FastifyInstance, deps: VaultRouteDepend
     const { id } = parseQuery(z.object({ id: vaultHandoffKeyIdSchema }).strict(), request.params);
     const body = parseBody(vaultHandoffKeyUpdateRequestSchema, request.body);
     const valueSealed = deps.crypto.seal(body.value, connectorSealContext("vault-handoff-key", owner, id));
-    if (!await repository().updateHandoffKey(owner, id, { label: body.label, valueSealed, kept: body.kept })) keyGone();
+    // An older tab sends no gatewayProvider: the stored one stays.
+    const gatewayProvider = body.gatewayProvider !== undefined ? body.gatewayProvider : (await repository().listHandoffKeys(owner)).find((key) => key.id === id)?.gatewayProvider ?? null;
+    if (!await repository().updateHandoffKey(owner, id, { label: body.label, valueSealed, kept: body.kept, gatewayProvider })) keyGone();
     await repository().appendAudit(owner, { actor: "OPERATOR", action: "KEY_HANDOFF", result: "OK", reason: "EDITED" });
-    deps.keySaved?.(owner, { label: body.label, value: body.value });
+    deps.keySaved?.(owner, { label: body.label, value: body.value, gatewayProvider });
     return { updated: true };
   });
 

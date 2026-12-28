@@ -60,7 +60,7 @@ describe("Nous's duty steps", () => {
   it("holds a turn's next open once while the pane it opened waits for a brief held once; a sent brief or a second open passes", async () => {
     let opens = 0;
     const execute = withDutySteps(async (name, args) => name === "space_open_panes" ? done(`Opened 1 pane: P${++opens} (pane:po${opens}). They connect in a few seconds.`)
-      : (args as { text: string }).text === "held" ? { ok: false, refused: true, display: "Held once: the sign-up names no address", result: "The brief has the pane sign up and names no address." }
+      : (args as { text: string }).text === "held" ? { ok: false, refused: true, heldOnce: true, display: "The sign-up names no address", result: "The brief has the pane sign up and names no address." }
       : (args as { text: string }).text === "busy" ? { ok: false, refused: true, display: "Not sent: busy pane", result: "Busy-pane guard" } : done("Sent"));
     const ctx = { owner: "user:brief-held", callId: "c", traceId: "t", turnId: "nous_turn:bh1" };
     const open = () => execute("space_open_panes", { room: "Dino", panes: [{ type: "claude", count: 1 }] }, ctx);
@@ -95,8 +95,10 @@ describe("Nous's duty steps", () => {
     expect(dutySteps("space_copilot_brief", { room: "Alex", pane: "Leo", text: "Check alert" }, turn, { ...done("Briefed"), meta: copilotPaneMeta({ id: "pane:mon1", mode: "MONITORING_COPILOT" }) })[0])
       .toEqual(["copilot", { by: "nous turn", turnId: "nous_turn:t1", status: "DONE", action: "brief", copilot: "MONITORING", room: "Alex", pane: "pane:mon1" }]);
     expect(dutySteps("space_copilot_items", {}, turn, { ...done("Unchanged since your last read"), meta: copilotItemsMeta([
-      { copilot: "MAIL", kind: "REVIEW", paneId: "pane:m1" }, { copilot: "MAIL", kind: "CAMPAIGN_PAUSED", paneId: "pane:m1" }, { copilot: "MONITORING", kind: "BRIEF_PENDING", paneId: "pane:mon1" }
-    ]) })[0]![1]).toMatchObject({ action: "items", open: { MAIL: 1, MONITORING: 1 }, panes: { "pane:m1": "MAIL", "pane:mon1": "MONITORING" } });
+      { copilot: "MAIL", kind: "REVIEW", id: "mailrev:r1", paneId: "pane:m1" }, { copilot: "MAIL", kind: "CAMPAIGN_PAUSED", id: "mcamp:c1", paneId: "pane:m1" }, { copilot: "MONITORING", kind: "BRIEF_PENDING", id: "b1", paneId: "pane:mon1" },
+      // Step log 23/12 (RED copilot MAIL): mailrev:773bsmBSbKLI waited on the operator's open nous_decision:220ecd6c for hours.
+      { copilot: "MAIL", kind: "REVIEW", id: "mailrev:asked", paneId: "pane:m1" }
+    ], [{ action: { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:asked", paneId: "pane:m1", decision: "approve" } }]) })[0]![1]).toMatchObject({ action: "items", open: { MAIL: 1, MONITORING: 1 }, panes: { "pane:m1": "MAIL", "pane:mon1": "MONITORING" } });
     expect(dutySteps("space_goal_update", { goal: "nous_goal:g1", progress: 40 }, turn, done())).toEqual([["goal", expect.objectContaining({ goal: "nous_goal:g1", progress: 40 })]]);
     expect(dutySteps("space_programs", { action: "list" }, turn, done())).toEqual([]);
     expect(dutySteps("space_programs", { action: "upsert", entry: { id: "nvidia-inception", status: "APPLIED", nextAction: "Answer\nthe form", expectedReplyBy: "2026-12-05" } }, turn, done())[0]![1])

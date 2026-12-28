@@ -84,10 +84,15 @@ function saveState(nowMs: number): void {
 /** The operator-only queue command a text asks for: `promote` or `approve:<ticket>`; null for anything else. */
 export function queueOperatorOp(raw: string): string | null {
   const text = withoutNegatedRelease(raw);
-  const approve = /space-queue\s+approve\s+(q-\d{8}-\d{6}-[0-9a-f]{4})\b/i.exec(text);
-  if (approve) return `approve:${approve[1]}`;
-  return /space-queue\s+promote\b/i.test(text) ? "promote" : null;
+  const commands = queueCommands(text);
+  const approve = commands.find(({ verb, ticket }) => verb === "approve" && ticket);
+  if (approve) return `approve:${approve.ticket}`;
+  return commands.some(({ verb }) => verb === "promote") ? "promote" : null;
 }
+
+/** Every `space-queue <verb> [ticket]` written in a text, in order. */
+export const queueCommands = (text: string): Array<{ verb: string; ticket: string | null }> =>
+  [...text.matchAll(/space-queue\s+([a-z]+(?:-[a-z]+)*)\b(?:\s+(q-\d{8}-\d{6}-[0-9a-f]{4})\b)?/gi)].map((match) => ({ verb: match[1]!.toLowerCase(), ticket: match[2] ?? null }));
 
 /** Signs a five-minute grant for exactly `op`; `by` names the authorization (kept in the queue's audit log). */
 export function signQueueOperatorGrant(op: string, by: string, nowMs = Date.now()): string {
@@ -193,6 +198,9 @@ function noteOperatorLine(paneId: string, nowMs: number, text: string): void {
 // Operator 8/11 20:08 BKK: who prompted each pane last (Space's prompts: space-prompts.ts).
 /** Whether the operator in person sent this pane its newest prompt (the pane works or answered for them). */
 export const operatorPromptedLast = (paneId: string): boolean => (operatorLineAt.get(paneId) ?? -Infinity) > lastSpacePromptAt(paneId);
+/** `operatorPromptedLast` while it still says something: a line older than OPERATOR_ORDER_MS holds nothing (operator 22/12), for readers that know no turn state. */
+export const operatorPromptedRecently = (paneId: string, nowMs = Date.now()): boolean =>
+  operatorPromptedLast(paneId) && nowMs - operatorLineAt.get(paneId)! < OPERATOR_ORDER_MS;
 /** What the operator in person typed into this pane in the last OPERATOR_ORDER_MS, while they (not Space) prompted it last; [] otherwise. */
 export const operatorLinesSince = (paneId: string, nowMs = Date.now()): string[] => !operatorPromptedLast(paneId) ? []
   : (operatorLines.get(paneId) ?? []).filter((line) => nowMs - line.at < OPERATOR_ORDER_MS).map((line) => line.text);
@@ -200,19 +208,18 @@ export const operatorLinesSince = (paneId: string, nowMs = Date.now()): string[]
 export const operatorHeldPanes = (nowMs = Date.now()): string[] => [...operatorLineAt].filter(([, at]) => nowMs - at < OPERATOR_TURN_GRACE_MS).map(([paneId]) => paneId);
 /** When this pane last got a prompt from anyone (the operator in person or Space), -Infinity when it never got one. */
 export const lastPromptAt = (paneId: string): number => Math.max(operatorLineAt.get(paneId) ?? -Infinity, lastSpacePromptAt(paneId));
-/** The reasons that rest on the operator's own prompt (operatorPaneReason, operatorWorkHold). */
+/** Who prompted the pane, however long ago: it holds a pane only with "Close your own panes too" off (operatorPaneReason); every other hold is operatorWorkHold's. */
 export const operatorPromptReason = (paneId: string): string | null =>
   operatorPromptedLast(paneId) ? "the operator prompted it last" : operatorFirst.has(paneId) ? "the operator gave it its first prompt" : null;
 /**
  * Plan clipboard:CTVaL1V3kAFM decision A (operator 28/11: Nous's work went into the operator's own pane with no guard): why this pane takes no
- * work from Nous now, null when it may. Only a pane they prompted (one they only opened takes work, as a pane Nous just opened must), while its
- * turn runs and OPERATOR_TURN_GRACE_MS after it settled or they last typed there. Then it is free capacity again, as the load hand-out reads it
- * (their rule of 21/11, nous_msg:694ff0a9), so the board lists no pane the send refuses.
+ * work from Nous now, null when it may. Only a pane they prompted last, while its turn runs and OPERATOR_TURN_GRACE_MS after it settled or they
+ * last typed there; then it is a pane like any other, so the board lists no pane the send refuses. Operator 22/12: a line they once typed (their
+ * first prompt, a last prompt of days ago) is no standing rule; standing rules are settings, saved memory and lessons.
  */
 export function operatorWorkHold(paneId: string, working: boolean, since: string | null, nowMs = Date.now(), graceMs = OPERATOR_TURN_GRACE_MS): string | null {
-  const why = operatorPromptReason(paneId);
   const settled = Math.max(Date.parse(since ?? "") || -Infinity, operatorLineAt.get(paneId) ?? -Infinity);
-  return why && (working || nowMs - settled < graceMs) ? why : null;
+  return operatorPromptedLast(paneId) && (working || nowMs - settled < graceMs) ? "the operator prompted it last" : null;
 }
 /** How long after its turn settled, or they last typed there, a pane the operator prompted stays theirs to close (operatorCloseHold). */
 // Operator 13/12: the owner's "Close unused browsers and CLI panes after" (browserIdle) sets it; this is its default.
@@ -230,7 +237,8 @@ export function operatorCloseHold(pane: Pick<Pane, "id" | "mode" | "createdAt">,
 export const OPERATOR_FRESH_PANE_MS = 30 * 60_000;
 /**
  * Operator 21/11 23:27 BKK nous_msg:63896af5 («σταματα ν αμου κλεινεις πραθυρα antigravity που δουλευω εγω στο room dino»: Dino/Finn closed 75 s after
- * the operator opened it, at "Needs input"): why this pane is the operator's own and never Nous's to close or list as finished, null when it is not.
+ * the operator opened it, at "Needs input"): why this pane is the operator's own, null when it is not. A fresh pane they opened, or with "Close your
+ * own panes too" off any pane they prompted; with it on, operatorCloseHold bounds the prompt to their time on the pane.
  */
 export function operatorPaneReason(pane: Pick<Pane, "id" | "mode" | "createdAt">, nowMs = Date.now(), afterOperatorGrace = false): string | null {
   // afterOperatorGrace: the load hand-out (nous_msg:694ff0a9) may give work to a pane the operator prompted once their turn's grace passed.
@@ -322,6 +330,7 @@ export function registerQueueOperatorGrantRoute(app: FastifyInstance, deps: {
     const bridge = await deps.requireBridge(request, reply);
     if (!bridge) return reply;
     const op = (request.body as { op?: unknown } | undefined)?.op;
+    // format: id-prefix
     if (typeof op !== "string" || !/^(?:promote|approve:q-\d{8}-\d{6}-[0-9a-f]{4}|default-target:(?:dev|stable))$/.test(op)) {
       return reply.code(400).send({ error: { code: "INVALID_OP", message: "op is promote, approve:<ticket> or default-target:<dev|stable>." } });
     }

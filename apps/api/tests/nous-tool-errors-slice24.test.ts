@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Artifact, ClipboardItem, Pane, Room } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
 import { createNousFiles } from "../src/nous/files.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 /** Daily Nous errors 17/12 slice 24 (plan u12rAdMAMnkE): the 7-day samples' causes, each now done, or a hold that names the next call. */
@@ -55,9 +55,12 @@ describe("Daily Nous errors 17/12 slice 24", () => {
   });
 
   it("holds a set-returning function in CASE: PostgreSQL's hint names the LATERAL fix", async () => {
-    const query = vi.fn(async () => { throw Object.assign(new Error("Postgres: set-returning functions are not allowed in CASE (code 0A000)\nHint: You might be able to move the set-returning function into a LATERAL FROM item."), { dbCode: "0A000" }); });
+    const query = vi.fn(async () => { throw Object.assign(new Error("Postgres: set-returning functions are not allowed in CASE (code 0A000)\nHint: You might be able to move the set-returning function into a LATERAL FROM item."), { dbCode: "0A000", dbHint: true }); });
     expect(await tools({ db: { query } as never }).execute("space_db_query", { sql: "SELECT CASE WHEN true THEN jsonb_object_keys('{}') END" }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("LATERAL") });
+    // The same code with no hint is Space's own error and keeps counting.
+    query.mockRejectedValue(Object.assign(new Error("Postgres: cached plan must not change result type (code 0A000)"), { dbCode: "0A000" }));
+    expect(await tools({ db: { query } as never }).execute("space_db_query", { sql: "SELECT 1" }, ctx)).not.toHaveProperty("refused");
   });
 
   it("holds a step of a plan that has no steps, naming addSteps", async () => {
@@ -70,7 +73,7 @@ describe("Daily Nous errors 17/12 slice 24", () => {
   it("holds an ask whose action types into a shell with no CLI runtime, naming the card instead", async () => {
     const ask = vi.fn();
     expect(await tools({ ask: ask as never }).execute("space_ask_operator", { category: "DIRECTION", title: "Apply the Pane Watch patch?", body: "Iris has the patch ready.",
-      recommendation: "Yes. Prediction: yes (80%)", checked: ["Iris's report"],
+      recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, checked: ["Iris's report"],
       action: { type: "PANE_TEXT", roomId: "Ops", paneId: "pane:yir7ug7O1_uC", text: "apply the patch", mode: "PROMPT" } }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("space_notify_operator") });
     expect(ask).not.toHaveBeenCalled();
@@ -94,9 +97,9 @@ describe("Daily Nous errors 17/12 slice 24", () => {
       ["space_ask_operator", "Iris is a terminal Space cannot type into, so this action could not run on the operator's yes. Ask without an action, or send the operator a card"],
       ["space_look", "No Agent Files or Media artifact artifact:xOCWdY-5gSix in your rooms. Newest: artifact:h33LjmYFJGIC (artifact_h33LjmYFJGIC.png)"],
       ["space_look", "No room of yours holds a pane pane:-mqppn4lz4eC, open or closed: name a pane by its name or an id the world or space_room_status shows."]
-    ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(true);
+    ] as const) expectStoredHolds(tool, [error]);
     // A bare-id tasks.get sample cannot be told from a real missing task, and other 0A000s are Space's: both keep counting.
-    expect(historicalToolHold("space_execute", "FAILED tasks.get: Task item was not found.\n{\"dotId\":\"dot:x\"}")).toBe(false);
-    expect(historicalToolHold("space_db_query", "Postgres: cached plan must not change result type (code 0A000)")).toBe(false);
+    expectStoredHolds("space_execute", [], ["FAILED tasks.get: Task item was not found.\n{\"dotId\":\"dot:x\"}"]);
+    expectStoredHolds("space_db_query", [], ["Postgres: cached plan must not change result type (code 0A000)"]);
   });
 });

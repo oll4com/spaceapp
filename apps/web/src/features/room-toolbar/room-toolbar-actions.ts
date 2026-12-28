@@ -1,6 +1,5 @@
-import type { Room } from "@space/contracts";
+import { panesTowardCap, type Room } from "@space/contracts";
 import type { AgentDashboardSummary } from "../agents-dashboard/dashboard-model.js";
-import type { SystemAnalyticsTab } from "../system-analytics/SystemAnalyticsWorkspace.js";
 import { sideSurfaceMeta } from "../docks/side-surface-meta.js";
 import type { SideSurface } from "../docks/dock-types.js";
 import type { SideSurfaces } from "../docks/useSideSurfaces.js";
@@ -29,7 +28,7 @@ import {
 } from "../ui-theme/app-icons.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import type { ToolbarPopovers } from "./useToolbarPopovers.js";
-import { serverModuleOn } from "../pane-visibility/server-modules.js";
+import { localOwner, publicInstall, serverModuleOn } from "../pane-visibility/server-modules.js";
 
 // The room toolbar's action catalog, in its default order. Users can hide and
 // reorder these; the Workspace menu, rails and overflow menus reuse them.
@@ -103,7 +102,6 @@ export interface RoomToolbarActionsContext {
     /** Space Gateway as a full-screen workspace page (ADMIN), next to the memory workspace. */
     isSpaceGatewayOpen: boolean;
     setIsSpaceGatewayOpen: (open: boolean) => void;
-    setSystemAnalyticsTab: (tab: SystemAnalyticsTab | null) => void;
     agentsDashboardSummary: AgentDashboardSummary | null;
     setIsAgentsDashboardOpen: (open: boolean) => void;
     resourceIndicatorsVisible: boolean;
@@ -143,7 +141,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
   const { isSnipToolOpen, setIsSnipToolOpen } = context.tools.snip;
   const { toolbarVpnRoute, vpnCityPending, rotateVpnCityFromToolbar } = context.tools.vpn;
   const {
-    isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, setSystemAnalyticsTab, agentsDashboardSummary,
+    isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, agentsDashboardSummary,
     setIsAgentsDashboardOpen, resourceIndicatorsVisible, toggleResourceIndicators, isDebugModeActive, debugModePending, toggleDebugMode, isDemoModeActive,
     setIsDemoModeActive, setAdminModeRequested, openHelp, openBenchmark, signOut, isServerActionsMenuOpen, setIsServerActionsMenuOpen,
     gatewayCompression, gatewayPaceCap
@@ -172,21 +170,20 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     ariaLabel: "Open memory workspace",
     icon: Brain,
     onClick: () => {
-      setSystemAnalyticsTab(null);
       setIsSpaceGatewayOpen(false);
       setIsMemoryWorkspaceOpen(true);
     },
     ariaExpanded: isMemoryWorkspaceOpen
   },
   // Space Gateway opens full screen like the memory workspace (operator request 2026-10-13); it left the Manage menu.
-  ...(role === "ADMIN" ? [{
+  // A public install runs no Space Gateway, so neither it nor its two toggles below are offered.
+  ...(role === "ADMIN" && !publicInstall() ? [{
     id: "space-gateway",
     label: "Space Gateway",
     title: "Open Space Gateway full screen: pooled accounts, API keys, request logs, routing and compression",
     ariaLabel: "Space Gateway",
     icon: Router,
     onClick: () => {
-      setSystemAnalyticsTab(null);
       setIsMemoryWorkspaceOpen(false);
       setIsSpaceGatewayOpen(true);
     },
@@ -435,7 +432,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     hideable: true
   },
   // Space Gateway compression for every CLI, chat and agent; the click asks for confirmation first.
-  ...(role === "ADMIN" && gatewayCompression.mode !== null ? [{
+  ...(role === "ADMIN" && !publicInstall() && gatewayCompression.mode !== null ? [{
     id: "gateway-compression",
     label: gatewayCompression.mode === "ON" ? "Turn off context compression" : "Turn on context compression",
     title: gatewayCompression.mode === "ON" ? "Turn off context compression" : "Turn on context compression",
@@ -447,7 +444,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     hideable: true
   } satisfies IconToolbarAction] : []),
   // Space Gateway pace cap: on, background work stops at each account's daily share of its week; the operator's turns always run.
-  ...(role === "ADMIN" && gatewayPaceCap.on !== null ? [{
+  ...(role === "ADMIN" && !publicInstall() && gatewayPaceCap.on !== null ? [{
     id: "gateway-pace-cap",
     label: gatewayPaceCap.on ? "Turn off pace cap" : "Turn on pace cap",
     title: gatewayPaceCap.on ? "Turn off pace cap: background work may use more than today's share of each account's week" : "Turn on pace cap: background work stops at today's share of each account's week",
@@ -482,7 +479,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         ariaControls: CHAT_LAUNCHER_MENU_ID,
         ariaExpanded: isChatLauncherOpen,
         ariaHasPopup: shellMode === "mobile" ? "dialog" as const : "menu" as const,
-        disabled: !isCodexEnabled || !selectedRoomId || panes.length >= 16
+        disabled: !isCodexEnabled || !selectedRoomId || panesTowardCap(panes) >= 16
       }]
     : []),
   {
@@ -505,7 +502,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         ariaLabel: "Add CLI ROOT",
         icon: ShieldCheck,
         onClick: () => void addRootAdminPane(),
-        disabled: !selectedRoomId || panes.length >= 16
+        disabled: !selectedRoomId || panesTowardCap(panes) >= 16
       },
       {
         id: "server-restart",
@@ -528,7 +525,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         ariaLabel: "Add browser pane",
         icon: modeIcons.BROWSER,
         onClick: () => addPane("BROWSER"),
-        disabled: !selectedRoomId || panes.length >= 16
+        disabled: !selectedRoomId || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("files")
@@ -542,7 +539,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addFilesPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("databases")
@@ -556,7 +553,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addDatabasesPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("appointments")
@@ -570,7 +567,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addAppointmentsPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("demos")
@@ -584,7 +581,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addDemosPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("jobs")
@@ -598,7 +595,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addJobApplyPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("mail")
@@ -612,7 +609,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addMailCopilotPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("marketing")
@@ -626,7 +623,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addMarketingCopilotPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("freelance")
@@ -640,7 +637,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addFreelanceCopilotPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("design")
@@ -654,7 +651,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addDesignPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("app-studio")
@@ -668,7 +665,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addAppStudioPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("video")
@@ -682,7 +679,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addVideoPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("security")
@@ -696,7 +693,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addSecurityCopilotPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("monitoring")
@@ -710,7 +707,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addMonitoringCopilotPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("engineer")
@@ -724,7 +721,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addEngineerCopilotPane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   // Plan clipboard:ProxdWUf5jYV step 5: an agent described in one prompt; the dialog loads on first use.
@@ -738,7 +735,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
       if (!activeRoom) return;
       void import("../custom-agents/CustomAgentDialog.js").then(({ openCustomAgentDialog }) => openCustomAgentDialog(activeRoom.id));
     },
-    disabled: !activeRoom || panes.length >= 16
+    disabled: !activeRoom || panesTowardCap(panes) >= 16
   },
   ...(!isPaneHidden("t3code")
     ? [{
@@ -751,7 +748,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
           if (!activeRoom) return;
           void addT3CodePane();
         },
-        disabled: !activeRoom || panes.length >= 16
+        disabled: !activeRoom || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("youtube")
@@ -762,7 +759,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         ariaLabel: "Add YouTube pane",
         icon: modeIcons.YOUTUBE,
         onClick: () => addPane("YOUTUBE"),
-        disabled: !selectedRoomId || panes.length >= 16
+        disabled: !selectedRoomId || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("vnc")
@@ -773,7 +770,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         ariaLabel: "Add VNC pane",
         icon: modeIcons.VNC,
         onClick: () => addPane("VNC"),
-        disabled: !selectedRoomId || panes.length >= 16
+        disabled: !selectedRoomId || panesTowardCap(panes) >= 16
       }]
     : []),
   ...(!isPaneHidden("live")
@@ -784,10 +781,10 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         ariaLabel: "Add Live audio pane",
         icon: modeIcons.LIVE,
         onClick: () => void addLivePane(),
-        disabled: !selectedRoomId || panes.length >= 16
+        disabled: !selectedRoomId || panesTowardCap(panes) >= 16
       }]
     : []),
-  {
+  ...(localOwner() ? [] : [{ // the desktop app has no VPN routes
     id: "vpn-city",
     label: `Change ${toolbarVpnRoute === "nord" ? "NordVPN" : toolbarVpnRoute === "mullvad" ? "Mullvad" : "VPN"} city`,
     title: `Change ${toolbarVpnRoute === "nord" ? "NordVPN" : toolbarVpnRoute === "mullvad" ? "Mullvad" : "VPN"} city`,
@@ -795,7 +792,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     icon: Globe,
     onClick: () => void rotateVpnCityFromToolbar(),
     disabled: vpnCityPending || !toolbarVpnRoute
-  },
+  }]),
   {
     id: "reload-room",
     label: "Reload window",
@@ -890,17 +887,6 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     icon: SlidersHorizontal,
     onClick: () => openManage("setup-connections")
   }, {
-    id: "system-analytics",
-    label: "System analytics",
-    title: "Live system telemetry, model performance, CPU & RAM, and CLI sessions",
-    ariaLabel: "System analytics",
-    icon: Monitor,
-    onClick: () => {
-      setIsMemoryWorkspaceOpen(false);
-      setIsSpaceGatewayOpen(false);
-      setSystemAnalyticsTab("overview");
-    }
-  }, {
     id: "system-services",
     label: "System services",
     title: "Inspect and control systemd services, background workers, and timers",
@@ -939,7 +925,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     ariaHasPopup: "dialog",
     hideable: false
   },
-  {
+  ...(localOwner() ? [] : [{
     id: "sign-out",
     label: "Sign out",
     title: "Sign out",
@@ -947,7 +933,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     icon: LogOut,
     onClick: () => void signOut(),
     hideable: false
-  },
+  }]),
   {
     id: "room-focus",
     label: isRoomFocusMode ? "Restore room" : "Maximize room",

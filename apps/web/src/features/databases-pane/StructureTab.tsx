@@ -228,7 +228,7 @@ export function StructureTab({
 
       {/* Add Column Modal */}
       {showAddColModal && (
-        <div className="db-modal-overlay">
+        <div className="db-modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAddColModal(false); }}>
           <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={addColTitleId}>
             <div className="db-modal-header">
               <span id={addColTitleId}>{t("Add Column to {name}", { name: tableMeta.name })}</span>
@@ -308,7 +308,7 @@ export function StructureTab({
 
       {/* Add Index Modal */}
       {showAddIdxModal && (
-        <div className="db-modal-overlay">
+        <div className="db-modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAddIdxModal(false); }}>
           <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={addIdxTitleId}>
             <div className="db-modal-header">
               <span id={addIdxTitleId}>{t("Create Index on {name}", { name: tableMeta.name })}</span>

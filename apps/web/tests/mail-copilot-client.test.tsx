@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailAccountSummary, MailActionLogEntry, MailLabel, MailMessage, MailThreadSummary } from "@space/contracts";
 import { Composer, MailClient, composeDraft, mailTime, replyRecipients } from "../src/features/mail-copilot-pane/MailClient.js";
+import { dispatchMailCopilotLiveEvent } from "../src/features/mail-copilot-pane/live-events.js";
 import { useMailbox } from "../src/features/mail-copilot-pane/useMailbox.js";
 
 const apiMock = vi.hoisted(() => ({
@@ -11,10 +12,10 @@ const apiMock = vi.hoisted(() => ({
 vi.mock("../src/api.js", () => ({ api: apiMock }));
 
 const accounts: MailAccountSummary[] = [
-  { email: "me@gmail.com", access: "full", inPane: true, unread: 2, error: null },
+  { email: "me@gmail.com", access: "full", inPane: true, unread: 2, total: 5, error: null },
   { email: "work@gmail.com", access: "read", inPane: true, unread: 0, error: null }
 ];
-const labels: MailLabel[] = [{ id: "INBOX", name: "Inbox", type: "system", unread: 2 }, { id: "STARRED", name: "Starred", type: "system", unread: null }, { id: "Clients", name: "Clients", type: "user", unread: 1 }];
+const labels: MailLabel[] = [{ id: "INBOX", name: "Inbox", type: "system", unread: 2, total: 5 }, { id: "STARRED", name: "Starred", type: "system", unread: null }, { id: "Clients", name: "Clients", type: "user", unread: 1 }];
 const now = new Date().toISOString();
 const rows: MailThreadSummary[] = [
   { account: "me@gmail.com", threadId: "t1", messageId: "m1", from: { name: "Anna", address: "anna@acme.com" }, subject: "Invoice", snippet: "Please find", receivedAt: now, unread: true, starred: false, hasAttachment: true, messageCount: 2, labelIds: ["INBOX", "UNREAD"] },
@@ -83,15 +84,18 @@ describe("MailClient", () => {
     expect(await screen.findByText("No Gmail account yet")).toBeTruthy();
   });
 
-  it("lowers the inbox unread badge at once when an unread conversation is read or archived", async () => {
+  it("counts every inbox conversation, read or not: reading keeps the badge, archiving lowers it at once (operator 22/12)", async () => {
     apiMock.mailThreads.mockResolvedValue({ threads: [{ ...rows[0]!, labels: [{ id: "Label_1", name: "Clients" }] }, rows[1]], nextPageToken: null, errors: [] });
     render(<Harness />);
     const list = await screen.findByRole("list", { name: "Inbox conversations" });
     const badge = () => screen.getByRole("tab", { name: /Inbox/ }).querySelector(".mc-label-count")?.textContent ?? null;
-    expect(badge()).toBe("2");
+    expect(badge()).toBe("5");
     fireEvent.click(within(list).getByRole("button", { name: "Unread: Anna: Invoice" }));
-    await waitFor(() => expect(badge()).toBe("1"));
+    await waitFor(() => expect(within(list).queryByRole("button", { name: "Unread: Anna: Invoice" })).toBeNull());
+    expect(badge()).toBe("5");
     expect(within(screen.getByRole("combobox", { name: "Show label" })).getByRole("option", { name: "Clients" })).toBeTruthy(); // its user label's count follows (was "Clients (1)")
+    fireEvent.click(await screen.findByRole("button", { name: "Archive conversation" }));
+    await waitFor(() => expect(badge()).toBe("4"));
     expect(apiMock.mailLabels).toHaveBeenCalledTimes(1); // no reload: counted locally
   });
 
@@ -121,6 +125,25 @@ describe("MailClient", () => {
     expect(box!.threads.find((row) => row.threadId === "t1")!.unread).toBe(true);
     expect(warn).toHaveBeenCalledWith("[mail-pane] mark read failed", expect.objectContaining({ threadId: "t1", message: "Gmail said no" }));
     warn.mockRestore();
+  });
+
+  it("reads the mailbox once more after a slow live refresh, never several at once", async () => {
+    function Probe() { useMailbox("pane:mail00001", true); return null; }
+    render(<Probe />);
+    await waitFor(() => expect(apiMock.mailThreads).toHaveBeenCalledTimes(1));
+    vi.useFakeTimers();
+    try {
+      let answer = () => {};
+      apiMock.mailThreads.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ threads: rows, nextPageToken: null, errors: [] }); }));
+      const event = async () => { dispatchMailCopilotLiveEvent({ paneId: "pane:mail00001" } as never); await act(() => vi.advanceTimersByTimeAsync(700)); };
+      await event(); await event(); await event();
+      expect(apiMock.mailThreads).toHaveBeenCalledTimes(2);
+      answer();
+      await act(() => vi.advanceTimersByTimeAsync(700));
+      expect(apiMock.mailThreads).toHaveBeenCalledTimes(3);
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(apiMock.mailThreads).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
   });
 
   it("searches, opens a conversation (marking it read), shows the newest message expanded with attachments, and acts on it", async () => {
@@ -243,6 +266,15 @@ describe("MailClient", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save draft" })); });
     await waitFor(() => expect(apiMock.saveMailDraft).toHaveBeenCalledWith("pane:mail00001", { account: "me@gmail.com", to: ["x@y.com", "z@w.org"], cc: [], bcc: [], subject: "Hello", text: "Body" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("says when a field has too many recipients and sends nothing (the 51st on were left out without a word)", async () => {
+    apiMock.sendMail.mockClear();
+    render(<Composer mode={{ kind: "new" }} accounts={accounts} defaultAccount="me@gmail.com" signature={null} paneId="pane:mail00001" onClose={vi.fn()} onSent={vi.fn()} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "To" }), { target: { value: Array.from({ length: 51 }, (_, index) => `someone${index}@example.invalid`).join(", ") } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    expect((await screen.findByRole("alert")).textContent).toContain("up to 50 addresses");
+    expect(apiMock.sendMail).not.toHaveBeenCalled();
   });
 
   it("stacks on phones: list first, then the conversation with a Back button", async () => {

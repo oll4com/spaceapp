@@ -1,6 +1,9 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import process from "node:process";
 import { basename, join, resolve, sep } from "node:path";
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import {
   createFileRecord,
@@ -259,17 +262,19 @@ async function restoreBackup({
   return backupDirectory;
 }
 
-async function validateTarArchive(path) {
-  const output = await runCommand("tar", ["--list", "--gzip", `--file=${path}`], {
-    capture: true,
-    maxOutputBytes: 4 * 1024 * 1024
-  });
-  for (const entry of output.split(/\r?\n/).filter(Boolean)) {
-    const normalized = entry.replace(/^\.\//, "");
-    if (normalized.startsWith("/") || normalized.split("/").includes("..")) {
-      throw new Error("Portable backup archive contains an unsafe path.");
+export async function validateTarArchive(path) {
+  const child = spawn("tar", ["--list", "--gzip", `--file=${path}`], { stdio: ["ignore", "pipe", "inherit"] });
+  let unsafe = false;
+  // Line by line, never held whole: a 4 MB cap on the listing refused every backup past about 40,000 files.
+  const scan = async () => {
+    for await (const entry of createInterface({ input: child.stdout })) {
+      const normalized = entry.replace(/^\.\//, "");
+      if (normalized.startsWith("/") || normalized.split("/").includes("..")) unsafe = true;
     }
-  }
+  };
+  const [[code, signal]] = await Promise.all([once(child, "close"), scan()]);
+  if (code !== 0) throw new Error(`tar failed (${code ?? signal}).`);
+  if (unsafe) throw new Error("Portable backup archive contains an unsafe path.");
 }
 
 // Moves the current entries of root aside into root/.spaceapp-restore-previous and the staged ones in; every move is

@@ -200,6 +200,7 @@ export function createDiscordChannel(deps: DiscordChannelDeps) {
   }
 
   async function connect(owner: string, rawToken: string): Promise<ChannelBotSummary> {
+    // format: http-header
     const secret = rawToken.trim().replace(/^Bot\s+/i, "");
     const me = await restFactory(secret).me().catch((error) => {
       throw new DiscordChannelError(errorCode(error) === "DISCORD_UNAUTHORIZED" ? "Discord did not accept that token." : "Discord could not be reached; try again.", 400);

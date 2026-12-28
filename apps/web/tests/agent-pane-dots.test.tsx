@@ -50,6 +50,14 @@ describe("Stage2 actual AgentPane integration", () => {
     expect(document.querySelector(".dots-goal-strip, .dots-info-card")).toBeNull();
     expect(screen.getAllByText("Orbit").length).toBeGreaterThan(0);
   });
+  it("shows what the user typed at once and leaves the turns Space started to the feed", async () => {
+    const user = (id: string, content: string, clientRequestId: string) =>
+      ({ id, role: "user" as const, content, status: "COMPLETED" as const, clientRequestId, createdAt: "2026-10-09T00:00:00.000Z" });
+    active = { ...active, messages: [user("m1", "Approved: is what I typed", "request:typed"), user("m2", "Do not retry this action", "approval-declined-1")] };
+    await setup();
+    expect(await screen.findByText("Approved: is what I typed")).toBeTruthy();
+    expect(screen.queryByText("Do not retry this action")).toBeNull();
+  });
   it("New conversation retains the Dot and only resets its draft after success", async () => {
     await setup();
     const text = screen.getByRole("textbox") as HTMLTextAreaElement;

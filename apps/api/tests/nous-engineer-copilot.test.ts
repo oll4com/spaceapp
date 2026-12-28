@@ -8,6 +8,7 @@ import { engineerCopilotPaneMetadataSchema } from "@space/contracts";
 import { copilotDeps } from "../src/nous/wiring.js";
 import { createEngineerCopilotService } from "../src/engineer-copilot/service.js";
 import { schemas as nousToolArgSchemas } from "../src/nous/tool-definitions.js";
+import { submitReady } from "./support/engineer-ready.js";
 
 const OWNER = "user:operator";
 
@@ -35,10 +36,20 @@ describe("Nous and the Engineer Copilot", () => {
     expect((await engineer.projects(OWNER)).find((each) => each.title === "Tidy the Setup tab labels")).toMatchObject({ kind: "IMPROVEMENT", sourceRef: null });
   });
 
+  it("22/12: a brief that names an open project starts no second one, unless its sourceRef says it is separate work", async () => {
+    const { lead, engineer, deps } = fixture();
+    await deps.brief(OWNER, lead, "Queue verify times out");
+    const [project] = await engineer.projects(OWNER);
+    await expect(deps.brief(OWNER, lead, `Status of ${project!.id}?`)).rejects.toThrow("already an open Engineer project");
+    expect(await engineer.projects(OWNER)).toHaveLength(1);
+    await deps.brief(OWNER, lead, `Follow-up of ${project!.id}: docs`, { sourceRef: project!.id });
+    expect(await engineer.projects(OWNER)).toHaveLength(2);
+  });
+
   it("lists a worker's open question and a protected project for Nous, answers the question, and reads the lead's state", async () => {
     const { lead, engineer, deps, worker } = fixture();
-    const { project } = await engineer.submit(OWNER, { kind: "FIX", title: "Queue bound", brief: "b", source: "NOUS", areas: ["scripts/space-queue*"] });
-    const held = await engineer.submit(OWNER, { kind: "FIX", title: "Room switch", brief: "b", source: "NOUS", areas: ["apps/web/src/App.tsx"] });
+    const { project } = await submitReady(engineer, OWNER, { kind: "FIX", title: "Queue bound", brief: "b", source: "NOUS", areas: ["scripts/space-queue*"] });
+    const held = await submitReady(engineer, OWNER, { kind: "FIX", title: "Room switch", brief: "b", source: "NOUS", areas: ["apps/web/src/App.tsx"] });
     expect(held.project.status).toBe("NEEDS_DECISION");
     const pane = worker(project.id);
     expect((await engineer.lease(OWNER, { parallelLimit: 10, model: "claude:opus", claudeShut: false })).project?.id).toBe(project.id);
@@ -62,7 +73,7 @@ describe("Nous and the Engineer Copilot", () => {
     const room = store.createRoom({ name: "Cleo", initialPaneCount: 0 }, "trace:room", OWNER);
     const engineer = createEngineerCopilotService({ repository, store });
     const deps = copilotDeps({ copilots: { engineer }, store } as never, async () => [])!;
-    const { project } = await engineer.submit(OWNER, { kind: "FIX", title: "Triage PRs", brief: "b", source: "NOUS", areas: ["scripts/space-queue*"] });
+    const { project } = await submitReady(engineer, OWNER, { kind: "FIX", title: "Triage PRs", brief: "b", source: "NOUS", areas: ["scripts/space-queue*"] });
     const pane = store.updateEngineerCopilotMetadata(store.createPane({ roomId: room.id, title: "Finn", mode: "TERMINAL", terminalRuntimeId: "cli:claude" }).id,
       engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: project.id }));
     await engineer.lease(OWNER, { parallelLimit: 10, model: "claude:opus", claudeShut: false });

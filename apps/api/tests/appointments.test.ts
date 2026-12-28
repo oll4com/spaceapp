@@ -7,11 +7,13 @@ import { appointmentOverdue, appointmentPrepFile, DEFAULT_APPOINTMENT_REMINDER_M
 import { InMemoryAppointmentsRepository, type AppointmentsRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
-import { appointmentPrepMarkdown, appointmentPrepRequest } from "../src/appointment-prep.js";
+import { appointmentPrepMarkdown, appointmentPrepRequest, notesWithoutPrepFile } from "../src/appointment-prep.js";
 import { localAgentFilePath } from "../src/cli-agent-files.js";
 import { appointmentReminderPlan, appointmentReminderText, appointmentsFor, createAppointmentsService, writeAppointment } from "../src/appointments.js";
 import { createCsrfToken, signSession } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
+import type { TextRead } from "../src/text-classifier.js";
+import { bookInterview } from "../src/job-apply/interview-appointment.js";
 import { closeInterviewTask, recordInterviewTask } from "../src/job-apply/interview-tasks.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 
@@ -60,6 +62,10 @@ describe("appointments routes", () => {
     if (room) store.createRoom({ name: "Work", initialPaneCount: 0 }, undefined, "user:appts");
     return createApp({ store, config: getApiConfig({ SPACE_ARTIFACT_ROOT: artifactRoot }), auth: { sessionSecret, devLogin: false, secureCookies: false } });
   };
+
+  it("finds the prep file line by its label, in either language, and no line that only mentions it", () => {
+    expect(notesWithoutPrepFile("WHAT: call\n  Αρχείο  προετοιμασίας : x\nprep file: y\nSend the PREP FILE: today")).toBe("WHAT: call\nSend the PREP FILE: today");
+  });
 
   // Operator 10/12 (nous_msg:3388792f0a4844e5a096f381): every appointment holds its prep file from the moment it is created, whoever creates it.
   it("gives a new appointment its prep file as an Agent File at creation, keeps it on later writes, and refuses one when the file cannot be kept", async () => {
@@ -117,14 +123,14 @@ describe("appointments routes", () => {
   it("writes the prep file from the appointment: what it is, how to join, its time in both zones, why, what to prepare, the source and its briefs", () => {
     const md = appointmentPrepMarkdown({ title: "OUTSCALE 1st Touch", kind: "CALL", format: "LIVE_HUMAN_VIDEO", timing: "FIXED", startsAt: "2026-12-10T08:30:00.000Z",
       endsAt: "2026-12-10T09:30:00.000Z", deadlineAt: null, timeZone: "Europe/Paris", location: "https://zoom.test/j/1", sourceRef: "gmail:me@x.test:1a23",
-      notes: "WHAT IT IS: Intro call\nHOW TO JOIN: Zoom, no sign-in\nWHY IT MATTERS: EUR 50,000 in credits\nWHAT YOU NEED: the deck, nous/briefs/b.md (artifact:brief01) and artifact:qanda01\nSOURCE: Gmail thread 1a23\nPREP FILE: old-prep.md (artifact:oldprep1)" },
+      notes: "WHAT IT IS: Intro call\nHOW TO JOIN: Zoom\nACCOUNT: no sign-in\nWHY IT MATTERS: EUR 50,000 in credits\nWHAT YOU NEED: the deck, nous/briefs/b.md (artifact:brief01) and artifact:qanda01\nSOURCE: Gmail thread 1a23\nPREP FILE: old-prep.md (artifact:oldprep1)" },
       "Asia$1Jakarta", "en");
     expect(md).toContain("# Prep: OUTSCALE 1st Touch\n");
     expect(md).toContain("09:30–10:30 (Europe/Paris) · ");
     expect(md).toContain("15:30–16:30 (Asia$1Jakarta)");
     expect(md).toContain("**Kind:** CALL · LIVE_HUMAN_VIDEO · FIXED");
     expect(md).toContain("## What it is\n\nIntro call");
-    expect(md).toContain("## How to join\n\nhttps://zoom.test/j/1\n\nZoom, no sign-in");
+    expect(md).toContain("## How to join\n\nhttps://zoom.test/j/1\n\nZoom\n\nno sign-in");
     expect(md).toContain("## Why it matters\n\nEUR 50,000 in credits");
     expect(md).toContain("## What to prepare\n\nthe deck");
     expect(md).toContain("## Source\n\nGmail thread 1a23\n\nRecord: `gmail:me@x.test:1a23`");
@@ -240,17 +246,51 @@ describe("appointments routes", () => {
       const service = appointmentsFor(store)!;
       const mail = { account: "me@gmail.com", threadId: "19a0qnc", subject: "Quick chat with QNC Engineering", from: "Northwind <hr@qnc.test>",
         text: "Your interview is scheduled for 12:00 PM GMT+7 on Wednesday, November 4, 2099.", sentAt: "2026-11-02T03:00:00.000Z", application: null };
-      const task = await recordInterviewTask(store, owner, mail);
+      // Φ3 (17): the model's typed reading of each QNC mail (an interview at the time it states).
+      const read = (async ({ text, parse }) => parse.parse({ kind: "INTERVIEW", dueAt: text.includes("Rescheduled") ? "2099-11-04T13:00:00+07:00" : "2099-11-04T12:00:00+07:00", confidence: 0.95 })) as TextRead;
+      const task = await recordInterviewTask(store, owner, mail, { read });
       // Operator 4/11 (nous_msg:a6016259): before, this wrote "Interview: Quick chat with QNC Engineering" with no notes.
       expect((await service.list(owner, "all")).appointments).toEqual([]);
       expect(task.objective).toContain("space_appointment_add, sourceRef this task's id, kind INTERVIEW, its format and timing");
       // The agent records it with every section; the subject-line title never replaces its own.
       await service.add(owner, { title: "QNC Engineering quick chat (Northwind)", startsAt: "2099-11-04T05:00:00.000Z", kind: "INTERVIEW", sourceRef: task.id, notes: NOTES, ...FIXED });
-      await recordInterviewTask(store, owner, { ...mail, text: "Rescheduled: your interview is now at 1:00 PM GMT+7 on Wednesday, November 4, 2099." });
+      await recordInterviewTask(store, owner, { ...mail, text: "Rescheduled: your interview is now at 1:00 PM GMT+7 on Wednesday, November 4, 2099." }, { read });
       expect((await service.list(owner, "all")).appointments).toEqual([expect.objectContaining({ title: "QNC Engineering quick chat (Northwind)",
         startsAt: "2099-11-04T06:00:00.000Z", notes: expect.stringContaining(`${NOTES}\nPREP FILE: 20991104-qnc-engineering-quick-chat-northwind-prep.md (artifact:`), sourceRef: task.id, status: "UPCOMING" })]);
       await closeInterviewTask(store, owner, mail.threadId);
       expect((await service.list(owner, "all")).appointments[0]!.status).toBe("DONE");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("books an interview mail by itself (operator 23/12): an agreed time as FIXED in the operator's language, once; a later mail moves a FLEXIBLE one's deadline", async () => {
+    const store = new InMemorySpaceStore();
+    const app = await appFor(store);
+    try {
+      const owner = (await store.upsertUser({ id: "user:appts", email: "appts@space.local", role: "ADMIN" })).id;
+      await store.updateUserSettings(owner, { dateTime: { timeZone: "Asia$1Jakarta" }, agentLanguage: "el" });
+      const service = appointmentsFor(store)!;
+      const nowMs = Date.parse("2099-11-01T03:00:00.000Z");
+      let dueAt = "2099-11-04T12:00:00+07:00";
+      let time = "NEITHER";
+      const read = (async ({ name, parse }) => parse.parse(name === "interview_appointment"
+        ? { time, format: time === "STARTS_AT" ? "LIVE_HUMAN_VIDEO" : "AI_INTERVIEW", minutes: null, title: "QNC Engineering", what: "Κλήση.", why: "Το επόμενο βήμα.", prepare: "Κάμερα.", confidence: 0.95 }
+        : { kind: "INTERVIEW", dueAt, confidence: 0.95 })) as TextRead;
+      const book = async (threadId: string) => {
+        const mail = { account: "me@gmail.com", threadId, subject: "Quick chat", from: "Northwind <hr@qnc.test>", text: "See you then.", sentAt: "2099-11-01T03:00:00.000Z", application: null };
+        return bookInterview(store, owner, await recordInterviewTask(store, owner, mail, { read }), mail, read, nowMs);
+      };
+      expect(await book("t1")).toBeNull(); // a time still to be booked stays with the agent
+      time = "STARTS_AT";
+      expect(await book("t1")).toMatchObject({ timing: "FIXED", startsAt: "2099-11-04T05:00:00.000Z", deadlineAt: null, notes: expect.stringContaining("ΠΗΓΗ: gmail:me@gmail.com:t1") });
+      expect(await book("t1")).toBeNull();
+      time = "ALONE_UNTIL";
+      const alone = await book("t2");
+      expect(alone).toMatchObject({ timing: "FLEXIBLE", deadlineAt: "2099-11-04T05:00:00.000Z", startsAt: "2099-11-01T04:00:00.000Z" });
+      dueAt = "2099-11-05T12:00:00+07:00";
+      await book("t2");
+      expect(await service.repository.get(owner, alone!.id)).toMatchObject({ deadlineAt: "2099-11-05T05:00:00.000Z", startsAt: alone!.startsAt });
     } finally {
       await app.close();
     }
@@ -327,9 +367,9 @@ describe("appointments routes", () => {
         + "WHY IT MATTERS; WHAT YOU NEED (what to prepare or bring); SOURCE (the mail thread or task).");
       const noAccount = NOTES.replace("\nΛογαριασμός: work@example.invalid.", "");
       expect((await app.inject({ method: "POST", url: "/api/appointments", headers, payload: { title: "Webinar", startsAt: at, notes: noAccount, ...FIXED } })).json().error.message)
-        .toContain("its notes miss: the account HOW TO JOIN signs in with (or \"no sign-in\").");
+        .toContain("its notes miss: ACCOUNT (the account to sign in with, or \"no sign-in\").");
       // English headings and "no sign-in" are as good.
-      const english = "What it is: Future Health webinar, not a test.\nHow to join: https://hack2skill.com, no sign-in.\nWhy it matters: a clinician contact.\nWhat you need: audio.\nSource: gmail thread 1a1a19a38e59d852.";
+      const english = "What it is: Future Health webinar, not a test.\nHow to join: https://hack2skill.com\nAccount: no sign-in.\nWhy it matters: a clinician contact.\nWhat you need: audio.\nSource: gmail thread 1a1a19a38e59d852.";
       const created = await app.inject({ method: "POST", url: "/api/appointments", headers, payload: { title: "Webinar", startsAt: at, notes: english, sourceRef: "gmail:me:1a1a", ...FIXED } });
       expect(created.statusCode).toBe(201);
       const id = encodeURIComponent(created.json().id);

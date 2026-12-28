@@ -1,29 +1,30 @@
-import { NEEDS_YOU_GO_NOW, type NousDecision, type NousTurnFacts, type SpaceNotification } from "@space/contracts";
+import { type NousDecision, type NousTurnFacts, type SpaceNotification } from "@space/contracts";
 import type { NousEvalCase, NousEvalCasesRepository, NousEvalKind } from "@space/db";
-import { AUTO_APPROVED, textPrediction } from "../predictions.js";
+import { autoAnswered, decisionPredictedOptionId } from "../predictions.js";
 
 // Nous RSI evaluation set (plan clipboard:CCIzkVBIbPpG step 2, docs/agents/nous-rsi.md): cases cut from what really happened, so no
 // label is written by Nous. A candidate is scored against them by the matchers production already uses (predictions.ts).
 
 /** Nous's own «Πρόβλεψη: ναι (90%)» / "Prediction: no" is the incumbent's guess: a candidate predicting the same card must not read it. */
 const PREDICTION = /(?:Πρόβλεψη|Prediction)\s*:[^\n]*?(?:\(\s*\d{1,3}\s*%\s*\)\.?|$)/gimu;
-const unpredicted = (text: string | null) => (text ?? "").replace(PREDICTION, "").replace(/[ \t]+$/gm, "").trim();
+// Line ends trimmed by trimEnd: /[ \t]+$/gm backtracks quadratically on a long run of spaces mid-line.
+const unpredicted = (text: string | null) => (text ?? "").replace(PREDICTION, "").split("\n").map((line) => line.trimEnd()).join("\n").trim();
 
 /** A decision the operator answered themselves: the card as they read it in, their answer out. */
 export function decisionCase(decision: NousDecision): NousEvalCase | null {
-  if (!decision.answeredAt || !["APPROVED", "DECLINED", "ANSWERED"].includes(decision.status) || AUTO_APPROVED.test(decision.answer ?? "")) return null;
+  if (!decision.answeredAt || !["APPROVED", "DECLINED", "ANSWERED"].includes(decision.status) || autoAnswered(decision)) return null;
   return { ownerUserId: decision.ownerUserId, kind: "PREDICT", source: decision.id, occurredAt: decision.answeredAt,
     input: { form: "DECISION", category: decision.category, title: decision.title, body: unpredicted(decision.body), options: decision.options, recommendation: unpredicted(decision.recommendation) },
-    expected: { status: decision.status, answer: decision.answer, incumbent: textPrediction(decision)?.answer ?? null } };
+    expected: { status: decision.status, answer: decision.answer, incumbent: decisionPredictedOptionId(decision) } };
 }
 
 /** A Needs-you card the operator answered themselves (as cardAnswerMatched scores them): its question and options in, their answer out. */
 export function cardCase(card: SpaceNotification): NousEvalCase | null {
   const ask = card.payload.ask as { question?: unknown; options?: unknown; recommended?: unknown } | undefined;
   const answer = card.payload.answer as { text?: unknown; at?: unknown; by?: unknown } | undefined;
-  if (!ask || typeof answer?.text !== "string" || !answer.text.trim() || answer.by === "ALWAYS" || answer.by === "TIMING") return null;
-  // A "Go now" visit on a card that still waits has no outcome yet.
-  if (answer.text === NEEDS_YOU_GO_NOW && (card.status === "OPEN" || card.status === "READ")) return null;
+  if (!ask || typeof answer?.text !== "string" || !answer.text.trim() || answer.by != null) return null;
+  // An answer on a card that still waits is a "Go now" visit: no outcome yet.
+  if (card.status === "OPEN" || card.status === "READ") return null;
   const options = Array.isArray(ask.options) ? ask.options.filter((option): option is string => typeof option === "string") : [];
   return { ownerUserId: card.ownerUserId, kind: "PREDICT", source: card.id, occurredAt: typeof answer.at === "string" ? answer.at : card.updatedAt,
     input: { form: "CARD", title: card.title, body: card.body, question: typeof ask.question === "string" ? ask.question : "", options },

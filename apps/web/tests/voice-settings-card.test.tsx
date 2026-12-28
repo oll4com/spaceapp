@@ -69,8 +69,8 @@ describe("Voice settings card", () => {
     vi.mocked(useVoiceInput).mockReturnValue({ ...useVoiceInput(), settings: { ...defaultVoiceComposerSettings } });
     vi.stubGlobal("webkitSpeechRecognition", class {});
     render(<VoiceSettingsCard />);
-    expect(screen.getByText("READY")).toBeTruthy();
-    expect(screen.getByText(/No Space key, no tokens/)).toBeTruthy();
+    expect(screen.queryByText("READY")).toBeNull();
+    expect(screen.getByText(/this browser's speech recognition/)).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: /Voice provider/ })).toBeNull();
     expect(screen.getByRole("combobox", { name: /Language/ })).toBeTruthy();
     fireEvent.change(screen.getByRole("combobox", { name: /Engine/ }), { target: { value: "relay" } });

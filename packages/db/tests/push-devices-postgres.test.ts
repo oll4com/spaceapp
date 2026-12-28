@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { createSpacePgPool } from "../src/space-store.js";
 import { loadMigrations } from "../src/migrations.js";
 import { PostgresSpaceNotificationsRepository } from "../src/space-notifications-repository.js";
-import { disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
+import { disposablePostgresImage, disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
 
 const postgresUnavailable = disposablePostgresUnavailableReason();
 
@@ -23,7 +23,7 @@ it.skipIf(postgresUnavailable)("keeps each user's FCM push tokens: one row per t
   let created = false;
   try {
     docker(["run", "--tmpfs", "/var/lib/postgresql/data", "--detach", "--rm", "--pull=never", "--name", name, "--label", "space.disposable-test=1", "--network", "none", "--mount", `type=bind,source=${socket},target=/var/run/postgresql`,
-      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "pgvector/pgvector:0.8.7-pg17-trixie", "-c", "listen_addresses="]);
+      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", disposablePostgresImage, "-c", "listen_addresses="]);
     created = true;
     let ready = false;
     for (let i = 0; i < 100; i++) {
@@ -57,6 +57,10 @@ it.skipIf(postgresUnavailable)("keeps each user's FCM push tokens: one row per t
     expect(await repository.removePushDevice("push:a", phone)).toBe(false);
     expect(await repository.removePushDevice("push:b", phone)).toBe(true);
     expect(await repository.pushTokens("push:b")).toEqual([]);
+    // Every device gets the push, the 21st too.
+    for (let index = 0; index < 21; index += 1) await repository.registerPushDevice("push:b", { token: `${phone}-${index}`, platform: "ANDROID", appVersion: null });
+    expect(await repository.pushTokens("push:b")).toHaveLength(21);
+    await pool.query("DELETE FROM space_push_devices WHERE user_id = 'push:b'");
     await pool.query("DELETE FROM users WHERE id = 'push:a'");
     expect((await pool.query("SELECT count(*)::int AS n FROM space_push_devices")).rows[0]).toEqual({ n: 0 });
     await expect(pool.query("INSERT INTO space_push_devices(token,user_id,platform) VALUES ('short','push:b','ANDROID')")).rejects.toThrow();

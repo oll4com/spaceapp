@@ -83,7 +83,7 @@ export async function registerPlatformRoutes(app: FastifyInstance, deps: Platfor
     setupConnections, setupConnectionCheckRuns, routeOptions: defaultRouteRateLimitOptions, streamingService, sourceControlService,
     browserSessionManager, visibleCliRuntimeIds, agentSessionHistoryService, readSystemHealth: () => healthMonitor.snapshot(),
     quotaProviders: { codex: toolbarUsageProvider, antigravity: antigravityUsageProvider, api: apiProviderAccountsProvider },
-    onOwnerClaimed: () => installTelemetry.setupCompleted.observe(), firstQuestion });
+    onOwnerClaimed: () => installTelemetry.setupCompleted.observe(), firstQuestion, publishEvent: deps.publishEvent });
 
   if (config.optionalModules.has("waitlist")) registerPublicWaitlistRoute(app, { store });
 

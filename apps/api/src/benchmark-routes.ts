@@ -23,7 +23,7 @@ import {
   type ArenaMode,
 } from "./asteroids-arena/sim.js";
 import { MANEUVERS, buildSensorSnapshot, buildSystemPrompt } from "./asteroids-arena/protocol.js";
-import { BASELINE_MODEL_ID, CLAUDE_BENCHMARK_MODELS, CODEX_LB_BASE_URL, PROVIDER_PATHS, codexAuthHeaders, getCodexApiKey } from "./asteroids-arena/providers.js";
+import { BASELINE_MODEL_ID, CLAUDE_BENCHMARK_MODELS, CLAUDE_MODEL_PATTERN, CODEX_LB_BASE_URL, PROVIDER_PATHS, codexAuthHeaders, getCodexApiKey } from "./asteroids-arena/providers.js";
 import { ArenaBenchmarkRunner, ArenaRunError, isArenaModelId, type ArenaContestantInput } from "./asteroids-arena/runner.js";
 import { createArenaFileStore, isArenaRunId, leaderboardView, type ArenaStore } from "./asteroids-arena/store.js";
 import { loadOpenRouterBenchmarkModels, requestOpenRouterDoctrine } from "./openrouter-benchmark-models.js";
@@ -91,12 +91,12 @@ export { CODEX_LB_BASE_URL, codexAuthHeaders, getCodexApiKey };
 
 type CodexModelRow = { id?: unknown; slug?: unknown; visibility?: unknown; display_name?: unknown; name?: unknown; metadata?: { display_name?: unknown } };
 
-async function loadCodexModels(traceId?: string): Promise<Array<{ id: string; displayName: string; providerId: string; status: string }>> {
-  // 1. Try the live Codex catalog in Space Gateway
+export async function loadCodexModels(traceId?: string): Promise<Array<{ id: string; displayName: string; providerId: string; status: string }>> {
+  // 1. The live Codex catalog in Space Gateway, strongest first; /v1/models has no names and does not mark hidden models.
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2000);
-    const res = await fetch(`${CODEX_LB_BASE_URL}/v1/models`, { signal: controller.signal, headers: { ...await codexAuthHeaders(), ...gatewayRequestIdHeader(traceId) } });
+    const res = await fetch(`${CODEX_LB_BASE_URL}/backend-api/codex/models`, { signal: controller.signal, headers: { ...await codexAuthHeaders(), ...gatewayRequestIdHeader(traceId) } });
     clearTimeout(timer);
     if (res.ok) {
       const data = (await res.json()) as { data?: CodexModelRow[]; models?: CodexModelRow[] } | CodexModelRow[];
@@ -694,6 +694,23 @@ export function arenaProtocolDescription() {
   };
 }
 
+/** The newest active model of every Claude family, so a new version or family needs no code change. */
+async function loadClaudeModels(traceId?: string): Promise<BenchmarkModel[]> {
+  type ClaudeRow = { id: string; display_name: string; line: string; lifecycle: string; created_at: string };
+  let rows: ClaudeRow[] = [];
+  try {
+    const res = await fetch(`${CODEX_LB_BASE_URL}/v1/models?limit=100`, { signal: AbortSignal.timeout(2000),
+      headers: { ...await codexAuthHeaders(), ...gatewayRequestIdHeader(traceId), "anthropic-version": "2023-06-01", "user-agent": "claude-code/space-catalog" } });
+    if (res.ok) rows = ((await res.json()) as { data?: ClaudeRow[] }).data ?? [];
+  } catch { /* gateway catalog unreachable: the fixed list below */ }
+  const newest = new Map<string, ClaudeRow>();
+  for (const row of rows.filter((entry) => entry.lifecycle === "active" && CLAUDE_MODEL_PATTERN.test(entry.id)).sort((left, right) => right.created_at.localeCompare(left.created_at))) {
+    if (!newest.has(row.line)) newest.set(row.line, row);
+  }
+  const models = newest.size ? [...newest.values()].map((row) => ({ id: `claude/${row.id}`, displayName: row.display_name })) : CLAUDE_BENCHMARK_MODELS;
+  return models.map((model) => ({ ...model, providerId: "claude", status: "VERIFIED" }));
+}
+
 /** Every model the arena can fly, grouped by provider (also used by the headless runner). */
 export async function loadArenaModelCatalog(traceId?: string): Promise<{ available: boolean; models: BenchmarkModel[]; providers: Array<{ id: string; path: string }> }> {
   const opencodeModels: BenchmarkModel[] = [];
@@ -713,12 +730,12 @@ export async function loadArenaModelCatalog(traceId?: string): Promise<{ availab
   } catch {
     // OpenCode benchmark catalog is optional if runtime unavailable.
   }
-  const [codexModels, antigravityModels, openRouterModels] = await Promise.all([
+  const [codexModels, claudeModels, antigravityModels, openRouterModels] = await Promise.all([
     loadCodexModels(traceId),
+    loadClaudeModels(traceId),
     loadAntigravityModels(),
     loadOpenRouterBenchmarkModels().catch(() => []),
   ]);
-  const claudeModels = CLAUDE_BENCHMARK_MODELS.map((model) => ({ ...model, providerId: "claude", status: "VERIFIED" }));
   const allModels: BenchmarkModel[] = [
     ...codexModels,
     ...claudeModels,

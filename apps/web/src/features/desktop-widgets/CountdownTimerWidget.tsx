@@ -37,8 +37,6 @@ export function CountdownTimerWidget({
     loadWidgetConfig("countdown-timer", DEFAULT_TIMER_CONFIG)
   );
 
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
   const updateConfig = useCallback((patch: Partial<CountdownTimerWidgetConfig>) => {
     setConfig((prev) => {
       const next = { ...prev, ...patch };
@@ -48,36 +46,39 @@ export function CountdownTimerWidget({
   }, []);
 
   useEffect(() => {
-    if (!config.isRunning) {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      return;
-    }
-
-    timerRef.current = setInterval(() => {
-      setConfig((prev) => {
-        const tick = advanceWorkspaceCountdown(prev);
-        const next = { ...prev, ...tick };
-        if (tick.isCompleted) {
-          playChime("timer-done");
-          saveWidgetConfig("countdown-timer", next);
-          return next;
-        }
-        // Local-only: completion above and user actions sync the config.
-        saveWidgetConfig("countdown-timer", next, { syncToServer: false });
-        return next;
-      });
+    if (!config.isRunning) return;
+    // Real elapsed time, not ticks: a background tab throttles its intervals.
+    let last = Date.now();
+    const timer = setInterval(() => {
+      const elapsed = Math.round((Date.now() - last) / 1000);
+      last += elapsed * 1000;
+      setConfig((prev) => ({ ...prev, ...advanceWorkspaceCountdown(prev, elapsed) }));
     }, 1000);
-
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    return () => clearInterval(timer);
   }, [config.isRunning]);
+
+  // Completion syncs to the server; a running countdown is saved locally every 15 seconds and when the widget or page goes away.
+  const latestRef = useRef(config);
+  useEffect(() => {
+    const wasCompleted = latestRef.current.isCompleted;
+    latestRef.current = config;
+    if (config.isCompleted && !wasCompleted) {
+      playChime("timer-done");
+      saveWidgetConfig("countdown-timer", config);
+    } else if (config.isRunning && config.remainingSeconds % 15 === 0) {
+      saveWidgetConfig("countdown-timer", config, { syncToServer: false });
+    }
+  }, [config]);
+  useEffect(() => {
+    const saveRunning = () => {
+      if (latestRef.current.isRunning) saveWidgetConfig("countdown-timer", latestRef.current, { syncToServer: false });
+    };
+    window.addEventListener("pagehide", saveRunning);
+    return () => {
+      window.removeEventListener("pagehide", saveRunning);
+      saveRunning();
+    };
+  }, []);
 
   const toggleRunning = () => {
     playChime("click");
@@ -201,12 +202,12 @@ export function CountdownTimerWidget({
     >
       <div className="widget-timer-content">
         <div className="widget-timer-display-box">
-          <div className="widget-timer-time" aria-live="polite">
+          <div className="widget-timer-time">
             {formatTime(config.remainingSeconds)}
           </div>
-          {config.isCompleted ? (
-            <div className="widget-timer-completed-badge">Time is up! 🎉</div>
-          ) : null}
+          <div role="status">
+            {config.isCompleted ? <div className="widget-timer-completed-badge">Time is up! 🎉</div> : null}
+          </div>
         </div>
 
         {/* Visual progress bar */}

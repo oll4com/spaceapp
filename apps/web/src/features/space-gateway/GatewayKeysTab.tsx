@@ -259,11 +259,11 @@ function KeyDetail({ apiKey, accounts, client, settings, now, onChanged }: {
           <dl className="space-gateway-stats gw-compact-stats" aria-label="Key usage">
             <div className="space-gateway-stat"><dt>Requests (all time)</dt><dd>{formatTokens(detail.lifetime.requests)}</dd><span>{formatTokens(detail.last7d.requests)} in 7 days</span></div>
             <div className="space-gateway-stat"><dt>Tokens (all time)</dt><dd>{formatTokens(detail.lifetime.inputTokens + detail.lifetime.outputTokens)}</dd><span>{formatTokens(detail.lifetime.cachedInputTokens)} cached input</span></div>
-            <div className="space-gateway-stat"><dt>Cost (all time)</dt><dd>{formatCostPrecise(detail.lifetime.costUsd)}</dd><span>{formatCostPrecise(detail.last7d.costUsd)} in 7 days</span></div>
+            <div className="space-gateway-stat"><dt>API value (all time)</dt><dd>{formatCostPrecise(detail.lifetime.costUsd)}</dd><span>{formatCostPrecise(detail.last7d.costUsd)} in 7 days</span></div>
           </dl>
           <div className="gw-detail-block">
-            <h4>Cost by account (7 days)</h4>
-            <Donut label="Cost by account over 7 days" formatValue={formatCostPrecise} centerValue={formatCostPrecise(detail.last7d.costUsd)} centerDetail="7 days"
+            <h4>API value by account (7 days)</h4>
+            <Donut label="API value by account over 7 days" formatValue={formatCostPrecise} centerValue={formatCostPrecise(detail.last7d.costUsd)} centerDetail="7 days"
               slices={detail.costByAccount.map((row) => ({ key: row.accountId, label: row.deleted ? `${row.label} (removed)` : row.label, value: row.costUsd,
                 detail: `${row.requests.toLocaleString("en-US")} requests` }))} />
           </div>
@@ -272,13 +272,13 @@ function KeyDetail({ apiKey, accounts, client, settings, now, onChanged }: {
               <h4>Usage (7 days, hourly)</h4>
               <div className="filter-tabs" role="tablist" aria-label="Usage measure">
                 {(["tokens", "cost"] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={measure === item}
-                  className={`filter-tab${measure === item ? " active" : ""}`} onClick={() => setMeasure(item)}>{item === "tokens" ? "Tokens" : "Cost"}</button>)}
+                  className={`filter-tab${measure === item ? " active" : ""}`} onClick={() => setMeasure(item)}>{item === "tokens" ? "Tokens" : "API value"}</button>)}
               </div>
               <SpaceToggle compact label="Accumulated" checked={accumulated} onChange={setAccumulated} />
             </div>
             <TrendChart label={`${apiKey.name} ${measure} per hour`} timeFormat={timeFormat}
               formatValue={(value) => (measure === "tokens" ? formatTokens(Math.round(value)) : formatCostPrecise(value))}
-              series={[{ id: measure, label: measure === "tokens" ? "Tokens" : "Cost", points: trendPoints }]} />
+              series={[{ id: measure, label: measure === "tokens" ? "Tokens" : "API value", points: trendPoints }]} />
           </div>
         </>
       ) : error ? null : <p className="space-gateway-empty">Loading usage…</p>}
@@ -380,7 +380,7 @@ export function GatewayKeysTab({ client, settings, onChanged }: { client: SpaceG
                   <li key={key.id} className="gw-list-row">
                     <button type="button" className={`gw-list-item${selected?.id === key.id ? " is-selected" : ""}${key.isActive ? "" : " status-paused"}`} aria-pressed={selected?.id === key.id}
                       onClick={() => setSelectedId(key.id)}>
-                      <span className="gw-list-title"><strong>{key.name}</strong>
+                      <span className="gw-list-title"><strong title={key.name}>{key.name}</strong>
                         <span className={`space-gateway-chip tone-${keyState(key, now) === "Active" ? "ok" : "warn"}`}>{keyState(key, now)}</span></span>
                       <span className="space-gateway-note"><code>{key.keyPrefix}…</code> · {key.accountScopeEnabled ? `${key.accountIds.length} account${key.accountIds.length === 1 ? "" : "s"}` : "Every account"}
                         {" · "}used {formatDateTime(key.lastUsedAt, settings?.displayTimeFormat ?? "24H")}</span>

@@ -207,6 +207,7 @@ export interface CodexThreadGoal {
 export interface CodexAppServerStdioProcess {
   stdin: {
     write(chunk: string): unknown;
+    on?(event: "error", listener: (error: Error) => void): unknown;
   };
   stdout: {
     on(event: "data", listener: (chunk: Buffer | string) => void): unknown;
@@ -811,14 +812,20 @@ function initializedParams(options: CodexAppServerProtocolOptions): Record<strin
   };
 }
 
+/** Why the stdio session failed, set where it happens; callers read `code`, never the message. */
+export class CodexAppServerError extends Error {
+  constructor(message: string, readonly code: "TURN_TIMEOUT" | "COMMAND_UNAVAILABLE" | "EXITED" | "PROTOCOL_ERROR" | "RPC_FAILED" | "THREAD_NOT_FOUND",
+    readonly method?: CodexAppServerAllowedRpcMethod) { super(message); }
+}
+
 function remoteRpcError(
   method: CodexAppServerAllowedRpcMethod,
   remoteError: CodexAppServerJsonRpcMessage["error"]
 ): Error {
   if (method === "thread/resume" && /thread[^\n]{0,80}not found/i.test(remoteError?.message ?? "")) {
-    return new Error("Codex App Server thread not found.");
+    return new CodexAppServerError("Codex App Server thread not found.", "THREAD_NOT_FOUND", method);
   }
-  return new Error(`Codex App Server ${method} returned an error.`);
+  return new CodexAppServerError(`Codex App Server ${method} returned an error.`, "RPC_FAILED", method);
 }
 
 function runCodexAppServerStdioProtocol<T>(
@@ -862,7 +869,7 @@ function runCodexAppServerStdioProtocol<T>(
     const timeout = options.timeoutMs === null
       ? null
       : setTimeout(() => {
-          finish(new Error("Codex App Server thread and turn session timed out."));
+          finish(new CodexAppServerError("Codex App Server thread and turn session timed out.", "TURN_TIMEOUT"));
         }, options.timeoutMs ?? 60000);
     function interruptActiveTurn(): void {
       if (!cancellation || !activeTurn || interruptRequestId !== null || pendingRequest) return;
@@ -1009,9 +1016,11 @@ function runCodexAppServerStdioProtocol<T>(
       }
     }
 
-    child.once("error", () => finish(new Error("Codex App Server process could not be started.")));
+    // Unhandled, a write to a dead child (EPIPE) ends the whole API; "error" and "exit" below answer the caller.
+    child.stdin.on?.("error", () => {});
+    child.once("error", () => finish(new CodexAppServerError("Codex App Server process could not be started.", "COMMAND_UNAVAILABLE")));
     child.once("exit", () => {
-      if (!settled) finish(new Error("Codex App Server exited before the protocol sequence completed."));
+      if (!settled) finish(new CodexAppServerError("Codex App Server exited before the protocol sequence completed.", "EXITED"));
     });
     child.stderr.on("data", () => {
       // Stderr is intentionally discarded so remote details cannot escape the process boundary.
@@ -1026,7 +1035,7 @@ function runCodexAppServerStdioProtocol<T>(
           try {
             handleMessage(parseCodexAppServerJsonRpcLine(line));
           } catch {
-            finish(new Error("Codex App Server returned invalid JSON during the protocol sequence."));
+            finish(new CodexAppServerError("Codex App Server returned invalid JSON during the protocol sequence.", "PROTOCOL_ERROR"));
           }
         }
         newlineIndex = stdoutBuffer.indexOf("\n");
@@ -1417,7 +1426,7 @@ export async function runCodexAppServerStdioTurnSession(
           // Stop/unload can briefly race a new operator follow-up. Retry only
           // the rejected resume RPC, once, before any turn/input is submitted.
           // Never replace a stored conversation for a generic resume failure.
-          if (!(error instanceof Error) || error.message !== "Codex App Server thread/resume returned an error.") throw error;
+          if (!(error instanceof CodexAppServerError) || error.code !== "RPC_FAILED") throw error;
           await new Promise(resolve => setTimeout(resolve, 500));
           options.signal?.throwIfAborted();
           resumed = await client.request("thread/resume", resumeParams);
@@ -1483,7 +1492,7 @@ export async function runCodexAppServerStdioTurnSession(
           session.turnStatus !== "interrupted" &&
           session.turnStatus !== "failed"
         ) {
-          throw new Error("Codex App Server durable turn recovery timed out.");
+          throw new CodexAppServerError("Codex App Server durable turn recovery timed out.", "TURN_TIMEOUT");
         }
       }
 
@@ -2025,18 +2034,14 @@ class CodexUnmaterializedHistoryError extends Error {
   constructor(readonly threadId: string) { super("Native thread history is not materialized yet."); }
 }
 
-function socketRemoteRpcError(method: CodexAppServerSocketRpcMethod, error?: unknown): Error {
+function socketRemoteRpcError(method: CodexAppServerSocketRpcMethod, error?: unknown, threadId?: unknown): Error {
   const remote = asRecord(error);
   if (method === "thread/turns/list" && remote?.code === -32601 && remote.message === "list_turns is not supported yet") {
     return new CodexFirstTurnHistoryUnavailableError("Native turn history is not available yet.");
   }
-  if ((method === "thread/read" || method === "thread/turns/list") && remote?.code === -32600 && typeof remote.message === "string") {
+  if ((method === "thread/read" || method === "thread/turns/list") && remote?.code === -32600 && typeof threadId === "string") {
     const suffix = method === "thread/read" ? "includeTurns" : "thread/turns/list";
-    const ending = ` is not materialized yet; ${suffix} is unavailable before first user message`;
-    if (remote.message.endsWith(ending)) {
-      const id = remote.message.slice(0, -ending.length).replace(/^thread /, "");
-      if (id && id.length <= 200 && !/\s/.test(id)) return new CodexUnmaterializedHistoryError(id);
-    }
+    if (remote.message === `thread ${threadId} is not materialized yet; ${suffix} is unavailable before first user message`) return new CodexUnmaterializedHistoryError(threadId);
   }
   return new Error(`Codex App Server ${method} returned an error.`);
 }
@@ -2063,6 +2068,7 @@ function runCodexAppServerSocketProtocol<T>(
     let pending: {
       id: number;
       method: CodexAppServerSocketRpcMethod;
+      threadId: unknown;
       resolve(value: unknown): void;
       reject(error: Error): void;
     } | null = null;
@@ -2099,7 +2105,7 @@ function runCodexAppServerSocketProtocol<T>(
         if (pending) return Promise.reject(new Error("Codex App Server socket requests must be sequential."));
         const id = nextRequestId++;
         return new Promise<unknown>((resolveRequest, rejectRequest) => {
-          pending = { id, method, resolve: resolveRequest, reject: rejectRequest };
+          pending = { id, method, threadId: asRecord(params)?.threadId, resolve: resolveRequest, reject: rejectRequest };
           send(params === undefined ? { method, id } : { method, id, params });
         });
       }
@@ -2120,7 +2126,7 @@ function runCodexAppServerSocketProtocol<T>(
       pending = null;
       if (message.error) request.reject(request.method === "thread/settings/update"
         ? new CodexSettingsRejectedError(codexRetryableFailure(message.error))
-        : socketRemoteRpcError(request.method, message.error));
+        : socketRemoteRpcError(request.method, message.error, request.threadId));
       else request.resolve(message.result);
     }
 

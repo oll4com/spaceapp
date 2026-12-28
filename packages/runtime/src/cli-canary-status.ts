@@ -1,5 +1,7 @@
 // What the weekly CLI canary last found, per CLI (ADAPTER-001): shared by scripts/space-cli-canary-status.mjs and the
 // API's System Health check. Pure: callers read the verdict files scripts/cli-canary.mjs writes.
+import { cliToggleRuntimeIdSchema } from "@space/contracts";
+
 const DAY_MS = 86_400_000;
 
 export interface CliCanaryRow {
@@ -24,12 +26,12 @@ export interface CliCanarySummary {
 
 type VerdictReport = Record<string, unknown> & { cli: string; generatedAt: string };
 
-/** Newest verdict per CLI from parsed verdict files; files of another schema or without a CLI are ignored. */
+/** Newest verdict per CLI from parsed verdict files; files of another schema, without a CLI or of a CLI Space removed are ignored. */
 export function latestCliCanaryVerdicts(reports: readonly unknown[]): Map<string, { at: number; report: VerdictReport }> {
   const latest = new Map<string, { at: number; report: VerdictReport }>();
   for (const value of reports) {
     const report = value as Partial<VerdictReport> | null;
-    if (report?.schema !== "space.cli-canary.verdict.v1" || typeof report.cli !== "string") continue;
+    if (report?.schema !== "space.cli-canary.verdict.v1" || typeof report.cli !== "string" || !cliToggleRuntimeIdSchema.safeParse(`cli:${report.cli}`).success) continue;
     const at = Date.parse(String(report.generatedAt));
     if (!Number.isFinite(at)) continue;
     const current = latest.get(report.cli);

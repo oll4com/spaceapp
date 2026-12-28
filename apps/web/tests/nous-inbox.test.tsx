@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InboxEvent, InboxPage, InboxThreadView } from "@space/contracts";
+import type { InboxEvent, InboxPage, InboxThreadView, InboxTrack } from "@space/contracts";
 import { NousInbox, useInboxView } from "../src/features/nous/NousInbox.js";
 import { requestInboxView } from "../src/features/nous/nous-done-events.js";
 import { resetNotificationStore } from "../src/features/notifications/notification-store.js";
@@ -14,7 +14,6 @@ const apiMock = vi.hoisted(() => ({
   inboxRebuild: vi.fn(async () => ({ rebuilt: 2, threads: 9, cards: 9, remade: 4, incomplete: 2, badge: 5, attention: true })),
   notificationsPending: vi.fn(async () => ({ total: 0, bySource: {}, byRoom: {}, byPane: {}, latest: [] })), notifications: vi.fn(async () => ({ notifications: [] })),
   nousPaneBoard: vi.fn(async () => ({ board: { rooms: [], settings: {} } })),
-  nousRequests: vi.fn(async () => ({ requests: [], hasMore: false, counts: {} })),
   deployQueueTicket: vi.fn(async (id: string) => ({ ticket: { id, status: "DEPLOYED", summary: "Tabs on dev", note: null } })),
   // Pane-report text renders AgentFileMentions, which reads the Agent Files index.
   artifacts: vi.fn(async () => ({ data: [], pagination: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 } }))
@@ -33,7 +32,8 @@ const alert = thread("alert", { title: "Deploy failed", origin: "SYSTEM", origin
 const quiet = thread("quiet", { title: "Mail from a shop", origin: "COPILOT", originLabel: "Mail Copilot", unseen: true, priority: "INFO", tab: "UPDATES", news: "ALERT" });
 // An open request with a plan and unread news: under Requests, and under Updates too until it is seen (plan JD8EbQgQdRls §3).
 const working = thread("working", { title: "Build the inbox", waitingFor: "NOUS", progress: 40, now: "Step 2 · 40%: Step 2 is live", refs: { planId: "clipboard:p1" }, unseen: true, openRequest: true,
-  tab: "REQUESTS", news: "PROGRESS", requestNews: true });
+  tab: "REQUESTS", news: "PROGRESS", requestNews: true, workers: [{ paneId: "pane:1", pane: "Jack", room: "Work", planId: "clipboard:p1", plan: "Inbox plan", progress: 40, status: "PROGRESS" },
+    { paneId: "pane:2", pane: "Kate", progress: 80, status: "DONE" }] });
 const closed = thread("closed", { title: "Old report", closedAt: at, closedBy: "SOURCE" });
 const page: InboxPage = { threads: [ask, done, fresh, alert, quiet, working, closed], cursor: "older", summary: { operator: 1, unseen: 3, working: 1, tabs: { needs: 1, done: 1, updates: 3, requests: 1 } }, badge: 5, attention: true };
 const titles = () => [...document.querySelectorAll("article.inbox-thread")].map((card) => card.getAttribute("aria-label"));
@@ -68,7 +68,7 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     expect(apiMock.inbox).toHaveBeenCalledWith({});
     expect(within(card).queryByRole("button", { name: "Done" })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "red" }));
-    await waitFor(() => expect(apiMock.actInbox).toHaveBeenCalledWith("inbox_thread:ask", { verb: "ANSWER", askId: "notification:q", option: "red" }));
+    await waitFor(() => expect(apiMock.actInbox).toHaveBeenCalledWith("inbox_thread:ask", { verb: "ANSWER", askId: "notification:q", optionId: "o0" }));
 
     // Done: the request, its summary and what was checked, where it is live and its ticket, seen with «Seen it».
     openTab(/^Done/);
@@ -85,7 +85,7 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     // Operator 26/11 20:38 BKK: the chip (3) is the unseen cards, never one card and the rest folded; 27/11: a read one leaves for the Archive.
     openTab(/^Updates/);
     expect(titles()).toEqual(["Build the inbox", "Tests passed", "Deploy failed", "Mail from a shop"]);
-    const top = [...document.querySelectorAll(".nous-inbox > article.inbox-thread")].map((card) => card.getAttribute("aria-label"));
+    const top = [...document.querySelectorAll(".nous-inbox > .nous-inbox-cards > article.inbox-thread")].map((card) => card.getAttribute("aria-label"));
     expect(top).toHaveLength(page.summary.tabs!.updates);
     // Operator 01/12: the request's card leads with its new step, its request second, so it never reads as finished.
     const news = screen.getByRole("article", { name: "Build the inbox" });
@@ -108,7 +108,7 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     expect(await screen.findByRole("article", { name: "Older report" })).toBeTruthy();
     expect(apiMock.inbox).toHaveBeenCalledWith({ cursor: "older" });
 
-    // Requests: the work in progress with its last progress line (seen, never closed, from here too), then every request.
+    // Requests: the work in progress with its last progress line (seen, never closed, from here too).
     openTab(/^Requests/);
     expect(titles()).toEqual(["Build the inbox"]);
     const request = screen.getByRole("article", { name: "Build the inbox" });
@@ -116,14 +116,40 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     expect(within(request).queryByRole("button", { name: "Done" })).toBeNull();
     expect(within(request).getByRole("button", { name: "Seen it" })).toBeTruthy();
     expect(within(request).getByRole("button", { name: "Not relevant" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "All requests" })).toBeTruthy();
-    await waitFor(() => expect(apiMock.nousRequests).toHaveBeenCalled());
+    // Operator 21/12: how far it is and the panes on it, each with its own %.
+    expect(request.querySelector(".inbox-work-total strong")!.textContent).toBe("40%");
+    expect(within(within(request).getByRole("list", { name: "Panes on it" })).getAllByRole("listitem").map((row) => [row.className, row.textContent]))
+      .toEqual([["is-progress", "Jack · WorkInbox plan40%"], ["is-done", "Kate80%"]]);
+    // Operator 22/12: no list of every request under the open ones.
+    expect(screen.queryByText("All requests")).toBeNull();
 
     // The choice is kept on this device: the Inbox opens on it again.
     view.unmount();
     render(<Harness />);
     await screen.findByRole("article", { name: "Build the inbox" });
     expect(within(screen.getByRole("group", { name: "Inbox tabs" })).getByRole("button", { name: /^Requests/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // Operator 22/12: a request says its true %, its steps, what it is most likely stuck on, and its history on Details.
+  it("shows a request's progress, its steps, where it is stuck and its history", async () => {
+    const track: InboxTrack = { percent: 34, unreported: true, steps: [{ code: "SENT", state: "DONE", at }, { code: "TAKEN", state: "DONE", at }, { code: "ASSIGNED", state: "DONE" },
+      { code: "WORK", state: "NOW", percent: 34 }, { code: "LIVE", state: "TODO" }, { code: "CONFIRMED", state: "TODO" }], hold: { code: "BLOCKED", who: "Jack", detail: "No access to the server", since: at } };
+    const request = thread("request", { title: "Fix the export", waitingFor: "NOUS", tab: "REQUESTS", openRequest: true, refs: { requestId: "nous_msg:r1" }, now: "Fix the export", track });
+    apiMock.inbox.mockResolvedValue({ ...page, threads: [request], cursor: null });
+    apiMock.inboxThread.mockResolvedValue({ thread: { ...request, track: { ...track, plans: [{ id: "clipboard:p9", title: "Export plan", steps: [{ title: "Read the code", status: "COMPLETED", progress: 100, at }, { title: "Fix it", status: "IN_PROGRESS", progress: 40 }] }],
+      history: [{ id: "report:2", at: "2026-11-15T12:00:00.000Z", pane: "Jack", status: "BLOCKED", summary: "The server refuses the login", needs: "access" }, { id: "report:1", at: "2026-11-15T11:00:00.000Z", pane: "Jack", status: "PROGRESS", summary: "Found the cause", percent: 34 }] } },
+    events: [event("r", { type: "REQUEST", title: "Fix the export" }), event("p", { type: "PROGRESS", title: "Repeats a report" })] });
+    render(<Harness />);
+    openTab(/^Requests/);
+    const card = await screen.findByRole("article", { name: "Fix the export" });
+    expect(card.querySelector(".inbox-work-total strong")!.textContent).toBe("34%");
+    expect(within(card).getByRole("list", { name: "Steps" }).querySelector("[aria-current=step]")!.textContent).toBe("Work 34%");
+    expect(card.querySelector("[data-hold=BLOCKED]")!.textContent).toMatch(/^Most likely stuck onJack is blocked · since .*No access to the server$/);
+    // What only repeats the title is not said twice.
+    expect(card.querySelector(".inbox-thread-now")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+    expect(await within(card).findByText("1 of 2 steps done")).toBeTruthy();
+    await waitFor(() => expect([...card.querySelectorAll(".inbox-event")].map((row) => row.querySelector("div, strong")!.textContent)).toEqual(["The server refuses the login", "Found the cause", "Fix the export"]));
   });
 
   it("opens on Needs you with nothing anywhere and says so", async () => {

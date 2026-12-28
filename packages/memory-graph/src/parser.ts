@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { MEMORY_TITLE } from "@space/contracts";
 import type { Content, Heading, Node, RootContent } from "mdast";
 import type {
   MemoryGraphEdge,
@@ -120,14 +121,14 @@ function monthStartFromPath(path: string): string | null {
 }
 
 function normalizeTitle(value: string): string {
-  return value.replace(/^Space canonical memory:\s*/i, "").trim();
+  return (value.startsWith(MEMORY_TITLE) ? value.slice(MEMORY_TITLE.length) : value).trim();
 }
 
 function parseMetadata(body: string): Pick<MemoryGraphRecord, "scope" | "roomId" | "provenance" | "lifecycleStatus"> {
   const scope = /original_scope=(ROOM|PROJECT|SYSTEM)\b/.exec(body)?.[1] as MemoryGraphRecord["scope"] | undefined;
   const roomId = /(?:^|[,;]\s*)room=([^,;\s]+)\b/m.exec(body)?.[1] ?? null;
   const provenance = /(?:^|[;]\s*)provenance=([^;\n]+?)(?:;\s*trace=|\.|$)/m.exec(body)?.[1]?.trim() ?? "canonical-history";
-  const lifecycleStatus = /(?:lifecycle_status|status)=ARCHIVED\b/.test(body) ? "ARCHIVED" : "ACTIVE";
+  const lifecycleStatus = /status=ARCHIVED\b/.test(body) ? "ARCHIVED" : "ACTIVE";
   return { scope: scope ?? "SYSTEM", roomId: scope === "ROOM" ? roomId : null, provenance, lifecycleStatus };
 }
 
@@ -142,7 +143,7 @@ function addNode(nodes: Map<string, MemoryGraphNode>, node: MemoryGraphNode): vo
 // entry is dropped.
 function claimCanonicalRecord(
   record: MemoryGraphRecord,
-  claimed: Map<string, MemoryGraphRecord>
+  claimed: Map<string, Pick<MemoryGraphRecord, "id" | "contentHash">>
 ): MemoryGraphRecord | null {
   const existing = claimed.get(record.id);
   if (!existing) {
@@ -183,6 +184,7 @@ function isMemoryBlockHeading(node: RootContent): node is Heading {
 }
 
 const MARKDOWN_CHUNK_CHARS = 256 * 1024;
+const linkDefinitionPattern = /^ {0,3}\[(?:[^\]\\]|\\.)+\]:/m;
 const chunkBoundaryPattern = /^(?:#{1,6}(?:[ \t\r\n]|$)|<!--.*-->)/;
 const fenceOpenPattern = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/;
 const fenceClosePattern = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/;
@@ -202,7 +204,7 @@ function shiftPositions(node: Node, offset: number, line: number): void {
  * scanner cannot place for sure (other html, a fence left by a less indented line, link reference definitions) parses the rest whole.
  */
 export function parseTopLevelMarkdown(content: string, chunkChars = MARKDOWN_CHUNK_CHARS): RootContent[] {
-  if (content.length <= chunkChars || /^ {0,3}\[(?:[^\]\\]|\\.)+\]:/m.test(content)) return fromMarkdown(content).children;
+  if (content.length <= chunkChars || linkDefinitionPattern.test(content)) return fromMarkdown(content).children;
   const blocks: RootContent[] = [];
   let chunkStart = 0;
   let chunkLine = 0;
@@ -368,6 +370,27 @@ export function parseMemorySourceRecords(source: MemoryGraphSource, modifiedAt =
     }
   }
   return records;
+}
+
+/** The part of a parsed monthly file a later parse may keep: its first `count` records, while the text before `end` stays the same. */
+export interface MemoryParsePrefix { count: number; end: number; hash: string }
+
+/** All but the last record: text appended to the file can still belong to that one. */
+export function memoryParsePrefix(content: string, records: MemoryGraphRecord[]): MemoryParsePrefix | null {
+  const end = records.at(-2)?.sourceEnd;
+  if (!end || linkDefinitionPattern.test(content)) return null;
+  return { count: records.length - 1, end, hash: sha256(content.slice(0, end)) };
+}
+
+/** The records after `prefix`, the same as a full parse gives them, or null when the file changed before its end (a save only appends). */
+export function parseMemorySourceTail(source: MemoryGraphSource, prefix: MemoryParsePrefix, kept: Array<Pick<MemoryGraphRecord, "id" | "contentHash">>): MemoryGraphRecord[] | null {
+  const tail = source.content.slice(prefix.end);
+  if (source.kind !== "MONTHLY" || linkDefinitionPattern.test(tail) || sha256(source.content.slice(0, prefix.end)) !== prefix.hash) return null;
+  const claimed = new Map(kept.map((record) => [record.id, record]));
+  return parseMonthlySource({ ...source, content: tail }).records.flatMap((record) => {
+    const own = claimCanonicalRecord(record, claimed);
+    return own ? [{ ...own, sourceStart: own.sourceStart! + prefix.end, sourceEnd: own.sourceEnd! + prefix.end }] : [];
+  });
 }
 
 export function buildMemoryGraphSnapshot(input: {

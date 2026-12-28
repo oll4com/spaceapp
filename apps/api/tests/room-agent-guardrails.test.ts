@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyNousPrompt } from "../src/nous/guardrails.js";
-import { classifyPaneApproval } from "../src/room-agent-guardrails.js";
-import { roomApprovalPromptCue, roomPromptFingerprint } from "../src/room-terminal-screen.js";
+import { classifyPaneApproval } from "../src/cli-adapters/approval.js";
+import { roomApprovalPromptCue, roomPromptFingerprint } from "../src/cli-adapters/screen.js";
 
 const prompt = (body: string) => `${body}\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No`;
 

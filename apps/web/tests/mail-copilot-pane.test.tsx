@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRuntime, ConnectorAccountSummary, MailCopilotPaneMetadata, Pane } from "@space/contracts";
 import { defaultMailCopilotPaneMetadata } from "@space/contracts";
 import { MailCopilotPane } from "../src/features/mail-copilot-pane/MailCopilotPane.js";
-import { MailCopilotSettingsCard } from "../src/features/mail-copilot-pane/MailCopilotSettingsCard.js";
+import { CopilotSettingsCard } from "../src/features/copilot-kit/CopilotSettingsCard.js";
 import { gmailAccessLabel, paneAccounts } from "../src/features/mail-copilot-pane/AccountsView.js";
 import { CopilotLaunchDialog } from "../src/features/copilot-kit/CopilotLaunchDialog.js";
 import { JOB_COPILOT_KIND, MAIL_COPILOT_KIND, copilotKindForMode } from "../src/features/copilot-kit/copilot-kind.js";
@@ -364,6 +364,7 @@ describe("MailCopilotPane rail", () => {
     apiMock.mailRules.mockResolvedValue({ rules: [{ ...rule, id: "mailrule:rule0002", name: "Star the boss", status: "APPROVED", condition: { fromContains: "boss@" }, action: { type: "STAR" }, appliedCount: 3, proposedBy: "USER" }, rule] });
     apiMock.decideMailRule.mockResolvedValue({ rule: { ...rule, status: "APPROVED", decidedAt: "2026-10-13T08:05:00.000Z" } });
     render(<MailCopilotPane pane={pane} isVisible terminal={<div data-testid="terminal">xterm</div>} />);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("tab", { name: "Rules" }));
     const list = within(await screen.findByRole("list", { name: "Rules" }));
     // Proposals come first.
@@ -378,6 +379,7 @@ describe("MailCopilotPane rail", () => {
 
   it("lists the copilot's memory in the Memory tab and forgets an entry", async () => {
     render(<MailCopilotPane pane={pane} isVisible terminal={<div data-testid="terminal">xterm</div>} />);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("tab", { name: "Memory" }));
     expect(await screen.findByText("Signs off with 'Best, Me'")).toBeTruthy();
     expect(screen.getByText("used 3 times")).toBeTruthy();
@@ -393,6 +395,7 @@ describe("MailCopilotPane rail", () => {
       { account: "me@gmail.com", sender: "billing@acme.com", summary: "moved to Invoices 3 of 3 (100%)", level: { ...level, key: "billing@acme.com" }, lastAt: "2026-10-14T09:00:00.000Z" }
     ] });
     render(<MailCopilotPane pane={pane} isVisible terminal={<div data-testid="terminal">xterm</div>} />);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("tab", { name: "Memory" }));
     const section = await screen.findByRole("region", { name: "Learned habits" });
     expect(apiMock.mailHabits).toHaveBeenCalledWith(pane.id);
@@ -439,7 +442,7 @@ describe("copilot kit for Mail Copilot", () => {
   });
 
   it("changes the Mail Copilot default agent from its settings card", async () => {
-    render(<MailCopilotSettingsCard />);
+    render(<CopilotSettingsCard kind={MAIL_COPILOT_KIND} />);
     await waitFor(() => expect(apiMock.userSettings).toHaveBeenCalled());
     const select = await screen.findByRole("combobox", { name: "Default Mail Copilot agent" }) as HTMLSelectElement;
     await waitFor(() => expect(select.disabled).toBe(false));

@@ -12,6 +12,7 @@ import { registerChessBenchmarkRoutes } from "./chess/chess-routes.js";
 import { findRuntime, type createAgentRuntimeRegistryCache } from "./cli-runtimes.js";
 import type { SpaceApiConfig } from "./config.js";
 import { registerDatabasesRoutes } from "./databases/databases-routes.js";
+import { createPinCheck, registerPinGuard, type PinVault } from "./protected-actions.js";
 import { createDemoProjectsService } from "./default-app-services.js";
 import { registerDemoProjectsRoutes } from "./demo-projects/routes.js";
 import { registerDotHomeRoutes } from "./dot-home.js";
@@ -41,6 +42,8 @@ type WorkspaceRoutesDeps = {
   options: { t3CodeServiceController?: Parameters<typeof registerT3CodeAdminRoutes>[1]["controller"]; resumeChessTournament?: boolean };
   appDiagnosticsService: Parameters<typeof registerAppDiagnosticsCaptureRoutes>[1]["appDiagnosticsService"];
   supportReportNotice?: (owner: string, key: string, line: string) => Promise<unknown>;
+  /** The Vault, made after these routes: where the protection PIN is kept. */
+  pinVault: PinVault;
   claudeUsageProvider: () => Promise<{ data: Parameters<typeof pickClaudeProfile>[0] }>;
   cliChatRuntimeState: ChessCliBridge["state"]; cliModelsExecutor: (runtimeId: string) => () => ReturnType<ChessCliBridge["listModels"]>;
   cliRuntimeRegistryCache: Pick<ReturnType<typeof createAgentRuntimeRegistryCache>, "read">;
@@ -180,12 +183,14 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, deps: Worksp
       const user = verifySession(cookieValueFromHeader(upgradeRequest.headers.cookie, cookieName), auth.sessionSecret);
       return !isOtherSiteUpgradeRequest(upgradeRequest.headers, publicBrowserOrigins) && Boolean(user) && harnessRoleAllowed(user?.role)
         // The Harness is a UI pane: a proof session may open it, an admin action's session never.
-        && (!user?.brokerScope || user.brokerScope === "UI_PROOF") && !(user?.id === "user:operator-proof" && user.proofScope);
+        && (!user?.brokerScope || user.brokerScope === "UI_PROOF") && !user?.proofScope;
     }
   });
 
   registerFilesRoutes(app, { hostModeEnabled: config.filesHostModeEnabled, store });
-  registerDatabasesRoutes(app, { projectsRoot: config.projectsRoot });
+  const requirePin = createPinCheck(store, deps.pinVault);
+  registerPinGuard(app, store, requirePin);
+  registerDatabasesRoutes(app, { projectsRoot: config.projectsRoot, requirePin });
 
   registerAppDiagnosticsCaptureRoutes(app, { appDiagnosticsService, routeOptions: defaultRouteRateLimitOptions, notice: deps.supportReportNotice });
   return { demoProjectsService };

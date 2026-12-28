@@ -18,9 +18,12 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 const controlCommand = "/usr/bin/sudo";
 const controlExecutable = `${SPACE_INSTALL_ROOT}/bin/space-release-control`;
+// format: id-prefix
 const secretReferenceSchema = z.string().regex(/^source_control_(?:gitea|github)_[A-Za-z0-9_-]{8,96}$/);
 const previewStateSchema = releasePreviewSchema.omit({ id: true, createdAt: true });
 const activeStatuses = new Set(["QUEUED", "RUNNING"]);
+// A release takes minutes; its runner also holds a database lock, so a false positive can never publish twice.
+const abandonedAfterMs = 60 * 60_000;
 
 function sameReleaseIdentity(
   run: AdminOperationRun,
@@ -234,10 +237,8 @@ export class ReleasePublishingManager {
         409
       );
     }
-    const runs = await this.options.store.listAdminOperationRuns(500);
-    const active = runs.find(
-      (run) => run.operationType === "SPACE_RELEASE" && activeStatuses.has(run.status)
-    );
+    const runs = await this.releaseRuns();
+    const active = runs.find((run) => activeStatuses.has(run.status));
     if (active) {
       throw new ReleasePublishingError(
         "RELEASE_IN_PROGRESS",
@@ -282,9 +283,23 @@ export class ReleasePublishingManager {
     }
   }
 
-  async listRuns(): Promise<AdminOperationRun[]> {
-    return (await this.options.store.listAdminOperationRuns(100))
+  listRuns(): Promise<AdminOperationRun[]> {
+    return this.releaseRuns();
+  }
+
+  /** A run whose runner died never leaves QUEUED or RUNNING and would block every later release, so it is closed here. */
+  private async releaseRuns(): Promise<AdminOperationRun[]> {
+    const runs = (await this.options.store.listAdminOperationRuns())
       .filter((run) => run.operationType === "SPACE_RELEASE");
+    return Promise.all(runs.map((run) =>
+      activeStatuses.has(run.status) && this.now().getTime() - Date.parse(run.updatedAt) > abandonedAfterMs
+        ? this.options.store.updateAdminOperationRun(run.id, {
+            status: "FAILED",
+            summary: "The release stopped without finishing. Prepare a new preview to publish.",
+            result: { ...run.result, code: "RELEASE_ABANDONED" },
+            finishedAt: this.now().toISOString()
+          })
+        : run));
   }
 
   async getRun(runId: string): Promise<AdminOperationRun> {

@@ -75,9 +75,9 @@ function overview(
 }
 
 function renderSetupApp(
-  configure: (baseApi: SpaceApiClient) => Partial<SpaceApiClient>
+  configure: (baseApi: SpaceApiClient) => Partial<SpaceApiClient>,
+  bundle = createDemoRuntime()
 ) {
-  const bundle = createDemoRuntime();
   const overrides: Partial<SpaceApiClient> = {
     panes: async (roomId) => ({
       ...(await bundle.runtime.api.panes(roomId)),
@@ -132,6 +132,20 @@ describe("Setup & connections App integration", () => {
     expect(await screen.findByRole("heading", { name: "Your Space" })).toBeTruthy();
     expect(calls.indexOf("rooms")).toBeGreaterThanOrEqual(0);
     expect(calls.indexOf("overview")).toBeGreaterThan(calls.indexOf("rooms"));
+  });
+
+  it("stays closed on the next load of a tab whose owner closed it", async () => {
+    const setupOverview = vi.fn(async () => overview("NEEDS_SETUP"));
+    const configure = () => ({ me: vi.fn(async () => owner), setupOverview });
+    const tab = createDemoRuntime();
+    const first = renderSetupApp(configure, tab);
+    fireEvent.click(await screen.findByRole("button", { name: "Save and close setup" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Your Space" })).toBeNull());
+    first.unmount();
+    renderSetupApp(configure, tab);
+    await waitFor(() => expect(setupOverview).toHaveBeenCalledTimes(2));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(screen.queryByRole("heading", { name: "Your Space" })).toBeNull();
   });
 
   it("does not auto-open after completed onboarding", async () => {
@@ -263,14 +277,14 @@ describe("Setup & connections App integration", () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
     expect(screen.queryByRole("heading", { name: "Setup & connections" })).toBeNull();
-    expect(screen.queryByText(/is functional. Continue/)).toBeNull();
+    expect(screen.queryByText(/is ready to use/)).toBeNull();
     verified = true;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
     vi.useRealTimers();
 
-    expect(await screen.findByText("Codex CLI is functional. Continue with the next tool when you are ready.")).toBeTruthy();
-    expect(screen.getAllByText("Functional")).toHaveLength(1);
+    expect(await screen.findByText("Codex CLI is ready to use.")).toBeTruthy();
+    expect(screen.getAllByText("Working")).toHaveLength(1);
   });
 });

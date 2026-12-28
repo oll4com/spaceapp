@@ -286,7 +286,12 @@ async function workspaceAction(name: string | RegExp) {
 
 async function openSettingsSection(title: string) {
   const settings = await screen.findByLabelText("Settings dock");
-  fireEvent.click(await within(settings).findByRole("button", { name: title }));
+  // Sections sit in categories, hidden until theirs opens.
+  const section = await within(settings).findByRole("button", { name: title, hidden: true });
+  const group = section.closest<HTMLElement>("[data-settings-group]")!;
+  if (group.hidden && !within(settings).queryByRole("navigation", { name: "Settings groups" })) fireEvent.click(within(settings).getByRole("button", { name: "All settings" }));
+  if (group.hidden) fireEvent.click(settings.querySelector(`[data-settings-page="${group.dataset.settingsGroup}"]`)!);
+  fireEvent.click(section);
 }
 
 async function openCliDockSection(title: string) {
@@ -873,18 +878,8 @@ function installFetchFixture(input: {
           status: 200,
           json: async () => ({
             roomId: requestedRoomId,
-            paneId: "pane:room-agent",
-            sessionId: "agent_session:room-agent",
-            threadId: null,
-            status: "IDLE",
-            statusReason: "Room Agent is ready to supervise this room.",
-            modelId: "gpt-5.6-sol",
-            reasoningEffort: "high",
             messages: [],
-            activeMission: null,
-            queuedMissionCount: 0,
-            currentPaneId: null,
-            capabilities: { canSend: true, canStop: false }
+            monitor: { enabled: true, autopilot: true }
           })
         };
       }

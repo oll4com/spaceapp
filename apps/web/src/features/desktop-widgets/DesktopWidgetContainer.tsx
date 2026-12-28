@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, GripVertical, X } from "../ui-theme/app-icons.js";
 import { useRailMenuDodge } from "../rail-popover.js";
@@ -31,6 +31,25 @@ interface DesktopWidgetContainerProps {
   className?: string;
 }
 
+// One observer for every widget: each used to watch the whole page (terminal output included) on its own.
+const toolbarListeners = new Set<() => void>();
+let toolbarObserver: MutationObserver | null = null;
+
+function subscribeToolbarTarget(listener: () => void): () => void {
+  toolbarListeners.add(listener);
+  if (!toolbarObserver) {
+    toolbarObserver = new MutationObserver(() => toolbarListeners.forEach((notify) => notify()));
+    toolbarObserver.observe(document.body, { childList: true, subtree: true });
+  }
+  return () => {
+    toolbarListeners.delete(listener);
+    if (toolbarListeners.size > 0) return;
+    toolbarObserver?.disconnect();
+    toolbarObserver = null;
+  };
+}
+
+const getToolbarTarget = () => document.getElementById("toolbar-docked-widgets");
 
 export function DesktopWidgetContainer({
   id,
@@ -74,32 +93,7 @@ export function DesktopWidgetContainer({
   const dragCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
-  const [toolbarTarget, setToolbarTarget] = useState<HTMLElement | null>(() =>
-    typeof document !== "undefined" ? document.getElementById("toolbar-docked-widgets") : null
-  );
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-
-    const findTarget = () => {
-      const el = document.getElementById("toolbar-docked-widgets");
-      setToolbarTarget((prev) => (prev === el ? prev : el));
-    };
-
-    findTarget();
-    const frame = window.requestAnimationFrame(findTarget);
-
-    const observer = new MutationObserver(() => {
-      findTarget();
-    });
-
-    observer.observe(document.body, { childList: true, subtree: true });
-
-    return () => {
-      window.cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [isHeaderDockActive]);
+  const toolbarTarget = useSyncExternalStore(subscribeToolbarTarget, getToolbarTarget, () => null);
 
   const headerAvailable = isHeaderDockActive !== undefined
     ? Boolean(isHeaderDockActive && toolbarTarget)
@@ -293,14 +287,15 @@ export function DesktopWidgetContainer({
         dragCleanupRef.current = null;
       };
 
-      const handlePointerUp = () => {
+      const handlePointerUp = (e: PointerEvent) => {
+        const drag = dragRef.current;
         cleanup();
         setIsDragging(false);
         setDragPosition(null);
 
         if (!hasMoved) {
-          // Click without dragging
-          if (isAlertActive && onStopAlert) {
+          // Click without dragging; a touch the browser took over (pointercancel) is not a click
+          if (e.type === "pointerup" && isAlertActive && onStopAlert) {
             onStopAlert();
           }
           return;
@@ -324,9 +319,8 @@ export function DesktopWidgetContainer({
               : [];
 
             if (widgetElements.length > 0) {
-              const deltaX = dragRef.current ? latest.x - dragRef.current.initX : 0;
-              const myCenterX = dragRef.current?.wasHeaderDocked
-                ? dragRef.current.initCenterX + deltaX
+              const myCenterX = drag?.wasHeaderDocked
+                ? drag.initCenterX + latest.x - drag.initX
                 : latest.x + 40;
 
               const siblings = widgetElements
@@ -374,7 +368,7 @@ export function DesktopWidgetContainer({
             finalY = Math.min(Math.max(minTop, latest.y), viewportH - 70);
           }
         } else {
-          const minFloatingTop = dragRef.current?.minFloatingTop ?? getFloatingTopBoundary();
+          const minFloatingTop = drag?.minFloatingTop ?? getFloatingTopBoundary();
           finalX = Math.min(Math.max(0, latest.x), viewportW - 80);
           finalY = Math.min(Math.max(minFloatingTop, latest.y), viewportH - 40);
         }

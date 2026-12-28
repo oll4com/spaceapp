@@ -238,6 +238,18 @@ describe("CliPlansMenu", () => {
           proof: null,
           startedAt: null,
           completedAt: null
+        },
+        {
+          id: "step-4",
+          order: 4,
+          title: "Dropped stage",
+          status: "CANCELLED",
+          progress: 0,
+          agent: null,
+          notes: null,
+          proof: null,
+          startedAt: null,
+          completedAt: null
         }
       ]
     };
@@ -279,6 +291,9 @@ describe("CliPlansMenu", () => {
     expect(screen.getAllByText("Stage 2: UI Implementation")).toHaveLength(2);
     expect(screen.getByText("Stage 3: Verification & Preflight")).toBeDefined();
     expect(screen.getByText("Current Stage:")).toBeDefined();
+    // A cancelled stage is named so and left out of the count.
+    expect(screen.getByText("Cancelled")).toBeDefined();
+    expect(screen.getByText("1 of 3 stages completed")).toBeDefined();
 
     // Test expanding step details (notes and proof)
     const step1Titles = screen.getAllByText("Stage 1: Architecture & Contracts");
@@ -1335,7 +1350,7 @@ describe("CliPlansMenu", () => {
       fireEvent.click(button);
       await waitFor(() => {
         expect(screen.getByText("Handoff Plan: Claude Code Multi-Account Profiles")).toBeDefined();
-        expect(screen.getByText("COMPLETED")).toBeDefined();
+        expect(screen.getByText("Completed")).toBeDefined();
       });
       // A completed plan is display-only: the pane never re-binds it.
       expect(api.updatePlanProgress).not.toHaveBeenCalled();
@@ -1356,8 +1371,8 @@ describe("CliPlansMenu", () => {
       expect(button.className).not.toContain("is-plan-completed");
       expect(screen.queryByText("✓ 100%")).toBeNull();
       fireEvent.click(button);
-      await waitFor(() => expect(screen.getByText("PARKED")).toBeDefined());
-      expect(screen.queryByText("COMPLETED")).toBeNull();
+      await waitFor(() => expect(screen.getByText("Parked")).toBeDefined());
+      expect(screen.queryByText("Completed")).toBeNull();
     });
 
     it("reads the pane's completed plan again only when the open plans change, not on every reveal (PERF-001 C-3)", async () => {

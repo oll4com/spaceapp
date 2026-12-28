@@ -24,6 +24,13 @@ describe("the draggable plan graph (React Flow, plan clipboard:uY7PO19Wt0Ke)", (
     expect(edges).toEqual([{ id: "a>b", source: "a", target: "b" }]);
   });
 
+  it("lays plans without links in a grid as wide as the canvas, not in one long column (operator 24/12)", () => {
+    const { nodes } = buildPlanGraph(["a", "b", "c", "d", "e", "f", "g", "h"].map((id) => plan(id)));
+    expect(new Set(nodes.map((node) => node.position.x)).size).toBe(3);
+    expect(new Set(nodes.map((node) => node.position.y)).size).toBe(3);
+    expect(new Set(nodes.map((node) => `${node.position.x},${node.position.y}`)).size).toBe(8);
+  });
+
   it("loads the graph lazily from the Graph view and keeps List and Diagram", async () => {
     const overview = { plans: [plan("a"), plan("b")], needsHands: [], trains: "", planMap: null, planHolds: { holds: [], unblockFirst: [], dates: [] } } as NousOverview;
     render(<NousPlanMap onOpen={() => undefined} overview={overview} />);

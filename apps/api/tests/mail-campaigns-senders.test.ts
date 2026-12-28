@@ -2,7 +2,9 @@
 // delegation token (a JWT whose signature the fake token endpoint checks), and the sender rules: consumer Gmail is never bulk by
 // default, only our own SMTP host, a check (no mail) makes a sender ACTIVE, nothing reaches a third party.
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { createServer, type NetConnectOpts } from "node:net";
+import type { ConnectionOptions } from "node:tls";
+import { describe, expect, it, vi } from "vitest";
 import { mailSenderCreateSchema } from "@space/contracts";
 import { InMemoryMailCampaignsRepository } from "@space/db";
 import { createMailCampaignsService } from "../src/mail-campaigns/service.js";
@@ -10,6 +12,11 @@ import { SmtpError, smtpCheck, smtpSubmit } from "../src/mail-campaigns/smtp.js"
 import { createDelegatedTokens, type MailTransports } from "../src/mail-campaigns/transports.js";
 import { stubMailSite } from "./fixtures/mail-campaigns-dns.js";
 import { fakeSmtp } from "./fixtures/fake-smtp.js";
+
+// The client only dials 465 and 587: a test points those at its local server.
+const dial = vi.hoisted(() => ({ port: 0 }));
+vi.mock("node:net", async (original) => { const net = await original<typeof import("node:net")>(); return { ...net, connect: (options: NetConnectOpts, done: () => void) => net.connect(dial.port ? { host: "127.0.0.1", port: dial.port } : options, done) }; });
+vi.mock("node:tls", async (original) => { const tls = await original<typeof import("node:tls")>(); return { ...tls, connect: (options: ConnectionOptions, done: () => void) => tls.connect(options.socket ? options : { ...options, host: "127.0.0.1", port: dial.port }, done) }; });
 
 stubMailSite();
 
@@ -45,6 +52,19 @@ describe("SMTP submission", () => {
       expect(fake.lines.filter((line) => line === "RCPT TO:<d@x.example>")).toHaveLength(1);
       expect(fake.lines.filter((line) => line.startsWith("DATA:"))).toHaveLength(4);
     } finally { await fake.close(); }
+  });
+  it("gives up within timeoutMs on a server that goes silent in the TLS handshake, on 465 and after STARTTLS (23/12)", async () => {
+    const options = { host: "smtp.brand.example", username: "u", password: "p", heloName: "h", timeoutMs: 200 };
+    const silent = createServer((socket) => { socket.on("error", () => undefined).resume(); });
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    const fake = await fakeSmtp((line) => line.startsWith("EHLO") ? "250-fake\r\n250 STARTTLS\r\n" : line === "STARTTLS" ? "220 go\r\n" : null);
+    try {
+      dial.port = (silent.address() as { port: number }).port;
+      await expect(smtpCheck({ ...options, port: 465 })).rejects.toThrow("did not answer within 0.2 s");
+      dial.port = fake.port;
+      await expect(smtpCheck({ ...options, port: 587 })).rejects.toThrow("did not answer within 0.2 s");
+      expect(fake.lines).toContain("STARTTLS");
+    } finally { dial.port = 0; await fake.close(); await new Promise((resolve) => silent.close(resolve)); }
   });
   it("answers a refused recipient as permanent and a busy server as transient", async () => {
     for (const [code, permanent] of [[550, true], [451, false]] as const) {

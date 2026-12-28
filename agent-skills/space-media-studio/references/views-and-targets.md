@@ -47,7 +47,7 @@ Account & Google, Backup & migration, GitHub & Gitea and Telegram are left out: 
 
 ## Health sections (`--health`)
 
-`overview`, `topology`, `performance`, `processes`, `services`, `ai` (AI & Sessions), `alerts`, `usage` (Token usage).
+`overview`, `performance`, `processes`, `services`, `ai` (AI & Sessions), `alerts` (opens Performance & alerts), `usage` (Token usage).
 
 ## Space Gateway tabs (`--gateway`, ADMIN)
 
@@ -73,7 +73,7 @@ With `--scene` the mock loads in showcase mode (Motion theme). Without it you ge
 | `--theme` | `uiTheme` | modern, classic, codex (Graphite), motion, aurora, liquid-glass |
 | `--mode` | `modernAppearance` | system, light, dark (Modern theme only) |
 | `--icons` | `modernIconPack` | space (Space Duotone), lucide, material-rounded, motion, aurora |
-| `--background` | `uiBackground` | spaceapp, aurora, liquid-glass (Glass Planet), none |
+| `--background` | `uiBackground` | spaceapp, aurora, liquid-glass, jarvis, aira, none |
 | `--tint` | `liquidGlassTint` | 0-100 |
 | `--room-theme` | `roomTheme` | graphite, forest, copper, steel, contrast, motion |
 | `--zoom` | `uiZoom` | 50-200 |

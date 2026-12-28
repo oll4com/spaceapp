@@ -473,6 +473,15 @@ still unmeasured.
     36 hours (two failed nights, or none ever) the run fails and the unit's `ExecStopPost` adds a Space clipboard
     note. Guard: `scripts/tests/space-db-backup-offsite.test.mjs`. Rollback of the installed copy:
     `sudo mv /etc/space-db-backup-offsite.sh.bak-20261115 /etc/space-db-backup-offsite.sh && sudo mv /etc/systemd/system/space-db-backup-offsite.service.bak-20261115 /etc/systemd/system/space-db-backup-offsite.service && sudo systemctl daemon-reload`.
+  - Deletes on B2 only hide since 2026-12-23 (operator's PIN plan, clipboard:5YphHIZpETUW step 2): vm_lab_j, hz-pve, hypervisor and civo-host2
+    write with the key `pve-backup-nodelete` (no `deleteFiles`, no `writeBuckets`), `hard_delete = false` in root's `rclone.conf`, and the
+    bucket's lifecycle removes a hidden file after 14 days. A permanent delete gets 401. restic needs
+    `-o rclone.args='serve restic --stdio'`: its default adds `--b2-hard-delete`, and then `forget` stops at the 401 and leaves a lock.
+    To undo a delete within the 14 days, as root, into an empty folder:
+    `rclone copy --b2-version-at <UTC time before the delete, e.g. 2026-12-23T17:19:39Z> b2:contoso-pve-offsite/<folder>/ <empty folder>/`;
+    `rclone lsf --b2-versions b2:contoso-pve-offsite/<folder>/` lists every version of each file. Tried on vm_lab_j on 2026-12-23: a deleted file
+    came back identical both ways, two files from restic matched the live ones, and `temporal_visibility.dump` of `20261222T191456Z`
+    matched its manifest's SHA-256.
 - **The real backup was restored once, without a VM boot** (2026-10-12; see
   [VM archive restore drill](#vm-archive-restore-drill-2026-10-12)). The
   archive is complete and verified, both filesystems and PostgreSQL come back,
@@ -511,8 +520,8 @@ still unmeasured.
 The recovery point no longer depends on the weekly VM snapshot alone.
 
 - **What:** `scripts/space-db-backup.mjs` dumps every application database of `space-postgres-1` (all but templates and `postgres`, `space` first: today `space`, `space_dev`, `temporal`, `temporal_visibility`; until 2026-11-09 a fixed list left the dev instance's `space_dev` out) with `pg_dump --format=custom` over `docker exec` (read-only). Each dump is validated twice: the table of contents is counted with `pg_restore --list`, and every data block is read and decompressed with `pg_restore --file=/dev/null`. Only then is the archive renamed from `.partial`.
-- **Where:** `/opt/spaceapp/backups/db/<UTC run>/{<database>.dump, manifest.json}`, with directory mode 0700 and file mode 0600. The manifest records bytes, SHA-256 and the archive entry count per database.
-- **When:** the user-level timer `space-db-backup.timer` runs daily at 03:15 local time (randomized by up to 10 minutes, `Persistent=true`). Installation steps are in `deploy/user-systemd/README.md`.
+- **Where:** `/opt/spaceapp/backups/db/<UTC run>/{<database>.dump, manifest.json}`, owned by root (since 2026-12-23), with directory mode 0750 and file mode 0640: the app user reads them (group `spaceapp-user`) and cannot delete them. The manifest records bytes, SHA-256 and the archive entry count per database.
+- **When:** the root timer `space-db-backup.timer` (`deploy/host`; a user timer until 2026-12-23) runs daily at 02:10 Asia$1Jakarta (randomized by up to 10 minutes, `Persistent=true`). It runs the root-owned copy `/etc/space-db-backup.mjs`, which no deploy updates: after a change to the script, `sudo install -o root -g root -m 0755 scripts/space-db-backup.mjs /etc/`.
 - **Retention:** the newest run of each of the last 7 days and of each of the last 4 ISO weeks. Only complete runs (all three databases) prune.
 - **RPO:** conservatively measured from the newest successful backup's run start, before the first dump. With daily successful runs, allow for scheduling delay and the time to finish the next backup; failed runs increase the age further. This is not a strict 24-hour guarantee. The databases are dumped sequentially, without a common cross-database snapshot. The weekly VM snapshot still covers files outside PostgreSQL. Since 2026-10-16 the daily dumps are also copied off public-host (the StorageBox, Backblaze B2 since 2026-11-11; see Open limits), so losing public-host's storage no longer loses them.
 - **Measured on 2026-10-11:**

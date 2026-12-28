@@ -1,4 +1,4 @@
-import { cutAtBoundary, makeNeedsYouAsk, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_TITLE_MAX, needsYouBrowserPage, needsYouTargetSchema, type NotificationListQuery, type Pane, type PaneBrowserSession, type SpaceNotification } from "@space/contracts";
+import { cutAtBoundary, makeNeedsYouAsk, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_TITLE_MAX, needsYouBrowserPage, needsYouHandoffPhrase, needsYouTargetSchema, type NeedsYouHandoffKind, type NotificationListQuery, type Pane, type PaneBrowserSession, type SpaceNotification } from "@space/contracts";
 import { SpaceNotFoundError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { allNotifications, NOUS_PANE_NOTICE_PREFIX } from "../nous/pane-notices.js";
 import { PaneCloseRefusedError } from "../pane-guards.js";
@@ -7,6 +7,7 @@ import { parkedForOperator } from "../nous/save-request.js";
 import { agentNeedsYouKey } from "../pane-reports.js";
 import { namesSite, needsYouPageOnly, siteOf } from "../needs-you-browser-page.js";
 import type { NotificationService } from "./service.js";
+import type { ClosePaneWorkRef, OnPaneClosed } from "../pane-closed.js";
 
 type HandoffStore = Pick<SpaceStore, "getPane" | "listBrowserHandoffRequests" | "getActiveBrowserHandoffRequest" | "getBrowserHandoffRequest"> & Partial<Pick<SpaceStore, "getPaneBrowserSession" | "getPaneCliSession" | "listClipboardItems">>;
 interface SettleDeps { store: HandoffStore; notifications: Pick<NotificationService, "unresolvedBySource" | "resolve">;
@@ -58,39 +59,29 @@ function titleSitePage(pages: readonly { pageId: string; url: string | null }[],
   const site = sites.length === 1 ? sites[0] : null;
   return site ? [...pages].sort((a, b) => Number(b.url === current) - Number(a.url === current)).find((entry) => siteOf(entry.url) === site) : undefined;
 }
-/** The job that waits on the handoff, in the agent's words: its reason's purpose clause ("so that …", "in order to …", "to continue …", «για να …»). */
-export const handoffPurpose = (reason: string | null | undefined): string | null =>
-  /(?:\bso that|\bso (?:I|we|it|the agent) can|\bin order to|\bto (?:continue|proceed|finish|complete|submit)|για να)\s(?:(?!\s\d{1,2}\)\s)[^.;\n])+/iu.exec(reason ?? "")?.[0].trim() ?? null;
+/** The job that waits on the handoff (`purpose`), on its own line of the stored reason after the agent's words. */
+const HANDOFF_PURPOSE_MARK = "\nFor: ";
 /**
- * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): the reason with the job that waits (`purpose`) in it, where the card's question reads it;
- * null when neither says it (PURPOSE_MISSING). A session whose tool was loaded before the field writes the clause in its reason.
- * shortcut: the purpose is appended, so a reason near the stored 500 characters loses it to that cap and the card asks as before; give it its own column if that shows.
+ * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): the reason with the job that waits, where the card's question reads it.
+ * shortcut: a reason near the stored 500 characters loses it to that cap and the card asks as before; give it its own column if that shows.
  */
-export function handoffReasonWithPurpose(reason: string, purpose: string | undefined): string | null {
-  if (!purpose) return handoffPurpose(reason) ? reason : null;
-  if (handoffPurpose(reason)) return reason;
-  const clause = purpose.replace(/^(?:to|να)\s+/iu, "").replace(/[\s.;:]+$/, "");
-  // A Greek purpose takes «για να», not Space's English lead (stage 8).
-  return `${reason.replace(/[\s.;:]+$/, "")} ${handoffPurpose(purpose) ?? `${/\p{Script=Greek}/u.test(clause) ? "για να" : "so the agent can"} ${clause}`}.`;
-}
+export const handoffReasonWithPurpose = (reason: string, purpose: string) => `${reason}${HANDOFF_PURPOSE_MARK}${purpose.replace(/\s+/g, " ")}`;
 /**
  * The card's one short question (the agent's steps stay in its body, behind Details): what to do and where, from the reason's kind, and what
- * for in the agent's own words (operator 12/12, plan clipboard:wPbwNNNHg2q7 stage 5: 54 cards asked a bare phrase): its purpose clause, else its
+ * for in the agent's own words (operator 12/12, plan clipboard:wPbwNNNHg2q7 stage 5: 54 cards asked a bare phrase): its purpose, else its
  * first sentence; with nothing more to say, the phrase alone (its brief keeps the FIXED_QUESTION gap).
  */
 export function browserHandoffQuestion(reason: string | null | undefined, site: string | null): string {
-  const kind = /^(CAPTCHA|LOGIN|MFA|OTHER):/.exec(reason ?? "")?.[1];
-  const phrase = !site ? kind === "LOGIN" ? "Sign in in the pane's browser" : kind === "MFA" ? "Enter the sign-in code in the pane's browser"
-    : kind === "CAPTCHA" ? "Solve the check in the pane's browser" : "The browser needs you"
-    : kind === "LOGIN" ? `Sign in to ${site}` : kind === "MFA" ? `Enter the sign-in code on ${site}` : kind === "CAPTCHA" ? `Solve the check on ${site}` : `Take over the browser on ${site}`;
+  const kind = (/^(CAPTCHA|LOGIN|MFA|OTHER):/.exec(reason ?? "")?.[1] ?? "OTHER") as NeedsYouHandoffKind;
+  const phrase = needsYouHandoffPhrase(kind, site);
   // The sentence without its "<site>:" lead; words the phrase already says ("sign in") add nothing.
   const words = (reason ?? "").replace(/^(?:CAPTCHA|LOGIN|MFA|OTHER):\s*(?:[^\s:]+:\s+)?/, "").split(/\n|(?<=[.!?;])\s|\s(?=\d{1,2}\)\s)/)[0]!.trim().replace(/[.;:]$/, "");
-  // Stage 8 (audit: 39 cards held Greek and English): an agent that asks in Greek is the question whole; Space's English phrase is never joined to it.
-  if (/\p{Script=Greek}/u.test(words)) return words;
-  const purpose = handoffPurpose(reason);
+  const purpose = reason?.split(HANDOFF_PURPOSE_MARK)[1]?.split("\n")[0]?.replace(/[\s.;:]+$/, "");
+  // Stage 8 (audit: 39 cards held Greek and English): an agent that asks in Greek is the question itself; Space's English phrase is never joined to it.
+  if (/\p{Script=Greek}/u.test(words)) return purpose ? `${words}: ${purpose}` : words;
   const adds = words && !phrase.toLowerCase().includes(words.toLowerCase());
   // A sentence naming the site already says what and where: it is the question.
-  return purpose ? `${phrase} ${purpose}` : !adds ? phrase : site && words.toLowerCase().includes(site.toLowerCase()) ? words : `${phrase}: ${words}`;
+  return purpose ? `${phrase}: ${purpose}` : !adds ? phrase : site && words.toLowerCase().includes(site.toLowerCase()) ? words : `${phrase}: ${words}`;
 }
 /**
  * A hands card's focus from the agent's text: the site it names, Go now's target, the steps as the body (behind Details) and the one
@@ -192,10 +183,13 @@ async function takenStepOpen(deps: SettleDeps, owner: string, paneId: string): P
   if (!pane || pane.isClosed) return false;
   const latest = (await deps.store.listBrowserHandoffRequests(pane.roomId)).find((handoff) => handoff.paneId === paneId);
   if (!latest?.acceptedAt || latest.status === "CANCELLED") return false;
-  const cli = latest.requestedById.startsWith("cli:") && deps.store.getPaneCliSession
-    ? await Promise.resolve().then(() => deps.store.getPaneCliSession!(latest.requestedById.slice(4))).catch(() => null) : null;
-  return !(await deps.reportedDone?.(owner, cli?.paneId ?? paneId, latest.requestedAt, latest.completedAt ?? latest.expiredAt).catch(() => false));
+  return !(await deps.reportedDone?.(owner, await askerPaneId(deps.store, latest) ?? paneId, latest.requestedAt, latest.completedAt ?? latest.expiredAt).catch(() => false));
 }
+
+/** The pane of the CLI that asked for a handoff; null when no CLI asked or its session is gone. */
+const askerPaneId = async (store: HandoffStore, handoff: { requestedById: string }): Promise<string | null> =>
+  handoff.requestedById.startsWith("cli:") && store.getPaneCliSession
+    ? (await Promise.resolve().then(() => store.getPaneCliSession!(handoff.requestedById.slice(4))).catch(() => null))?.paneId ?? null : null;
 
 /** A taken handoff's step ended: DONE/FAILED after the ask, or PROGRESS after the browser came back (the agent moved past it). */
 export const reportsEndTakenStep = (reports: ReadonlyArray<{ status: string; at: string }>, since: string, returnedAt?: string | null): boolean =>
@@ -237,17 +231,22 @@ export const operatorWaitCloseGuard = (deps: { store: HandoffStore; roomOwner(ro
  * Returns the stop, for the app's onClose.
  */
 export function startBrowserHandoffNotifications(deps: SettleDeps & {
-  notifications: Pick<NotificationService, "unresolvedBySource" | "resolve" | "raise" | "addPayload"> & Partial<Pick<NotificationService, "list">>; eventBus: Pick<SpaceEventBus, "subscribe">;
+  notifications: Pick<NotificationService, "unresolvedBySource" | "resolve" | "raise" | "addPayload"> & Partial<Pick<NotificationService, "list" | "move">>; eventBus: Pick<SpaceEventBus, "subscribe">;
   roomOwner(roomId: string): Promise<string | null>; log: { warn(meta: Record<string, unknown>, message: string): void };
-  /** The morning wake of night handoffs: `tell` resolves once the asking CLI was told or has no pane left, throws to try again. */
-  wake?: { quiet(owner: string): Promise<boolean>; tell(cliSessionId: string, text: string): Promise<void> };
+  /** The wake of agents whose handoff ended: `tell` resolves once the asking CLI was told or has no pane left, throws to try again;
+   * `lastDriver` is the CLI pane that last used a pane browser. */
+  wake?: { quiet(owner: string): Promise<boolean>; tell(cliSessionId: string, text: string): Promise<void>; lastDriver?(browserPaneId: string): { paneId: string; at: number } | null };
+  /** Φ1.4: the rest of the closed pane's work (plan steps, requests) ends after its cards moved (pane-closed.ts). */
+  onPaneClosed?: OnPaneClosed;
+  /** Φ1.4: filled with this close chain for a room delete, which awaits it before the cascade (room-routes.ts). */
+  closePaneWork?: ClosePaneWorkRef;
 }): () => void {
   const settle = (paneId?: string) => void settleBrowserHandoffNotifications(deps, paneId)
     .catch((error: unknown) => deps.log.warn({ err: error, paneId }, "Browser handoff notifications could not be settled."));
   // Operator 13/11 nous_msg:2e24947d: a closing pane's open asks move to the item of the plan it worked on first (plan-needs-you.ts), never vanish.
   const list = deps.notifications.list;
   const listPlans = deps.store.listClipboardItems;
-  const plans = list && listPlans ? createPlanNeedsYou({ notifications: { list, raise: deps.notifications.raise, resolve: deps.notifications.resolve }, decisions: async () => [],
+  const plans = list && listPlans ? createPlanNeedsYou({ notifications: { list, raise: deps.notifications.raise, resolve: deps.notifications.resolve, move: deps.notifications.move }, decisions: async () => [],
     plans: async (owner) => {
       const out = [];
       for (let page = 1; ; page += 1) {
@@ -260,9 +259,11 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
   // 15/11 nous_msg:9f70dbbe: an operator-forced close keeps every ask in Needs you; a failed move keeps the pane's cards (closed pane: hidden, not lost).
   const closedPaneNeedsYou = async (roomId: string | null, paneId: string) => {
     const owner = roomId ? await deps.roomOwner(roomId) : null;
-    if (!owner || !plans) return;
-    const moved = await plans.carry(owner, paneId).then(() => true, (error: unknown) => { deps.log.warn({ err: error, paneId }, "A closed pane's needs-you cards could not move to their plan or room."); return false; });
-    if (!moved) return;
+    if (!owner) return;
+    // Cards first: carry reads the plan the pane ran, which onPaneClosed then releases.
+    const moved = plans ? await plans.carry(owner, paneId).catch((error: unknown) => { deps.log.warn({ err: error, paneId }, "A closed pane's needs-you cards could not move to their plan or room."); return null; }) : null;
+    await deps.onPaneClosed?.({ owner, roomId, paneId, cards: moved ?? 0 }).catch((error: unknown) => deps.log.warn({ err: error, paneId }, "A closed pane's work could not end."));
+    if (moved === null) return;
     for (const key of [agentNeedsYouKey(paneId), `${NOUS_PANE_NOTICE_PREFIX}${paneId}`]) {
       await deps.notifications.resolve(owner, key, "its pane was closed").catch((error: unknown) => deps.log.warn({ err: error, paneId }, "A closed pane's needs-you card could not be resolved."));
     }
@@ -281,22 +282,38 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
     }
   };
   // A night handoff's agent stopped; once the operator's quiet hours end it learns whether they did it (a kept browser: once done or run out).
-  // shortcut: in memory, so an API restart forgets a pane whose card already resolved (done overnight); its agent then asks again in the morning.
-  const nightPanes = new Map<string, string>();
+  // Operator 23/12: a day handoff's agent is told too, once the browser is back or nobody took it; it had ended its turn and never went on.
+  // shortcut: in memory, so an API restart forgets a pane whose card already closed and may tell an agent that ignored it again; store it on the handoff if that bites.
+  const askedPanes = new Map<string, string>();
   const woken = new Set<string>();
-  const wakeNight = async (wake: NonNullable<typeof deps.wake>) => {
+  const wakeAskers = async (wake: NonNullable<typeof deps.wake>) => {
     for (const card of await deps.notifications.unresolvedBySource("BROWSER_HANDOFF")) {
       const paneId = card.paneId ?? paneOfKey(card.dedupeKey);
-      if (paneId && card.roomId) nightPanes.set(paneId, card.roomId);
+      if (paneId && card.roomId) askedPanes.set(paneId, card.roomId);
     }
-    for (const [paneId, roomId] of nightPanes) {
+    for (const [paneId, roomId] of askedPanes) {
       const latest = (await deps.store.listBrowserHandoffRequests(roomId)).find((entry) => entry.paneId === paneId);
       const page = latest ? nightHandoffPage(latest.reason) : null;
-      if (!latest || page === null || !latest.requestedById.startsWith("cli:") || latest.status === "CANCELLED" || woken.has(latest.handoffRequestId)) {
-        nightPanes.delete(paneId);
+      if (!latest || !latest.requestedById.startsWith("cli:") || latest.status === "CANCELLED" || woken.has(latest.handoffRequestId)) {
+        askedPanes.delete(paneId);
         continue;
       }
       const ended = (latest.status !== "REQUESTED" && latest.status !== "ACCEPTED") || Date.parse(latest.expiresAt) <= Date.now();
+      if (page === null) {
+        const owner = ended ? await deps.roomOwner(roomId) : null;
+        if (!owner) continue;
+        const asker = await askerPaneId(deps.store, latest);
+        const driver = wake.lastDriver?.(paneId);
+        // An agent that used the browser again, or reported past the step, already went on.
+        const wentOn = (driver && driver.paneId === asker && driver.at > Date.parse(latest.completedAt ?? latest.expiredAt ?? latest.expiresAt))
+          || (latest.acceptedAt ? !(await takenStepOpen(deps, owner, paneId)) : await deps.reportedDone?.(owner, asker ?? paneId, latest.requestedAt, null));
+        if (wentOn) { askedPanes.delete(paneId); continue; }
+        const asked = `Your browser handoff "${browserHandoffTitle(latest.reason)}" (browser pane ${paneId}) ended. `;
+        await wake.tell(latest.requestedById.slice(4), asked + (latest.acceptedAt ? RETURNED_HANDOFF_NOTE
+          : "The operator did not take it in time and its card closed. Go on with what does not need it; if the task still waits on it, report that (space-progress blocked) instead of asking again at once."))
+          .then(() => { woken.add(latest.handoffRequestId); askedPanes.delete(paneId); }, () => undefined);
+        continue;
+      }
       const kept = latest.reason.includes(NIGHT_HANDOFF_MARK);
       if (!ended && (latest.status === "ACCEPTED" || kept)) continue;
       const owner = await deps.roomOwner(roomId);
@@ -305,7 +322,7 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
       await wake.tell(latest.requestedById.slice(4), latest.status === "COMPLETED" ? `The operator is available again and gave the browser back after ${what}. Check in the pane's browser whether that step is done; if it is not, the card stays open and you request the handoff again.`
         : kept ? `The operator is available again; ${what} is not done and its card ran out. Open ${page} again in the pane's browser if it no longer shows it (your filled form may be there still) and request the handoff again.`
         : `The operator is available again; ${what} is not done: its browser closed for the night. Open ${page} again in the pane's browser and request the handoff again (it replaces last night's card).`)
-        .then(() => { woken.add(latest.handoffRequestId); nightPanes.delete(paneId); }, () => undefined);
+        .then(() => { woken.add(latest.handoffRequestId); askedPanes.delete(paneId); }, () => undefined);
     }
   };
   let waking = false;
@@ -313,7 +330,7 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
     settle();
     if (!deps.wake || waking) return;
     waking = true;
-    void wakeNight(deps.wake).catch((error: unknown) => deps.log.warn({ err: error }, "Night browser handoffs could not wake their agents.")).finally(() => { waking = false; });
+    void wakeAskers(deps.wake).catch((error: unknown) => deps.log.warn({ err: error }, "Ended browser handoffs could not wake their agents.")).finally(() => { waking = false; });
   };
   tick();
   const timer = setInterval(tick, 15_000);
@@ -341,11 +358,9 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
       // 2026-11-27 REVIEW (26/11: linkedin, E2B, x.com asked again 65-101 min after an untaken handoff): 24 h, the window operatorAsksByDay counts a repeat in.
       const { site, target, body, ask } = browserHandoffFocus(session, reason ?? event.message);
       // A one-time code (MFA) expires in minutes (6/11 PayPal: a held repeat reached nobody): never held, and its card takes the code
-      // itself for the CLI that asked (`codePane`), which types it into the page.
+      // itself. Every card's answer goes to the CLI that asked (`codePane`): the browser pane has no agent to read it.
       const mfa = /^MFA:/.test(reason ?? "");
-      const cliSessionId = handoff?.requestedById.startsWith("cli:") ? handoff.requestedById.slice(4) : null;
-      const codePane = mfa && cliSessionId && deps.store.getPaneCliSession
-        ? (await Promise.resolve().then(() => deps.store.getPaneCliSession!(cliSessionId)).catch(() => null))?.paneId ?? null : null;
+      const codePane = handoff ? await askerPaneId(deps.store, handoff) : null;
       const last = event.paneId && deps.notifications.list ? (await deps.notifications.list(owner, { status: "ALL", dedupeKey, limit: 1 }).catch(() => []))[0] : undefined;
       // A handoff the operator took was answered: the pane's next one is a new ask, whoever asks (6/11: Kate's PayPal code after Leo's
       // sign-in on the same browser was held and reached no phone).
@@ -357,10 +372,14 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
         ownerUserId: owner, roomId, paneId: event.paneId ?? null, source: "BROWSER_HANDOFF", kind: event.type, severity: "ATTENTION", title: browserHandoffTitle(reason),
         body,
         link: { roomId, ...(event.paneId ? { paneId: event.paneId } : {}), ...(event.paneId && target ? { target } : {}) }, dedupeKey,
-        payload: { ...(site ? { site } : {}), ...(repeat ? { repeat: true } : {}), ...(codePane ? { codePane, ask: { question: ask.question, code: true, answer: ask.answer } } : { ask }) },
+        payload: { ...(site ? { site } : {}), ...(repeat ? { repeat: true } : {}), ...(codePane ? { codePane } : {}), ask: mfa && codePane ? { question: ask.question, code: true, answer: ask.answer } : ask },
         telegram: null
       }, repeat ? { held: true } : {});
     })().catch((error: unknown) => deps.log.warn({ err: error, eventId: event.id }, "Notification producer failed."));
   });
-  return () => { clearInterval(timer); unsubscribe(); };
+  if (deps.closePaneWork) deps.closePaneWork.current = async (roomId, paneId) => {
+    await closedPaneNeedsYou(roomId, paneId);
+    await closedBrowserBoundCards(roomId, paneId).catch((error: unknown) => deps.log.warn({ err: error, paneId }, "A closed browser's bound cards could not be resolved."));
+  };
+  return () => { clearInterval(timer); unsubscribe(); if (deps.closePaneWork) deps.closePaneWork.current = null; };
 }

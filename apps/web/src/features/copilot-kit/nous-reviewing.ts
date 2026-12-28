@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Operator 2/11 15:08 BKK («να μην φτανει σε εμενα το aprove … αλλιως φυσικα να ζηταει απο εμενα aprove»): while Nous is on with "May send to
@@ -26,8 +27,8 @@ export function useNousReviewing(): boolean {
     let live = true;
     const check = () => void read().then((next) => { if (live) setValue(next); });
     check();
-    const timer = window.setInterval(check, FRESH_MS);
-    return () => { live = false; window.clearInterval(timer); };
+    const stopPoll = startVisiblePoll(check, FRESH_MS);
+    return () => { live = false; stopPoll(); };
   }, []);
   return value;
 }

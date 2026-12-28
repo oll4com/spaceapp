@@ -1,6 +1,6 @@
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { Pane, Room } from "@space/contracts";
-import { dashboardScreenState } from "./agents-dashboard.js";
+import { dashboardScreenState } from "./cli-adapters/activity.js";
 import { cliInputProofRoomDescriptionPrefix } from "./proof-room-descriptions.js";
 
 /**
@@ -19,6 +19,7 @@ const JOB_LIMIT_MS = 180_000;
 export function redactProofScreenTail(screen: string, maxLines = 12): string[] {
   return screen.split("\n").filter(line => line.trim()).slice(-maxLines).map(line => line
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<email>")
+    // format: secret-redaction
     .replace(/\b(?:sk|pk|ghp|gho|xox[a-z])[-_][A-Za-z0-9_-]{8,}/g, "<secret>")
     .replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, "<token>")
     .slice(0, 160));

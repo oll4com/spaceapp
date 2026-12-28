@@ -26,6 +26,7 @@ works from any directory.
 | `open` | Open the local web application in the default browser |
 | `doctor [--fix]` | Diagnose the host and Docker; `--fix` repairs existing config and runtime |
 | `support-bundle [--out <file>]` | Write a diagnostic JSON bundle for support, to `<file>` or a timestamped file |
+| `selftest [--json]` | Ask Nous for one test answer that writes nothing to the chat; exits 0 only when it answers |
 | `update [version]` | Update the images, to the latest or the named version ([update](#update)) |
 | `rollback` | Return to the previously recorded image version ([rollback](#rollback)) |
 | `backup` · `restore` | Back up or restore persistent state ([backup](#backup), [restore](#restore)) |
@@ -102,14 +103,17 @@ data.
 ## Restore
 
 ```bash
-npx --yes run-spaceapp@latest restore
+npx --yes run-spaceapp@latest restore [backup-id]
 ```
 
 The launcher:
 
-1. requires an explicit `RESTORE` confirmation;
-2. selects the newest valid portable backup;
-3. creates a fresh pre-restore backup;
+1. requires an explicit `RESTORE` confirmation (unattended:
+   `--non-interactive --answers '{"confirm":true,"restore":"RESTORE"}'`);
+2. restores the backup you name, or without an id the newest one that is not a
+   pre-restore backup; the confirmation names it;
+3. creates a fresh pre-restore backup, which only `restore <backup-id>` brings
+   back (the output names its id);
 4. stops the core, CLI, and browser services;
 5. validates the selected manifest, checksums, archive paths, and format;
 6. replaces application data, memory, and PostgreSQL state (each database is
@@ -206,7 +210,8 @@ npx --yes run-spaceapp@latest rollback
 npx --yes run-spaceapp@latest status
 ```
 
-Rollback returns to the single previously recorded image version. It does not
+Rollback returns to the single previously recorded image version, waits for it
+to become ready, and exits 1 when it does not. It does not
 reverse database or data-format changes by itself. If a release migration is
 not backward-compatible, follow that release's notes and restore the
 pre-update backup.
@@ -241,8 +246,35 @@ npx --yes run-spaceapp@latest uninstall --purge-data
 ```
 
 `--purge-data` is destructive to application, database, memory, provider
-state, and workspace-volume data. Host files below `SPACEAPP_HOME`, including
-backups and provider key files, remain and must be reviewed separately.
+state, and workspace-volume data. It does not delete the host files below
+`SPACEAPP_HOME`:
+
+- `secrets/`: provider API keys and generated passwords, in plain text;
+- `backups/` and `checkpoints/`: database dumps, and copies of `secrets/` in
+  the checkpoints;
+- `config.purged.json`, the renamed old `config.json`, and the generated
+  Compose files.
+
+A later install of any version in the same folder starts with an empty
+database, but uses the saved keys and passwords again.
+
+To erase these files too, delete the folder after the purge. This also deletes
+your backups, so copy the ones you need first. For the default folders:
+
+```bash
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/spaceapp"          # Linux
+rm -rf "$HOME/Library/Application Support/SpaceApp"          # macOS
+```
+
+```powershell
+Remove-Item -Recurse -Force "$env:APPDATA\SpaceApp-Server"   # Windows
+```
+
+On Windows, an installation made by launcher 1.3.1 or older is in `%APPDATA%\SpaceApp`.
+The desktop client keeps its data in the same folder, so deleting it also resets the client.
+
+If you set `SPACEAPP_HOME`, delete that folder instead, and first check that it
+holds nothing else.
 
 ## Team accounts
 
@@ -287,8 +319,11 @@ Modules beyond the coding workspace run only when enabled: `games`,
 in `apps/api/src/config.ts`). Installations created with
 1.1.5 or later start with none of them (`"optionalModules": "none"` in the
 launcher's `config.json`); an installation upgraded from an earlier version has
-no such field and keeps all of them. To change the set, edit the field (`all`,
-`none` or a comma-separated list such as `job-copilot,games`) and run:
+no such field and keeps all of them. While the field is `none`, an administrator
+turns modules on and off in Settings → Maintenance → Modules; SpaceApp restarts
+itself and keeps the choice. To fix the set in the file instead, which locks
+those switches, edit the field (`all` or a comma-separated list such as
+`job-copilot,games`) and run:
 
 ```bash
 npx --yes run-spaceapp@latest repair

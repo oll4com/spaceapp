@@ -10,6 +10,7 @@ import {
   AdminOperationsDialog,
   type AdminOperationsClient
 } from "../src/features/admin-operations/AdminOperationsDialog.js";
+import { MaintenancePanel } from "../src/features/admin-operations/MaintenancePanel.js";
 import type { CliMaintenanceReplayPayload } from "../src/live-api.js";
 import { resetCliUpdateRun, useMinimizedCliUpdateRun } from "../src/features/admin-operations/cli-update-run.js";
 
@@ -262,6 +263,15 @@ describe("AdminOperationsDialog", () => {
     });
     expect(operations.listCliMaintenanceRuns).toHaveBeenCalledTimes(initialLoadCount + 2);
     expect(screen.getByText("Live stream is unavailable in this browser; durable replay refresh remains active.")).toBeTruthy();
+  });
+
+  it("marks a partial repair as waiting for a sign-in only when one of its CLIs asks for it", async () => {
+    const waiting = run("admin_run:Waits_12345-x", "CLI_MAINTENANCE_REPAIR", "PARTIAL", { runtimes: [{ runtimeId: "cli:gemini", outcome: "ACTION_REQUIRED" }] });
+    const broken = { ...run("admin_run:Broke_12345-x", "CLI_MAINTENANCE_REPAIR", "PARTIAL", { runtimes: [{ runtimeId: "cli:gemini", outcome: "FAILED" }] }),
+      summary: "CLI repair completed partially; provider login or operator attention is required." };
+    render(<MaintenancePanel client={client({ listCliMaintenanceRuns: vi.fn(async () => ({ data: [waiting, broken] })),
+      getCliMaintenanceReplay: vi.fn(async () => ({ run: waiting, events: [], authHandoffs: [] })) })} onBusyChange={() => undefined} />);
+    expect(await screen.findAllByText("PARTIAL · AUTH NEEDED")).toHaveLength(1);
   });
 
   it("keeps live progress connected while a partial run has an unresolved login handoff", async () => {
@@ -522,6 +532,20 @@ describe("AdminOperationsDialog", () => {
           installedVersion: "2.1.258",
           availableVersion: "2.1.258",
           updateAvailable: false
+        },
+        {
+          key: "harness",
+          cliType: "cli:harness",
+          displayName: "DeepSeek Harness",
+          managed: true,
+          updateKind: "npm",
+          enabled: true,
+          hasCustom: false,
+          custom: [],
+          installedVersion: "0.2.2-rc.5",
+          availableVersion: "0.3.0-rc.4",
+          updateAvailable: false,
+          updateHeld: true
         }
       ]
     }));
@@ -538,6 +562,7 @@ describe("AdminOperationsDialog", () => {
 
     expect(within(dialog).getAllByText("v2.1.258").length).toBeGreaterThan(0);
     expect(within(dialog).getByText("Up to date")).toBeTruthy();
+    expect(within(dialog).getByText("Newer version on hold").getAttribute("title")).toContain("0.3.0-rc.4");
 
     // Custom procedures open from the row.
     expect(within(dialog).queryByText("Claude Space settings overlay")).toBeNull();

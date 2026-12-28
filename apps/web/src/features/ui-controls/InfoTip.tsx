@@ -23,10 +23,10 @@ export function InfoTip({ text, label }: { text: string; label: string }) {
     const onPointerDown = (event: PointerEvent) => { if (!wrapRef.current?.contains(event.target as Node)) close(); };
     // Esc closes the tip first, not the fullscreen dock around it (that listens on window).
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); close(); } };
-    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);

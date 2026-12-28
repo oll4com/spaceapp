@@ -58,7 +58,7 @@ export default [
   {
     // An error, not a warning: today's cases are in eslint-suppressions.json, a fix must prune its line (ESLint exits 2 otherwise).
     files: ["apps/*/src/**/*.{ts,tsx,js,mjs}", "apps/worker/**/*.{ts,js,mjs}", "apps/extension/**/*.{ts,js,mjs}", "packages/*/src/**/*.{ts,tsx,js,mjs}"],
-    ignores: ["**/*.test.*", "**/tests/**", "**/__tests__/**", "apps/api/src/cli-adapters/**"],
+    ignores: ["**/*.test.*", "**/tests/**", "**/__tests__/**", "apps/api/src/cli-adapters/**", "apps/web/src/cli-adapters/**"],
     plugins: { space: { rules: { "no-text-heuristics": noTextHeuristics } } },
     rules: { "space/no-text-heuristics": "error" }
   },

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 // Vault storage on a real, disposable PostgreSQL: migration 0218 applies on top of the full chain; envelopes made by the
 // Vault crypto round-trip; no synthetic secret or ARK reaches any table; reads are owner-scoped and a disabled owner has
 // no vault; nonces are one-time and die with their epoch or generation; revocation retires delegated envelopes; the audit
@@ -375,7 +376,7 @@ describe.skipIf(unavailable !== null)(`vault repository on PostgreSQL${unavailab
     // Show and edit (operator request 2026-11-12): the owner's own key while it holds a value; a used or expired one has none.
     expect(await repository.handoffKeySeal(alice, id)).toBeNull();
     expect(await repository.handoffKeySeal(alice, expired)).toBeNull();
-    expect(await repository.updateHandoffKey(alice, id, { label: "x", valueSealed: "sealed:new", kept: true })).toBe(false);
+    expect(await repository.updateHandoffKey(alice, id, { label: "x", valueSealed: "sealed:new", kept: true, gatewayProvider: null })).toBe(false);
     expect(await repository.deleteHandoffKey(bob, id)).toBe(false);
     expect(await repository.deleteHandoffKey(alice, id)).toBe(true);
     // A kept key (migration 0256, operator request 2026-10-26): never expires, every pane of the owner takes it again and again, its value stays.
@@ -383,8 +384,8 @@ describe.skipIf(unavailable !== null)(`vault repository on PostgreSQL${unavailab
     expect(await repository.addHandoffKey(alice, { id: kept, label: "vm_lab_o password", valueSealed: `sealed:${SENTINEL}`, expiresAt: null, kept: true, savedBy: "pane:keys-a" })).toBe(true);
     expect(await repository.handoffKeySeal(alice, kept)).toBe(`sealed:${SENTINEL}`);
     expect(await repository.handoffKeySeal(bob, kept)).toBeNull();
-    expect(await repository.updateHandoffKey(bob, kept, { label: "x", valueSealed: "sealed:bob", kept: false })).toBe(false);
-    expect(await repository.updateHandoffKey(alice, kept, { label: "vm_lab_o root password", valueSealed: "sealed:new", kept: true })).toBe(true);
+    expect(await repository.updateHandoffKey(bob, kept, { label: "x", valueSealed: "sealed:bob", kept: false, gatewayProvider: null })).toBe(false);
+    expect(await repository.updateHandoffKey(alice, kept, { label: "vm_lab_o root password", valueSealed: "sealed:new", kept: true, gatewayProvider: null })).toBe(true);
     expect(await repository.handoffKeySeal(alice, kept)).toBe("sealed:new");
     expect((await repository.listHandoffKeys(alice)).find((key) => key.id === kept)).toMatchObject({ label: "vm_lab_o root password", kept: true, savedBy: "pane:keys-a" });
     for (const pane of ["pane:keys-a", "pane:keys-b", "pane:keys-a"]) {
@@ -395,7 +396,32 @@ describe.skipIf(unavailable !== null)(`vault repository on PostgreSQL${unavailab
     expect(await repository.takeHandoffKey(bob, kept, "pane:keys-a")).toBeNull();
   });
 
-  it("a link push replaces another Vault only on request and only while it holds no item, waiting login or agent access (operator 23/11)", async () => {
+  it("types each kept key's Space Gateway pool once from its label (migration 0505), and hands the reconciler only those keys", async () => {
+    const keeper = "user:vault-keeper";
+    await pool.query("INSERT INTO users(id, email, role) VALUES ($1, 'keeper@space.local', 'OPERATOR')", [keeper]);
+    const labels: Array<[string, string | null]> = [["Inception Labs API key (SpaceApp Gateway, free 100M tokens)", "INCEPTION"], ["Jina AI API key (free 10M tokens)", "JINA"],
+      // 7/11: a path in a label is not the provider (a Cloudflare admin key "(public-host ~/.gemini)" was offered as a Gemini key).
+      ["cloudflare GLOBAL API key, full admin (public-host ~/.gemini)", null], ["Gemini API key AI Studio proj space-gateway free tier", "GOOGLE_AI"], ["Gemini free tier key", "GOOGLE_AI"],
+      ["AMD Token Lab key", "AMD_TOKEN_LAB"], ["Groq free tier", "GROQ"], ["Mixedbread API key ($5)", "MIXEDBREAD"], ["AgentRouter key ($149.78)", "AGENTROUTER"], ["Free.ai API key (UNVERIFIED)", "FREEAI"],
+      ["Azure OpenAI space-oll4-aoai (Sweden Central)", "AZURE_OPENAI"], ["Z.AI API key (free GLM Flash)", "ZAI"], ["SiliconFlow key", "SILICONFLOW"], ["Mistral API key space-gateway (free tier)", "MISTRAL"],
+      ["AWS Bedrock API key (Activate credits)", "BEDROCK"], ["Vertex AI service account key", "VERTEX"], ["Adaption key", "ADAPTION"], ["nvapi key", "NVIDIA"], ["Cloudflare Workers AI token", "CLOUDFLARE_AI"],
+      ["OpenAI API key (paid)", null], ["DeepSeek key", null], ["Mailed DB password", null], ["Jina key for the Gemini test", null]];
+    const ids: string[] = [];
+    for (const [label] of labels) {
+      const id = newVaultHandle("vault_key");
+      await repository.addHandoffKey(keeper, { id, label, valueSealed: "sealed", expiresAt: null, kept: true });
+      ids.push(id);
+    }
+    const chosen = newVaultHandle("vault_key");
+    await repository.addHandoffKey(keeper, { id: chosen, label: "Groq key", valueSealed: "sealed", expiresAt: null, kept: true, gatewayProvider: "JINA" });
+    await pool.query(await readFile(new URL("../migrations/0505_vault_key_gateway_provider.sql", import.meta.url), "utf8"));
+    const keys = await repository.listHandoffKeys(keeper);
+    expect(ids.map((id) => keys.find((key) => key.id === id)!.gatewayProvider)).toEqual(labels.map(([, provider]) => provider));
+    expect(keys.find((key) => key.id === chosen)!.gatewayProvider).toBe("JINA");
+    expect((await repository.listGatewayKeySeals()).filter((key) => key.owner === keeper).map((key) => key.id).sort()).toEqual([...ids.filter((_, index) => labels[index]![1]), chosen].sort());
+  });
+
+  it("a link push replaces another Vault only on request and only while it holds no item, waiting login, agent access or live sign-up grant (operator 23/11, 23/12)", async () => {
     const local = await repository.enroll(dave, await enrollment(dave));
     const linked = { ...await enrollment(dave), recovery: null, epoch: 1, inbox: null };
     await expect(repository.applyLinkSync(dave, { vault: linked })).rejects.toThrow("VAULT_DIFFERS");
@@ -412,6 +438,15 @@ describe.skipIf(unavailable !== null)(`vault repository on PostgreSQL${unavailab
     await expect(repository.applyLinkSync(dave, { vault: linked, replaceEmpty: true })).rejects.toThrow("VAULT_DIFFERS");
     expect((await repository.getVault(dave))?.vaultId).toBe(local.vaultId);
     await repository.deletePending(dave, pending.id);
+    const signing = await generateVaultSigningKey();
+    const grant = (days: number) => signVaultCertificate(signing.privateKey, { v: 1, kind: "SIGNUP_GRANT", grantId: newVaultHandle("vault_grant"), ownerUserId: dave,
+      vaultId: local.vaultId, sites: ["https://shop.example"], dailyCap: 3, unlockEpoch: 1, issuedAt: new Date(Date.now() - 1000).toISOString(),
+      expiresAt: new Date(Date.now() + days * 86_400_000).toISOString() }, 1);
+    const live = await grant(30);
+    expect(await repository.addSignupGrant(dave, live)).toBe(true);
+    await expect(repository.applyLinkSync(dave, { vault: linked, replaceEmpty: true })).rejects.toThrow("VAULT_DIFFERS");
+    await repository.revokeSignupGrant(dave, live.claims.grantId);
+    expect(await repository.addSignupGrant(dave, await grant(-1))).toBe(true); // an expired one keeps nothing
 
     const landed = await item(dave, linked.vaultId);
     expect(await repository.applyLinkSync(dave, { vault: linked, items: [landed], replaceEmpty: true })).toEqual({ items: 1, delegation: false, replaced: local.vaultId });

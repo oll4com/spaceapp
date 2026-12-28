@@ -82,14 +82,14 @@
   display: grid;
   place-items: center;
   border: 1px solid rgba(235, 232, 224, 0.24);
-  border-radius: 999px;
+  border-radius: var(--space-radius-full);
   background: rgba(0, 0, 0, 0.58);
 }
 
 .media-dock-chip svg {
   width: 0.9rem;
   height: 0.9rem;
-  color: #f4efe5;
+  color: #eceef2;
 }
 
 .media-dock-chip.is-start {
@@ -138,5 +138,5 @@
 }
 
 .media-dock-viewer-caption > .dock-kit-meta-text {
-  font-size: var(--dock-font-sm, 0.76rem);
+  font-size: var(--space-font-size-xs);
 }

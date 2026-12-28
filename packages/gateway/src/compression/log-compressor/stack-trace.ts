@@ -25,13 +25,13 @@ export interface LogLine {
 /** The flavor `line` opens, or null when it does not start a trace. */
 export function traceFlavorFor(line: string): TraceFlavor | null {
   const trimmed = trimStart(line);
-  if (trimmed.startsWith("Traceback (most recent call last)") || isPythonFileFrame(trimmed)) return "python";
+  if (trimmed.startsWith("Traceback (most recent call last)") || isPythonFileFrame(trimmed)) return "python"; // format: stack-trace
   // Before JS/Java: a .NET `at Ns.Class.Method(...) in File.cs:line N` frame also has the Java shape.
   if (isDotnetOpener(trimmed)) return "dotnet";
   if (isJsAtFrame(trimmed)) return "js";
   if (isJavaAtFrame(trimmed)) return "java";
   if (trimmed.startsWith("--> ") && hasLineColSuffix(trimmed)) return "rust_error";
-  if (isRustPanicOpener(trimmed) || trimmed.startsWith("stack backtrace:") || isRustBacktraceFrame(line)) return "rust_backtrace";
+  if (isRustPanicOpener(trimmed) || trimmed.startsWith("stack backtrace:") || isRustBacktraceFrame(line)) return "rust_backtrace"; // format: stack-trace
   if (isGoPanicOpener(line)) return "go_panic";
   return null;
 }
@@ -54,11 +54,11 @@ function isJavaAtFrame(text: string): boolean {
 const hasLineColSuffix = (text: string): boolean => /:[0-9]+:[0-9]/.test(text);
 
 /** `thread '<name>' panicked at <loc>` */
-const isRustPanicOpener = (text: string): boolean => text.startsWith("thread '") && text.includes("panicked at");
+const isRustPanicOpener = (text: string): boolean => text.startsWith("thread '") && text.includes("panicked at"); // format: stack-trace
 
 /** Column-0 `panic: ` / `fatal error: `, or a goroutine header. */
 const isGoPanicOpener = (line: string): boolean =>
-  line.startsWith("panic: ") || line.startsWith("fatal error: ") || isGoroutineHeader(line);
+  line.startsWith("panic: ") || line.startsWith("fatal error: ") || isGoroutineHeader(line); // format: stack-trace
 
 /** `goroutine <N> [<state>]:` */
 function isGoroutineHeader(line: string): boolean {
@@ -73,7 +73,7 @@ const isGoFileFrame = (line: string): boolean => line.startsWith("\t") && line.i
 
 /** Column-0 `pkg.func(...)` call line or `created by pkg.func`. */
 function isGoCallFrame(line: string): boolean {
-  if (line.startsWith("created by ")) return true;
+  if (line.startsWith("created by ")) return true; // format: stack-trace
   if (startsIndented(line) || !line.endsWith(")")) return false;
   const open = line.indexOf("(");
   if (open < 0) return false;
@@ -81,7 +81,7 @@ function isGoCallFrame(line: string): boolean {
   return symbol.includes(".") && /^[A-Za-z0-9._/*]+$/.test(symbol);
 }
 
-const isDotnetOpener = (text: string): boolean => text.startsWith("Unhandled exception.") || isDotnetFrame(text);
+const isDotnetOpener = (text: string): boolean => text.startsWith("Unhandled exception.") || isDotnetFrame(text); // format: stack-trace
 
 /** `at <symbol>(<args>) in <file>:line <N>`; the ` in ... :line` suffix tells .NET apart from Java. */
 const isDotnetFrame = (text: string): boolean => text.startsWith("at ") && text.includes(") in ") && text.includes(":line ");
@@ -117,30 +117,30 @@ export function traceTerminates(flavor: TraceFlavor, line: string, linesSoFar: n
     case "python": {
       // Blank lines and chain markers stay inside; an unindented `ExceptionType: message` line is kept too.
       const continues = startsIndented(line) || line === "" || trimmed.startsWith("Traceback") || trimmed.startsWith("File ")
-        || trimmed.startsWith("During handling") || trimmed.startsWith("The above exception");
+        || trimmed.startsWith("During handling") || trimmed.startsWith("The above exception"); // format: stack-trace
       return !continues && !startsUppercase(trimmed);
     }
     case "js":
       return !trimmed.startsWith("at ") && line !== "";
     case "java": {
-      const chain = trimmed.startsWith("Caused by:") || trimmed.startsWith("Suppressed:") || isJavaMoreSummary(trimmed);
+      const chain = trimmed.startsWith("Caused by:") || trimmed.startsWith("Suppressed:") || isJavaMoreSummary(trimmed); // format: stack-trace
       return !trimmed.startsWith("at ") && !chain && line !== "";
     }
     case "dotnet":
       if (line === "") return false;
-      return !(trimmed.startsWith("at ") || trimmed.startsWith("--->") || trimmed.startsWith("--- End of") || isDotnetExceptionHead(trimmed));
+      return !(trimmed.startsWith("at ") || trimmed.startsWith("--->") || trimmed.startsWith("--- End of") || isDotnetExceptionHead(trimmed)); // format: stack-trace
     case "rust_error":
       return !trimmed.startsWith("--> ") && line !== "";
     case "rust_backtrace": {
       if (line === "" || linesSoFar === 1) return false;
       const frame = isAsciiDigit(trimmed[0]);
-      const continuation = startsIndented(line) || trimmed.startsWith("stack backtrace:") || trimmed.startsWith("note: run with");
+      const continuation = startsIndented(line) || trimmed.startsWith("stack backtrace:") || trimmed.startsWith("note: run with"); // format: stack-trace
       return !frame && !continuation;
     }
     case "go_panic": {
       if (line === "") return false;
       const continues = line.startsWith("\t") || isGoroutineHeader(line) || isGoCallFrame(line) || line.startsWith("panic: ")
-        || line.startsWith("fatal error: ") || line.startsWith("[signal ");
+        || line.startsWith("fatal error: ") || line.startsWith("[signal "); // format: stack-trace
       return !continues;
     }
   }

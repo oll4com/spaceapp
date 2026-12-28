@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { calculateStoragePlan, estimateMissingLayers, inspectStoragePlan, storageChecks } from "../src/storage.mjs";
 import { composeCommand, createDefaultConfig, initializeInstallation, installResourceChecks, renderRuntimeEnv } from "../src/index.mjs";
-import { run } from "../src/cli.mjs";
+import { run as launch } from "../src/cli.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 const GiB = 1024 ** 3;
 const imageId = "sha256:" + "a".repeat(64);
 const resources = { cpuCount: 8, totalMemoryBytes: 16 * GiB, freeDiskBytes: 2.1 * GiB };

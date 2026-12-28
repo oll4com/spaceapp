@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentFilesNamedIn, fileMentionFolder, findFileMentions, needsYouFiles, approvalWithoutFile } from "../src/file-mentions.js";
+import { agentFilesNamedIn, fileMentionFolder, findFileMentions, needsYouFiles } from "../src/file-mentions.js";
 
 const texts = (value: string) => findFileMentions(value).map((mention) => `${mention.kind}:${mention.text}`);
 
@@ -58,15 +58,11 @@ describe("agentFilesNamedIn (nous_msg:0cb8d563: a card's files as chips)", () =>
   });
 });
 
-describe("approvalWithoutFile (operator nous_msg:9e8947ef)", () => {
-  it("refuses an approve-this-document ask with no file, and passes one that carries or names it", () => {
+describe("an ask that names its document (operator nous_msg:9e8947ef)", () => {
+  it("finds the artifact or workspace path in an approve-this-document ask, and none where it names no file", () => {
     const cv = "Εγκρίνεις το βιογραφικό v9 όπως είναι, ώστε να αντικαταστήσει το παλιό στο Job Copilot;";
-    expect(approvalWithoutFile(cv)).toMatch(/carries no file/);
-    expect(approvalWithoutFile("Approve the contract draft?")).toMatch(/carries no file/);
-    expect(approvalWithoutFile(cv, ["artifact:6jFUdN6Whaxw"])).toBeNull();
-    expect(approvalWithoutFile(`${cv} artifact:6jFUdN6Whaxw`)).toBeNull();
-    expect(approvalWithoutFile(`${cv} ~/agent-workspace/cv/v9.pdf`)).toBeNull();
-    expect(approvalWithoutFile("Approve the release of 1.2.0 to stable?")).toBeNull();
-    expect(approvalWithoutFile("Sign in to npm with the passkey")).toBeNull();
+    expect(texts(cv)).toEqual([]);
+    expect(texts(`${cv} artifact:6jFUdN6Whaxw`)).toEqual(["artifact:artifact:6jFUdN6Whaxw"]);
+    expect(texts(`${cv} ~/agent-workspace/cv/v9.pdf`)).toEqual(["path:~/agent-workspace/cv/v9.pdf"]);
   });
 });

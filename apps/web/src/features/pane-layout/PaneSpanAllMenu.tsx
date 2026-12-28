@@ -81,6 +81,7 @@ export function PaneSpanAllMenu({
       role="menu"
       aria-label="Pane width for all panes"
       aria-busy={pending}
+      data-toolbar-layer
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={handleKeyDown}
     >

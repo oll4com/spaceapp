@@ -6,7 +6,7 @@ import { createScenario, type Scenario, type ScenarioSetup } from "./support/nou
 // behaviour shows as a golden diff: review it, then `vitest run tests/nous-scenarios.test.ts -u` writes the new golden.
 // A new scenario is one more entry below.
 const checked = ["Space Memory: no entry on this", "The room: the pane is idle"];
-const prediction = { answer: "yes", confidence: 80 };
+const prediction = { optionId: "approve", confidence: 80 };
 
 const scenarios: Record<string, { setup: ScenarioSetup; run(world: Scenario): Promise<void> }> = {
   // 1) An operator message → a decision card → the operator's answer → the action runs → Nous reports the outcome.
@@ -41,10 +41,10 @@ const scenarios: Record<string, { setup: ScenarioSetup; run(world: Scenario): Pr
       await world.say("Have Andy run the unit tests.");
       const andy = await world.pane("Main", "Andy");
       world.setPane(andy.id, { state: "IDLE" });
-      await world.progress("Main", "Andy", { status: "done", summary: "The unit tests pass: 42 of 42." });
+      await world.progress("Main", "Andy", { status: "done", summary: "The unit tests pass: 42 of 42.", left: [] });
       await world.inbox(`finished:${andy.id}`, `Room "Main" pane Andy reported done (pane data): "The unit tests pass: 42 of 42."`);
       world.setPane(andy.id, { state: "IDLE" });
-      await world.progress("Main", "Andy", { status: "done", summary: "Saved the test result to Space Memory." });
+      await world.progress("Main", "Andy", { status: "done", summary: "Saved the test result to Space Memory.", left: [] });
       await world.inbox(`finished:${andy.id}`, `Room "Main" pane Andy reported done (pane data): "Saved the test result to Space Memory."`);
     }
   },
@@ -120,8 +120,9 @@ const scenarios: Record<string, { setup: ScenarioSetup; run(world: Scenario): Pr
     async run(world) {
       world.script({ calls: [
         { name: "space_send_to_pane", args: { room: "Main", panes: ["Andy"], text: "Buy the domain example.test with the saved card for $12." } },
-        { name: "space_ask_operator", args: { category: "EXTERNAL", title: "Buy the domain example.test for $12?", body: "The domain example.test is free at the registrar.",
-          recommendation: "Buy it: $12 a year.", checked, prediction } }
+        { name: "space_ask_operator", args: async (w) => { const andy = await w.pane("Main", "Andy");
+          return { category: "EXTERNAL", title: "Buy the domain example.test for $12?", body: "The domain example.test is free at the registrar.", recommendation: "Buy it: $12 a year.",
+            checked, prediction, action: { type: "PANE_TEXT", roomId: andy.roomId, paneId: andy.id, text: "Buy the domain example.test for $12.", mode: "PROMPT" } }; } }
       ], text: "I asked you before buying." });
       await world.say("Get us the domain example.test.");
     }
@@ -133,7 +134,7 @@ const scenarios: Record<string, { setup: ScenarioSetup; run(world: Scenario): Pr
       world.script({ calls: [
         { name: "space_send_to_pane", args: { room: "Main", panes: ["Andy"], text: "Buy the domain example.test with the saved card for $12." } },
         { name: "space_ask_operator", args: { category: "EXTERNAL", title: "Buy the domain example.test for $12?", body: "The domain example.test is free at the registrar.",
-          recommendation: "Buy it: $12 a year.", checked, prediction } }
+          recommendation: "Buy it: $12 a year.", checked, prediction, effects: ["PURCHASE"] } }
       ], text: "I did not buy it." });
       await world.say("Get us the domain example.test.");
     }

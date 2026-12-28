@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { countryCode, createSalaryResearch, matchPosition, parsePaylabCategory, salaryRangeFromJsonLd, salaryRangeFromText, type SalaryFetch } from "../src/job-apply/salary.js";
+import { countryCode, createSalaryResearch, greenhouseSalaryRange, parsePaylabCategory, readJob, salaryRangeFromJsonLd, salaryRangeFromText, type SalaryFetch } from "../src/job-apply/salary.js";
+import { salaryRead } from "./support/text-read-fake.js";
 
 // Trimmed copies of the real pages (fetched 2026-10-25 from this server); no test touches the network.
 const fixture = (name: string) => readFile(join(import.meta.dirname, "fixtures", "job-salary", name), "utf8");
@@ -15,7 +16,7 @@ const PAYSCALE_SF = "https://www.payscale.com/research/US/Job=Senior_Software_En
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 
-async function research(pages: Record<string, string>) {
+async function research(pages: Record<string, string>, read = salaryRead({ position: "Software Engineer" })) {
   const root = await mkdtemp(join(tmpdir(), "space-job-salary-"));
   roots.push(root);
   const bodies = Object.fromEntries(await Promise.all(Object.entries(pages).map(async ([url, name]) => [url, await fixture(name)])));
@@ -26,7 +27,7 @@ async function research(pages: Record<string, string>) {
     return url in bodies ? { status: 200, text: bodies[url]! } : { status: 404, text: "" };
   };
   const cacheFile = join(root, "salary-research-cache.json");
-  return { service: createSalaryResearch({ cacheFile, fetch, now: () => new Date("2026-10-25T08:00:00Z") }), requested, cacheFile };
+  return { service: createSalaryResearch({ cacheFile, fetch, read, now: () => new Date("2026-10-25T08:00:00Z") }), requested, cacheFile };
 }
 
 describe("Job Copilot salary research", () => {
@@ -47,6 +48,13 @@ describe("Job Copilot salary research", () => {
     expect(result.recommended!.yearly).toBeLessThan(result.market!.yearly.median);
     expect(result).toMatchObject({ confidence: "medium", askOperator: false, postingRange: null, cached: false });
     expect(requested).not.toContain("https://www.payscale.com/research/GR/Job=Software_Engineer/Salary");
+  });
+
+  it("takes a Greenhouse range too low for a year as hourly: its API gives no period", async () => {
+    const range = (min: number, max: number) => greenhouseSalaryRange({ pay_input_ranges: [{ min_cents: min * 100, max_cents: max * 100, currency_type: "USD", title: "Pay" }] }, "Engineer", undefined);
+    expect(await range(28, 42)).toEqual({ currency: "USD", period: "HOUR", min: 28, max: 42 });
+    expect(await range(95_000, 130_000)).toEqual({ currency: "USD", period: "YEAR", min: 95_000, max: 130_000 });
+    expect(await range(1, 2)).toBeNull();
   });
 
   it("answers below a Greenhouse posting's stated range, never under its minimum", async () => {
@@ -104,6 +112,18 @@ describe("Job Copilot salary research", () => {
     await expect(readFile(cacheFile, "utf8")).rejects.toThrow();
   });
 
+  it("tries Payscale's next title on a missing page, and stops at a blocked one", async () => {
+    const root = await mkdtemp(join(tmpdir(), "space-job-salary-"));
+    roots.push(root);
+    for (const [status, pages] of [[404, 2], [403, 1]] as const) {
+      const requested: string[] = [];
+      const service = createSalaryResearch({ cacheFile: join(root, `titles-${status}.json`), read: salaryRead(), now: () => new Date("2026-10-25T08:00:00Z"),
+        fetch: async (url) => { requested.push(url); return { status, text: "" }; } });
+      await service.research({ title: "Senior Software Engineer", city: "Athens", country: "Greece" }, 20);
+      expect(requested.filter((url) => url.includes("payscale")), String(status)).toHaveLength(pages);
+    }
+  });
+
   it("caches the market for 30 days per title, seniority and city; refresh reads the pages again", async () => {
     const { service, requested } = await research({ [PAYSCALE_GR]: "payscale-gr-senior-software-engineer.html", [PAYLAB_GR]: "paylab-gr-information-technology.html", [ECB]: "ecb-eurofxref-daily.xml" });
     const query = { title: "Software Engineer", seniority: "senior", city: "Athens", country: "GR" };
@@ -121,26 +141,36 @@ describe("Job Copilot salary research", () => {
   });
 
   it("reads salary ranges from posting text and schema.org JobPosting data", async () => {
-    expect(salaryRangeFromText("Base Salary $192,000 — $216,000 USD Why Discord?")).toEqual({ currency: "USD", period: "YEAR", min: 192_000, max: 216_000 });
-    expect(salaryRangeFromText("The range is $116,000.00 - $195,000.00 depending on level")).toEqual({ currency: "USD", period: "YEAR", min: 116_000, max: 195_000 });
-    expect(salaryRangeFromText("Gross salary €3.000 - €4.000 per month, 14 payments")).toEqual({ currency: "EUR", period: "MONTH", min: 3_000, max: 4_000 });
-    expect(salaryRangeFromText("We pay €50-60k a year")).toEqual({ currency: "EUR", period: "YEAR", min: 50_000, max: 60_000 });
-    expect(salaryRangeFromText("Raised $5 - $10 million; 2,000 - 3,000 users")).toBeNull();
-    expect(salaryRangeFromJsonLd(await fixture("ashby-ramp-posting.html"))).toEqual({ currency: "USD", period: "YEAR", min: 211_400, max: 290_600 });
+    const range = (text: string, read?: Parameters<typeof salaryRead>[0]) => salaryRangeFromText(text, "Software Engineer", salaryRead(read));
+    expect(await range("Base Salary $192,000 — $216,000 USD Why Discord?")).toEqual({ currency: "USD", period: "YEAR", min: 192_000, max: 216_000 });
+    expect(await range("The range is $116,000.00 - $195,000.00 depending on level")).toEqual({ currency: "USD", period: "YEAR", min: 116_000, max: 195_000 });
+    expect(await range("Gross salary €3.000 - €4.000 per month, 14 payments", { period: "MONTH" })).toEqual({ currency: "EUR", period: "MONTH", min: 3_000, max: 4_000 });
+    expect(await range("We pay €50-60k a year")).toEqual({ currency: "EUR", period: "YEAR", min: 50_000, max: 60_000 });
+    // The written unit wins over the reading, and a range that is not pay is none.
+    expect(await range("€4,000 - €5,000/month")).toMatchObject({ period: "MONTH" });
+    expect(await range("Raised $50,000 - $100,000; 2,000 - 3,000 users", { pay: null })).toBeNull();
+    // An amount no period makes plausible is dropped whatever the model says.
+    expect(await range("Raised $5 - $10 million")).toBeNull();
+    // Unread: one range stands with its unit or size, several are never guessed between.
+    const unread = (text: string) => salaryRangeFromText(text, "Senior Engineer", async () => null);
+    expect(await unread("Base Salary $192,000 — $216,000 USD")).toMatchObject({ period: "YEAR", min: 192_000 });
+    expect(await unread("Pay: $30 - $40 with experience")).toBeNull();
+    expect(await unread("Mid 20,000–28,000 PLN/month. Senior 30,000–40,000 PLN/month.")).toBeNull();
+    expect(await salaryRangeFromJsonLd(await fixture("ashby-ramp-posting.html"), "Engineer", undefined)).toEqual({ currency: "USD", period: "YEAR", min: 211_400, max: 290_600 });
   });
 
   it("BlueSlate 16/11: a range with its currency after it, per month, on a page with no JobPosting data, at the role's level", async () => {
-    expect(salaryRangeFromText("Senior 30,000–40,000 PLN/month B2B")).toEqual({ currency: "PLN", period: "MONTH", min: 30_000, max: 40_000 });
-    expect(salaryRangeFromText("Wynagrodzenie: 30 000 - 40 000 PLN net/month + VAT (B2B)")).toEqual({ currency: "PLN", period: "MONTH", min: 30_000, max: 40_000 });
-    const levels = "Mid 20,000–28,000 PLN/month B2B. Senior 30,000–40,000 PLN/month B2B.";
-    expect(salaryRangeFromText(levels)).toMatchObject({ min: 20_000 });
-    expect(salaryRangeFromText(levels, "senior")).toMatchObject({ min: 30_000, max: 40_000 });
+    const senior = salaryRead({ pay: "Senior [[" });
+    const range = (text: string) => salaryRangeFromText(text, "Senior Backend Engineer", senior);
+    expect(await range("Senior 30,000–40,000 PLN/month B2B")).toEqual({ currency: "PLN", period: "MONTH", min: 30_000, max: 40_000 });
+    expect(await salaryRangeFromText("Wynagrodzenie: 30 000 - 40 000 PLN net/month + VAT (B2B)", "Backend Engineer", salaryRead({ period: "MONTH" }))).toEqual({ currency: "PLN", period: "MONTH", min: 30_000, max: 40_000 });
+    expect(await range("Mid 20,000–28,000 PLN/month B2B. Senior 30,000–40,000 PLN/month B2B.")).toMatchObject({ min: 30_000, max: 40_000 });
     const root = await mkdtemp(join(tmpdir(), "space-job-salary-"));
     roots.push(root);
     const posting = "https://blueslate.example/careers/senior-backend";
     const page = `<html><head><style>.a{}</style><script>var x = "USD 1 - 2";</script></head><body><h1>Senior Backend Engineer</h1>
       <p>Mid 20,000&ndash;28,000 PLN/month B2B</p><p>Senior 30,000&ndash;40,000 PLN/month B2B</p></body></html>`;
-    const service = createSalaryResearch({ cacheFile: join(root, "cache.json"), now: () => new Date("2026-11-16T08:00:00Z"),
+    const service = createSalaryResearch({ cacheFile: join(root, "cache.json"), read: senior, now: () => new Date("2026-11-16T08:00:00Z"),
       fetch: async (url) => url === posting ? { status: 200, text: page } : { status: 404, text: "" } });
     const result = await service.research({ title: "Senior Backend Engineer", city: "Warsaw", country: "PL", currency: "EUR", postingUrl: posting }, 10);
     expect(result.postingRange).toMatchObject({ currency: "PLN", period: "MONTH", min: 30_000, max: 40_000 });
@@ -149,12 +179,25 @@ describe("Job Copilot salary research", () => {
     expect(result.recommended!.yearly).toBeGreaterThanOrEqual(30_000 * 12);
   });
 
-  it("matches Paylab positions by their words and resolves countries by name or code", async () => {
+  it("takes the Paylab position the model names and resolves countries by name or code", async () => {
     const positions = parsePaylabCategory(await fixture("paylab-gr-information-technology.html"));
     expect(positions.find((position) => position.slug === "software-engineer")).toEqual({ slug: "software-engineer", name: "Software Engineer", currency: "EUR", p10: 1619, p90: 4739 });
-    expect(matchPosition("Senior Software Engineer", positions)?.name).toBe("Software Engineer");
-    expect(matchPosition("Senior Backend Engineer (Payments)", positions)?.name).toBe("Backend developer");
-    expect(matchPosition("Head Chef", positions)).toBeNull();
+    expect(await readJob("Senior Backend Engineer (Payments)", positions, salaryRead({ position: "Backend developer", title: "Backend Engineer" }))).toMatchObject({ position: { name: "Backend developer" }, title: "Backend Engineer" });
+    expect(await readJob("Head Chef", positions, salaryRead({ title: "Head Chef" }))).toEqual({ position: null, title: "Head Chef" });
+    expect(await readJob("Senior Software Engineer", positions, async () => null)).toEqual({ position: null, title: null });
     expect([countryCode("Greece"), countryCode("gr"), countryCode("UK"), countryCode("United Kingdom"), countryCode("Atlantis")]).toEqual(["GR", "GR", "GB", "GB", null]);
+  });
+
+  it.each([
+    ["Germany", "DD", "DE"], ["Vietnam", "VD", "VN"], ["Serbia", "CS", "RS"], ["Serbia", "YU", "RS"], ["Myanmar (Burma)", "BU", "MM"],
+    ["Curaçao", "AN", "CW"], ["Vanuatu", "NH", "VU"], ["Zimbabwe", "RH", "ZW"], ["Yemen", "YD", "YE"], ["Russia", "SU", "RU"],
+    ["Congo - Kinshasa", "ZR", "CD"], ["Timor-Leste", "TP", "TL"], ["France", "FX", "FR"], ["Burkina Faso", "HV", "BF"], ["Benin", "DY", "BJ"]
+  ])("resolves %s and its retired code %s to %s", (name, retired, current) => {
+    expect([countryCode(name), countryCode(retired), countryCode(current)]).toEqual([current, current, current]);
+  });
+
+  it("researches Germany as DE in EUR when no currency is given", async () => {
+    const { service } = await research({});
+    expect(await service.research({ title: "Senior Software Engineer", city: "Berlin", country: "Germany" }, 10)).toMatchObject({ query: { country: "DE", currency: "EUR" } });
   });
 });

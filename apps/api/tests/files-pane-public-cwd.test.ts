@@ -52,6 +52,16 @@ it("opens a public install's File Manager in the room folder its agents write to
   expect(project.json().cwd).toBe("/workspaces/my-project");
 });
 
+it("names the install root only to a signed-in user of a public install", async () => {
+  const installRoot = async (publicDistribution: boolean, signedIn: boolean) => {
+    const { app, headers } = await setup(publicDistribution);
+    return (await app.inject({ url: "/api/auth/me", ...(signedIn ? { headers } : {}) })).json().installRoot;
+  };
+  expect(await installRoot(true, true)).toBe(SPACE_INSTALL_ROOT);
+  expect(await installRoot(true, false)).toBeUndefined();
+  expect(await installRoot(false, true)).toBeUndefined();
+});
+
 it("leaves the operator install's File Manager in the room's project path", async () => {
   const { app, headers, room } = await setup(false);
   const created = await app.inject({ method: "POST", url: "/api/panes", headers,

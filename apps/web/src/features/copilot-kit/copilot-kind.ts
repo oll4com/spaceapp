@@ -20,8 +20,6 @@ export interface CopilotKind {
   /** Launch dialog copy. */
   launchHeading: string;
   launchDescription: string;
-  /** Where the default agent is changed, named in notices ("Settings → Job Copilot"). */
-  settingsPlace: string;
   /** The user-settings key holding the remembered agent. */
   settingsKey: "jobCopilot" | "mailCopilot" | "marketingCopilot" | "freelanceCopilot" | "design" | "appStudio" | "video" | "securityCopilot" | "monitoringCopilot" | "engineerCopilot";
   /** Prefix of the settings card's form control names ("job-copilot"). */
@@ -39,7 +37,6 @@ export const JOB_COPILOT_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that applies for you. Claude Code is recommended for long, tool-heavy application loops.",
   launchHeading: "Choose the agent that applies for you",
   launchDescription: "The copilot runs long, tool-heavy application loops in this pane's own CLI. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Job Copilot",
   settingsKey: "jobCopilot",
   controlPrefix: "job-copilot",
   remembered: (settings) => settings.jobCopilot ?? null
@@ -54,7 +51,6 @@ export const MAIL_COPILOT_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that reads, triages and answers your mail. Claude Code is recommended for long, tool-heavy loops.",
   launchHeading: "Choose the agent that handles your mail",
   launchDescription: "The copilot reads your Gmail accounts, learns how you answer and triages mail in this pane's own CLI. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Mail Copilot",
   settingsKey: "mailCopilot",
   controlPrefix: "mail-copilot",
   remembered: (settings) => settings.mailCopilot ?? null
@@ -69,7 +65,6 @@ export const MARKETING_COPILOT_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that plans, writes and publishes posts that promote SpaceApp. Claude Code is recommended for long, tool-heavy loops.",
   launchHeading: "Choose the agent that markets SpaceApp",
   launchDescription: "The copilot plans campaigns, drafts posts and publishes them on your own accounts through this pane's browser once you approve. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Marketing Copilot",
   settingsKey: "marketingCopilot",
   controlPrefix: "marketing-copilot",
   remembered: (settings) => settings.marketingCopilot ?? null
@@ -84,7 +79,6 @@ export const FREELANCE_COPILOT_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that finds clients for oll4.com, sends proposals and answers them until they are ready for you. Claude Code is recommended for long, tool-heavy loops.",
   launchHeading: "Choose the agent that finds your clients",
   launchDescription: "The copilot registers on the freelance platforms, qualifies leads, sends proposals and talks to clients through this pane's browser, and hands you every client who wants to go ahead. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Freelance Copilot",
   settingsKey: "freelanceCopilot",
   controlPrefix: "freelance-copilot",
   remembered: (settings) => settings.freelanceCopilot ?? null
@@ -100,7 +94,6 @@ export const DESIGN_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that designs graphics for you and for other agents and panes. Claude Code is recommended.",
   launchHeading: "Choose the designer",
   launchDescription: "The designer makes social graphics, banners and short motion in this pane: images through Space Gateway, templates for exact text, your brand kits. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Design",
   settingsKey: "design",
   controlPrefix: "design",
   remembered: (settings) => settings.design ?? null
@@ -116,7 +109,6 @@ export const APP_STUDIO_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that builds your mobile apps for Android and iOS. Claude Code is recommended.",
   launchHeading: "Choose the app builder",
   launchDescription: "The app builder makes Android and iOS apps with Expo in this pane and shows every screen on the most-used phones. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → App Studio",
   settingsKey: "appStudio",
   controlPrefix: "app-studio",
   remembered: (settings) => settings.appStudio ?? null
@@ -132,7 +124,6 @@ export const VIDEO_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that cuts, captions, narrates and scores videos for you and for other agents and panes. Claude Code is recommended.",
   launchHeading: "Choose the editor",
   launchDescription: "The editor cuts your videos into every social format in this pane: automatic clipping, transitions, captions, narration and music. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Video",
   settingsKey: "video",
   controlPrefix: "video",
   remembered: (settings) => settings.video ?? null
@@ -148,7 +139,6 @@ export const SECURITY_COPILOT_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that inventories your servers, triages new vulnerabilities and applies the fixes. Claude Code is recommended.",
   launchHeading: "Choose the security engineer",
   launchDescription: "The security engineer inventories every Proxmox host, triages what the vulnerability feeds find and fixes it through Space's gate: backup first, verify after, reboots and deletes wait for you. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Security Copilot",
   settingsKey: "securityCopilot",
   controlPrefix: "security-copilot",
   remembered: (settings) => settings.securityCopilot ?? null
@@ -164,7 +154,6 @@ export const MONITORING_COPILOT_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that explains your servers' alerts, reads the probes and answers your and Nous's questions about the fleet. Claude Code is recommended.",
   launchHeading: "Choose the watch officer",
   launchDescription: "The watch officer explains what the monitoring collector reports: critical alerts, failing probes and the AI Guardian's messages, with bounded Prometheus and Loki queries. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Monitoring Copilot",
   settingsKey: "monitoringCopilot",
   controlPrefix: "monitoring-copilot",
   remembered: (settings) => settings.monitoringCopilot ?? null
@@ -180,7 +169,6 @@ export const ENGINEER_COPILOT_KIND: CopilotKind = {
   agentDescription: "The AI coding CLI that triages SpaceApp upgrades, fixes, automations and checks and answers its workers. Claude Code is recommended.",
   launchHeading: "Choose the lead engineer",
   launchDescription: "The lead engineer triages every SpaceApp project Nous hands it, names the file areas and answers its workers; Space opens one worker pane per project. Claude Code is recommended; any ready CLI works.",
-  settingsPlace: "Settings → Engineer Copilot",
   settingsKey: "engineerCopilot",
   controlPrefix: "engineer-copilot",
   remembered: (settings) => settings.engineerCopilot ?? null

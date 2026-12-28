@@ -7,8 +7,10 @@ import {
   type TaskTopic,
 } from "@space/contracts";
 import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { sideSurfaceMeta } from "../docks/side-surface-meta.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
+import { paneModeLabels } from "../pane-float/pane-mode-labels.js";
 
 const copilotNames: Record<NonNullable<TaskTopic["fromCopilot"]>, string> = { ENGINEER_COPILOT: "the Engineer Copilot" };
 /** Operator 19/12: every line shows who sent its prompt, in the color of the panes that sender opens. Lines from before 19/12 carry no sender. */
@@ -20,13 +22,13 @@ function topicSender(topic: TaskTopic) {
   return null;
 }
 
-const genericPlaceholderTitle =
-  /^(?:(?:cli|terminal|bash|zsh|task|untitled|new session|child session|Job Copilot|Mail Copilot|Marketing Copilot|Freelance Copilot|Monitoring Copilot|Security Copilot|App Studio|Video|Design|Browser|Code|Review|Swarm|YouTube|VNC|Harness|Live|Files|Databases|Demo Projects|T3 Code|Appointments|Chat)(?:\s+\d+)?)$/i;
+/** Titles a new pane or session starts with, with or without its number. */
+const genericTitles = new Set(["terminal", "bash", "zsh", "task", "untitled", "new session", "child session", ...Object.values(paneModeLabels).map((label) => label.toLowerCase())]);
 
 export function isGenericTaskTitle(title: string | null | undefined): boolean {
   if (!title) return true;
   const trimmed = title.trim();
-  return !trimmed || genericPlaceholderTitle.test(trimmed);
+  return !trimmed || genericTitles.has(trimmed.replace(/\s+\d+$/, "").toLowerCase());
 }
 
 export function hasTaskTitlePopoverContent(
@@ -127,6 +129,7 @@ export function TaskTitleDetails({
     if (detailsRef.current) detailsRef.current.open = false;
     setOpen(false);
   }, [cancelTimer]);
+  useDismissibleToolbarLayer({ containerRef: detailsRef, active: open, onDismiss: close });
   useEffect(() => {
     if (!hasTitle && open) {
       close();
