@@ -100,7 +100,7 @@
         "closed": false,
         "state": "RUNNING",
         "prompts": [
-          "Prepare the database migration, do not run it.",
+          "Prepare the database migration, do not run it.\n\n(Space: when this work is done, after your last report (space-progress), save what changed to Space Memory (space-memory-save) before you end the turn.)",
           "Run the prepared migration."
         ]
       }

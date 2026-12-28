@@ -40,7 +40,7 @@ async function wire(input: { games?: boolean; dots?: boolean; config?: Record<st
   const hooks: Hook[] = [];
   const audits: unknown[] = [];
   const disposed: string[] = [];
-  const app = { log: { info: () => {} }, addHook: (_name: string, hook: Hook) => { hooks.push(hook); } };
+  const app = { log: { info: () => {} }, addHook: (name: string, hook: Hook) => { if (name === "onClose") hooks.push(hook); } };
   const repo = (name: string) => input.dots === false ? null : { dispose: () => { disposed.push(name); } };
   const deps = {
     store: { upsertUser: async (user: { id: string }) => ({ id: `${user.id}:stored` }), recordAuditEvent: async (event: unknown) => { audits.push(event); } },

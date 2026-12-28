@@ -150,6 +150,7 @@ export function createDemoRuntime(options: { fixture?: DemoFixture; localStorage
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
         const result = Reflect.apply(value, target, args);
+        // format: source-code
         if (/^(create|update|set|delete|clear|send|move|close|reorder|save|upload)|^files(Create|Write|Rename|Delete|Upload|Chmod)$|^demo(Save|Start|Stop|Restart|RunTests)/.test(String(property))) {
           void Promise.resolve(result).then(() => localStorage.setItem("workspace.snapshot", store.snapshot())).catch(() => undefined);
         }
@@ -176,6 +177,7 @@ export function createDemoRuntime(options: { fixture?: DemoFixture; localStorage
     userMediaSupported: false,
     peerConnectionSupported: false,
     displayMediaSupported: false,
+    // format: url
     resolveExternalResource: (url) => options.fixture && /stream|radio.*\.mp3/.test(url) ? `${import.meta.env.BASE_URL}demo/media/space-loop-1.mp3` : null,
     fetch: async () => { throw new TypeError("Demo runtime blocks network requests."); },
     openLink: () => null,

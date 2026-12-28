@@ -71,6 +71,7 @@ class VariantCache {
 // The files a fresh pane needs before it can paint: the entry, the Space
 // bootstrap, the app chunk set it imports, and the default chat routes. Read
 // from the runtime's own Vite manifest, so a runtime switch changes the list.
+// format: file-path
 const STARTUP_ROUTE = /^src\/routes\/_chat(?:\.index|\.draft\.\$draftId|\.\$environmentId\.\$threadId)?\.tsx\?tsr-split=component$/;
 interface ManifestChunk { file: string; imports?: string[]; dynamicImports?: string[]; css?: string[] }
 export interface T3StartupAssets { entry: string[]; app: string[]; styles: string[] }

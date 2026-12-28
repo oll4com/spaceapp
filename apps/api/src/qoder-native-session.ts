@@ -44,6 +44,14 @@ export function claudeNativeSessionId(spaceSessionId: string): string {
   return spaceNamedSessionId("claude", spaceSessionId);
 }
 
+/**
+ * The OpenCode session a desktop pane runs in unless another is recorded: `opencode --session <id>` creates it or continues it. The server's
+ * wrapper records its own id instead (opencode-native-session.ts).
+ */
+export function opencodeNativeSessionId(spaceSessionId: string): string {
+  return `ses_${spaceNamedSessionId("opencode", spaceSessionId).replaceAll("-", "")}`;
+}
+
 function spaceNamedSessionId(runtime: string, spaceSessionId: string): string {
   const hex = createHash("sha256").update(`space-${runtime}-session:${spaceSessionId}`).digest("hex");
   const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);

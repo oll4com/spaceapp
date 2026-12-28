@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {mkdir,mkdtemp,rm,utimes,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {parseCatalog,preferDefault,toolCycleSucceeded,selectWorkingFreeModel,withBootstrap,scratchDirectory,externalDirectoryDefault,configureFirstRun,MODEL_RECHECK_MS} from '../../deploy/docker/opencode-first-run.mjs';
+import {parseCatalog,preferDefault,toolCycleSucceeded,selectWorkingFreeModel,withBootstrap,scratchDirectory,externalDirectoryDefault,configureFirstRun,MODEL_RECHECK_MS,QUOTA_EXIT_CODE} from '../../deploy/docker/opencode-first-run.mjs';
 // The 2026-10-11 macOS first-agent run stopped at "Access external directory
 // /tmp" because nobody answered the prompt. The wrapper's private TMPDIR is
 // the only scratch directory authorized in advance; /tmp still asks.
@@ -56,6 +56,12 @@ test('a model that fails the tool cycle falls through to another free model with
  assert.deepEqual(calls[0],['api','GET','/api/model','--standalone']);assert.deepEqual(calls[1].slice(0,2),['run','--standalone']);
 });
 
+test('a used-up free allowance is told apart from a model that fails the tool cycle',async()=>{
+ const select=stdout=>selectWorkingFreeModel({executeNative:async args=>args[0]==='api'?{code:0,stdout:catalog(entry('free'))}:{code:1,stdout,stderr:''}});
+ await assert.rejects(select(line({type:'error',error:{message:'Free usage limit reached.'}})),{exitCode:QUOTA_EXIT_CODE});
+ await assert.rejects(select(line({type:'error'})),error=>error.exitCode===undefined);
+ assert.match(readFileSync('deploy/docker/public-cli-wrapper.sh','utf8'),new RegExp(`"\\$status" -eq ${QUOTA_EXIT_CODE} \\]; then printf 'SPACE_OPENCODE_QUOTA_LIMITED`));
+});
 test('bootstrap loads installation memory and authorizes only its external directory',()=>{
  const c=withBootstrap({model:'owner/model',instructions:['/owner/rules.md']});
  assert.equal(c.model,'owner/model');

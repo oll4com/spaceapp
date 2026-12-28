@@ -1,5 +1,6 @@
 import type { NousEvalCase } from "@space/db";
-import { cardTextMatched, decisionPrediction, optionPredictionMatched, yesNoPredictionMatched, type PredictionScore } from "../predictions.js";
+import { nousDecisionOptionIdSchema } from "@space/contracts";
+import { cardTextMatched, decisionAnsweredOptionId, decisionOptionIdOf, type PredictionScore } from "../predictions.js";
 
 // Nous RSI replay (plan clipboard:CCIzkVBIbPpG step 3, docs/agents/nous-rsi.md): a candidate text predicts the operator's answer to each
 // PREDICT case and code scores it with production's own matchers. No model judges anything here.
@@ -25,10 +26,17 @@ export function scorePrediction(item: NousEvalCase, prediction: string | null): 
   if (item.kind !== "PREDICT" || !prediction?.trim()) return null;
   const input = item.input as { form?: string; options?: string[]; recommendation?: string };
   const expected = item.expected as { status?: string; answer?: string | null };
-  if (input.form === "CARD") return typeof expected.answer === "string" ? cardTextMatched({ recommended: prediction, options: input.options ?? [] }, expected.answer) : null;
-  const yesNo = decisionPrediction({ recommendation: `Prediction: ${prediction}`, body: "" });
-  if (yesNo) return yesNoPredictionMatched(yesNo, expected.status ?? "", expected.answer ?? null, { recommendation: input.recommendation ?? null, options: input.options ?? [] });
-  return optionPredictionMatched(prediction, { recommendation: input.recommendation ?? null, options: input.options ?? [] }, expected.status ?? "", expected.answer ?? null);
+  const options = input.options ?? [];
+  // An answer id (Φ1.3 (3b)); cases stored before it hold "yes", "no" or an option's label, read only as those exact values.
+  const id = nousDecisionOptionIdSchema.safeParse(prediction.trim()).data;
+  if (input.form === "CARD") {
+    const label = id?.startsWith("o") ? options[Number(id.slice(1))] : prediction;
+    return typeof expected.answer === "string" && label ? cardTextMatched({ recommended: label, options }, expected.answer) : null;
+  }
+  // The case keeps no action, so approve is scored by the status the server stored, not by whether the card offered it.
+  const predicted = id === "approve" || prediction === "yes" ? "approve" : decisionOptionIdOf({ options, action: null }, id ?? prediction);
+  const chosen = expected.status === "APPROVED" ? "approve" : decisionAnsweredOptionId({ status: expected.status ?? "", answer: expected.answer ?? null, options, action: null });
+  return predicted && chosen ? predicted === chosen : null;
 }
 
 /** What Nous predicted when each card was live: today's figure with no model call. A card it predicted nothing for is unscored. */
@@ -48,7 +56,7 @@ export const replayRate = (scores: ReplayScore[]): PredictionScore => ({ matched
 export function predictPrompt(instructions: string, cases: NousEvalCase[]): string {
   return [instructions.trim(), "",
     "Below are cards that were put to the operator, one JSON object a line. For each, predict the operator's answer before they give it.",
-    "A prediction is one of: yes, no, one of the card's options copied exactly, or the few words you expect them to write.",
+    "A prediction is one answer id: approve, decline, or o0, o1… for the card's options in order (o0 the first).",
     `Answer with one JSON array and nothing else: [{"n": 1, "prediction": "…"}, …], one entry per card.`, "",
     ...cases.map((item, index) => JSON.stringify({ n: index + 1, ...item.input }))].join("\n");
 }

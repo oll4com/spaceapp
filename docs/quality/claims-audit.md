@@ -33,7 +33,9 @@ more than 35 s hidden.
 | Date | Build | Proof | Warm p95 | Capacity and retention | Result |
 | --- | --- | --- | --- | --- | --- |
 | 2026-10-07 | accepted Warm implementation | Two authenticated fixed 6×16 synthetic PTY runs, more than 35 s hidden | 226.3 ms and 239.6 ms | 96 same xterm DOMs and sockets, no new or closed sockets | Accepted |
-| 2026-10-11 | live `0ff3d53269` / `0d2ede0ca6` | `BENCHMARK_WARM_CAPACITY` runs 1 and 3 (run 2 invalid: `space-api` restarted for another deploy) | 1150 ms and 966 ms | 96/96 same terminals and sockets after 45–47 s hidden | Gate failed; PERF-001 open |
+| 2026-10-11 | live `0ff3d53269` / `0d2ede0ca6` | `BENCHMARK_WARM_CAPACITY` runs 1 and 3 (run 2 invalid: `space-api` restarted for another deploy) | 1150 ms and 966 ms | 96/96 same terminals and sockets after 45–47 s hidden | Gate failed; PERF-001, fixed since |
+| 2026-11-30 | dev `1b0c317d7e` | Two `BENCHMARK_WARM_CAPACITY` runs in a deploy-free window | 148.3 ms and 166.1 ms | `CAPACITY_PASS`, 96/96 | Gate passed; PERF-001 fixed. Each run's overall `ok` is false, only for console warnings about 21–33 ms tasks |
+| 2026-12-23 | stable `c6ef2c33dc` | `BENCHMARK_WARM_CAPACITY`, three runs with the corrected proof | 109.0, 106.1 and 105.4 ms | 96/96 retained, 7 warm rooms, no new sockets | Gate passed; an earlier run that day at host load 23.6 gave 365.5 ms |
 
 What is measured: DOM and input readiness of the revealed room, not compositor
 presentation timestamps. The 2026-10-11 cost is almost all style recalculation on
@@ -58,7 +60,7 @@ this repository).
 
 | ID | Location | Original claim (abridged) | Disposition | Evidence or new wording |
 | --- | --- | --- | --- | --- |
-| L01 | `docs/SPACEAPP_CAPABILITIES_SPEC.md:78` | "adaptive warm state ... for immediate sub-50ms room switching" | Reworded, Linked | Six warm rooms / 96 connected panes, parking disabled; target p95 within 250 ms; accepted 226.3/239.6 ms, live 1150/966 ms fails (PERF-001). Linked to the benchmark record above |
+| L01 | `docs/SPACEAPP_CAPABILITIES_SPEC.md:78` | "adaptive warm state ... for immediate sub-50ms room switching" | Reworded, Linked | Six warm rooms / 96 connected panes, parking disabled; target p95 within 250 ms; accepted 226.3/239.6 ms, live 1150/966 ms failed on 2026-10-11, 148.3/166.1 ms passed on 2026-11-30 (PERF-001), 105.4–109.0 ms passed on 2026-12-23. Linked to the benchmark record above |
 | L02 | `docs/architecture/spaceapp-system-topology.md:152` | "Room activation is immediate" | Reworded | "reuses the mounted room and its sockets without reconnecting terminals" |
 | L03 | `docs/architecture/spaceapp-system-topology.md:157-159` | "no fresh authenticated six-room/96-pane proof" | Corrected, Linked | States the 2026-10-11 proof: capacity and retention pass, latency gate failed; link to the benchmark record |
 | L04 | `docs/SPACEAPP_CAPABILITIES_SPEC.md:16` | "ultra-fast, local-first ... AI runtime operating system" | Reworded | "self-hosted ... model inference runs at the providers" |
@@ -116,14 +118,14 @@ this repository).
 
 | ID | Location | Original claim (abridged) | Disposition | Evidence or new wording |
 | --- | --- | --- | --- | --- |
-| S01 | `docs/security-model.md:16-19` | "Immediate Revocation ... instantly invalidating all previously issued tokens ... across all devices" | Corrected | `SessionRevocationStore` is an in-memory map in `apps/api/src/auth.ts`: effective for the running API process, lost on an API restart (every deploy); operator tokens live up to 400 days. Documented as a limit |
+| S01 | `docs/security-model.md:16-19` | "Immediate Revocation ... instantly invalidating all previously issued tokens ... across all devices" | Corrected | `SessionRevocationStore` is an in-memory map in `apps/api/src/auth.ts`: effective for the running API process, lost on an API restart (every deploy); operator tokens live up to 400 days. Documented as a limit. Superseded 2026-10-11: revocations persist in PostgreSQL ([security model](../security-model.md)) |
 | S02 | `docs/security-model.md:30` | PKCE cookie "guarantees token exchange cannot be completed if authorization codes are intercepted" | Reworded | "an intercepted authorization code alone cannot be exchanged for tokens" |
 | S03 | `docs/security-model.md:46` | "CodeQL Static Verification" | Corrected | It is a unit test (`apps/api/tests/route-rate-limits.test.ts`) that keeps limits CodeQL-visible, not a CodeQL run |
 | S04 | `docs/security-model.md:67` | Audit gate "enforced during build and pre-deployment testing, requiring zero high or critical vulnerabilities" | Corrected | Runs in `npm test` (`test:deploy`); `npm run build` and the merge-queue deploy do not run it |
 | S05 | `docs/security-model.md:44` | Login "10 attempts per 15 minutes per IP" | Kept, machine-checked | `POST /api/auth/login` rate limit in `apps/api/src/app.ts`; global key is the client IP |
 | S06 | `docs/security-model.md:11` | Anonymous requests never elevate to `user:operator` | Kept | `apps/api/tests/setup.test.ts` asserts unauthenticated `/api/auth/me` |
 | S07 | `docs/security-model.md:53` | Element screenshot capture never uses `Runtime.evaluate` | Kept | `resolveElementScreenshotClip` uses `DOM.getDocument`, `DOM.querySelector`, `DOM.getBoxModel` (`apps/api/src/browser-sessions.ts`); other browser actions do use `Runtime.evaluate` |
-| S08 | `README.md:335` | "You are 100% free to copy, modify, test, self-host" | Corrected | Licence summary aligned with LICENSE: permitted use, the Additional Use Grant, the competing hosted-service limitation, Change Date 2030-10-01 to Apache License 2.0; "source-available, not open source" |
+| S08 | `README.md:335` | "You are 100% free to copy, modify, test, self-host" | Corrected | Licence summary aligned with LICENSE: permitted use, the Additional Use Grant, the competing hosted-service limitation, Change Date 2030-10-01 to Apache License 2.0; "source-available, not open source". Superseded: the licence is now MIT (LICENSE) |
 
 ### Other absolute or factual statements corrected
 

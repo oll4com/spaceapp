@@ -13,10 +13,15 @@ async function fixture() {
   const interrupt = vi.fn();
   const executor = createRoomActionExecutor({ store, cliTerminalManager: {} as never,
     spaceAgentAdapter: { interrupt } as never, browserSessionManager: {} as never });
-  const workflow = { enqueue: vi.fn(), stop: vi.fn(async () => {}) };
-  const service = createRoomAgentService({ store, workflow, missionStopper: executor,
+  const workflow = { stop: vi.fn(async () => {}) };
+  const service = createRoomAgentService({ store, workflow, missionStopper: executor, modelSelection: async () => { throw new Error("No model is expected."); },
     roomPlanInventoryProvider: createRoomPlanInventoryProvider({ store, findPlanState: async () => null }) });
-  const session = await service.load(room.id);
+  const pane = store.getOrCreateRoomAgentPane(room.id);
+  const session = store.createSpaceAgentSession({ sessionId: pane.id, paneId: pane.id, roomId: room.id, title: "Room Agent", selectedProviderId: null, selectedModelId: null,
+    selectedModelConfigId: null, selectedProviderName: null, selectedModelName: null, selectedReasoningKey: null });
+  const control = (action: "PAUSE" | "RESUME" | "STOP", trace: string, target: { actorId?: string; expectedMissionId?: string }) =>
+    action === "PAUSE" ? executor.pauseMission(room.id, "Requested", trace, target)
+      : action === "RESUME" ? executor.resumeMission(room.id, trace, target) : executor.stopMission(room.id, "Requested", trace, target);
   const createMission = (id: string, status: RoomAgentMissionRecord["status"] = "RUNNING", ownerId = actorId) => {
     const prompt = store.createSpaceAgentMessage({ sessionId: session.sessionId, role: "user", content: "An explicit goal" });
     const response = store.createSpaceAgentMessage({ sessionId: session.sessionId, role: "assistant", content: "", status: "RUNNING" });
@@ -27,7 +32,7 @@ async function fixture() {
   };
   const mission = createMission("mission:one");
   const target = { actorId, expectedMissionId: mission.id };
-  return { store, room, executor, service, workflow, interrupt, createMission, mission, target };
+  return { store, room, executor, control, service, workflow, interrupt, createMission, mission, target };
 }
 
 describe("Exact mission control", () => {
@@ -35,15 +40,14 @@ describe("Exact mission control", () => {
     const c = await fixture();
     c.store.updateRoomAgentMission(c.mission.id, { status: "COMPLETED" });
     const other = c.createMission("mission:replacement");
-    await expect(c.service.control(c.room.id, action, "User requested stop", "trace:stale", c.target)).rejects.toThrow("not controllable");
+    await expect(c.control(action, "trace:stale", c.target)).rejects.toThrow("not controllable");
     expect(c.store.getRoomAgentMission(c.room.id, other.id)?.status).toBe("RUNNING");
-    expect(c.workflow.stop).not.toHaveBeenCalled();expect(c.interrupt).not.toHaveBeenCalled();
+    expect(c.interrupt).not.toHaveBeenCalled();
   });
   it.each(["PAUSE", "RESUME", "STOP"] as const)("requires the stored owner for %s", async action => {
     const c = await fixture();
-    await expect(c.service.control(c.room.id, action, "Control request", "trace:foreign", { ...c.target, actorId: "operator:other" })).rejects.toThrow("another operator");
+    await expect(c.control(action, "trace:foreign", { ...c.target, actorId: "operator:other" })).rejects.toThrow("another operator");
     expect(c.store.getRoomAgentMission(c.room.id, c.mission.id)?.status).toBe("RUNNING");
-    expect(c.workflow.stop).not.toHaveBeenCalled();
   });
   it("supports queued pause/resume without starting work or resetting an existing pause", async () => {
     const c = await fixture();c.store.updateRoomAgentMission(c.mission.id, { status: "QUEUED" });
@@ -86,17 +90,15 @@ describe("Exact mission control", () => {
     vi.spyOn(c.executor, "stopMission").mockImplementationOnce(async (...args) => {
       const result = await stop(...args);c.createMission("mission:new-arrival");return result;
     });
-    const response = await c.service.stop(c.room.id, "Stop original", "trace:stop", c.target);
+    await c.service.stop(c.room.id, "Stop original", "trace:stop");
     expect(c.workflow.stop).toHaveBeenCalledExactlyOnceWith(c.room.id, "Stop original", c.mission.id);
-    expect(response.missionSnapshot?.mission).toMatchObject({ id: c.mission.id, status: "INTERRUPTED" });
+    expect(c.store.getRoomAgentMission(c.room.id, c.mission.id)?.status).toBe("INTERRUPTED");
     expect(c.store.getRoomAgentMission(c.room.id, "mission:new-arrival")?.status).toBe("RUNNING");
-    await c.service.stop(c.room.id, "Retry stop", "trace:retry", c.target);
-    expect(c.workflow.stop).toHaveBeenLastCalledWith(c.room.id, "Retry stop", c.mission.id);
     expect(c.interrupt).not.toHaveBeenCalled();
   });
   it("does not send a workflow signal after a local target conflict", async () => {
     const c = await fixture();vi.spyOn(c.executor, "stopMission").mockRejectedValue(new Error("Local guard conflict"));
-    await expect(c.service.stop(c.room.id, "Stop", "trace:conflict", c.target)).rejects.toThrow("Local guard conflict");
+    await expect(c.service.stop(c.room.id, "Stop", "trace:conflict")).rejects.toThrow("Local guard conflict");
     expect(c.workflow.stop).not.toHaveBeenCalled();
   });
   it("does not interrupt a queued action's pane or cancel another mission's queue", async () => {

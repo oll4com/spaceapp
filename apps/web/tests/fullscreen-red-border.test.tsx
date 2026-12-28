@@ -73,7 +73,7 @@ describe("Fullscreen and Maximize Red Border", () => {
     expect(restoredButton.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("defines active red border CSS in styles.css and modern-theme.css", () => {
+  it("defines the active accent border CSS in styles.css and modern-theme.css", () => {
     const classicCss = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
     const modernCss = readFileSync(resolve(__dirname, "../src/features/ui-theme/modern-theme.css"), "utf8");
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { cliRuntimeDescriptors } from "../src/cli-runtime-descriptors.js";
-import { cliComposerReady, codexInputReady } from "../src/cli-terminal.js";
+import { cliComposerReady, codexInputReady } from "../src/cli-adapters/readiness.js";
 
 // ADAPTER-001 (runtime extension): Space decides when a CLI accepts input from its screen. A runtime added to the
 // descriptors must be classified here on purpose; before this test it silently got "no marker known" (null) and

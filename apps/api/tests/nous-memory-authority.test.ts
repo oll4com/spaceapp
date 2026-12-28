@@ -1,18 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
-import { NOUS_MEMORY_AUTHORITY_RULE, nousObservation, operatorMemoryNoteKey } from "../src/nous/memory-authority.js";
+import { NOUS_MEMORY_AUTHORITY_RULE, nousObservation, nousProtectedNote, operatorMemoryNoteKey } from "../src/nous/memory-authority.js";
 import { NOUS_PERSONA } from "../src/nous/service.js";
+import type { TextClassify } from "../src/text-classifier.js";
+import { kindRead } from "./support/text-read-fake.js";
 
 const owner = "user:operator";
 const id = "nous_msg:source0001";
 const order = "Βάλε agent να ολοκληρώσει τη διαδικασία, ένα τεστ τη φορά.";
 const ctx = { owner, turnId: "nous_turn:memory0001", callId: "call-1", traceId: "memory-authority" };
+const restriction = kindRead("RESTRICTION", "Nous does not have an agent answer them", "do not sit graded exams", "never answer assessments");
+const claim = kindRead("CLAIM", "the operator asked for no new campaign", "The operator decision on");
+/** A model that reads the texts above as a restriction or a claim, any other as OTHER. */
+const classify: TextClassify = async (input) => { const read = await restriction(input); return read!.kind === "OTHER" ? claim(input) : read; };
 function fixture() {
   const save = vi.fn<(input: unknown, traceId: string) => Promise<{ id: string }>>(async () => ({ id: "memory:1" }));
   const setNote = vi.fn(async () => {});
   const listConversation = vi.fn(async () => [{ id, ownerUserId: owner, kind: "OPERATOR", content: order, meta: { person: true } }]);
   const listNotes = vi.fn(async (): Promise<Array<{ key: string; text: string; updatedAt: string }>> => []);
-  const tools = createNousTools({ memory: { save }, setNote, listConversation, listNotes } as unknown as NousToolDeps);
+  const tools = createNousTools({ memory: { save }, setNote, listConversation, listNotes, classify } as unknown as NousToolDeps);
   return { tools, save, setNote, listConversation, listNotes };
 }
 
@@ -142,9 +148,53 @@ describe("Nous memory does not rewrite operator choices", () => {
     expect(f.setNote).toHaveBeenCalledWith(owner, key, null);
   });
 
+  it("edits a protected note on the current person's message naming its key, after keeping the old text (22/12 nous_msg:982073f5)", async () => {
+    const key = "lessons-one-task-per-pane";
+    const old = "Lesson (memory operator-rule 509eb378).\n3. No idle panes.\n4. Operator's own panes get nothing from me.";
+    const text = "Lesson (memory operator-rule 509eb378).\n3. No idle panes.";
+    const named = `Στη σημείωση ${key} βγάλε τον κανόνα 4. Όλο το υπόλοιπο μένει ίδιο.`;
+    const run = async (content: string, args: Record<string, unknown>, turn: Record<string, unknown> = {}, audit = vi.fn(async () => {}), person = true) => {
+      const writes: unknown[][] = [];
+      const tools = createNousTools({
+        listNotes: async () => [{ key, text: old, updatedAt: "2026-10-22" }],
+        setNote: async (...write: unknown[]) => { writes.push(write); },
+        listConversation: async () => [{ id, ownerUserId: owner, kind: "OPERATOR", content, meta: { person } }],
+        auditNoteReplaced: audit
+      } as unknown as NousToolDeps);
+      const outcome = await tools.execute("space_note", { key, text, ...args },
+        { ...ctx, turn: { reason: "OPERATOR", operatorMessage: { id, content, person: true }, ...turn } } as Parameters<typeof tools.execute>[2]);
+      return { outcome, audit, writes, edits: writes.filter(([, written]) => written === key) };
+    };
+
+    const edited = await run(named, { operatorMessageId: id });
+    expect(edited.outcome).toMatchObject({ ok: true });
+    expect(edited.writes).toEqual([[owner, key, text]]);
+    expect(edited.audit).toHaveBeenCalledWith(owner, key, { operatorMessageId: id, previousText: old });
+
+    // Operator 22/12: an order refused before a fix is not typed again; a later turn carries it out on the same message.
+    expect((await run(named, { operatorMessageId: id }, { reason: "INBOX", operatorMessage: undefined })).edits).toEqual([[owner, key, text]]);
+
+    expect((await run(named, {})).outcome).toMatchObject({ ok: false, refused: true });
+    for (const kept of [
+      await run(named, {}),
+      await run(named, { operatorMessageId: "nous_msg:unknown01" }),
+      await run(named, { operatorMessageId: id, text: " " }),
+      await run(named, { operatorMessageId: id, text: null }),
+      await run("Βγάλε τον κανόνα 4.", { operatorMessageId: id }),
+      await run(`Στη σημείωση ${key}-old βγάλε τον κανόνα 4.`, { operatorMessageId: id }),
+      await run(named, { operatorMessageId: id }, {}, undefined, false),
+    ]) {
+      expect(kept.edits).toEqual([]);
+      expect(kept.audit).not.toHaveBeenCalled();
+    }
+    const unaudited = await run(named, { operatorMessageId: id }, {}, vi.fn(async () => { throw new Error("database down"); }));
+    expect(unaudited.outcome).toMatchObject({ ok: false });
+    expect(unaudited.writes).toEqual([]);
+  });
+
   it("does not turn an imposed restriction into shared team knowledge", async () => {
     const propose = vi.fn(async () => ({ id: "shared:1", status: "PROPOSED" }));
-    const tools = createNousTools({ sharedMemory: { propose } } as unknown as NousToolDeps);
+    const tools = createNousTools({ sharedMemory: { propose }, classify } as unknown as NousToolDeps);
     expect(await tools.execute("space_shared_memory_propose", { title: "Assessments", body: "Agents never answer assessments for the operator.", tags: [] }, ctx))
       .toMatchObject({ ok: false, refused: true });
     expect(propose).not.toHaveBeenCalled();
@@ -159,6 +209,23 @@ describe("Nous memory does not rewrite operator choices", () => {
     expect(await f.tools.execute("space_note", { key: "lessons-api", text: "The API returned 503; retry when it is available." }, ctx)).toMatchObject({ ok: true });
     f.listNotes.mockResolvedValue([{ key: "lessons-api", text: nousObservation(body), updatedAt: "2026-11-02" }]);
     expect(await f.tools.execute("space_note", { key: "lessons-api", text: "The config override is now active; the API is healthy." }, ctx)).toMatchObject({ ok: true });
+  });
+
+  it("unread, stores a save as Nous's own observation and keeps an older note protected; an observation of its own is never protected", async () => {
+    const save = vi.fn(async () => ({ id: "memory:1" })), setNote = vi.fn(async () => {});
+    const text = "Agents never answer assessments for the operator.";
+    const tools = createNousTools({ memory: { save }, setNote, listConversation: async () => [], listNotes: async () => [{ key: "lessons-old", text, updatedAt: "2026-10-22" }], classify: async () => null } as unknown as NousToolDeps);
+    expect(await tools.execute("space_memory_save", { title: "Assessments", body: text }, ctx)).toMatchObject({ ok: true });
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ body: nousObservation(text), provenance: "nous:observation" }), expect.any(String));
+    expect(await tools.execute("space_note", { key: "lessons-old", text: "Other text." }, ctx)).toMatchObject({ ok: false, refused: true });
+    expect(setNote).not.toHaveBeenCalled();
+    expect(await nousProtectedNote("lessons-old", text, [], classify)).toBe(true);
+    expect(await nousProtectedNote("lessons-old", nousObservation(text), [], classify)).toBe(false);
+    expect(await nousProtectedNote("operator-preferences", nousObservation(text), [], classify)).toBe(true);
+    // An unsure reading counts; a restriction counts also where it cites a verified message.
+    expect(await nousProtectedNote("lessons-old", text, [], async () => ({ kind: "CLAIM", confidence: 0.6 }) as never)).toBe(true);
+    expect(await nousProtectedNote("lessons-old", `${text.slice(0, -1)} (nous_msg:abcdef01).`, ["nous_msg:abcdef01"], classify)).toBe(true);
+    expect(await nousProtectedNote("lessons-old", "Then the operator asked for no new campaign (nous_msg:abcdef01).", ["nous_msg:abcdef01"], classify)).toBe(false);
   });
 
   it("does not allow an observation to silently supersede an existing instruction", async () => {
@@ -191,7 +258,7 @@ describe("Nous memory saves the operator's answer to a decision", () => {
     const setNote = vi.fn(async () => {});
     const listConversation = vi.fn(async () => [{ id: olderRequest, ownerUserId: owner, kind: "OPERATOR", content: "Σβήσε τα προγράμματα κάτω από 5k", meta: { person: true } }]);
     const decisions = vi.fn(async (_owner: string, _limit?: number, statuses?: string[]) => [stored].filter((row) => !statuses || statuses.includes(row.status as string)));
-    const tools = createNousTools({ memory: { save }, setNote, listConversation, listNotes: async () => [], decisions,
+    const tools = createNousTools({ memory: { save }, setNote, listConversation, listNotes: async () => [], decisions, classify,
       decision: async (_owner: string, wanted: string) => stored.id === wanted ? stored : null } as unknown as NousToolDeps);
     return { tools, save, setNote };
   }

@@ -27,8 +27,10 @@ export function noteOwnerDeviceCredentials(rows: readonly OwnerDeviceCredential[
 
 // What gives or changes sign-in to the owner account (password, Google sign-in and link, phone pairing, invites, instance links): a phone
 // slot could otherwise turn itself into access that revoking the slot does not end (security review 2026-12-04, finding 1).
+// format: url
 const OWNER_ACCESS = /^\/api\/(auth\/(password|google\/(configure|unlink|credential|start|accounts))|mobile\/(pairing|instance)|admin\/users|instance-links)(\/|\?|$)/;
 export function ownerDeviceRefused(method: string, url: string): boolean {
+  // format: url
   return OWNER_ACCESS.test(url) && (method !== "GET" || /^\/api\/auth\/google\/(start|accounts\/link)(\?|$)/.test(url));
 }
 

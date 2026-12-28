@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { constants } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { FilesystemError, filesystemError } from "./filesystem-error.js";
-import { openWorkspacePath, descriptorPath, readBoundedText } from "./workspace-filesystem.js";
+import { openDirectory, openWorkspacePath, descriptorPath, readBoundedText } from "./workspace-filesystem.js";
 import { NOUS_FILES_ROOT } from "./nous/files.js";
 export { FilesystemError } from "./filesystem-error.js";
 import type { AuthUser, FileItem } from "@space/contracts";
@@ -43,7 +43,10 @@ function credentialDirs() {
 }
 
 // Resolves the nearest existing ancestor: a symlinked parent above missing folders must not pass as inside (mkdir -p follows it).
+// A file system that ignores case also opens "var" as "VAR", and Windows as a short name: an existing entry counts by its own name.
 async function realEntryPath(target: string) {
+  const own = await lstat(target).then((stats) => stats.isSymbolicLink() ? undefined : realpath(target)).catch(() => undefined);
+  if (own !== undefined) return own;
   const rest = [path.basename(target)];
   for (let dir = path.dirname(target); ; dir = path.dirname(dir)) {
     const real = await realpath(dir).catch(() => undefined);
@@ -56,7 +59,11 @@ async function realEntryPath(target: string) {
 async function assertNotCredentialPath(target: string, verb: string) {
   const dirs = credentialDirs();
   const allDirs = dirs.concat(await Promise.all(dirs.map((dir) => realpath(dir).catch(() => dir))));
-  const overlaps = (entry: string, dir: string) => entry === dir || entry.startsWith(`${dir}/`) || dir.startsWith(`${entry}/`);
+  // The panes' folders live inside the server's var: an entry strictly inside them is the user's own.
+  const panes = [process.env.SPACE_CLI_WORKSPACE_ROOT].filter((root): root is string => Boolean(root)).map((root) => path.resolve(root));
+  const allPanes = panes.concat(await Promise.all(panes.map((root) => realpath(root).catch(() => root))));
+  const paneEntry = (entry: string, dir: string) => allPanes.some((root) => entry.startsWith(root + path.sep) && root.startsWith(dir + path.sep));
+  const overlaps = (entry: string, dir: string) => !paneEntry(entry, dir) && (entry === dir || entry.startsWith(dir + path.sep) || dir.startsWith(entry + path.sep));
   const candidates = [target, await realEntryPath(target)];
   if (candidates.some((entry) => allDirs.some((dir) => overlaps(entry, dir)))) {
     throw new FilesystemError(`${verb} ${target} is refused: it is or holds a credential or config directory.`, 403, "PATH_DENIED");
@@ -70,8 +77,9 @@ async function assertNotCredentialPath(target: string, verb: string) {
 async function assertInsideRoots(target: string, workspaceRoot: string, verb: string, real?: string, orRoot = false) {
   const roots = [workspaceRoot, process.env.SPACE_CLI_WORKSPACE_ROOT, NOUS_FILES_ROOT].filter((root): root is string => Boolean(root)).map((root) => path.resolve(root));
   const allRoots = roots.concat(await Promise.all(roots.map((root) => realpath(root).catch(() => root))));
-  const inside = (entry: string) => allRoots.some((root) => (orRoot && entry === root) || entry.startsWith(`${root}/`));
-  if (![target, real ?? await realEntryPath(target)].every(inside)) {
+  const inside = (entry: string) => allRoots.some((root) => (orRoot && entry === root) || entry.startsWith(root + path.sep));
+  const windowsStream = process.platform === "win32" && target.includes(":", 2); // a.txt:hidden is a stream of a.txt
+  if (windowsStream || ![target, real ?? await realEntryPath(target)].every(inside)) {
     throw new FilesystemError(`${verb} ${target} is refused: host mode changes files only inside ${roots.join(", ")}.`, 403, "PATH_DENIED");
   }
 }
@@ -280,7 +288,7 @@ export async function listDirectory(options: {
   const requestedPath = options.targetPath || root;
   const { resolvedPath, isAdmin } = assertAccessAllowed(requestedPath, options.mode, options.user, root);
 
-  const handle = isAdmin ? await open(resolvedPath, constants.O_RDONLY | constants.O_DIRECTORY)
+  const handle = isAdmin ? await openDirectory(resolvedPath)
     : await openWorkspacePath(root, resolvedPath, true);
   try {
     const accessPath = descriptorPath(handle);
@@ -500,6 +508,11 @@ export async function renameEntry(options: {
   await assertInsideRoots(srcPath, root, "Moving");
   await assertInsideRoots(destPath, root, "Moving to");
 
+  // The same inode is a change of case on a case-insensitive disk (a macOS or Windows folder), not another file.
+  const [source, existing] = await Promise.all([lstat(srcPath), lstat(destPath).catch(() => null)]);
+  if (existing && (existing.ino !== source.ino || existing.dev !== source.dev)) {
+    throw new FilesystemError("A file or folder with this name already exists.", 409);
+  }
   await rename(srcPath, destPath);
   return {
     ok: true,
@@ -562,7 +575,7 @@ export async function deleteEntry(options: {
   const realParent = await realpath(path.dirname(resolvedPath)).catch(() => path.dirname(resolvedPath));
   const realTarget = path.join(realParent, path.basename(resolvedPath));
   const isProtected = (target: string, ws: string) => PROTECTED_SYSTEM_PATHS.has(target) ||
-    PROTECTED_SYSTEM_PATHS.has(path.dirname(target)) || ws === target || ws.startsWith(`${target}/`);
+    PROTECTED_SYSTEM_PATHS.has(path.dirname(target)) || ws === target || ws.startsWith(target + path.sep);
   if ([resolvedPath, realTarget].some((target) => isProtected(target, workspace) || isProtected(target, realWorkspace))) {
     throw new FilesystemError(`Deleting protected system directory (${resolvedPath}) is prohibited.`, 403);
   }
@@ -634,7 +647,7 @@ export async function searchFiles(options: {
   try {
     const { stdout } = await execFileAsync(
       "rg",
-      ["--files", "--glob", `*${options.query}*`, resolvedPath],
+      ["--no-messages", "--files", "--glob", `*${options.query}*`, resolvedPath],
       { maxBuffer: 10 * 1024 * 1024, timeout: 5000 }
     );
     const allLines = stdout.trim().split("\n").filter(Boolean);
@@ -670,7 +683,10 @@ export async function searchFiles(options: {
     if ((failure.code as unknown) === 1 && !failure.stderr?.trim()) return searchResult(options.query, [], false);
     if (failure.code === "ENOENT") throw new FilesystemError("File search tool is unavailable.", 503, "TOOL_UNAVAILABLE");
     if (failure.killed || failure.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new FilesystemError("File search exceeded its time or output limit.", 504, "TIMEOUT");
-    if (failure.code === "EACCES" || /permission denied/i.test(failure.stderr ?? "")) throw new FilesystemError("File search permission denied.", 403, "PERMISSION_DENIED");
+    // With --no-messages an exit 2 without stderr is a folder ripgrep could not read, or one that is gone; a bad pattern still writes its error.
+    const unread = (failure.code as unknown) === 2 && !failure.stderr?.trim()
+      && await lstat(resolvedPath).then(() => true, (reason: NodeJS.ErrnoException) => reason.code === "EACCES");
+    if (failure.code === "EACCES" || unread) throw new FilesystemError("File search permission denied.", 403, "PERMISSION_DENIED");
     throw new FilesystemError("File search failed.", 502, "SEARCH_FAILED");
   }
 }

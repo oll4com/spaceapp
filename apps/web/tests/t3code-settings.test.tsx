@@ -23,7 +23,7 @@ describe("T3CodeServiceSettingsCard", () => {
     apiMock.t3CodeAdminStatus.mockResolvedValue({ status: status({ activeRuns: 2 }) });
     render(<T3CodeServiceSettingsCard />);
     expect(await screen.findByText("Ready")).toBeTruthy();
-    expect(screen.getByText(/T3 Code 0\.0\.44 · v0\.0\.45 · integration 4 · 2 active runs/)).toBeTruthy();
+    expect(screen.getByText(/v0\.0\.44 · 2 active runs/)).toBeTruthy();
     const toggle = screen.getByRole("switch", { name: "Enable T3 Code service" }) as HTMLInputElement;
     expect(toggle.checked).toBe(true);
   });

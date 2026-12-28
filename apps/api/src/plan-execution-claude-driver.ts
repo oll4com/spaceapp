@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CodexManagedTurnDeliveryError, CodexSettingsRejectedError, type CodexAcceptedTurnSelection, type CodexManagedTurnEvidence,
   type CodexNativeThread, type CodexNativeTurn } from "@space/codex-app-server";
-import type { Pane, PaneCliModelSettings, PaneCliSession } from "@space/contracts";
+import { claudeModelFamily, holdCodeOf, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { ClaudeNativeTurns } from "./claude-native-turns.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
@@ -39,7 +39,6 @@ const IDLE_SETTLED_MS = 5_000;
 // Claude has no clientUserMessageId: the START command id leads its prompt and the transcript's user record.
 const planMarker = (commandId: string) => `[space-plan:${commandId}]`;
 const markerPattern = /^\[space-plan:([A-Za-z0-9-]{1,80})\]/;
-const family = (modelId: string | null | undefined) => modelId?.toLowerCase().match(/\b(opus|sonnet|haiku|fable)\b/)?.[1] ?? null;
 
 export function claudePlanPrompt(commandId: string, prompt: string, outputSchema: Record<string, unknown> | undefined): string {
   return [planMarker(commandId), prompt.trim(),
@@ -88,7 +87,7 @@ export function claudeNativeThread(native: ClaudeNativeTurns, input: { cwd: stri
     const pending = commandId ? pendingTurns.get(commandId) : undefined;
     if (pending && pending.evidence.status === "OBSERVING" && status !== "inProgress") {
       // Claude records the model and effort each answer used: every one must be the stage's selection.
-      const consistent = task.modelsUsed.every((used) => family(used.modelId) !== null && family(used.modelId) === family(pending.modelId) &&
+      const consistent = task.modelsUsed.every((used) => claudeModelFamily(used.modelId) !== null && claudeModelFamily(used.modelId) === claudeModelFamily(pending.modelId) &&
         (!used.reasoningEffort || used.reasoningEffort === pending.reasoningEffort));
       const selection: CodexAcceptedTurnSelection = { source: "NATIVE_ACCEPTED_TURN_CONFIGURATION", modelId: pending.modelId,
         reasoningEffort: pending.reasoningEffort, threadId: pending.threadId, turnId: task.taskId, commandId: commandId!,
@@ -138,15 +137,15 @@ export function createClaudeManagedTurnDriver(deps: ClaudeManagedTurnDeps): Mana
         // The controller writes the stage settings before every attempt: a session whose transcript (and the readback the
         // controller confirms with) already shows them keeps its terminal untouched.
         const [native, now] = await Promise.all([read(input.threadId, true), current()]);
-        const shown = native.modelPick ?? { model: family(native.modelId), effort: native.reasoningEffort };
-        if (shown.model !== null && shown.model === family(input.model) && shown.effort === input.reasoningEffort &&
+        const shown = native.modelPick ?? { model: claudeModelFamily(native.modelId), effort: native.reasoningEffort };
+        if (shown.model !== null && shown.model === claudeModelFamily(input.model) && shown.effort === input.reasoningEffort &&
           now?.modelId === input.model && now.reasoningEffort === input.reasoningEffort) return;
         try {
           await deps.applyModel(input.model, input.reasoningEffort);
         } catch (error) {
           deps.log?.("settings", error);
           // The account's menu has no such model: a rejection, not an uncertain write.
-          if (error instanceof Error && /not available in this Claude account|not advertised/i.test(error.message)) throw new CodexSettingsRejectedError();
+          if (holdCodeOf(error) === "MODEL_NOT_LISTED") throw new CodexSettingsRejectedError();
           throw error;
         }
       });

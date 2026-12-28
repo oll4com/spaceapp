@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { createNousFiles } from "../src/nous/files.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
@@ -18,7 +19,7 @@ describe("space_task_update with a title or a near id", () => {
   const setup = (open = list) => {
     const update = vi.fn(async (_owner: string, id: string, input: { status?: string }) => {
       const task = open.find((item) => item.id === id);
-      if (!task) throw new Error(`Task item ${id} was not found`);
+      if (!task) throw new SpaceNotFoundError(`${id}?`);
       return { ...task, ...input };
     });
     return { update, nous: tools({ tasks: { list: async () => open, add: vi.fn(), update, rebind: vi.fn() } as never }) };

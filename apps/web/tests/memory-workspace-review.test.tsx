@@ -37,7 +37,7 @@ describe("Memory workspace Review mode and mobile view", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(screen.getByRole("button", { name: "Review" }).getAttribute("aria-pressed")).toBe("true");
     await waitFor(() => expect(screen.getByLabelText("Open memory issues").textContent).toContain("Two records share a title."));
-    expect(api.memoryGraphIssues).toHaveBeenCalledWith({ status: "OPEN", pageSize: 100 });
+    expect(api.memoryGraphIssues).toHaveBeenCalledWith({ status: "OPEN", page: 1, pageSize: 100 });
     expect(screen.getByLabelText("Memory change sets")).toBeTruthy();
     expect(screen.getByLabelText("Memory maintenance jobs")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Atlas" })).toBeTruthy();

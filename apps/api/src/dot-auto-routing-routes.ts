@@ -25,7 +25,7 @@ export function registerDotAutoRoutingShadowRoutes(app: FastifyInstance, options
     if (!query.success) return sendApiError(reply, 400, "INVALID_QUERY", "days must be a whole number from 1 to 90.");
     if (!autoRouteShadowRepository) return sendApiError(reply, 503, "AUTO_ROUTING_UNAVAILABLE", "Auto routing evidence needs the database.");
     const since = new Date(Date.now() - query.data.days * 86_400_000).toISOString();
-    const [runs, facts] = await Promise.all([autoRouteShadowRepository.recent(since, 5_000), autoRouteFactsLoader?.().catch(() => null) ?? null]);
+    const [runs, facts] = await Promise.all([autoRouteShadowRepository.recent(since), autoRouteFactsLoader?.().catch(() => null) ?? null]);
     return { since, ...summarizeAutoRouteShadow(runs, facts?.prices ?? null) };
   });
 }

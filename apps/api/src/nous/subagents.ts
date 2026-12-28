@@ -35,7 +35,7 @@ export const NOUS_HELPER_RESTART_ANSWER = "The API restarted while this helper r
 export const NOUS_SUBAGENT_EXCLUDED: ReadonlySet<string> = new Set([
   "space_shared_memory_propose",
   // The operator's: decisions, cards, focus, Away, the turn's outcome.
-  "space_ask_operator", "space_withdraw_decision", "space_settle_decision", "space_notify_operator", "space_request_done", "space_focus_pane", "space_nous_away", "space_nous_outcome", "space_reply_now",
+  "space_ask_operator", "space_withdraw_decision", "space_settle_decision", "space_record_operator_answer", "space_notify_operator", "space_request_done", "space_focus_pane", "space_nous_away", "space_nous_outcome", "space_reply_now",
   "space_resolve_notification", "space_vault_fill", "space_vault_list", "space_vault_save", "space_vault_key_list", "space_vault_key_save", "space_council_approve", "space_council_answer",
   // What the parent saves and owns: memory, notes, plans, tasks, follow-ups, mutes, release trains.
   "space_memory_save", "space_note", "space_browser_close_tab", "space_browser_set_route", "space_clipboard_note", "space_plan_create", "space_task_add", "space_task_update", "space_appointment_add", "space_nous_followup",
@@ -51,6 +51,14 @@ export const NOUS_SUBAGENT_EXCLUDED: ReadonlySet<string> = new Set([
   // No nested helpers; the Custom lane's tasks are Nous's to hand out.
   "space_subagents", "space_lane_assign"
 ]);
+/**
+ * A helper's own list: also none of the writes outside pane and plan work, since a mail or page it reads could steer it (plan clipboard:y53qIzTT8fWv
+ * step 17). Kept apart because the Custom lane does a whole task and takes NOUS_SUBAGENT_EXCLUDED only.
+ */
+export const NOUS_HELPER_EXCLUDED: ReadonlySet<string> = new Set([...NOUS_SUBAGENT_EXCLUDED,
+  "space_mail_modify", "space_mail_save_attachment", "space_skill_save", "space_alarm_add", "space_alarm_update", "space_site_signin_record",
+  "space_pace_cap_emergency", "space_plans_reopen_all", "space_media_play", "space_nous_image_edit"
+]);
 
 /**
  * Tools a helper keeps for their reads only (their writes answer "Nous's own"): the helper's description says so, so it reports
@@ -63,7 +71,7 @@ export const NOUS_HELPER_READS_ONLY: Readonly<Record<string, string>> = {
 };
 
 export const nousSubagentTools = <T extends { name: string; description?: string }>(tools: readonly T[]): T[] => tools
-  .filter((tool) => !NOUS_SUBAGENT_EXCLUDED.has(tool.name))
+  .filter((tool) => !NOUS_HELPER_EXCLUDED.has(tool.name))
   .map((tool) => NOUS_HELPER_READS_ONLY[tool.name] && tool.description !== undefined ? { ...tool, description: `${NOUS_HELPER_READS_ONLY[tool.name]} ${tool.description}` } : tool);
 
 export const NOUS_HELPER_PERSONA = [

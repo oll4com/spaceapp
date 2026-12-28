@@ -41,11 +41,11 @@ export function useCodexPopover(open: boolean, onOpenChange: (open: boolean) => 
     function handleKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key === "Escape") close();
     }
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.cancelAnimationFrame(frame);
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [close, open]);

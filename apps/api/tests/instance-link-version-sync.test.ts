@@ -73,7 +73,7 @@ describe("GET and POST /api/version-sync on the linked SpaceApp", () => {
   let root = "";
   afterEach(async () => { if (root) await rm(root, { recursive: true, force: true }); });
 
-  async function setup(options: { role?: string; enabled?: boolean; failStart?: boolean } = {}) {
+  async function setup(options: { role?: string; enabled?: boolean; failStart?: boolean; unit?: string } = {}) {
     root = await mkdtemp(join(tmpdir(), "version-sync-"));
     await mkdir(join(root, "var"));
     const runs: string[] = [], audits: unknown[] = [];
@@ -81,7 +81,7 @@ describe("GET and POST /api/version-sync on the linked SpaceApp", () => {
     app.addHook("onRequest", async (request) => { request.user = { id: "user:hz", role: options.role ?? "ADMIN" } as never; });
     registerVersionSyncRoutes(app, { store: { recordAuditEvent: async (event: unknown) => { audits.push(event); }, upsertUser: async () => ({ id: "user:hz" }) } as never,
       routeOptions: {}, assertPerson: () => undefined, version: "0.2.5", commit: async () => B, enabled: options.enabled ?? true, root,
-      runner: { run: async (file, args) => { runs.push([file, ...args].join(" ")); if (options.failStart) throw new Error("no unit"); return ""; } } });
+      runner: { run: async (file, args) => { runs.push([file, ...args].join(" ")); if (options.failStart) throw new Error("no unit"); return args[0] === "show" ? options.unit ?? "" : ""; } } });
     return { app, runs, audits };
   }
   const post = (app: Awaited<ReturnType<typeof setup>>["app"], body: unknown) => app.inject({ method: "POST", url: "/api/version-sync", payload: body as object });
@@ -97,6 +97,27 @@ describe("GET and POST /api/version-sync on the linked SpaceApp", () => {
     expect((await post(app, { commit: A })).json().error.code).toBe("VERSION_SYNC_BUSY");
     expect((await app.inject({ method: "GET", url: "/api/version-sync" })).json()).toEqual({ commit: B, version: "0.2.5", enabled: true, last: lastOf("running") });
     await app.close();
+  });
+
+  it("a running state reads failed only when its loaded unit is inactive or failed with no queued job; activating, a queued start, unknown, a missing unit or no answer stays busy", async () => {
+    for (const unit of ["LoadState=loaded\nActiveState=inactive\nJob=\n", "LoadState=loaded\nActiveState=failed\nJob=\n"]) {
+      const { app, runs } = await setup({ unit });
+      await writeFile(join(root, "var/version-sync.json"), JSON.stringify(lastOf("running")));
+      expect((await app.inject({ method: "GET", url: "/api/version-sync" })).json().last).toMatchObject({ state: "failed", reason: "It stopped before it wrote how it ended." });
+      expect((await post(app, { commit: A })).statusCode).toBe(202);
+      expect(runs).toContain("/usr/bin/systemctl show space-version-sync.service --property=LoadState,ActiveState,Job");
+      expect(runs).toContain("/usr/bin/sudo -n /usr/bin/systemctl --no-block start space-version-sync.service");
+      await app.close();
+    }
+    for (const options of [{ unit: "LoadState=loaded\nActiveState=activating\nJob=\n" }, { unit: "LoadState=loaded\nActiveState=deactivating\nJob=\n" },
+      { unit: "LoadState=loaded\nActiveState=inactive\nJob=4711\n" }, { unit: "LoadState=loaded\nActiveState=inactive\n" },
+      { unit: "LoadState=not-found\nActiveState=inactive\nJob=\n" }, { unit: "" }, { failStart: true }]) {
+      const { app } = await setup(options);
+      await writeFile(join(root, "var/version-sync.json"), JSON.stringify(lastOf("running")));
+      expect((await app.inject({ method: "GET", url: "/api/version-sync" })).json().last).toEqual(lastOf("running"));
+      expect((await post(app, { commit: A })).json().error.code).toBe("VERSION_SYNC_BUSY");
+      await app.close();
+    }
   });
 
   it("refuses: not ADMIN, a body other than a full commit id, sync off, a missing unit; answers current for its own commit", async () => {
@@ -124,6 +145,10 @@ describe("GET and POST /api/version-sync on the linked SpaceApp", () => {
     expect((await post((await setup({ enabled: false })).app, { commit: A })).json().error.code).toBe("VERSION_SYNC_OFF");
     expect((await post((await setup({ failStart: true })).app, { commit: A })).json().error.code).toBe("VERSION_SYNC_UNAVAILABLE");
     expect((await (await setup()).app.inject({ method: "GET", url: "/api/version-sync" })).json().last).toBeNull();
+    // A state file cut short by a full disk reads as no state, not a 500.
+    const cut = await setup();
+    await writeFile(join(root, "var/version-sync.json"), '{"state":"runn');
+    expect((await cut.app.inject({ method: "GET", url: "/api/version-sync" })).json().last).toBeNull();
   });
 });
 

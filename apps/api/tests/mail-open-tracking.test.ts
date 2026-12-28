@@ -98,5 +98,18 @@ describe("mail open tracking", () => {
     expect(mailProxy("Mozilla/5.0 (iPhone)", "ppp.forthnet.gr", "AS1241 Forthnet")).toBeNull();
     expect(mailProxy("Mozilla/5.0 (Windows NT 10.0) Chrome/158.0", null, "AS15169 Google LLC")).toBe("Google link check");
     expect(mailProxy("Mozilla/5.0 (Windows NT 10.0) Chrome/158.0", null, "AS16591 Google Fiber Inc.")).toBeNull();
+    // Φ3 (4): proxies from the ASN number and a label-aligned rDNS suffix, never the network's name.
+    expect(mailProxy("x", null, "AS8075 Microsoft Corporation")).toBe("Outlook proxy");
+    expect(mailProxy("x", null, "AS64500 Microsoft Fans Ltd")).toBeNull();
+    expect(mailProxy("x", null, "AS714 Apple Inc.")).toBe("Apple Mail Privacy");
+    expect(mailProxy("x", "notoutlook.com", null)).toBeNull();
+    expect(mailProxy("x", "rate-limited-proxy-72-14-199-17.google.com", null)).toBe("Google Image Proxy");
+    expect(mailProxy("YahooMailProxy; https://help.yahoo.com/kb/yahoo-mail-proxy-SLN28749.html", "x.yahoo.com", "AS203219 Yahoo")).toBe("Yahoo proxy");
+    // User-Agent product tokens (RFC 9110), case aside: the real hits on stable.
+    expect(describeClient("Mozilla/5.0 (Windows NT 5.1; rv:11.0) Gecko Firefox/11.0 (via ggpht.com GoogleImageProxy)")).toEqual({ client: "Gmail", device: null });
+    expect(describeClient("Mozilla/4.0 (compatible; ms-office; MSOffice 16)")).toEqual({ client: "Outlook", device: null });
+    expect(describeClient("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36 Edg/154.0.0.0")).toEqual({ client: "Edge", device: "Windows" });
+    expect(describeClient("Mozilla/5.0 (iPhone; CPU iPhone OS 12_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/73.0.3683.68 Mobile/15E148 Safari/605.1")).toEqual({ client: "Apple Mail", device: "iPhone" });
+    expect(describeClient("mozilla/5.0 (macintosh; intel mac os x 14_6_1) applewebkit/605.1.15 (khtml, like gecko) version/17.0 safari/605.1.15")).toEqual({ client: "Safari", device: "Mac" });
   });
 });

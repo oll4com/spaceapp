@@ -53,7 +53,8 @@ function checkPathAllowed(dbPath) {
 
 function createConnection(dbPath, isReadOnly) {
   const realPath = checkPathAllowed(dbPath);
-  if (isReadOnly && !fs.existsSync(realPath)) throw new Error(`SQLite database file not found: ${realPath}`);
+  // errcode 8 (SQLITE_READONLY): only a writing run may create the file.
+  if (isReadOnly && !fs.existsSync(realPath)) throw Object.assign(new Error(`SQLite database file not found: ${realPath}`), { errcode: 8 });
   fs.mkdirSync(path.dirname(realPath), { recursive: true });
   const db = new DatabaseSync(realPath, { readOnly: isReadOnly });
   db.exec("PRAGMA foreign_keys = ON;");
@@ -380,6 +381,6 @@ try {
     db.close();
   }
 } catch (err) {
-  process.stderr.write(`${JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) })}\n`);
+  process.stderr.write(`${JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err), errcode: err?.errcode })}\n`);
   process.exitCode = 1;
 }

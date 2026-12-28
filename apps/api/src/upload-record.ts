@@ -44,8 +44,10 @@ export async function recordUploadedArtifact(store: SpaceStore, input: CreateArt
     try { await marker.writeFile(JSON.stringify(identity)); await marker.sync(); }
     finally { await marker.close(); }
     // Persist both directory entries before the database can reference the file.
-    const directory = await open(dirname(pinnedFilePath), "r");
-    try { await directory.sync(); } finally { await directory.close(); }
+    if (process.platform !== "win32") { // Windows refuses to fsync a folder (EPERM).
+      const directory = await open(dirname(pinnedFilePath), "r");
+      try { await directory.sync(); } finally { await directory.close(); }
+    }
   } catch (error) {
     if (markerCreated) await unlink(markerPath).catch(() => undefined);
     throw error;

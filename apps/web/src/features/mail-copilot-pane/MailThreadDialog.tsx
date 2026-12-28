@@ -18,10 +18,9 @@ const NOTICE_MS = 5_000;
 export const MAIL_VIEW_RETRY_BUDGET_MS = 60_000;
 type ModifyKind = "star" | "inbox";
 
-/** Gmail's per-user quota (429, rateLimitExceeded, the API's CONFLICT "rate limit"): clears within a minute. */
+/** Gmail's per-user quota (GMAIL_RATE_LIMITED): clears within a minute. */
 export function isMailRateLimit(cause: unknown): boolean {
-  if ((cause as { status?: number })?.status === 429) return true;
-  return /rate ?limit|quota exceeded/i.test(cause instanceof Error ? cause.message : String(cause));
+  return (cause as { status?: number })?.status === 429;
 }
 /** The wait before retry n: the server's Retry-After when it sent one, else doubling from 2 s, at most 30 s. */
 function retryWaitMs(cause: unknown, attempt: number): number {
@@ -107,9 +106,8 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
       setExpanded((current) => current.size ? current : new Set([loaded.messages.at(-1)?.messageId, sent?.messageId].filter((id): id is string => Boolean(id))));
     }, (cause: unknown) => {
       if (cancelled) return;
-      const message = cause instanceof Error ? cause.message : String(cause);
       // The Mail Copilot pane that raised the notification was removed: the mailbox is the owner's, so read it without the pane.
-      if (paneId && (cause as { status?: number }).status === 404 && /\bpane\b.*\bnot found\b/i.test(message)) { setPaneId(undefined); return; }
+      if (paneId && (cause as { status?: number }).status === 404) { setPaneId(undefined); return; }
       const left = MAIL_VIEW_RETRY_BUDGET_MS - (Date.now() - started);
       if (isMailRateLimit(cause) && left > 0) {
         setLoad("waiting");

@@ -17,8 +17,9 @@ import { holdCodeOf, withHoldCode, type NousHoldCode } from "@space/contracts";
  * a symlink may not lead outside the root, and every returned slice goes through the memory redaction.
  */
 export const NOUS_FILES_ROOT = `${SPACE_AGENT_HOME}/agent-workspace`;
-// The slice plus its header line stays within the 12,000-character tool result.
-export const NOUS_FILE_SLICE = 11_500;
+// Technical: a slice and its header within one tool answer page (NOUS_TOOL_RESULT_MAX_CHARS, 40,000); the answer names the offset of the next slice.
+export const NOUS_FILE_SLICE = 39_000;
+/** Technical: a file is read into the API process to be sliced; a larger one is refused naming its size. */
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** Technical: entries a find walks (the 2-core VM's disk and the API's event loop); past it the answer says where to narrow. */
 const FIND_MAX_SCANNED = 60_000;
@@ -32,8 +33,10 @@ export const NOUS_OWN_FILE_MAX_BYTES = 2 * 1024 * 1024;
 /** "Show everything" on a decision reads each file it sends whole, up to this many characters. */
 export const NOUS_DECISION_FILE_MAX = 200_000;
 /** Any path segment like these is never listed or read. */
+// format: file-path
 const DENIED_SEGMENT = /^(?:secrets?|\.env(?:\..*)?|\.config|\.ssh|\.gnupg|\.aws|\.azure|\.docker|\.kube|\.netrc|\.npmrc|\.pypirc|\.git-credentials|cookies?(?:\..*)?|credentials?(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks|kdbx|secret|keystore)|tokens?|login data|web data|local state|.*(?:password|passwd|cookie|secret)s?(?:\..*)?)$/i;
 /** 8/11 REVIEW (reads of nous/free-tokens/*.md refused): "token" in a file name is a secret, in a folder name only when it is the whole name. */
+// format: file-path
 const SECRET_FILE = /^.*tokens?(?:\..*)?$/i;
 
 /** The store's page of artifacts a read holds at a time (technical: one room's page, never every page at once). */
@@ -381,13 +384,13 @@ export function createNousFiles(deps: NousFilesDeps) {
     async image(owner: string, artifactId: string, maxBytes: number): Promise<{ label: string; mimeType: string; bytes: Buffer }> {
       const artifact = await ownedArtifact(owner, artifactId, true);
       const label = `${artifactFilename(artifact)} (${artifact.id})`;
-      if (!LOOK_IMAGE_TYPES.has(artifact.mimeType)) throw new Error(`${label} is ${artifact.mimeType}, not an image (PNG, JPEG, WebP or GIF): read text with space_files_read.`);
-      if (artifact.byteSize > maxBytes) throw new Error(`${label} is ${Math.round(artifact.byteSize / 1_048_576)} MB, over the ${maxBytes / 1_048_576} MB a look may carry.`);
+      if (!LOOK_IMAGE_TYPES.has(artifact.mimeType)) throw withHoldCode(new Error(`${label} is ${artifact.mimeType}, not an image (PNG, JPEG, WebP or GIF): read text with space_files_read.`), "NOT_IMAGE");
+      if (artifact.byteSize > maxBytes) throw withHoldCode(new Error(`${label} is ${Math.round(artifact.byteSize / 1_048_576)} MB, over the ${maxBytes / 1_048_576} MB a look may carry.`), "TOO_BIG");
       const handle = await open(localArtifactFilePath({ artifactRoot: deps.artifactRoot, artifact }), "r").catch((error: unknown) => { throw code(error) === "EACCES" ? privateFile(label) : error; });
       try { return { label, mimeType: artifact.mimeType, bytes: await handle.readFile() }; } finally { await handle.close(); }
     },
 
-    /** 12,000 characters of a text file from `offset`: a workspace path or an Agent Files / Media artifact id. */
+    /** NOUS_FILE_SLICE characters of a text file from `offset`: a workspace path or an Agent Files / Media artifact id. */
     async read(owner: string, input: { path?: string; artifactId?: string; offset?: number }): Promise<string> {
       const { file, label } = await target(owner, input);
       const part = await slice(file, label, input.offset ?? 0);
@@ -575,7 +578,7 @@ export async function reviewDraftFile(owner: string, action: NousDecisionAction 
   const ref = `${action.itemId} (the review's own draft)`;
   const draft = await reader.reviewDraft(owner, action.itemId).catch((error: Error) => error);
   if (!draft || draft instanceof Error) return [{ ref, text: null, total: null, truncated: false, error: draft ? `The review's draft could not be read: ${draft.message}` : "The copilot has no draft for this review." }];
-  const text = reviewText(draft, /^edit$/i.test(action.decision) && action.text !== undefined ? action.text : draft.body);
+  const text = reviewText(draft, action.decision.toLowerCase() === "edit" && action.text !== undefined ? action.text : draft.body);
   return [{ ref, text, total: text.length, truncated: false }];
 }
 const reviewText = (draft: { headers: Array<[string, string]>; answers?: string }, body: string) => [...draft.headers.filter(([, value]) => value).map(([name, value]) => `${name}: ${value}`), "", body,

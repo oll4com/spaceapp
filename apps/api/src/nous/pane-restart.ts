@@ -2,15 +2,12 @@ import type { Pane } from "@space/contracts";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import { paneLabel } from "./digest.js";
 
-// 4/12 06:56Z Dana: space-control's RAIL_CLI_NOT_RESTARTED (a forced restart that still left the old CLI) is a refusal with the next step, not a failed tool.
-const NOT_RESTARTED = /^The CLI did not restart even when forced:\s*/;
-
-/** The refusal text when every pane the restart did not complete is one a forced restart could not replace; else null. */
-export function forcedRestartRefusal(entries: ReadonlyArray<{ paneId?: string | null; detail?: string }>, panes: readonly Pane[]): string | null {
-  if (!entries.length || !entries.every((entry) => NOT_RESTARTED.test(entry.detail ?? ""))) return null;
+/** The refusal text when every pane the restart did not complete is one a forced restart could not replace (4/12 06:56Z Dana: a refusal, not a failed tool); else null. */
+export function forcedRestartRefusal(entries: ReadonlyArray<{ paneId?: string | null; detail?: string; evidence?: { code?: unknown } }>, panes: readonly Pane[]): string | null {
+  if (!entries.length || !entries.every((entry) => entry.evidence?.code === "CLI_NOT_REPLACED")) return null;
   const named = entries.map((entry) => {
     const pane = panes.find((item) => item.id === entry.paneId);
-    return `${pane ? `${paneLabel(pane)} (${pane.id})` : entry.paneId ?? "the pane"}: ${(entry.detail ?? "").replace(NOT_RESTARTED, "")}`;
+    return `${pane ? `${paneLabel(pane)} (${pane.id})` : entry.paneId ?? "the pane"}: ${entry.detail ?? "no reason given"}`;
   });
   return `Restart tried twice (stop, then forced) and the CLI is not replaced: ${named.join("; ")}. Do not restart it again. `
     + "Next: close it (space_close_pane), open a new pane of the same kind and CLI in that room (space_open_panes), then send it its work again.";

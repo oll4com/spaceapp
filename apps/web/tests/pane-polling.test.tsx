@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { usePanePolling } from "../src/use-pane-polling.js";
+import { startVisiblePoll, usePanePolling } from "../src/use-pane-polling.js";
 import { singleFlightRequest } from "../src/single-flight-request.js";
 import { reportCoreApiFailure, reportCoreApiSuccess, resetCoreApiAvailability } from "../src/core-api-state.js";
 
@@ -107,5 +107,27 @@ describe("pane polling on congested links", () => {
     const failure = singleFlightRequest("failure-test", async () => { throw Error("offline"); });
     await expect(failure).rejects.toThrow("offline");
     expect(await singleFlightRequest("failure-test", async () => "online")).toBe("online");
+  });
+
+  it("skips a dock's reads while the page is hidden and reads once when it shows again", () => {
+    vi.useFakeTimers();
+    let state: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+    const read = vi.fn();
+    const show = (next: DocumentVisibilityState) => { state = next; document.dispatchEvent(new Event("visibilitychange")); };
+    const stop = startVisiblePoll(read, 5000);
+    show("hidden"); show("visible");
+    expect(read).not.toHaveBeenCalled();
+    show("hidden");
+    vi.advanceTimersByTime(20000);
+    expect(read).not.toHaveBeenCalled();
+    show("visible");
+    expect(read).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(5000);
+    expect(read).toHaveBeenCalledTimes(2);
+    stop();
+    show("hidden"); show("visible");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

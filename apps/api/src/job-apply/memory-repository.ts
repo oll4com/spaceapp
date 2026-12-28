@@ -85,9 +85,9 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
     const rows = [...this.applications.values()].filter((row) => row.ownerUserId === owner);
     return `${rows.length}:${rows.reduce((sum, row) => sum + Date.parse(row.updatedAt), 0)}`;
   }
-  async listApplications(owner: string, filter: { status?: string; limit?: number }) {
+  async listApplications(owner: string, filter: { status?: string; limit?: number; since?: string }) {
     return [...this.applications.values()]
-      .filter((row) => row.ownerUserId === owner && (!filter.status || row.status === filter.status))
+      .filter((row) => row.ownerUserId === owner && (!filter.status || row.status === filter.status) && (!filter.since || row.updatedAt >= filter.since))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.createdAt.localeCompare(left.createdAt))
       .slice(0, filter.limit ?? undefined)
       .map((row) => structuredClone(row));
@@ -127,6 +127,10 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
   async countApplications(owner: string, ats: string, statuses: string[], sinceIso: string) {
     return [...this.applications.values()].filter((row) => row.ownerUserId === owner && row.ats === ats && statuses.includes(row.status)
       && (row.appliedAt ?? row.updatedAt) >= sinceIso).length;
+  }
+  async latestApplicationAt(owner: string, ats: string, statuses: string[]) {
+    return [...this.applications.values()].filter((row) => row.ownerUserId === owner && row.ats === ats && statuses.includes(row.status))
+      .map((row) => row.appliedAt ?? row.updatedAt).sort().at(-1) ?? null;
   }
   async listQueue(owner: string, paneId: string | null) {
     // shortcut: the twin knows no panes, so a closed pane still holds its postings here; the Postgres test covers the release.

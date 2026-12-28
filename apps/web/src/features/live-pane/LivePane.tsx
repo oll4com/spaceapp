@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Pane, LiveAudioProviderId } from "@space/contracts";
 import {
   CASCADE_LIVE_PROVIDERS,
@@ -19,8 +20,11 @@ import {
 import { useLiveCoordinator, useLiveSessionState } from "./LiveSessionProvider.js";
 import { recordLifecycleDebugEvent } from "../../lifecycle-debug.js";
 import { api, type LivePersonalMemoryItem } from "../../api.js";
+import { useDockConfirm } from "../dock-kit/DockKit.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { LiveCaption, LiveOrb, useLiveCaption } from "./useLiveRail.js";
+import { ArrowDown, ArrowUp, Camera, ChartColumn, Check, ChevronDown, Eye, FileText, Mic, MicOff, Monitor, Paperclip, Phone, PhoneOff, Search, Settings, Trash2, Volume2, X, Zap } from "../ui-theme/app-icons.js";
+import { createLevelStore, type LevelStore } from "./live-level.js";
+import { LIVE_STATUS_LABELS, LiveCaption, LiveOrb, useLiveCaption } from "./useLiveRail.js";
 import "./live-pane.css";
 import { updateLiveSessionStats } from "./live-stats.js";
 import { captureLiveVisual } from "./live-visual-capture.js";
@@ -149,41 +153,17 @@ function saveStoredPersonalMemories(items: LivePersonalMemoryItem[]) {
   try { localStorage.setItem("space_live_personal_memory", JSON.stringify(items)); } catch { /* best-effort: nothing to do if it fails */ }
 }
 
-// The microphone level arrives on every animation frame while a session is live. It is
-// kept outside LivePane state so each update re-renders only the meter, and only when
-// the displayed percentage changes.
-function createMicLevelStore() {
-  let percent = 0;
-  const listeners = new Set<() => void>();
-  return {
-    set(level: number) {
-      const next = Math.min(100, Math.round(level * 100));
-      if (Object.is(next, percent)) return;
-      percent = next;
-      listeners.forEach((listener) => listener());
-    },
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => percent
-  };
-}
-
-type MicLevelStore = ReturnType<typeof createMicLevelStore>;
 type ModelKind = "conversation" | "transcription";
 const kindModels = (providerId: LiveAudioProviderId, kind: ModelKind) =>
   getModelsForProvider(providerId).filter((m) => m.capabilities.speechToSpeech === (kind === "conversation"));
 
-function LiveMicLevelMeter({ store }: { store: MicLevelStore }) {
+function LiveMicLevelMeter({ store }: { store: LevelStore }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const percent = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return (
     <div className="live-mic-level" role="meter" aria-label={t("Microphone level")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-      <div className="live-mic-level-fill" style={{ width: `${percent}%` }} />
+      <div className="live-mic-level-fill" style={{ transform: `scaleX(${percent / 100})` }} />
     </div>
   );
 }
@@ -196,6 +176,25 @@ function LiveClockTime({ timeZone }: { timeZone: string }) {
     return () => window.clearInterval(timer);
   }, []);
   return <>{new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now)}</>;
+}
+
+/** One collapsible group of Live settings. */
+function SettingsSection({ title, open = true, onToggle, children }: { title: string; open?: boolean; onToggle?: (open: boolean) => void; children: ReactNode }) {
+  return (
+    <details className="live-settings-section" open={open} onToggle={(event) => onToggle?.(event.currentTarget.open)}>
+      <summary>{title}<ChevronDown aria-hidden="true" /></summary>
+      <div className="live-settings-fields">{children}</div>
+    </details>
+  );
+}
+
+function ToolTargets({ toolCall }: { toolCall?: LiveTranscriptItem["toolCall"] }) {
+  const targets = extractTargetNames(toolCall);
+  return targets.length === 0 ? null : (
+    <span className="live-tool-target-chips">
+      {targets.map((target) => <span key={target} className="live-pane-target-chip">{target}</span>)}
+    </span>
+  );
 }
 
 export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActionsReady }: LivePaneProps) {
@@ -264,9 +263,6 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
   const [recording, setRecording] = useState<LiveRecorderState | null>(null);
   const recorderRef = useRef<ReturnType<typeof createLiveRecorder> | null>(null);
 
-  const [voiceModelCollapsed, setVoiceModelCollapsed] = useState(false);
-  const [memoryControlCollapsed, setMemoryControlCollapsed] = useState(false);
-  const [delegatedModelCollapsed, setDelegatedModelCollapsed] = useState(false);
   const [newMemoryCategory, setNewMemoryCategory] = useState<"core" | "profile" | "preference" | "fact" | "instruction" | "note">("profile");
 
   const availableModels = kindModels(provider, modelKind);
@@ -487,9 +483,12 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState(cfg.selectedDeviceId ?? "");
   const [muted, setMuted] = useState(false);
-  const [micLevel] = useState(createMicLevelStore);
+  // Levels of the separate streaming session; the shared session has its own.
+  const [micLevel] = useState(createLevelStore);
   const [micSilent, setMicSilent] = useState(false);
   const [pendingInputs, setPendingInputs] = useState<LiveInputPart[]>([]);
+  const [draft, setDraft] = useState("");
+  const sendingRef = useRef(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const visualCaptureRef = useRef<AbortController | null>(null);
@@ -525,33 +524,23 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
     setStatus(sharedState.status);
     setMuted(sharedState.muted);
     setError(sharedState.error);
+    setMicSilent(sharedState.micSilent);
     setTranscripts(sharedState.transcripts.filter(item => item.roomId === pane.roomId));
   }, [shared, sharedState, pane.roomId]);
   const sessionGenerationRef = useRef(0);
   const startPendingRef = useRef(false);
   const reconnectTimerRef = useRef<number | null>(null);
-  const streamingOperatorIntentRef = useRef<{ text: string; at: number } | null>(null);
+  const { confirm, cancelConfirm, confirmDialog } = useDockConfirm();
+  // A question outlives neither its voice connection nor (confirmStreamingAction) 30 seconds: a late click would act on an old request.
+  useEffect(() => { if (status === "idle" || status === "error" || status === "connecting") cancelConfirm(); }, [status, cancelConfirm]);
   const reconnectInFlightRef = useRef(false);
   const reconnectWindowRef = useRef<{ startedAt: number; attempts: number }>({ startedAt: 0, attempts: 0 });
   const clearGuardRef = useRef<number>(0);
-  const transcriptBottomRef = useRef<HTMLDivElement | null>(null);
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const [followFeed, setFollowFeed] = useState(true);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const settingsButtonRef = useRef<HTMLButtonElement | null>(null);
-  const mainBodyRef = useRef<HTMLDivElement | null>(null);
-  const [, setIsCompactHeight] = useState(false);
-
-  useEffect(() => {
-    const el = mainBodyRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        setIsCompactHeight(entry.contentRect.height < 560);
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
+  const settingsCloseRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     const {
       showToolCalls: latestShowToolCalls,
@@ -714,9 +703,13 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
     void getDevices();
   }, []);
 
-  useEffect(() => {
-    transcriptBottomRef.current?.scrollIntoView?.({ behavior: "smooth" });
-  }, [transcripts]);
+  // New words scroll into view only while the reader is at the end; scrolling up to read is never interrupted.
+  useLayoutEffect(() => {
+    const feed = feedRef.current;
+    if (feed && followFeed) feed.scrollTop = feed.scrollHeight;
+  }, [transcripts, followFeed, voiceOnly, showToolCalls]);
+
+  useEffect(() => { if (settingsOpen) settingsCloseRef.current?.focus(); }, [settingsOpen]);
 
   useEffect(() => {
     let active = true;
@@ -791,10 +784,10 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
         setModelPickerOpen(false);
       }
     }
-    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("mousedown", handleClickOutside, true);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("mousedown", handleClickOutside, true);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [modelPickerOpen]);
@@ -845,7 +838,6 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
         window.__SPACE_ACTIVE_LIVE_SESSION__ = null;
       }
       sessionRef.current = null;
-      streamingOperatorIntentRef.current = null;
       setStatus("idle");
       micLevel.set(0);
       setMicSilent(false);
@@ -877,10 +869,15 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
         const handle = await openLiveConversationSession(
         {
           streamingMode,
-          streamingOperatorIntent: () => {
-            const current = streamingOperatorIntentRef.current;
-            streamingOperatorIntentRef.current = null;
-            return current;
+          confirmStreamingAction: async (action, name) => {
+            const expiry = window.setTimeout(cancelConfirm, 30_000);
+            const accepted = await confirm(
+              action.action === "REPLY" ? { title: t("Send this reply on {platform}?", { platform: action.platform }), message: action.message, confirmLabel: t("Send"), cancelLabel: t("Cancel"), tone: "primary" }
+                : action.action === "PAUSE" ? { title: t("Pause the streaming bot?"), confirmLabel: t("Pause"), cancelLabel: t("Cancel") }
+                : action.action === "TIMEOUT" ? { title: t("Time out {name} for {minutes} minutes?", { name, minutes: action.durationSeconds / 60 }), confirmLabel: t("Time out"), cancelLabel: t("Cancel") }
+                : { title: t("Undo the timeout of {name}?", { name }), confirmLabel: t("Undo"), cancelLabel: t("Cancel"), tone: "primary" });
+            window.clearTimeout(expiry);
+            return accepted && isCurrent();
           },
           paneId: pane.id,
           roomId: pane.roomId,
@@ -966,9 +963,6 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
           onTranscriptUpdate: (item) => {
             if (!isCurrent()) return;
             if (item.role === "user" && !item.isDelta) noteLiveUserText(item.text);
-            if (streamingMode && item.role === "user" && !item.isDelta && item.text.trim()) {
-              streamingOperatorIntentRef.current = { text: item.text.trim(), at: Date.now() };
-            }
             if (typeof window !== "undefined" && !streamingMode) {
               window.dispatchEvent(new CustomEvent("space-live-transcript-sync", {
                 detail: { roomId: pane.roomId || "global", item, sourcePaneId: pane.id }
@@ -1081,13 +1075,7 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
         return;
       }
       sessionRef.current = handle;
-      setPendingInputs((prev) => {
-        if (prev.length > 0) {
-          noteLiveUserTurn();
-          handle.sendInput?.(prev);
-        }
-        return [];
-      });
+      void windowActionRef.current.submitComposer();
       if (!streamingMode && typeof window !== "undefined") {
         window.__SPACE_ACTIVE_LIVE_SESSION__ = {
           handle,
@@ -1152,7 +1140,7 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
   async function handleFiles(files: FileList | File[]) {
     const next: LiveInputPart[] = [];
     for (const file of Array.from(files).slice(0, 4)) {
-      if (file.size > 10 * 1024 * 1024) continue;
+      if (file.size > 10 * 1024 * 1024) { setError("Files over 10 MB were not attached."); continue; }
       try {
         const dataUrl = await readFileAsDataUrl(file);
         if (file.type.startsWith("image/")) next.push({ type: "image", dataUrl, filename: file.name });
@@ -1169,13 +1157,8 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
     try {
       const image = await captureLiveVisual(source, controller.signal);
       if (!controller.signal.aborted) {
-        if (shared && coordinator.getSnapshot().handle) {
-          await coordinator.send([image]);
-        } else if (sessionRef.current) {
-          sessionRef.current.sendInput?.([image]);
-        } else {
-          setPendingInputs((prev) => [...prev, image].slice(-4));
-        }
+        if (shared ? coordinator.getSnapshot().handle : sessionRef.current) await sendToLive([image]);
+        else setPendingInputs((prev) => [...prev, image].slice(-4));
       }
     } catch (err) {
       if (!controller.signal.aborted) setError(err instanceof Error ? err.message : source === "camera" ? "Camera capture was not available." : "Screen capture was not available.");
@@ -1231,8 +1214,8 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
     if (!shared) window.dispatchEvent(new CustomEvent("space-live-pane-status", { detail: { paneId: pane.id, status } }));
   }, [pane.id, status, shared]);
 
-  const windowActionRef = useRef({ captureVisual, handleToggleSession, micLevel });
-  windowActionRef.current = { captureVisual, handleToggleSession, micLevel };
+  const windowActionRef = useRef({ captureVisual, handleToggleSession, micLevel, submitComposer });
+  windowActionRef.current = { captureVisual, handleToggleSession, micLevel, submitComposer };
 
   useEffect(() => {
     const onStart = (event: Event) => {
@@ -1326,17 +1309,32 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
     };
   }, [pane.id]);
 
-  function sendPendingInputs() {
-    if (shared) {
-      try { void Promise.resolve(coordinator.send(pendingInputs)).then(() => setPendingInputs([])).catch(error => setError(error.message)); }
-      catch (error) { setError(error instanceof Error ? error.message : "Could not send input."); }
-      return;
-    }
-    if (!sessionRef.current || pendingInputs.length === 0) return;
+  async function sendToLive(parts: LiveInputPart[]) {
+    if (shared) { await coordinator.send(parts); return; }
+    const handle = sessionRef.current;
+    if (!handle) throw new Error("Live is not connected.");
     noteLiveUserTurn();
-    noteLiveUserText(pendingInputs.map(part => part.type === "text" ? part.text : "").join(" "));
-    sessionRef.current.sendInput?.(pendingInputs);
-    setPendingInputs([]);
+    noteLiveUserText(parts.map(part => part.type === "text" ? part.text : "").join(" "));
+    if (handle.sendInput) await handle.sendInput(parts);
+    else for (const part of parts) if (part.type === "text") handle.sendTextMessage(part.text);
+  }
+
+  /** Sends the typed text with the attachments; both stay in the composer when Live did not take them. */
+  async function submitComposer() {
+    const attachments = pendingInputs;
+    const text = draft.trim();
+    if (sendingRef.current || (!text && attachments.length === 0)) return;
+    sendingRef.current = true;
+    try {
+      await sendToLive([...attachments, ...(text ? [{ type: "text" as const, text }] : [])]);
+      setPendingInputs((current) => current.filter((part) => !attachments.includes(part)));
+      setDraft((current) => current === draft ? "" : current);
+      setFollowFeed(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send input.");
+    } finally {
+      sendingRef.current = false;
+    }
   }
 
   const selectedDeviceLabel =
@@ -1347,6 +1345,33 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
     return option ? t(option.label) : value;
   };
 
+  const canSend = isLive && status !== "connecting" && modelKind === "conversation";
+  const runningTool = showToolCalls ? transcripts.findLast((item) => item.toolCall?.status === "running")?.toolCall : undefined;
+  const visibleTranscripts = transcripts.filter((item) => item.toolCall ? showToolCalls : !voiceOnly);
+  const isCompactLayout = visibleTranscripts.length > 0 && !mobile;
+  const levels = shared ? coordinator.levels : { mic: micLevel, voice: micLevel };
+  const speakerName = (item: LiveTranscriptItem) =>
+    item.toolCall ? "Space Control MCP" : item.role === "user" ? t("You") : item.role === "assistant" ? assistantName : t("System");
+  const messageTime = (item: LiveTranscriptItem) => item.createdAtMs
+    ? new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hour12: false }).format(item.createdAtMs)
+    : item.timestamp;
+  const statusLine = (
+    <span className="live-status" role="status">{isLive && muted ? t("Microphone muted") : t(LIVE_STATUS_LABELS[status])}</span>
+  );
+  const orbButton = (className: string) => (
+    <button
+      type="button"
+      className={`room-live-rail-button ${className}`}
+      data-live-status={status}
+      onClick={() => void handleToggleSession()}
+      aria-label={isLive ? t("End session") : t("Start session")}
+      disabled={status === "connecting"}
+      title={isLive ? t("Click to end Live session") : t("Click to start Live session")}
+    >
+      <LiveOrb status={status} muted={isLive && muted} level={levels.voice} />
+    </button>
+  );
+
   return (
     <section
       className="live-pane-root"
@@ -1356,923 +1381,479 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
       data-live-status={status}
       style={{ "--live-text-size": `${workspaceTextSize}px` } as CSSProperties}
     >
-      <aside className={`live-pane-sidebar ${settingsOpen ? "is-open" : ""}`} aria-label={t("Live settings")} aria-hidden={!settingsOpen}>
+      <main className="live-pane-main">
+        <div className={`live-main-body ${visibleTranscripts.length === 0 ? "is-empty" : "has-transcripts"} ${isCompactLayout ? "is-compact-dialog" : ""}`}>
+          <section className={`live-session-card ${isLive ? "is-live" : ""}`} aria-label={t("Live controls")}>
+            {isCompactLayout && orbButton("live-pane-mini-orb")}
+            <div className="live-session-title-group">
+              <div className="live-session-card-title">
+                {streamingMode ? t("Streaming Live") : voiceOnly ? t("Voice-only mode") : t("Talk to {name}", { name: assistantName })}
+                {recording?.status === "recording" && <span className="live-recording-dot" role="status" aria-label={t("Recording this session")} title={t("Recording this session")} />}
+              </div>
+              <div className="live-session-card-subtitle">
+                {isCompactLayout && <>{statusLine} · </>}<LiveClockTime timeZone={timeZone} /> · {zoneLabel(timeZone)}
+              </div>
+            </div>
+            <div className="live-session-card-tools">
+              <button type="button" className="live-voice-chip" title={t("Change the voice or model")} onClick={() => setSettingsOpen(true)}>
+                {[availableModels.find((m) => m.id === voiceModel)?.label ?? voiceModel, availableVoices.find((v) => v.id === voice)?.label].filter(Boolean).join(" · ")}
+              </button>
+              <button
+                type="button"
+                className={`live-icon-btn ${voiceOnly ? "is-active" : ""}`}
+                onClick={() => setVoiceOnly((prev) => !prev)}
+                aria-label={voiceOnly ? t("Disable voice-only mode") : t("Enable voice-only mode")}
+                title={voiceOnly ? t("Voice-only mode enabled (click to disable)") : t("Enable voice-only mode")}
+              >
+                <Volume2 aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="live-icon-btn"
+                onClick={() => void handleClearConversationAndLogs()}
+                aria-label={t("Clear conversation and logs")}
+                title={t("Clear conversation transcript and disk logs")}
+              >
+                <Trash2 aria-hidden="true" />
+              </button>
+              <button
+                ref={settingsButtonRef}
+                type="button"
+                className={`live-icon-btn live-settings-open ${settingsOpen ? "is-active" : ""}`}
+                aria-label={t("Open live settings")}
+                aria-expanded={settingsOpen}
+                title={t("Settings")}
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+
+          {error && <div className="live-error-banner" role="alert"><strong>{t("Error:")}</strong> {t(error)}</div>}
+          {recording && recording.status !== "idle" && recording.status !== "recording" && (
+            <div className="live-recording-notice" role="status">
+              {recording.status === "saving" ? t("Saving the recording…")
+                : recording.status === "error" ? t("Recording: {reason}", { reason: recording.reason ? t(recording.reason) : t("failed.") })
+                : recording.videoRequestId ? t("Video requested · the Video pane delivers it as Media of this room.")
+                : <>
+                    {recording.video ? t("Recording saved") : t("Recording saved (audio only: Real View was off)")} ·
+                    <button type="button" onClick={() => { void recorderRef.current?.makeVideo().catch((err) => setError(err instanceof Error ? err.message : "The video request failed.")); }}>{t("Make a video from it")}</button>
+                  </>}
+            </div>
+          )}
+          {realViewOpen && (
+            <div className="live-real-view" role="group" aria-label={t("Real View")}>
+              <strong>{t("Real View")}</strong>
+              <span className="sr-only" role="status">{realView?.status === "live" ? t("Sharing your {source} with Live.", { source: t(realView.source === "screen" ? "screen" : "camera") })
+                : realView?.status === "stopped" || realView?.status === "error" ? t(realView.reason ?? "Real View stopped.") : ""}</span>
+              <span className="live-real-view-status" aria-live="off">
+                {!isLive ? t("Start the Live conversation to share a view.")
+                  : !realViewSupported && realView?.status !== "live" ? t("Real View needs a Gemini Live voice model. Use Camera or Share screen for a single image.")
+                  : realView?.status === "live" ? t("Sharing {source} · {frame} · {sent} sent, {skipped} skipped", {
+                    source: t(realView.source === "screen" ? "screen" : "camera"),
+                    frame: realView.lastFrameAt
+                      ? t("last frame {seconds} s ago", { seconds: Math.max(0, Math.round((realViewClock - realView.lastFrameAt) / 1000)) }) : t("waiting for the first frame"),
+                    sent: realView.framesSent,
+                    skipped: realView.framesSkipped
+                  })
+                  : realView?.status === "starting" ? t("Choose what to share in the browser…")
+                  : realView?.reason ? t(realView.reason) : t("Not sharing.")}
+              </span>
+              {(getSpaceRuntime().platform.displayMediaSupported ? ["screen", "camera"] as const : ["camera"] as const).map((source) => (
+                <button key={source} type="button" className="live-btn-secondary" disabled={!isLive || !realViewSupported}
+                  aria-pressed={realView?.status === "live" && realView.source === source} onClick={() => startRealView(source)}>
+                  {source === "screen" ? t("Screen") : t("Camera")}
+                </button>
+              ))}
+              <button type="button" className="live-btn-secondary" disabled={realView?.status !== "live" && realView?.status !== "starting"} onClick={stopRealView}>{t("Stop")}</button>
+            </div>
+          )}
+          {isLive && micSilent && !muted && (
+            <div className="live-mic-warning" role="alert">
+              <strong>{t("No audio detected")}</strong> {t("from {device}. Check the microphone permission or mute switch.", { device: selectedDeviceLabel })}
+            </div>
+          )}
+          {runningTool && (
+            <div className="live-active-tool-banner" role="status" aria-live="polite">
+              <Zap aria-hidden="true" />
+              <span><strong>{t("Tool executing:")}</strong> {runningTool.name}</span>
+              <ToolTargets toolCall={runningTool} />
+            </div>
+          )}
+
+          {!isCompactLayout && (
+            <div className="live-pane-stage">
+              {orbButton("live-pane-orb-button")}
+              {statusLine}
+              {voiceOnly && isLive && liveCaption.item ? <LiveCaption item={liveCaption.item} visible={liveCaption.visible} className="live-pane-caption" /> : null}
+              {!isLive && visibleTranscripts.length === 0 && <p className="live-stage-hint">{t("Tap the orb to talk. Once it is live you can also type, attach files or show your camera.")}</p>}
+            </div>
+          )}
+
+          {visibleTranscripts.length > 0 && (
+            <div className="live-feed-area">
+              <div
+                ref={feedRef}
+                className="live-transcript-feed"
+                role="log"
+                aria-label={t("Chat transcript")}
+                tabIndex={0}
+                onScroll={(event) => {
+                  const feed = event.currentTarget;
+                  setFollowFeed(feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24);
+                }}
+              >
+                {visibleTranscripts.map((item, index) => {
+                  const previous = visibleTranscripts[index - 1];
+                  return (
+                    <div key={item.id} className={`live-transcript-bubble ${item.role}`}>
+                      {(!previous || speakerName(previous) !== speakerName(item)) && (
+                        <div className="live-transcript-meta"><strong>{speakerName(item)}</strong> {messageTime(item)}</div>
+                      )}
+                      {item.toolCall || item.id.startsWith("tool_") ? (
+                        <details className="live-tool-call-badge">
+                          <summary>
+                            <Zap aria-hidden="true" />
+                            <span className="sr-only">{t("Tool details")}</span>
+                            <span>{item.toolCall?.name ?? t("Control tool")}</span>
+                            <ToolTargets toolCall={item.toolCall} />
+                            {item.toolCall && (
+                              <span className={`live-tool-status is-${item.toolCall.status}`}>
+                                {item.toolCall.status === "running" ? t("● Running") : item.toolCall.status === "done" ? t("✓ Done") : t("✗ Error")}
+                              </span>
+                            )}
+                          </summary>
+                          {item.toolCall?.query && <div>{t("Arguments: {query}", { query: String(item.toolCall.query) })}</div>}
+                          {item.toolCall?.resultSummary && <div>{item.toolCall.resultSummary}</div>}
+                        </details>
+                      ) : (
+                        <div className="live-transcript-text">{item.text}</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {!followFeed && (
+                <button type="button" className="live-jump-latest" onClick={() => setFollowFeed(true)}>
+                  <ArrowDown aria-hidden="true" />{t("Jump to latest")}
+                </button>
+              )}
+            </div>
+          )}
+
+          <form className="live-dock" onSubmit={(event) => { event.preventDefault(); void submitComposer(); }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              hidden
+              multiple
+              accept="image/*,.pdf,.txt,.md,.json,.csv"
+              onChange={(event) => {
+                if (event.target.files) void handleFiles(event.target.files);
+                event.currentTarget.value = "";
+              }}
+            />
+            {pendingInputs.length > 0 && (
+              <ul className="live-attachments" aria-label={t("Attachments")}>
+                {pendingInputs.map((part, index) => part.type === "text" ? null : (
+                  <li key={index}>
+                    {part.type === "image" ? <img src={part.dataUrl} alt="" /> : <FileText aria-hidden="true" />}
+                    <span>{part.filename ?? t("Image")}</span>
+                    <button type="button" aria-label={t("Remove {name}", { name: part.filename ?? t("Image") })} onClick={() => setPendingInputs((current) => current.filter((other) => other !== part))}>
+                      <X aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="live-dock-tools">
+              <button type="button" className="live-icon-btn" aria-label={t("Attach files")} title={t("Attach files")} onClick={() => fileInputRef.current?.click()}>
+                <Paperclip aria-hidden="true" />
+              </button>
+              <button type="button" className="live-icon-btn" aria-label={t("Capture from camera")} title={t("Capture from camera")} onClick={() => void captureVisual("camera")}>
+                <Camera aria-hidden="true" />
+              </button>
+              {getSpaceRuntime().platform.displayMediaSupported && (
+                <button type="button" className="live-icon-btn" aria-label={t("Capture the screen")} title={t("Capture the screen")} onClick={() => void captureVisual("screen")}>
+                  <Monitor aria-hidden="true" />
+                </button>
+              )}
+              <button type="button" className={`live-icon-btn ${realViewOpen ? "is-active" : ""}`} aria-label={t("Real View")} aria-pressed={realViewOpen} title={t("Share a continuous view")} onClick={() => setRealViewOpen((open) => !open)}>
+                <Eye aria-hidden="true" />
+              </button>
+            </div>
+            <div className="live-composer">
+              <textarea
+                rows={1}
+                value={draft}
+                aria-label={t("Message to Live")}
+                placeholder={canSend ? t("Type to Live…") : modelKind === "transcription" ? t("This model only writes what it hears") : t("Start the conversation to type")}
+                disabled={!canSend}
+                onChange={(event) => setDraft(event.target.value)}
+                onPaste={(event) => {
+                  if (event.clipboardData.files.length === 0) return;
+                  event.preventDefault();
+                  void handleFiles(event.clipboardData.files);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  void submitComposer();
+                }}
+              />
+              <button type="submit" className="live-send-btn" aria-label={t("Send")} title={t("Send")} disabled={!canSend || (!draft.trim() && pendingInputs.length === 0)}>
+                <ArrowUp aria-hidden="true" />
+              </button>
+            </div>
+            <div className="live-dock-voice">
+              {isLive && <LiveMicLevelMeter store={levels.mic} />}
+              <button
+                type="button"
+                className={`live-icon-btn ${muted ? "is-muted" : ""}`}
+                onClick={handleMuteToggle}
+                aria-label={muted ? t("Unmute microphone") : t("Mute microphone")}
+                title={muted ? t("Unmute microphone") : t("Mute microphone")}
+                disabled={!isLive}
+              >
+                {muted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
+              </button>
+              <button type="button" className={`live-call-btn ${isLive ? "is-end" : ""}`} aria-label={isLive ? t("End conversation") : t("Start conversation")} disabled={status === "connecting" && !shared} onClick={() => void handleToggleSession()}>
+                {isLive ? <PhoneOff aria-hidden="true" /> : <Phone aria-hidden="true" />}<span>{isLive ? t("End") : t("Start")}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </main>
+
+      <aside
+        className={`live-pane-sidebar ${settingsOpen ? "is-open" : ""}`}
+        aria-label={t("Live settings")}
+        aria-hidden={!settingsOpen}
+        onKeyDown={(event) => { if (event.key === "Escape" && !modelPickerOpen) closeSettings(); }}
+      >
         <div className="live-settings-header">
-          <span>{t("Live settings")}</span>
-          <button type="button" className="live-settings-close" aria-label={t("Close live settings")} title={t("Close live settings")} onClick={closeSettings}>
-            <span aria-hidden="true">×</span>
+          <strong>{t("Live settings")}</strong>
+          <button ref={settingsCloseRef} type="button" className="live-icon-btn" aria-label={t("Close live settings")} title={t("Close live settings")} onClick={closeSettings}>
+            <X aria-hidden="true" />
           </button>
         </div>
         <div className="live-pane-sidebar-content">
-          <div className="live-sidebar-section">
-            <SpaceToggle
-              className="live-pane-toggle"
-              label={t("Streaming mode")}
-              checked={streamingMode}
-              onChange={(checked) => changeStreamingMode(checked)}
-              disabled={isLive}
-            />
-            {streamingMode && <p className="live-form-hint">{t("Uses public stream metrics, chat activity and approved Streaming memory. Personal memory and private tools are unavailable.")}</p>}
-          </div>
+          {isLive && <p className="live-settings-note">{t("End the conversation to change the greyed out settings.")}</p>}
+
+          <SettingsSection title={t("Voice model")}>
+            <label className="live-field" htmlFor="live-voice-kind-select"><span>{t("Type")}</span>
+              <select id="live-voice-kind-select" value={modelKind} onChange={(e) => handleKindChange(e.target.value as ModelKind)} disabled={isLive}>
+                <option value="conversation">{t("Conversation (talks back)")}</option>
+                <option value="transcription">{t("Transcription only (no reply)")}</option>
+              </select>
+            </label>
+            <label className="live-field" htmlFor="live-voice-provider-select"><span>{t("Provider")}</span>
+              <select id="live-voice-provider-select" value={provider} onChange={(e) => handleProviderChange(e.target.value as LiveAudioProviderId)} disabled={isLive}>
+                {getAllLiveAudioProviders().filter((p) => !streamingMode || p.id === "openai" || p.id === "google" || p.id === "vercel").filter((p) => kindModels(p.id, modelKind).length > 0).map((p) => {
+                  const off = providerStatus[p.id]?.configured === false;
+                  return (
+                    <option key={p.id} value={p.id} disabled={off}>
+                      {p.displayName} ({p.transport.toUpperCase()}){off && providerStatus[p.id]?.missingReason ? ` — ${providerStatus[p.id]?.missingReason}` : ""}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+            <label className="live-field" htmlFor="live-voice-model-select"><span>{t("Model")}</span>
+              <select id="live-voice-model-select" value={voiceModel} onChange={(e) => handleModelChange(e.target.value)} disabled={isLive}>
+                {availableModels.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
+            </label>
+            {availableVoices.length > 0 && (
+              <label className="live-field" htmlFor="live-voice-select"><span>{t("Voice")}</span>
+                <select id="live-voice-select" value={voice} onChange={(e) => setVoice(e.target.value)} disabled={isLive}>
+                  {availableVoices.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="live-field" htmlFor="live-language-select"><span>{t("Language")}</span>
+              <select id="live-language-select" value={language} onChange={(e) => setLanguage(e.target.value as "auto" | "el" | "en")} disabled={isLive}>
+                <option value="auto">{t("Auto: English first, then the language you speak")}</option>
+                <option value="el">{t("Greek only")}</option>
+              </select>
+            </label>
+            <label className="live-field" htmlFor="live-opening-input"><span>{t("Opening")}</span>
+              <input id="live-opening-input" type="text" placeholder={t("Optional first words")} value={opening} onChange={(e) => setOpening(e.target.value)} disabled={isLive} />
+            </label>
+            <label className="live-field" htmlFor="live-voice-prompt"><span>{t("Prompt")}</span>
+              <textarea id="live-voice-prompt" rows={2} placeholder={t("+ Add custom voice instructions")} value={voicePrompt} onChange={(e) => setVoicePrompt(e.target.value)} disabled={isLive} />
+            </label>
+          </SettingsSection>
+
           {!streamingMode && (
-          <div className="live-sidebar-section">
-            <div className="live-section-header">
-              <span>{t("Start from a prompt")}</span>
-              <a
-                href="#prompt-guide"
-                className="live-section-header-link"
-                onClick={(e) => {
-                  e.preventDefault();
-                  alert(t("Live Prompt Guide:\nDefine personality, tone, language, and guidelines for tool usage."));
-                }}
-              >
-                {t("Prompting guide ^")}
-              </a>
-            </div>
-            <textarea
-              className="live-prompt-textarea"
-              placeholder={t("Start with a single prompt to define your agent, how it should speak, and what it should do, or edit the model prompts separately...")}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              disabled={isLive}
-              aria-label={t("Agent prompt")}
-            />
-            <div className="live-sidebar-buttons-row">
-              <button
-                type="button"
-                className="live-btn-secondary"
+            <SettingsSection title={t("Start from a prompt")}>
+              <textarea
+                rows={4}
+                placeholder={t("Start with a single prompt to define your agent, how it should speak, and what it should do, or edit the model prompts separately...")}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
                 disabled={isLive}
-                onClick={() =>
-                  setPrompt(
-                    "You are an expert Space system assistant with direct access to Space Memory. Answer inquiries concisely and recall memory for historical facts."
-                  )
-                }
-              >
-                {t("Templates")}
-              </button>
-              <button
-                type="button"
-                className="live-btn-secondary"
-                disabled={isLive}
-                onClick={() =>
-                  setVoicePrompt("Speak naturally with a helpful, friendly cadence and pause for clarification.")
-                }
-              >
-                {t("Generate model prompts")}
-              </button>
-            </div>
-          </div>
+                aria-label={t("Agent prompt")}
+              />
+              {!prompt && (
+                <button type="button" className="live-btn-secondary" disabled={isLive} onClick={() => setPrompt("You are an expert Space system assistant with direct access to Space Memory. Answer inquiries concisely and recall memory for historical facts.")}>
+                  {t("Insert an example")}
+                </button>
+              )}
+            </SettingsSection>
           )}
 
-          <hr style={{ border: "none", borderTop: "1px solid var(--border-subtle, #30363d)", margin: "4px 0" }} />
-
-          <div className="live-sidebar-section">
-            <div className="live-section-header">
-              <span>{t("Audio & time")}</span>
-            </div>
-            <div className="live-form-group">
-              <label className="live-form-label" htmlFor="live-time-zone">{t("Region time")}</label>
-              <select
-                id="live-time-zone"
-                className="live-select"
-                value={timeZone}
-                onChange={(e) => setTimeZone(e.target.value)}
-                disabled={isLive}
-              >
-                {/* the browser's own zone may be missing from the list; without it the select would show Bangkok while the session uses this zone */}
-                {!TIME_ZONE_OPTIONS.some((option) => option.value === timeZone) && <option value={timeZone}>{timeZone}</option>}
-                {TIME_ZONE_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{t(option.label)}</option>
-                ))}
-              </select>
-            </div>
-            <div className="live-form-group">
-              <label className="live-form-label" htmlFor="live-microphone-input">{t("Microphone")}</label>
-              <select
-                id="live-microphone-input"
-                className="live-select"
-                value={selectedDeviceId}
-                onChange={(e) => setSelectedDeviceId(e.target.value)}
-                disabled={isLive}
-                aria-label={t("Microphone input device")}
-              >
+          <SettingsSection title={t("Audio & time")}>
+            <label className="live-field" htmlFor="live-microphone-input"><span>{t("Microphone")}</span>
+              <select id="live-microphone-input" value={selectedDeviceId} onChange={(e) => setSelectedDeviceId(e.target.value)} disabled={isLive} aria-label={t("Microphone input device")}>
                 <option value="">{t("System Default Microphone")}</option>
                 {audioDevices.map((d, i) => (
                   <option key={d.deviceId || String(i)} value={d.deviceId}>{d.label || t("Microphone {n}", { n: i + 1 })}</option>
                 ))}
               </select>
-            </div>
+            </label>
+            <label className="live-field" htmlFor="live-time-zone"><span>{t("Region time")}</span>
+              <select id="live-time-zone" value={timeZone} onChange={(e) => setTimeZone(e.target.value)} disabled={isLive}>
+                {/* the browser's own zone may be missing from the list; without it the select would show Bangkok while the session uses this zone */}
+                {!TIME_ZONE_OPTIONS.some((option) => option.value === timeZone) && <option value={timeZone}>{timeZone}</option>}
+                {TIME_ZONE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{t(option.label)}</option>)}
+              </select>
+            </label>
+            <SpaceToggle compact label={t("Voice-only mode")} checked={voiceOnly} onChange={setVoiceOnly} />
+            <SpaceToggle compact label={t("Show tool calls in chat")} checked={showToolCalls} onChange={setShowToolCalls} />
             <SpaceToggle
-              className="live-pane-toggle"
-              label={t("Voice-only mode")}
-              checked={voiceOnly}
-              onChange={setVoiceOnly}
-            />
-            <SpaceToggle
-              className="live-pane-toggle"
-              label={t("Show tool calls in chat")}
-              checked={showToolCalls}
-              onChange={setShowToolCalls}
-            />
-            <SpaceToggle
-              className="live-pane-toggle"
+              compact
               label={t("Record this session")}
               checked={recordSession}
               onChange={setRecordSession}
               detail={t("Your voice, the assistant's voice and Real View go to Media when it stops (10 minutes at most).")}
             />
-            <div className="live-toggle-row" style={{ marginTop: 6 }}>
-              <span className="live-toggle-label">{t("Live statistics")}</span>
-              <button
-                type="button"
-                className="live-btn-secondary"
-                style={{ padding: "3px 10px", fontSize: 11, width: "auto", flex: "none" }}
-                onClick={() => {
-                  updateLiveSessionStats((prev) => {
-                    if (!prev.sessionActive) {
-                      return {
-                        model: voiceModel,
-                        delegatedModel,
-                        delegatedReasoningEffort: reasoningEffort,
-                        delegatedType,
-                        voice,
-                        language,
-                        webSearch
-                      };
-                    }
-                    return {};
-                  });
-                  window.dispatchEvent(new Event("space-live-rail-stats-toggle"));
-                }}
-              >
-                {t("📊 Show live stats")}
-              </button>
-            </div>
-          </div>
-
-          <hr style={{ border: "none", borderTop: "1px solid var(--border-subtle, #30363d)", margin: "4px 0" }} />
-
-          <div className="live-sidebar-section">
-            <div
-              className="live-section-header"
-              onClick={() => setVoiceModelCollapsed((prev) => !prev)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  setVoiceModelCollapsed((prev) => !prev);
-                }
+            <SpaceToggle
+              compact
+              label={t("Streaming mode")}
+              checked={streamingMode}
+              onChange={changeStreamingMode}
+              disabled={isLive}
+              detail={streamingMode ? t("Uses public stream metrics, chat activity and approved Streaming memory. Personal memory and private tools are unavailable.") : undefined}
+            />
+            <button
+              type="button"
+              className="live-btn-secondary"
+              onClick={() => {
+                updateLiveSessionStats((prev) => prev.sessionActive ? {} : {
+                  model: voiceModel, delegatedModel, delegatedReasoningEffort: reasoningEffort, delegatedType, voice, language, webSearch
+                });
+                window.dispatchEvent(new Event("space-live-rail-stats-toggle"));
               }}
-              role="button"
-              tabIndex={0}
-              aria-expanded={!voiceModelCollapsed}
             >
-              <span>{t("Voice model")}</span>
-              <span>{voiceModelCollapsed ? "+" : "^"}</span>
-            </div>
+              <ChartColumn aria-hidden="true" />{t("Show Live statistics")}
+            </button>
+          </SettingsSection>
 
-            {!voiceModelCollapsed && (
-              <>
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-voice-kind-select">
-                    {t("Type")}
-                  </label>
-                  <select
-                    id="live-voice-kind-select"
-                    className="live-select"
-                    value={modelKind}
-                    onChange={(e) => handleKindChange(e.target.value as ModelKind)}
-                    disabled={isLive}
-                  >
-                    <option value="conversation">{t("Conversation (talks back)")}</option>
-                    <option value="transcription">{t("Transcription only (no reply)")}</option>
-                  </select>
-                </div>
-
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-voice-provider-select">
-                    {t("Provider")}
-                  </label>
-                  <select
-                    id="live-voice-provider-select"
-                    className="live-select"
-                    value={provider}
-                    onChange={(e) => handleProviderChange(e.target.value as LiveAudioProviderId)}
-                    disabled={isLive}
-                  >
-                    {getAllLiveAudioProviders().filter((p) => !streamingMode || p.id === "openai" || p.id === "google" || p.id === "vercel").filter((p) => kindModels(p.id, modelKind).length > 0).map((p) => {
-                      const off = providerStatus[p.id]?.configured === false;
-                      return (
-                        <option key={p.id} value={p.id} disabled={off}>
-                          {p.displayName} ({p.transport.toUpperCase()}){off && providerStatus[p.id]?.missingReason ? ` — ${providerStatus[p.id]?.missingReason}` : ""}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-voice-model-select">
-                    {t("Model")}
-                  </label>
-                  <select
-                    id="live-voice-model-select"
-                    className="live-select"
-                    value={voiceModel}
-                    onChange={(e) => handleModelChange(e.target.value)}
-                    disabled={isLive}
-                  >
-                    {availableModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {availableVoices.length > 0 && <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-voice-select">
-                    {t("Voice")}
-                  </label>
-                  <select
-                    id="live-voice-select"
-                    className="live-select"
-                    value={voice}
-                    onChange={(e) => setVoice(e.target.value)}
-                    disabled={isLive}
-                  >
-                    {availableVoices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>}
-
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-language-select">
-                    {t("Language")}
-                  </label>
-                  <select
-                    id="live-language-select"
-                    className="live-select"
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value as "auto" | "el" | "en")}
-                    disabled={isLive}
-                  >
-                    <option value="auto">{t("Auto: English first, then the language you speak")}</option>
-                    <option value="el">{t("Greek only")}</option>
-                  </select>
-                </div>
-
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-opening-input">
-                    {t("Opening")}
-                  </label>
-                  <input
-                    id="live-opening-input"
-                    type="text"
-                    className="live-input"
-                    placeholder={t("Optional first words")}
-                    value={opening}
-                    onChange={(e) => setOpening(e.target.value)}
-                    disabled={isLive}
-                  />
-                </div>
-
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-voice-prompt">
-                    {t("Prompt")}
-                  </label>
-                  <textarea
-                    id="live-voice-prompt"
-                    className="live-prompt-textarea"
-                    style={{ minHeight: "60px" }}
-                    placeholder={t("+ Add custom voice instructions")}
-                    value={voicePrompt}
-                    onChange={(e) => setVoicePrompt(e.target.value)}
-                    disabled={isLive}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-
-          <hr style={{ border: "none", borderTop: "1px solid var(--border-subtle, #30363d)", margin: "4px 0" }} />
-
-          {!streamingMode && <div className="live-sidebar-section">
-            <div
-              className="live-section-header"
-              onClick={() => setMemoryControlCollapsed((prev) => !prev)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  setMemoryControlCollapsed((prev) => !prev);
-                }
-              }}
-              role="button"
-              tabIndex={0}
-              aria-expanded={!memoryControlCollapsed}
-            >
-              <span>{t("Space Control & Memory")}</span>
-              <span>{memoryControlCollapsed ? "+" : "^"}</span>
-            </div>
-
-            {!memoryControlCollapsed && (
-              <>
-                <SpaceToggle
-                  className="live-pane-toggle"
-                  label={t("Space Control MCP Tools")}
-                  checked={enableMcpTools}
-                  onChange={setEnableMcpTools}
-                  disabled={isLive}
-                />
-                <SpaceToggle
-                  className="live-pane-toggle"
-                  label={t("Extended Profile Memory")}
-                  checked={enableProfileMemory}
-                  onChange={setEnableProfileMemory}
-                  disabled={isLive}
-                />
-                <SpaceToggle
-                  className="live-pane-toggle"
-                  label={t("Space Memory Access")}
-                  checked={spaceMemoryEnabled}
-                  onChange={setSpaceMemoryEnabled}
-                  disabled={isLive}
-                />
-
-                <div className="live-form-group">
-                  <label className="live-form-label">{t("Functions")}</label>
-                  <div className="live-functions-box">
-                    {spaceMemoryEnabled && (
-                      <div className="live-function-item">
-                        <span>space_recall_memory</span>
-                        <span className="live-function-tag">Space Memory</span>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className="live-btn-secondary"
-                      style={{ marginTop: "4px" }}
-                      disabled={isLive}
-                      onClick={() => alert(t("Space Memory tool is natively configured and active."))}
-                    >
-                      {t("+ Add function")}
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>}
-
-          {provider !== "google" && provider !== "local" && !CASCADE_LIVE_PROVIDERS.has(provider) && (
-            <>
-              <hr style={{ border: "none", borderTop: "1px solid var(--border-subtle, #30363d)", margin: "4px 0" }} />
-
-              <div className="live-sidebar-section">
-                <div
-                  className="live-section-header"
-                  onClick={() => setDelegatedModelCollapsed((prev) => !prev)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      setDelegatedModelCollapsed((prev) => !prev);
-                    }
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={!delegatedModelCollapsed}
-                >
-                  <span>{t("Delegated model")}</span>
-                  <span>{delegatedModelCollapsed ? "+" : "^"}</span>
-                </div>
-
-                {!delegatedModelCollapsed && (
-                  <>
-                    <div className="live-form-group">
-                      <label className="live-form-label" htmlFor="live-delegated-type">
-                        {t("Type")}
-                      </label>
-                      <input
-                        id="live-delegated-type"
-                        type="text"
-                        className="live-input"
-                        value={delegatedType === "responses" ? "Responses" : "Client"}
-                        readOnly
-                      />
-                    </div>
-
-                    <div className="live-form-group" ref={modelPickerRef}>
-                      <label className="live-form-label" htmlFor="live-delegated-model">
-                        {t("Model")}
-                      </label>
-                      <div className="live-model-picker-container">
-                        <button
-                          type="button"
-                          id="live-delegated-model"
-                          aria-haspopup="listbox"
-                          aria-expanded={modelPickerOpen}
-                          className="live-select live-model-trigger"
-                          onClick={() => !isLive && setModelPickerOpen((prev) => !prev)}
-                          disabled={isLive}
-                        >
-                          <span className="live-model-trigger-text">{delegatedModel}</span>
-                          <span className="live-model-trigger-icon">↕</span>
-                        </button>
-
-                        {modelPickerOpen && (
-                          <div className="live-model-picker-menu">
-                            <div className="live-model-search-box">
-                              <svg className="live-model-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <circle cx="11" cy="11" r="8" />
-                                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                              </svg>
-                              <input
-                                type="text"
-                                className="live-model-search-input"
-                                placeholder={t("Select a model...")}
-                                value={modelSearch}
-                                onChange={(e) => setModelSearch(e.target.value)}
-                                autoFocus
-                              />
-                            </div>
-                            <div className="live-model-list" role="listbox">
-                              {filteredModels.map((m) => {
-                                const isSelected = m === delegatedModel;
-                                return (
-                                  <div
-                                    key={m}
-                                    role="option"
-                                    aria-selected={isSelected}
-                                    className={`live-model-item ${isSelected ? "selected" : ""}`}
-                                    onClick={() => {
-                                      setDelegatedModel(m);
-                                      setModelPickerOpen(false);
-                                      setModelSearch("");
-                                    }}
-                                  >
-                                    <span className="live-model-check">{isSelected ? "✓" : ""}</span>
-                                    <span className="live-model-name">{m}</span>
-                                  </div>
-                                );
-                              })}
-                              {filteredModels.length === 0 && modelSearch.trim() && (
-                                <div
-                                  role="option"
-                                  aria-selected={false}
-                                  className="live-model-item"
-                                  onClick={() => {
-                                    setDelegatedModel(modelSearch.trim());
-                                    setModelPickerOpen(false);
-                                    setModelSearch("");
-                                  }}
-                                >
-                                  <span className="live-model-check"></span>
-                                  <span className="live-model-name">{t('Use "{model}"', { model: modelSearch.trim() })}</span>
-                                </div>
-                              )}
-                              {filteredModels.length === 0 && !modelSearch.trim() && (
-                                <div className="live-model-empty">{t("No models available")}</div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="live-form-group">
-                      <label className="live-form-label" htmlFor="live-reasoning-effort">
-                        {t("Reasoning effort")}
-                      </label>
-                      <select
-                        id="live-reasoning-effort"
-                        className="live-select"
-                        value={reasoningEffort}
-                        onChange={(e) => setReasoningEffort(e.target.value as typeof reasoningEffort)}
-                        disabled={isLive}
-                      >
-                        {REASONING_EFFORTS.map((r) => (
-                          <option key={r.value} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <SpaceToggle
-                      className="live-pane-toggle"
-                      label={t("Web search")}
-                      checked={webSearch}
-                      onChange={setWebSearch}
-                      disabled={isLive}
-                    />
-
-                    <div className="live-form-group">
-                      <label className="live-form-label" htmlFor="live-delegated-prompt">
-                        {t("Prompt")}
-                      </label>
-                      <textarea
-                        id="live-delegated-prompt"
-                        className="live-prompt-textarea"
-                        style={{ minHeight: "60px" }}
-                        placeholder={t("+ Add delegated model prompt")}
-                        value={delegatedPrompt}
-                        onChange={(e) => setDelegatedPrompt(e.target.value)}
-                        disabled={isLive}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            </>
+          {!streamingMode && (
+            <SettingsSection title={t("Space Control & Memory")}>
+              <SpaceToggle compact label={t("Space Control MCP Tools")} checked={enableMcpTools} onChange={setEnableMcpTools} disabled={isLive} />
+              <SpaceToggle compact label={t("Extended Profile Memory")} checked={enableProfileMemory} onChange={setEnableProfileMemory} disabled={isLive} />
+              <SpaceToggle compact label={t("Space Memory Access")} checked={spaceMemoryEnabled} onChange={setSpaceMemoryEnabled} disabled={isLive} />
+              {spaceMemoryEnabled && <div className="live-list-item"><code>space_recall_memory</code><span className="live-tag">Space Memory</span></div>}
+            </SettingsSection>
           )}
 
-          <hr style={{ border: "none", borderTop: "1px solid var(--border-subtle, #30363d)", margin: "4px 0" }} />
-
-          {!streamingMode && <div className="live-sidebar-section">
-            <div
-              className="live-section-header"
-              onClick={() => setPersonalMemoryCollapsed((prev) => !prev)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  setPersonalMemoryCollapsed((prev) => !prev);
-                }
-              }}
-              role="button"
-              tabIndex={0}
-              aria-expanded={!personalMemoryCollapsed}
-            >
-              <span>{t("Personal Memory")}</span>
-              <span>{personalMemoryCollapsed ? "+" : "^"}</span>
-            </div>
-            {!personalMemoryCollapsed && (
-              <>
-                <div className="live-functions-box" aria-label={t("Personal memory entries")}>
-                  {personalMemories.map((item) => (
-                    <div className="live-function-item" key={item.id}>
-                      <span title={item.value}>
-                        <span className="live-function-tag" style={{ marginRight: 6, textTransform: "uppercase", fontSize: 9 }}>
-                          {t(item.category || "profile")}
-                        </span>
-                        <strong>{item.key}</strong>: {item.value}
-                      </span>
-                      <button
-                        type="button"
-                        className="live-btn-secondary"
-                        aria-label={t("Delete personal memory {key}", { key: item.key })}
-                        onClick={() => void deletePersonalMemory(item)}
-                        disabled={isLive}
-                      >
-                        {t("Delete")}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-memory-category">{t("Category")}</label>
-                  <select
-                    id="live-memory-category"
-                    className="live-select"
-                    value={newMemoryCategory}
-                    onChange={(e) => setNewMemoryCategory(e.target.value as typeof newMemoryCategory)}
-                    disabled={isLive}
-                  >
-                    <option value="core">{t("Core (Tier 1 - Always loaded)")}</option>
-                    <option value="profile">{t("Profile (Tier 2 - Extended)")}</option>
-                    <option value="preference">{t("Preference")}</option>
-                    <option value="fact">{t("Fact")}</option>
-                    <option value="instruction">{t("Instruction")}</option>
-                    <option value="note">{t("Note")}</option>
-                  </select>
-                </div>
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-memory-key">{t("Key")}</label>
-                  <input
-                    id="live-memory-key"
-                    className="live-input"
-                    value={newMemoryKey}
-                    onChange={(e) => setNewMemoryKey(e.target.value)}
-                    placeholder={t("e.g. favoriteLanguage")}
-                    disabled={isLive}
-                  />
-                </div>
-                <div className="live-form-group">
-                  <label className="live-form-label" htmlFor="live-memory-value">{t("Value")}</label>
-                  <input
-                    id="live-memory-value"
-                    className="live-input"
-                    value={newMemoryValue}
-                    onChange={(e) => setNewMemoryValue(e.target.value)}
-                    placeholder={t("e.g. Greek")}
-                    disabled={isLive}
-                  />
-                </div>
-                <button type="button" className="live-btn-secondary" onClick={() => void savePersonalMemory()} disabled={isLive || !newMemoryKey.trim() || !newMemoryValue.trim()}>
-                  {t("Save memory")}
+          {provider !== "google" && provider !== "local" && !CASCADE_LIVE_PROVIDERS.has(provider) && (
+            <SettingsSection title={t("Delegated model")}>
+              <div className="live-field" ref={modelPickerRef}>
+                <label htmlFor="live-delegated-model">{t("Model")}</label>
+                <button
+                  type="button"
+                  id="live-delegated-model"
+                  aria-haspopup="listbox"
+                  aria-expanded={modelPickerOpen}
+                  className="live-model-trigger"
+                  onClick={() => setModelPickerOpen((prev) => !prev)}
+                  disabled={isLive}
+                >
+                  <span>{delegatedModel}</span><ChevronDown aria-hidden="true" />
                 </button>
-              </>
-            )}
-          </div>}
+                {modelPickerOpen && (
+                  <div className="live-model-picker-menu">
+                    <div className="live-model-search-box">
+                      <Search aria-hidden="true" />
+                      <input type="text" placeholder={t("Select a model...")} value={modelSearch} onChange={(e) => setModelSearch(e.target.value)} autoFocus />
+                    </div>
+                    <div className="live-model-list" role="listbox">
+                      {(filteredModels.length > 0 || !modelSearch.trim() ? filteredModels : [modelSearch.trim()]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          role="option"
+                          aria-selected={m === delegatedModel}
+                          onClick={() => {
+                            setDelegatedModel(m);
+                            setModelPickerOpen(false);
+                            setModelSearch("");
+                          }}
+                        >
+                          <span>{filteredModels.length > 0 ? m : t('Use "{model}"', { model: m })}</span>{m === delegatedModel && <Check aria-hidden="true" />}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <label className="live-field" htmlFor="live-reasoning-effort"><span>{t("Reasoning effort")}</span>
+                <select id="live-reasoning-effort" value={reasoningEffort} onChange={(e) => setReasoningEffort(e.target.value as typeof reasoningEffort)} disabled={isLive}>
+                  {REASONING_EFFORTS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                </select>
+              </label>
+              <SpaceToggle compact label={t("Web search")} checked={webSearch} onChange={setWebSearch} disabled={isLive} />
+              <label className="live-field" htmlFor="live-delegated-prompt"><span>{t("Prompt")}</span>
+                <textarea id="live-delegated-prompt" rows={2} placeholder={t("+ Add delegated model prompt")} value={delegatedPrompt} onChange={(e) => setDelegatedPrompt(e.target.value)} disabled={isLive} />
+              </label>
+            </SettingsSection>
+          )}
+
+          {!streamingMode && (
+            <SettingsSection title={t("Personal Memory")} open={!personalMemoryCollapsed} onToggle={(open) => setPersonalMemoryCollapsed(!open)}>
+              {personalMemories.length > 0 && (
+                <ul className="live-memory-list" aria-label={t("Personal memory entries")}>
+                  {personalMemories.map((item) => (
+                    <li className="live-list-item" key={item.id}>
+                      <span><span className="live-tag">{t(item.category || "profile")}</span> <strong>{item.key}</strong>: {item.value}</span>
+                      <button type="button" className="live-icon-btn" aria-label={t("Delete personal memory {key}", { key: item.key })} title={t("Delete")} onClick={() => void deletePersonalMemory(item)} disabled={isLive}>
+                        <Trash2 aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <label className="live-field" htmlFor="live-memory-category"><span>{t("Category")}</span>
+                <select id="live-memory-category" value={newMemoryCategory} onChange={(e) => setNewMemoryCategory(e.target.value as typeof newMemoryCategory)} disabled={isLive}>
+                  <option value="core">{t("Core (Tier 1 - Always loaded)")}</option>
+                  <option value="profile">{t("Profile (Tier 2 - Extended)")}</option>
+                  <option value="preference">{t("Preference")}</option>
+                  <option value="fact">{t("Fact")}</option>
+                  <option value="instruction">{t("Instruction")}</option>
+                  <option value="note">{t("Note")}</option>
+                </select>
+              </label>
+              <label className="live-field" htmlFor="live-memory-key"><span>{t("Key")}</span>
+                <input id="live-memory-key" type="text" value={newMemoryKey} onChange={(e) => setNewMemoryKey(e.target.value)} placeholder={t("e.g. favoriteLanguage")} disabled={isLive} />
+              </label>
+              <label className="live-field" htmlFor="live-memory-value"><span>{t("Value")}</span>
+                <input id="live-memory-value" type="text" value={newMemoryValue} onChange={(e) => setNewMemoryValue(e.target.value)} placeholder={t("e.g. Greek")} disabled={isLive} />
+              </label>
+              <button type="button" className="live-btn-secondary" onClick={() => void savePersonalMemory()} disabled={isLive || !newMemoryKey.trim() || !newMemoryValue.trim()}>
+                {t("Save memory")}
+              </button>
+            </SettingsSection>
+          )}
         </div>
       </aside>
 
-      <main className="live-pane-main">
-        {(() => {
-          const activeRunningTool = transcripts.slice().reverse().find((item) => item.toolCall && item.toolCall?.status === "running")?.toolCall;
-          const visibleTranscripts = transcripts.filter((item) => {
-            if (voiceOnly && !item.toolCall) return false;
-            if (item.toolCall && !showToolCalls) return false;
-            return true;
-          });
-
-          const isCompactLayout = visibleTranscripts.length > 0 && !mobile;
-
-          return (
-            <div
-              ref={mainBodyRef}
-              className={`live-main-body ${
-                visibleTranscripts.length === 0 ? "is-empty" : "has-transcripts"
-              } ${isCompactLayout ? "is-compact-dialog" : ""}`}
-            >
-              {error && (
-                <div className="live-error-banner" role="alert">
-                  <strong>{t("Error:")}</strong> {t(error)}
-                </div>
-              )}
-              {recording && recording.status !== "idle" && recording.status !== "recording" && (
-                <div className="live-recording-notice" role="status">
-                  {recording.status === "saving" ? t("Saving the recording…")
-                    : recording.status === "error" ? t("Recording: {reason}", { reason: recording.reason ? t(recording.reason) : t("failed.") })
-                    : recording.videoRequestId ? t("Video requested · the Video pane delivers it as Media of this room.")
-                    : <>
-                        {recording.video ? t("Recording saved") : t("Recording saved (audio only: Real View was off)")} ·
-                        <button type="button" onClick={() => { void recorderRef.current?.makeVideo().catch((err) => setError(err instanceof Error ? err.message : "The video request failed.")); }}>{t("Make a video from it")}</button>
-                      </>}
-                </div>
-              )}
-              {realViewOpen && (
-                <div className="live-real-view" role="group" aria-label={t("Real View")}>
-                  <strong>{t("Real View")}</strong>
-                  <span className="sr-only" role="status">{realView?.status === "live" ? t("Sharing your {source} with Live.", { source: t(realView.source === "screen" ? "screen" : "camera") })
-                    : realView?.status === "stopped" || realView?.status === "error" ? t(realView.reason ?? "Real View stopped.") : ""}</span>
-                  <span className="live-real-view-status" aria-live="off">
-                    {!isLive ? t("Start the Live conversation to share a view.")
-                      : !realViewSupported && realView?.status !== "live" ? t("Real View needs a Gemini Live voice model. Use Camera or Share screen for a single image.")
-                      : realView?.status === "live" ? t("Sharing {source} · {frame} · {sent} sent, {skipped} skipped", {
-                        source: t(realView.source === "screen" ? "screen" : "camera"),
-                        frame: realView.lastFrameAt
-                          ? t("last frame {seconds} s ago", { seconds: Math.max(0, Math.round((realViewClock - realView.lastFrameAt) / 1000)) }) : t("waiting for the first frame"),
-                        sent: realView.framesSent,
-                        skipped: realView.framesSkipped
-                      })
-                      : realView?.status === "starting" ? t("Choose what to share in the browser…")
-                      : realView?.reason ? t(realView.reason) : t("Not sharing.")}
-                  </span>
-                  {(getSpaceRuntime().platform.displayMediaSupported ? ["screen", "camera"] as const : ["camera"] as const).map((source) => (
-                    <button key={source} type="button" className="live-btn-secondary" disabled={!isLive || !realViewSupported}
-                      aria-pressed={realView?.status === "live" && realView.source === source} onClick={() => startRealView(source)}>
-                      {source === "screen" ? t("Screen") : t("Camera")}
-                    </button>
-                  ))}
-                  <button type="button" className="live-btn-secondary" disabled={realView?.status !== "live" && realView?.status !== "starting"} onClick={stopRealView}>{t("Stop")}</button>
-                </div>
-              )}
-
-              {isLive && micSilent && (
-                <div className="live-mic-warning" role="alert">
-                  <strong>{t("No audio detected")}</strong> {t("from {device}. Check the microphone permission or mute switch.", { device: selectedDeviceLabel })}
-                </div>
-              )}
-
-              {showToolCalls && activeRunningTool && (
-                <div className="live-active-tool-banner" role="status" aria-live="polite">
-                  <span className="live-active-tool-icon">⚡</span>
-                  <span className="live-active-tool-text">
-                    <strong>{t("Tool executing:")}</strong> {activeRunningTool.name}
-                  </span>
-                  {(() => {
-                    const targets = extractTargetNames(activeRunningTool);
-                    if (targets.length === 0) return null;
-                    return (
-                      <span className="live-tool-target-chips">
-                        {targets.map((target) => (
-                          <span key={target} className="live-pane-target-chip">
-                            <span className="live-pane-target-chip-dot" aria-hidden="true" />
-                            {target}
-                          </span>
-                        ))}
-                      </span>
-                    );
-                  })()}
-                </div>
-              )}
-
-              <section className={`live-session-card ${isLive ? "is-live" : ""}`} aria-label={t("Live controls")}>
-                <div className="live-session-card-header">
-                  <div className="live-session-header-left">
-                    {isCompactLayout && (
-                      <button
-                        type="button"
-                        className={`room-toolbar-visibility-button room-live-rail-button live-pane-mini-orb ${
-                          isLive ? "is-connected" : ""
-                        } ${status === "listening" ? "is-listening is-user-speaking" : ""} ${
-                          status === "speaking" ? "is-speaking is-agent-speaking" : ""
-                        } ${status === "thinking" || status === "connecting" ? "is-thinking" : ""}`}
-                        data-live-status={status}
-                        onClick={() => void handleToggleSession()}
-                        aria-label={isLive ? t("End session") : t("Start session")}
-                        disabled={status === "connecting"}
-                        title={isLive ? t("Click to end Live session") : t("Click to start Live session")}
-                      >
-                        <LiveOrb status={status} />
-                      </button>
-                    )}
-                    <div className="live-session-title-group">
-                      <div className="live-session-card-title">
-                        {streamingMode
-                          ? t("Streaming Live")
-                          : voiceOnly
-                          ? t("Voice-only mode")
-                          : t("Talk to {name}", {
-                            name: assistantName
-                          })}
-                        {recording?.status === "recording" && <span className="live-recording-dot" role="status" aria-label={t("Recording this session")} title={t("Recording this session")} />}
-                      </div>
-                      <div className="live-session-card-subtitle">
-                        <LiveClockTime timeZone={timeZone} /> · {zoneLabel(timeZone)}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="live-session-card-tools">
-                      <button
-                        type="button"
-                        className={`live-icon-btn ${voiceOnly ? "is-voice-only-active is-active" : ""}`}
-                        onClick={() => setVoiceOnly((prev) => !prev)}
-                        aria-label={voiceOnly ? t("Disable voice-only mode") : t("Enable voice-only mode")}
-                        title={voiceOnly ? t("Voice-only mode enabled (click to disable)") : t("Enable voice-only mode")}
-                      >
-                        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                          <path d="M2 10v4" />
-                          <path d="M6 6v12" />
-                          <path d="M10 3v18" />
-                          <path d="M14 6v12" />
-                          <path d="M18 10v4" />
-                          <path d="M22 12v0" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        className={`live-icon-btn ${muted ? "is-muted" : ""}`}
-                        onClick={handleMuteToggle}
-                        aria-label={muted ? t("Unmute microphone") : t("Mute microphone")}
-                        title={muted ? t("Unmute microphone") : t("Mute microphone")}
-                        disabled={!isLive}
-                      >
-                        {muted ? (
-                          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <line x1="2" y1="2" x2="22" y2="22" />
-                            <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
-                            <path d="M5 10v2a7 7 0 0 0 12 5" />
-                            <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
-                            <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
-                            <line x1="12" y1="19" x2="12" y2="22" />
-                          </svg>
-                        ) : (
-                          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                            <line x1="12" y1="19" x2="12" y2="22" />
-                          </svg>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="live-icon-btn"
-                        onClick={() => void handleClearConversationAndLogs()}
-                        aria-label={t("Clear conversation and logs")}
-                        title={t("Clear conversation transcript and disk logs")}
-                      >
-                        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M3 6h18" />
-                          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-                          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-                          <line x1="10" y1="11" x2="10" y2="17" />
-                          <line x1="14" y1="11" x2="14" y2="17" />
-                        </svg>
-                      </button>
-                      <button
-                        ref={settingsButtonRef}
-                        type="button"
-                        className="live-icon-btn live-settings-open"
-                        aria-label={t("Open live settings")}
-                        aria-expanded={settingsOpen}
-                        title={t("Settings")}
-                        onClick={() => setSettingsOpen(true)}
-                      >
-                        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="m19.4 15 .1.1a2 2 0 0 1-2.8 2.8l-.1-.1a2 2 0 0 0-3.4 1.4V19a2 2 0 0 1-4 0v-.2a2 2 0 0 0-3.4-1.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A2 2 0 0 0 3.4 11H3a2 2 0 0 1 0-4h.2a2 2 0 0 0 1.4-3.4l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A2 2 0 0 0 11 2.6V2a2 2 0 0 1 4 0v.2a2 2 0 0 0 3.4 1.4l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A2 2 0 0 0 20.6 10h.2a2 2 0 0 1 0 4h-.2a2 2 0 0 0-1.2 1Z"/></svg>
-                      </button>
-                    </div>
-                  </div>
-
-                  {!isCompactLayout && (
-                    <div className="live-pane-orb-wrapper">
-                      <button
-                        type="button"
-                        className={`room-toolbar-visibility-button room-live-rail-button live-pane-orb-button ${
-                          isLive ? "is-connected" : ""
-                        } ${status === "listening" ? "is-listening is-user-speaking" : ""} ${
-                          status === "speaking" ? "is-speaking is-agent-speaking" : ""
-                        } ${status === "thinking" || status === "connecting" ? "is-thinking" : ""}`}
-                        data-live-status={status}
-                        onClick={() => void handleToggleSession()}
-                        aria-label={isLive ? t("End session") : t("Start session")}
-                        disabled={status === "connecting"}
-                        title={isLive ? t("Click to end Live session") : t("Click to start Live session")}
-                      >
-                        <LiveOrb status={status} />
-                      </button>
-                      {voiceOnly && isLive && liveCaption.item ? <LiveCaption item={liveCaption.item} visible={liveCaption.visible} className="live-pane-caption" /> : null}
-                    </div>
-                  )}
-
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    hidden
-                    multiple
-                    accept="image/*,.pdf,.txt,.md,.json,.csv"
-                    onChange={(event) => {
-                      if (event.target.files) void handleFiles(event.target.files);
-                      event.currentTarget.value = "";
-                    }}
-                  />
-                  {pendingInputs.length > 0 && (
-                    <div style={{ display: "flex", justifyContent: "center", margin: "6px 0" }}>
-                      <button type="button" className="live-btn-secondary live-send-inputs" onClick={sendPendingInputs} disabled={!isLive}>
-                        {t(pendingInputs.length === 1 ? "Send {count} input" : "Send {count} inputs", { count: pendingInputs.length })}
-                      </button>
-                    </div>
-                  )}
-
-                  {isLive && (
-                    <div className="live-session-card-footer">
-                      <LiveMicLevelMeter store={micLevel} />
-                    </div>
-                  )}
-                </section>
-
-                {visibleTranscripts.length > 0 && (
-                  <div className="live-transcript-feed" role="log" aria-label={t("Chat transcript")}>
-                    {visibleTranscripts.map((item) => (
-                      <div key={item.id} className={`live-transcript-bubble ${item.role}`}>
-                        <div className="live-transcript-text">
-                          {item.toolCall || item.id.startsWith("tool_") ? (
-                            <details className="live-tool-call-badge">
-                              <summary>{t("Tool details")}</summary>
-                              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600, flexWrap: "wrap" }}>
-                                <span>⚡</span>
-                                <span>{item.toolCall?.name ?? t("Control tool")}</span>
-                                {(() => {
-                                  const targets = extractTargetNames(item.toolCall);
-                                  if (targets.length === 0) return null;
-                                  return (
-                                    <span className="live-tool-target-chips">
-                                      {targets.map((target) => (
-                                        <span key={target} className="live-pane-target-chip">
-                                          <span className="live-pane-target-chip-dot" aria-hidden="true" />
-                                          {target}
-                                        </span>
-                                      ))}
-                                    </span>
-                                  );
-                                })()}
-                                {item.toolCall?.status === "running" && <span style={{ color: "#e3b341", fontSize: "11px" }}>{t("● Running")}</span>}
-                                {item.toolCall?.status === "done" && <span style={{ color: "#3fb950", fontSize: "11px" }}>{t("✓ Done")}</span>}
-                                {item.toolCall?.status === "error" && <span style={{ color: "#f85149", fontSize: "11px" }}>{t("✗ Error")}</span>}
-                              </div>
-                              {item.toolCall?.query && <div style={{ fontSize: "11px", opacity: 0.8 }}>{t("Arguments: {query}", { query: String(item.toolCall?.query) })}</div>}
-                              {item.toolCall?.resultSummary && <div style={{ fontSize: "11px", color: "#7ee787" }}>{item.toolCall?.resultSummary ?? item.text}</div>}
-                            </details>
-                          ) : (
-                            item.text
-                          )}
-                        </div>
-                        <div className="live-transcript-meta">
-                          {item.toolCall ? "Space Control MCP" : item.role === "user" ? t("You") : item.role === "assistant" ? assistantName : t("System")} • {item.timestamp}
-                        </div>
-                      </div>
-                    ))}
-                    <div ref={transcriptBottomRef} />
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-      </main>
-
       <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: "none" }} />
-
+      {/* In body: a minimized pane is display: none, where a modal question would block the app unseen. */}
+      {confirmDialog ? createPortal(confirmDialog, document.body) : null}
     </section>
   );
 }

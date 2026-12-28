@@ -71,7 +71,7 @@ const runtimeProviderLabels: Record<string, string> = {
 };
 
 // eslint-disable-next-line no-control-regex -- strips terminal escape sequences, which start with ESC
-const ansiEscapePattern = /\u001b(?:\[[0-?]*[ -/]*[@-~]|[@-_])/g;
+const ansiEscapePattern = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\|$)|[@-_])/g;
 
 function cleanTaskText(value: string, maxLength: number): string {
   return redactMemoryText(value)

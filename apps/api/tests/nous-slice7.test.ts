@@ -1,6 +1,6 @@
 // Daily Nous errors 13/11 (slice 7): space_pane_checked picks among several rooms as space_read_pane does; a copilot with nothing open names the brief.
 import { describe, expect, it, vi } from "vitest";
-import type { Pane, Room } from "@space/contracts";
+import { withHoldCode, type Pane, type Room } from "@space/contracts";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 const owner = "user:operator";
@@ -37,7 +37,7 @@ describe("space_pane_checked with a name open in several other rooms", () => {
 
 describe("space_copilot_answer when the copilot asks nothing", () => {
   it("answers nothing open, already handled, naming space_copilot_brief (Daily Nous errors 14/11)", async () => {
-    const answerQuestion = vi.fn(async () => { throw new Error("The question was not found."); });
+    const answerQuestion = vi.fn(async () => { throw withHoldCode(new Error("The question was not found."), "QUESTION_GONE"); });
     const nous = tools({ copilots: { items: async () => [], answerQuestion } as never, notifications: { closedQuestions: async () => [] } as never });
     const answer = await nous.execute("space_copilot_answer", { copilot: "FREELANCE", question: "Fares for the trip", answer: "Book the cheaper one" }, ctx);
     expect(answer).toMatchObject({ ok: true, display: "Nothing open, already handled" });

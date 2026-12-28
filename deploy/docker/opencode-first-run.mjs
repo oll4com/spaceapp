@@ -90,6 +90,8 @@ export function preferDefault(candidates){
 }
 // Catalog (20 s) plus selection stays under the 130 s OpenCode credential-smoke timeout in the API.
 const SELECTION_BUDGET_MS=100000;
+// The free allowance is used up: OpenCode works, so the wrapper answers QUOTA_LIMITED instead of a failed check.
+export const QUOTA_EXIT_CODE=75;
 // OpenCode runs here with a throwaway home: never the owner's keys or configuration.
 const isolatedEnvironment=(env,directory)=>({PATH:env.PATH,LANG:env.LANG,USER:env.USER,OPENCODE_DISABLE_AUTOUPDATE:'true',HOME:directory,XDG_CONFIG_HOME:join(directory,'config'),XDG_DATA_HOME:join(directory,'data'),XDG_CACHE_HOME:join(directory,'cache'),XDG_STATE_HOME:join(directory,'state')});
 // The free models in the native catalog, or null when the catalog cannot be read. Overlapping OpenCode starts after the
@@ -117,6 +119,7 @@ export async function selectWorkingFreeModel({env=process.env,executeNative=exec
     if(listedModels===null)throw new Error('Native OpenCode catalog could not be refreshed. Retry when online.');
     const candidates=preferDefault(listedModels);
     const work=join(directory,'work');await mkdir(work);
+    let quota=false;
     for(const candidate of candidates.slice(0,5)) {
       const remaining=deadline-Date.now(); if(remaining<10000)break;
       process.stderr.write(`Checking free OpenCode model: ${candidate.name}\n`);
@@ -126,7 +129,9 @@ export async function selectWorkingFreeModel({env=process.env,executeNative=exec
       if(toolCycleSucceeded(res,token)){
         return {...candidate,verification:'tool-call',verifiedAt:new Date().toISOString(),nativeSessionId:events(res.stdout).find(e=>e.sessionID)?.sessionID ?? null};
       }
+      quota||=/usage limit reached/i.test(`${res.stdout}${res.stderr??''}`);
     }
+    if(quota)throw Object.assign(new Error('The free OpenCode usage limit is reached. Retry later or choose a provider in Settings.'),{exitCode:QUOTA_EXIT_CODE});
     throw new Error('No free OpenCode model completed a tool call. The app remains available; retry OpenCode later or choose a provider in Settings.');
   } finally {await rm(directory,{recursive:true,force:true});}
 }
@@ -191,4 +196,4 @@ export async function configureFirstRun(env=process.env,{memoryDirectory=MEMORY_
     if(failure)throw failure;
   } finally { await rm(lock,{recursive:true,force:true}); }
 }
-if(process.argv[1]===fileURLToPath(import.meta.url)) configureFirstRun().catch(e=>{process.stderr.write(e.message+'\n');process.exitCode=1;});
+if(process.argv[1]===fileURLToPath(import.meta.url)) configureFirstRun().catch(e=>{process.stderr.write(e.message+'\n');process.exitCode=e.exitCode??1;});

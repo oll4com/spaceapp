@@ -37,7 +37,7 @@ describe("Nous and the Monitoring Copilot", () => {
       expect.objectContaining({ copilot: "MONITORING", kind: "QUESTION", id: question.id, detail: "Closed / Open" }),
       expect.objectContaining({ copilot: "MONITORING", kind: "BRIEF_PENDING", title: "Why does OpenWrt TH fail its HTTPS probe since 10:00?" })]));
     const state = JSON.parse(await deps.state("user:operator", pane));
-    expect(state).toMatchObject({ run: { openQuestions: 1, pendingBriefs: 1 }, summary: { firing: { CRITICAL: 1 }, collector: { reachable: true } } });
+    expect(state).toMatchObject({ run: { openQuestions: 1, pendingBriefs: 2 }, summary: { firing: { CRITICAL: 1 }, collector: { reachable: true } } });
     expect(state.summary.top[0]).toMatchObject({ alertname: "OpenwrtHttpsProbeDown", instance: "192.168.88.1:443" });
     await deps.answerQuestion("user:operator", { copilot: "MONITORING", questionId: question.id, paneId: null, answer: "Closed until Monday" });
     expect((await monitoring.items("user:operator", pane)).questions).toEqual([]);

@@ -51,7 +51,8 @@ export function registerEventRoutes(app: FastifyInstance, options: {
     if (user?.role !== "USER") return null;
     const owned = new Map<string, Promise<boolean>>();
     const visible = (event: Event): Promise<boolean> => {
-      if (!event.roomId) return Promise.resolve(true);
+      // A personal event (a notification, the Inbox, Nous) names its owner; the others are everyone's.
+      if (!event.roomId) return Promise.resolve((event.payload.ownerUserId ?? user.id) === user.id);
       const roomId = event.roomId;
       let known = owned.get(roomId);
       if (!known) {

@@ -50,8 +50,7 @@ const voiceToolDescriptions: Record<string, string> = {
   space_set_pane_color: "Set a selected pane's category color.",
   space_inspect_cli_runtimes: "Read currently installed, enabled and usable CLI runtimes.",
   space_set_pane_model: "Change AI model or reasoning effort for a CLI terminal pane, or list available models.",
-  space_run_cli_shortcut: "Execute a CLI shortcut action on a terminal pane (continue, save to memory, plan mode, build mode, deploy, etc.).",
-  space_plan_mission: "Inspect or control a multi-step mission. Never report completion without a persisted nonempty plan and verified step receipts."
+  space_run_cli_shortcut: "Execute a CLI shortcut action on a terminal pane (continue, save to memory, plan mode, build mode, deploy, etc.)."
 };
 
 const parameterDescriptions: Record<string, string> = {

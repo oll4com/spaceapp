@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { GATEWAY_KEYLESS_KEY, type GatewayAccount } from "@space/contracts";
 import { writeClipboardText } from "../clipboard-dock/clipboard-events.js";
 import { Check, Copy } from "../ui-theme/app-icons.js";
+import { SpaceApiError } from "../../api.js";
 import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
 
-/** Sign-in flows that add accounts to Space Gateway: ChatGPT (Codex), Claude, Antigravity profiles and OpenAI API keys. */
+/** Sign-in flows that add accounts to Space Gateway: ChatGPT (Codex), Claude, Antigravity profiles and provider API keys. */
+
 /** Copies a sign-in link or code; the icon turns into a check for a moment. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
@@ -22,36 +24,66 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
+type Message = { tone: "ok" | "error"; text: string };
+function FlowMessage({ message }: { message: Message | null }) {
+  if (!message) return null;
+  return <p className={message.tone === "ok" ? "space-gateway-success" : "space-gateway-alert"} role={message.tone === "ok" ? "status" : "alert"}>{message.text}</p>;
+}
+
+/** The time a sign-in code still has, counted down each second. */
+function TimeLeft({ until }: { until: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  return <>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</>;
+}
+
 type SignInMethod = "device" | "browser" | "import";
 /** A finished sign-in: the account's label and, when the gateway named it, its id. */
 type OnConnected = (label: string, accountId?: string) => void;
 
 function AddCodexAccount({ client, onConnected, title = "Add a ChatGPT (Codex) account" }: { client: SpaceGatewayClient; onConnected: OnConnected; title?: string }) {
   const [method, setMethod] = useState<SignInMethod>("device");
-  const [device, setDevice] = useState<{ flowId: string; verificationUrl: string; userCode: string; intervalSeconds: number } | null>(null);
+  const [device, setDevice] = useState<{ flowId: string; verificationUrl: string; userCode: string; intervalSeconds: number; until: number } | null>(null);
+  const [offline, setOffline] = useState(false);
   const [browser, setBrowser] = useState<{ flowId: string; authorizationUrl: string } | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [authJson, setAuthJson] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
 
   useEffect(() => {
     if (!device) return undefined;
     let cancelled = false;
-    const timer = window.setInterval(() => {
-      void client.pollDeviceSignIn(device.flowId).then((result) => {
+    let timer = 0;
+    const stop = (text: string) => { setDevice(null); setMessage({ tone: "error", text }); };
+    const expired = "The code expired. Get a new one.";
+    // One poll at a time; a lost connection keeps the code, only the server's refusal or the time limit ends it.
+    const schedule = () => { timer = window.setTimeout(() => void poll(), Math.max(3, device.intervalSeconds) * 1000); };
+    const poll = async () => {
+      try {
+        const result = await client.pollDeviceSignIn(device.flowId);
         if (cancelled) return;
+        setOffline(false);
         if (result.status === "CONNECTED") {
           setDevice(null);
           setMessage({ tone: "ok", text: `Connected ${result.account?.label ?? "the account"}.` });
           onConnected(result.account?.label ?? "", result.account?.id);
-        } else if (result.status === "EXPIRED") {
-          setDevice(null);
-          setMessage({ tone: "error", text: "The code expired. Start again." });
+          return;
         }
-      }).catch((reason) => { if (!cancelled) { setDevice(null); setMessage({ tone: "error", text: errorText(reason, "Sign-in failed.") }); } });
-    }, Math.max(3, device.intervalSeconds) * 1000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+        if (result.status === "EXPIRED") { stop(expired); return; }
+      } catch (reason) {
+        if (cancelled) return;
+        if (reason instanceof SpaceApiError && reason.status >= 400 && reason.status < 500) { stop(errorText(reason, "Sign-in failed.")); return; }
+        setOffline(true);
+      }
+      if (Date.now() >= device.until) stop(expired); else schedule();
+    };
+    schedule();
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, [client, device, onConnected]);
 
   async function run(action: () => Promise<void>, failure: string) {
@@ -70,19 +102,23 @@ function AddCodexAccount({ client, onConnected, title = "Add a ChatGPT (Codex) a
         ))}
       </div>
       {method === "device" ? (device ? (
-        <div className="space-gateway-signin" role="status">
-          <span>Open <a href={device.verificationUrl} target="_blank" rel="noreferrer">{device.verificationUrl}</a>
-            <CopyButton text={device.verificationUrl} label="Copy link" />, sign in with the ChatGPT account and enter this code:</span>
-          <span className="space-gateway-copy-row">
-            <code className="space-gateway-user-code">{device.userCode}</code>
-            <CopyButton text={device.userCode} label="Copy code" />
-          </span>
-          <span>Waiting for sign-in…</span>
+        <div className="space-gateway-signin">
+          <ol className="gw-steps">
+            <li><span><a href={device.verificationUrl} target="_blank" rel="noreferrer">Open the ChatGPT sign-in page</a>
+              <CopyButton text={device.verificationUrl} label="Copy link" /> and sign in with the account to add.</span></li>
+            <li><span>Enter this code there:</span>
+              <span className="space-gateway-copy-row">
+                <code className="space-gateway-user-code">{device.userCode}</code>
+                <CopyButton text={device.userCode} label="Copy code" />
+              </span></li>
+            <li><span role="status">{offline ? "Connection problem. Your code still works; trying again…" : "Waiting for the sign-in. This page notices it by itself."}</span>
+              <span className="space-gateway-note">Code valid for <TimeLeft until={device.until} /></span></li>
+          </ol>
           <button type="button" className="space-gateway-button" onClick={() => setDevice(null)}>Cancel</button>
         </div>
       ) : (
         <button type="button" className="space-gateway-button primary" disabled={busy}
-          onClick={() => void run(async () => setDevice(await client.startDeviceSignIn()), "Could not start sign-in.")}>Get a sign-in code</button>
+          onClick={() => void run(async () => { const flow = await client.startDeviceSignIn(); setOffline(false); setDevice({ ...flow, until: Date.now() + flow.expiresInSeconds * 1000 }); }, "Could not start sign-in.")}>Get a sign-in code</button>
       )) : null}
       {method === "browser" ? (browser ? (
         <form className="space-gateway-signin" onSubmit={(event) => {
@@ -94,13 +130,18 @@ function AddCodexAccount({ client, onConnected, title = "Add a ChatGPT (Codex) a
             onConnected(result.account.label, result.account.id);
           }, "Could not finish sign-in.");
         }}>
-          <span>1. <a href={browser.authorizationUrl} target="_blank" rel="noreferrer">Open the ChatGPT sign-in page</a>
-            <CopyButton text={browser.authorizationUrl} label="Copy link" /> and sign in.</span>
-          <span>2. The browser then opens a localhost page that does not load. Copy its full address and paste it here.</span>
-          <label className="space-gateway-field">Address after sign-in
-            <input value={callbackUrl} onChange={(event) => setCallbackUrl(event.target.value)} placeholder="http://localhost:1455/auth/callback?code=…" />
-          </label>
-          <button type="submit" className="space-gateway-button primary" disabled={busy || !callbackUrl.trim()}>Finish sign-in</button>
+          <ol className="gw-steps">
+            <li><span><a href={browser.authorizationUrl} target="_blank" rel="noreferrer">Open the ChatGPT sign-in page</a>
+              <CopyButton text={browser.authorizationUrl} label="Copy link" /> and sign in.</span></li>
+            <li><span>The browser then opens a localhost page that does not load. That is expected: copy its full address.</span></li>
+            <li><label className="space-gateway-field">Address after sign-in
+              <input value={callbackUrl} onChange={(event) => setCallbackUrl(event.target.value)} placeholder="http://localhost:1455/auth/callback?code=…" spellCheck={false} autoComplete="off" />
+            </label></li>
+          </ol>
+          <div className="space-gateway-toolbar">
+            <button type="submit" className="space-gateway-button primary" disabled={busy || !callbackUrl.trim()}>{busy ? "Finishing…" : "Finish sign-in"}</button>
+            <button type="button" className="space-gateway-button" disabled={busy} onClick={() => { setBrowser(null); setCallbackUrl(""); setMessage(null); }}>Cancel</button>
+          </div>
         </form>
       ) : (
         <button type="button" className="space-gateway-button primary" disabled={busy}
@@ -123,7 +164,7 @@ function AddCodexAccount({ client, onConnected, title = "Add a ChatGPT (Codex) a
           <button type="submit" className="space-gateway-button primary" disabled={busy || authJson.trim().length < 2}>Import</button>
         </form>
       ) : null}
-      {message ? <p className={message.tone === "ok" ? "space-gateway-success" : "space-gateway-alert"} role={message.tone === "ok" ? "status" : "alert"}>{message.text}</p> : null}
+      <FlowMessage message={message} />
     </section>
   );
 }
@@ -135,7 +176,7 @@ function AddClaudeAccount({ client, onConnected, initialMethod = "sign-in", titl
   const [flow, setFlow] = useState<{ flowId: string; authorizationUrl: string } | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
 
   async function run(action: () => Promise<void>, failure: string) {
     setBusy(true);
@@ -161,8 +202,8 @@ function AddClaudeAccount({ client, onConnected, initialMethod = "sign-in", titl
   }
   return (
     <section className="space-gateway-add" aria-label={title}>
-      {methodTabs}
       <h3>{title}</h3>
+      {methodTabs}
       {flow ? (
         <form className="space-gateway-signin" onSubmit={(event) => {
           event.preventDefault();
@@ -173,23 +214,25 @@ function AddClaudeAccount({ client, onConnected, initialMethod = "sign-in", titl
             onConnected(result.account.label, result.account.id);
           }, "Could not finish sign-in.");
         }}>
-          <span>1. <a href={flow.authorizationUrl} target="_blank" rel="noreferrer">Open the Claude sign-in page</a>
-            <CopyButton text={flow.authorizationUrl} label="Copy link" /> and sign in with the Claude account.</span>
-          <span>2. Copy the code shown after you authorize and paste it here.</span>
-          <label className="space-gateway-field">Authorization code
-            <input value={code} onChange={(event) => setCode(event.target.value)} placeholder="code#state" spellCheck={false} autoComplete="off" />
-            <span>This is a separate sign-in for Space Gateway. Claude profiles on this server keep their own sign-in.</span>
-          </label>
+          <ol className="gw-steps">
+            <li><span><a href={flow.authorizationUrl} target="_blank" rel="noreferrer">Open the Claude sign-in page</a>
+              <CopyButton text={flow.authorizationUrl} label="Copy link" /> and sign in with the account to add.</span></li>
+            <li><span>Authorize it, then copy the code the page shows.</span></li>
+            <li><label className="space-gateway-field">Authorization code
+              <input value={code} onChange={(event) => setCode(event.target.value)} placeholder="code#state" spellCheck={false} autoComplete="off" />
+              <span>This is a separate sign-in for Space Gateway. Claude profiles on this server keep their own sign-in.</span>
+            </label></li>
+          </ol>
           <div className="space-gateway-toolbar">
-            <button type="submit" className="space-gateway-button primary" disabled={busy || !code.trim()}>Finish sign-in</button>
-            <button type="button" className="space-gateway-button" disabled={busy} onClick={() => { setFlow(null); setCode(""); }}>Cancel</button>
+            <button type="submit" className="space-gateway-button primary" disabled={busy || !code.trim()}>{busy ? "Finishing…" : "Finish sign-in"}</button>
+            <button type="button" className="space-gateway-button" disabled={busy} onClick={() => { setFlow(null); setCode(""); setMessage(null); }}>Cancel</button>
           </div>
         </form>
       ) : (
         <button type="button" className="space-gateway-button primary" disabled={busy}
           onClick={() => void run(async () => setFlow(await client.startClaudeSignIn()), "Could not start sign-in.")}>Start Claude sign-in</button>
       )}
-      {message ? <p className={message.tone === "ok" ? "space-gateway-success" : "space-gateway-alert"} role={message.tone === "ok" ? "status" : "alert"}>{message.text}</p> : null}
+      <FlowMessage message={message} />
     </section>
   );
 }
@@ -201,7 +244,7 @@ function AddAntigravityAccount({ client, onConnected, title = "Add an Antigravit
 }) {
   const [profiles, setProfiles] = useState<Array<{ profileId: string; email: string | null; inGateway: boolean }> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
   const load = useCallback(async () => {
     try { setProfiles((await client.antigravityProfiles()).data); }
     catch (reason) { setMessage({ tone: "error", text: errorText(reason, "Could not list Antigravity profiles.") }); }
@@ -241,7 +284,7 @@ function AddAntigravityAccount({ client, onConnected, title = "Add an Antigravit
               </li>
             ))}
           </ul>}
-      {message ? <p className={message.tone === "ok" ? "space-gateway-success" : "space-gateway-alert"} role={message.tone === "ok" ? "status" : "alert"}>{message.text}</p> : null}
+      <FlowMessage message={message} />
     </section>
   );
 }
@@ -285,9 +328,9 @@ const apiKeyProviders = {
     note: "Free anonymous access, no key and no account: 2 requests a minute per server IP, at /pools/ovh/v1 (and ovh: models of /pools/space/v1)." },
   LOCAL: { title: "Add SpaceApp Model (local)", placeholder: "", keyless: true,
     note: "A small model on this server's CPU (llama.cpp), installed with node scripts/space-local-model-setup.mjs. Adding it turns on /pools/local/v1 (and local: models of /pools/space/v1 once on in Routing); it never runs Nous turns and auto never picks it." },
-  OLLAMA: { title: "Add an Ollama server", placeholder: "http://127.0.0.1:11434", server: true,
+  OLLAMA: { title: "Add an Ollama server", placeholder: "http://127.0.0.1:11434", server: "Ollama server",
     note: "Your own Ollama server, no key: its OpenAI API at <server>/v1 serves /pools/ollama/v1. Each server added is one account; none added keeps it off. Link-local and cloud metadata addresses are refused and redirects are never followed." },
-  LMSTUDIO: { title: "Add an LM Studio server", placeholder: "http://127.0.0.1:1234", server: true,
+  LMSTUDIO: { title: "Add an LM Studio server", placeholder: "http://127.0.0.1:1234", server: "LM Studio server",
     note: "Your own LM Studio server, no key: its OpenAI API at <server>/v1 serves /pools/lmstudio/v1. Each server added is one account; none added keeps it off. Link-local and cloud metadata addresses are refused and redirects are never followed." },
   AGENTROUTER: { title: "Add an AgentRouter API key", placeholder: "sk-…",
     note: "Granted credits. AgentRouter is a third-party relay that sees prompts: its keys form a key pool at /pools/agentrouter/v1 (and agentrouter: models of /pools/space/v1), the last of the free routes. The key is checked with a free request and stored encrypted." },
@@ -309,7 +352,7 @@ function AddOpenAiApiKey({ client, onConnected, provider = "OPENAI_API", title, 
   const text = { ...apiKeyProviders[provider], ...(title ? { title } : {}), ...(note ? { note } : {}) };
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
 
   async function add(input: { apiKey?: string; useSpaceKey?: boolean; label?: string }) {
     setBusy(true);
@@ -330,7 +373,7 @@ function AddOpenAiApiKey({ client, onConnected, provider = "OPENAI_API", title, 
     <section className="space-gateway-add" aria-label={text.title}>
       <h3>{text.title}</h3>
       <p className="space-gateway-note">{text.note}</p>
-      <form className="space-gateway-signin" onSubmit={(event) => { event.preventDefault(); void add({ apiKey: apiKey.trim(), ...("server" in text ? { label: `${text.title.replace(/^Add an? /, "")} ${apiKey.trim()}` } : {}) }); }}>
+      <form className="space-gateway-signin" onSubmit={(event) => { event.preventDefault(); void add({ apiKey: apiKey.trim(), ...("server" in text ? { label: `${text.server} ${apiKey.trim()}` } : {}) }); }}>
         {"server" in text ? <label className="space-gateway-field">Server URL
           <input type="url" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={text.placeholder} autoComplete="off" spellCheck={false} />
         </label> : "keyless" in text ? null : <label className="space-gateway-field">API key
@@ -346,32 +389,47 @@ function AddOpenAiApiKey({ client, onConnected, provider = "OPENAI_API", title, 
             : null}
         </div>
       </form>
-      {message ? <p className={message.tone === "ok" ? "space-gateway-success" : "space-gateway-alert"} role={message.tone === "ok" ? "status" : "alert"}>{message.text}</p> : null}
+      <FlowMessage message={message} />
     </section>
   );
 }
 
 type AddProvider = "CODEX" | "CLAUDE" | "ANTIGRAVITY" | keyof typeof apiKeyProviders;
 
+const providerGroups: { label: string; providers: [AddProvider, string][] }[] = [
+  { label: "Sign in with an account", providers: [["CODEX", "ChatGPT (Codex)"], ["CLAUDE", "Claude"], ["ANTIGRAVITY", "Antigravity"]] },
+  { label: "Paid API keys", providers: [["OPENAI_API", "OpenAI API"], ["OPENROUTER", "OpenRouter"], ["DEEPSEEK", "DeepSeek"]] },
+  { label: "Cloud credit", providers: [["AZURE_OPENAI", "Azure OpenAI"], ["BEDROCK", "Claude on Bedrock"], ["VERTEX", "Claude on Vertex AI"]] },
+  { label: "Free or granted", providers: [["NVIDIA", "NVIDIA"], ["GROQ", "Groq"], ["CLOUDFLARE_AI", "Cloudflare Workers AI"], ["GOOGLE_AI", "Google AI"], ["MISTRAL", "Mistral"], ["ZAI", "Z.AI"],
+    ["SILICONFLOW", "SiliconFlow"], ["OVH", "OVHcloud AI"], ["ADAPTION", "Adaption Labs"], ["AMD_TOKEN_LAB", "AMD Token Lab"], ["INCEPTION", "Inception Labs"], ["JINA", "Jina AI"],
+    ["MIXEDBREAD", "Mixedbread"], ["AGENTROUTER", "AgentRouter"], ["FREEAI", "Free.ai"]] },
+  { label: "Your own server", providers: [["LOCAL", "SpaceApp Model"], ["OLLAMA", "Ollama"], ["LMSTUDIO", "LM Studio"]] }
+];
+
 export function AddAccount({ client, onConnected, initialProvider = "CODEX", initialClaudeMethod }: {
   client: SpaceGatewayClient; onConnected: OnConnected; initialProvider?: AddProvider; initialClaudeMethod?: "sign-in" | "api-key";
 }) {
   const [provider, setProvider] = useState<AddProvider>(initialProvider);
   return (
-    <>
-      <div className="filter-tabs" role="tablist" aria-label="Provider to add">
-        {([["CODEX", "ChatGPT (Codex)"], ["CLAUDE", "Claude"], ["ANTIGRAVITY", "Antigravity"], ["OPENAI_API", "OpenAI API"], ["OPENROUTER", "OpenRouter"],
-          ["DEEPSEEK", "DeepSeek"], ["NVIDIA", "NVIDIA"], ["GROQ", "Groq"], ["CLOUDFLARE_AI", "Cloudflare Workers AI"],
-          ["ADAPTION", "Adaption Labs"], ["AMD_TOKEN_LAB", "AMD Token Lab"], ["INCEPTION", "Inception Labs"], ["ZAI", "Z.AI"], ["SILICONFLOW", "SiliconFlow"], ["OVH", "OVHcloud AI"], ["LOCAL", "SpaceApp Model"], ["OLLAMA", "Ollama"], ["LMSTUDIO", "LM Studio"], ["MISTRAL", "Mistral"], ["AZURE_OPENAI", "Azure OpenAI"], ["BEDROCK", "Claude on Bedrock"], ["VERTEX", "Claude on Vertex AI"], ["JINA", "Jina AI"], ["MIXEDBREAD", "Mixedbread"], ["AGENTROUTER", "AgentRouter"], ["FREEAI", "Free.ai"], ["GOOGLE_AI", "Google AI"]] as const).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={provider === id} className={`filter-tab${provider === id ? " active" : ""}`}
-            onClick={() => setProvider(id)}>{label}</button>
+    <div className="gw-add-layout">
+      <div className="gw-provider-picker">
+        {providerGroups.map((group) => (
+          <div key={group.label}>
+            <h4>{group.label}</h4>
+            <div role="tablist" aria-label={group.label}>
+              {group.providers.map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={provider === id} className={provider === id ? "active" : undefined}
+                  onClick={() => setProvider(id)}>{label}</button>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
       {provider === "CODEX" ? <AddCodexAccount client={client} onConnected={onConnected} />
         : provider === "CLAUDE" ? <AddClaudeAccount client={client} onConnected={onConnected} initialMethod={initialClaudeMethod} />
           : provider === "ANTIGRAVITY" ? <AddAntigravityAccount client={client} onConnected={onConnected} />
             : <AddOpenAiApiKey key={provider} client={client} onConnected={onConnected} provider={provider} />}
-    </>
+    </div>
   );
 }
 

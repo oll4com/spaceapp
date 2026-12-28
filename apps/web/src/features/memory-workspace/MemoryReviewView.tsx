@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { MemoryGraphIssue } from "@space/contracts";
 import { AlertTriangle } from "../ui-theme/app-icons.js";
 import { api } from "../../api.js";
+import { fetchEveryPage } from "../../paged.js";
 import { MemoryChangeSetPanel } from "./MemoryChangeSetPanel.js";
 import { MemoryIssueList } from "./MemoryIssueList.js";
 import { MemoryJobsPanel } from "./MemoryJobsPanel.js";
@@ -15,7 +16,7 @@ export function MemoryReviewView({ onOpenRecord }: { onOpenRecord: (recordId: st
 
   useEffect(() => {
     let active = true;
-    void api.memoryGraphIssues({ status: "OPEN", pageSize: 100 })
+    void fetchEveryPage((page) => api.memoryGraphIssues({ status: "OPEN", page, pageSize: 100 }))
       .then(payload => { if (active) setIssues(payload.data); })
       .catch(caught => { if (active) onError(caught); });
     return () => { active = false; };

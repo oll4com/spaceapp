@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRuntimeRegistry, Artifact, Pane, VideoAsset, VideoEvent, VideoPaneMetadata, VideoRequest } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { subscribeVideoLiveEvents } from "./live-events.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -45,6 +46,12 @@ export function useVideoData(pane: Pane, enabled: boolean): VideoData {
   const languageRef = useRef(language);
   languageRef.current = language;
 
+  // The settings are not shown from the kept copy: an edit would save old ones back.
+  const show = useCallback((kept: { requests: typeof requestsPage; assets: VideoAsset[]; events: VideoEvent[]; media: Artifact[] }) => {
+    setRequestsPage(kept.requests); setAssets(kept.assets); setEvents(kept.events); setMedia(kept.media);
+  }, []);
+  const { keep } = useKeptAnswer(`video:${pane.id}`, enabled, show);
+
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
@@ -60,7 +67,9 @@ export function useVideoData(pane: Pane, enabled: boolean): VideoData {
         if (requestsResponse) setRequestsPage(unlessSame(requestsResponse));
         if (assetsResponse) setAssets(unlessSame(assetsResponse.assets));
         if (eventsResponse) setEvents(unlessSame(eventsResponse.events));
-        if (mediaResponse) setMedia(unlessSame(mediaResponse.data.filter(isMediaSource)));
+        const media = mediaResponse?.data.filter(isMediaSource);
+        if (media) setMedia(unlessSame(media));
+        if (requestsResponse && assetsResponse && eventsResponse && media) keep({ requests: requestsResponse, assets: assetsResponse.assets, events: eventsResponse.events, media });
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "Video data could not be loaded."));
@@ -70,7 +79,7 @@ export function useVideoData(pane: Pane, enabled: boolean): VideoData {
       }
     })();
     return inFlight.current;
-  }, [pane.id, pane.roomId]);
+  }, [keep, pane.id, pane.roomId]);
 
   useEffect(() => {
     if (!enabled) return;

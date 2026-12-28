@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { copilotRunStartSchema } from "./copilot.js";
+import { copilotNextStartSchema, copilotRunStartSchema } from "./copilot.js";
 import { needsYouAboutWhy } from "./notifications.js";
-import { marketingWordingIssues } from "./marketing-copilot.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
 import { revisionHasNote } from "./copilot-rules.js";
 import { cliEgressRouteIds, cliEgressRouteNames } from "./cli-egress-catalog.js";
@@ -20,13 +19,16 @@ export const freelanceCopilotAutonomySchema = z.enum(FREELANCE_COPILOT_AUTONOMY_
 export type FreelanceCopilotAutonomy = z.infer<typeof freelanceCopilotAutonomySchema>;
 
 export const FREELANCE_CHANNELS = ["UPWORK", "CONTRA", "FIVERR", "TOPTAL", "ARC", "BRAINTRUST", "GURU", "PEOPLEPERHOUR",
-  "WELLFOUND", "WEWORKREMOTELY", "REMOTEOK", "WORKINGNOMADS", "SUPERTEAM", "CRYPTOJOBSLIST"] as const;
+  "WELLFOUND", "WEWORKREMOTELY", "REMOTEOK", "WORKINGNOMADS", "SUPERTEAM", "CRYPTOJOBSLIST",
+  "FREELANCER", "GUNIO"] as const;
 export const freelanceChannelSchema = z.enum(FREELANCE_CHANNELS);
 export type FreelanceChannel = z.infer<typeof freelanceChannelSchema>;
 
+// "Freelancer.com", never "Freelancer": Nous's send-order check matches labels as words, and that one is a common noun.
 export const FREELANCE_CHANNEL_LABELS: Record<FreelanceChannel, string> = {
   UPWORK: "Upwork", CONTRA: "Contra", FIVERR: "Fiverr", TOPTAL: "Toptal", ARC: "Arc", BRAINTRUST: "Braintrust", GURU: "Guru", PEOPLEPERHOUR: "PeoplePerHour",
-  WELLFOUND: "Wellfound", WEWORKREMOTELY: "We Work Remotely", REMOTEOK: "Remote OK", WORKINGNOMADS: "Working Nomads", SUPERTEAM: "Superteam Earn", CRYPTOJOBSLIST: "CryptoJobsList"
+  WELLFOUND: "Wellfound", WEWORKREMOTELY: "We Work Remotely", REMOTEOK: "Remote OK", WORKINGNOMADS: "Working Nomads", SUPERTEAM: "Superteam Earn", CRYPTOJOBSLIST: "CryptoJobsList",
+  FREELANCER: "Freelancer.com", GUNIO: "Gun.io"
 };
 /** Where the operator (or the copilot, through the pane browser) signs in on each platform. */
 export const FREELANCE_CHANNEL_LOGIN_URLS: Record<FreelanceChannel, string> = {
@@ -34,14 +36,16 @@ export const FREELANCE_CHANNEL_LOGIN_URLS: Record<FreelanceChannel, string> = {
   TOPTAL: "https://www.toptal.com/users/login", ARC: "https://arc.dev/login", BRAINTRUST: "https://app.usebraintrust.com/auth/login/",
   GURU: "https://www.guru.com/login.aspx", PEOPLEPERHOUR: "https://www.peopleperhour.com/site/login",
   WELLFOUND: "https://wellfound.com/login", WEWORKREMOTELY: "https://weworkremotely.com/account/sign_in", REMOTEOK: "https://remoteok.com/login",
-  WORKINGNOMADS: "https://www.workingnomads.com/accounts/login/", SUPERTEAM: "https://superteam.fun/earn/", CRYPTOJOBSLIST: "https://cryptojobslist.com/login"
+  WORKINGNOMADS: "https://www.workingnomads.com/accounts/login/", SUPERTEAM: "https://superteam.fun/earn/", CRYPTOJOBSLIST: "https://cryptojobslist.com/login",
+  FREELANCER: "https://www.freelancer.com/login", GUNIO: "https://app.gun.io/"
 };
 /** Hosts a sent proposal's or message's URL may be on, per channel (subdomains included). */
 export const FREELANCE_CHANNEL_HOSTS: Record<FreelanceChannel, readonly string[]> = {
   UPWORK: ["upwork.com"], CONTRA: ["contra.com"], FIVERR: ["fiverr.com"], TOPTAL: ["toptal.com"], ARC: ["arc.dev"], BRAINTRUST: ["usebraintrust.com", "braintrust.com"],
   GURU: ["guru.com"], PEOPLEPERHOUR: ["peopleperhour.com"],
   WELLFOUND: ["wellfound.com", "angel.co"], WEWORKREMOTELY: ["weworkremotely.com"], REMOTEOK: ["remoteok.com", "remoteok.io"], WORKINGNOMADS: ["workingnomads.com"],
-  SUPERTEAM: ["superteam.fun"], CRYPTOJOBSLIST: ["cryptojobslist.com"]
+  SUPERTEAM: ["superteam.fun"], CRYPTOJOBSLIST: ["cryptojobslist.com"],
+  FREELANCER: ["freelancer.com"], GUNIO: ["gun.io"]
 };
 /**
  * Platforms whose account signs in only with "Continue with Google" on the pane's Google account (operator rule 2026-10-17):
@@ -102,10 +106,12 @@ export const FREELANCE_CHANNEL_DEFAULTS: Record<FreelanceChannel, FreelanceChann
   REMOTEOK: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
   WORKINGNOMADS: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
   SUPERTEAM: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
-  CRYPTOJOBSLIST: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 }
+  CRYPTOJOBSLIST: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
+  FREELANCER: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 },
+  GUNIO: { enabled: true, egress: "pane", autonomyCap: "FULL", dailyCap: 10 }
 };
 
-// shortcut: GURU, PEOPLEPERHOUR and the six job boards added 23/11 (WELLFOUND … CRYPTOJOBSLIST) are not keys of the pane settings yet: the running Browser Host parses pane rows strictly with the
+// shortcut: GURU, PEOPLEPERHOUR, the six job boards added 23/11 (WELLFOUND … CRYPTOJOBSLIST), FREELANCER and GUNIO are not keys of the pane settings yet: the running Browser Host parses pane rows strictly with the
 // contracts it started with, so a new key there would stop the pane's browser. They use FREELANCE_CHANNEL_DEFAULTS (freelanceChannelSettings);
 // add them here with the next guarded Browser Host restart.
 export const FREELANCE_SETTINGS_CHANNELS = ["UPWORK", "CONTRA", "FIVERR", "TOPTAL", "ARC", "BRAINTRUST"] as const satisfies readonly FreelanceChannel[];
@@ -372,6 +378,7 @@ export const freelanceMemorySchema = z.object({
   key: z.string().min(1).max(300).nullable(),
   text: z.string().min(1).max(4000),
   channel: freelanceChannelSchema.nullable(),
+  /** Technical: the column's CHECK holds 20; one more is refused, never cut (`evidence` of a rule too). */
   tags: z.array(z.string().min(1).max(40)).max(20),
   source: z.enum(["USER", "AGENT", "LEARNED"]),
   uses: z.number().int().min(0),
@@ -425,7 +432,9 @@ export const freelanceEventSchema = z.object({
 export type FreelanceEvent = z.infer<typeof freelanceEventSchema>;
 export const freelanceEventListQuerySchema = z.object({
   paneId: paneIdSchema.optional(),
-  limit: z.coerce.number().int().min(1).max(500).default(100)
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  /** Page back: events older than this time (the last page's oldest createdAt). */
+  before: z.string().datetime({ offset: true }).optional()
 }).strict();
 export const freelanceBriefSchema = z.object({
   text: z.string().trim().min(1).max(2000),
@@ -475,13 +484,15 @@ export const freelanceRunViewSchema = z.object({
   /** Operator 19/12: every run of this pane active in the last 24 hours, summed, so the header does not drop to 0 on each new run. */
   last24h: freelanceRunCountersSchema.optional(),
   /** The latest start or resume of the active run; null when it predates 19/12 or no run is active. */
-  started: copilotRunStartSchema.nullable().optional()
+  started: copilotRunStartSchema.nullable().optional(),
+  next: copilotNextStartSchema.nullable().optional()
 }).strict();
 export type FreelanceRunView = z.infer<typeof freelanceRunViewSchema>;
 
 export const freelanceQuestionAskSchema = z.object({
   question: z.string().trim().min(1).max(1000),
-  options: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
+  /** Technical: the Needs you card shows 6 buttons (`makeNeedsYouAsk`); a seventh is refused, never left out silently. */
+  options: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
   leadId: freelanceLeadIdSchema.optional(),
   /** R13-5: ask even though the copilot's memory showed hits (memoryHits came back first). */
   afterMemory: z.boolean().optional(),
@@ -539,11 +550,11 @@ const OFF_PLATFORM_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
   // "Telegram bot" or "WhatsApp API" is product wording (operator 14/11: such jobs get proposals); "on Telegram", a handle or a t.me link is contact.
   { id: "messenger", pattern: new RegExp(`\\b(?:telegram|whats\\s?app|skype|discord|wechat|viber)\\b${MESSENGER_PRODUCT}`, "i") },
   { id: "messenger-handle", pattern: /(?:^|[\s(,:;])@[A-Za-z][A-Za-z0-9_]{4,31}\b(?![/.@-])/ },
-  { id: "messenger-link", pattern: /\b(?:t\.me|telegram\.me|telegram\.dog)\/\S/i },
-  { id: "off-platform-payment", pattern: /\b(?:pay(?:ment)?\s+(?:me\s+)?(?:directly|outside|off[- ]platform)|paypal|western union|wire (?:me|it) directly)\b/i }
+  { id: "messenger-link", pattern: /\b(?:t\.me|telegram\.me|telegram\.dog)\/\S/i }
 ];
 // A link with a scheme or www, or a bare domain on a common TLD (lowercase TLD, so "ASP.NET" is not one; "Node.js" is no TLD here).
 // Labels bounded at DNS's 63 chars and 127 labels: unbounded, a long dotted or hyphenated run took seconds (CodeQL polynomial-redos).
+// format: url
 const FREELANCE_LINK = /(?:https?:\/\/|\bwww\.)[^\s)<>"']+|\b(?:[A-Za-z0-9-]{1,63}\.){1,127}(?:com|net|org|io|dev|app|ai|co|me|gr|th|uk|de|eu|us|xyz|info|biz|link|site|page|sh|so|gg|ly|to|tv|cc|tech|online|store|pro)\b(?![A-Za-z0-9-])[^\s)<>"']*/g;
 /**
  * Operator rule 2026-11-26 (Upwork Policy Warning): no off-platform link or contact detail in any marketplace message, before
@@ -558,26 +569,17 @@ export function freelanceOffPlatformIssues(text: string, channel: FreelanceChann
   return [...issues];
 }
 /**
- * What keeps a message from going out on its own: unqualified absolute claims (the Marketing Copilot rules), contact, payment
- * or links outside the platform (freelanceOffPlatformIssues), and a proposal's hourly bid under the floor.
+ * What keeps a message from going out on its own, besides its claims and off-platform payment (copilot-wording.ts): contact or links outside
+ * the platform (freelanceOffPlatformIssues), and a proposal's hourly bid under the floor.
  */
 export function freelanceWordingIssues(text: string, input: { channel: FreelanceChannel; bid?: FreelanceBid | null; rateFloorHourly?: number }): string[] {
-  const issues = new Set([...marketingWordingIssues(text), ...freelanceOffPlatformIssues(text, input.channel)]);
-  if (input.bid?.type === "HOURLY" && input.bid.amount < (input.rateFloorHourly ?? 20)) issues.add("below-rate-floor");
-  return [...issues];
+  const issues = freelanceOffPlatformIssues(text, input.channel);
+  if (input.bid?.type === "HOURLY" && input.bid.amount < (input.rateFloorHourly ?? 20)) issues.push("below-rate-floor");
+  return issues;
 }
 
 /** Signs of a scam in a job post or a client's message (Research Council 2026-10-14): such leads need the operator. */
-export const FREELANCE_SCAM_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
-  { id: "move-to-messenger", pattern: new RegExp(`\\b(?:telegram|whats\\s?app|wechat|skype)\\b${MESSENGER_PRODUCT}`, "i") },
-  { id: "unpaid-test", pattern: /\b(?:unpaid|free)\s+(?:test|trial|sample)\b|\btest task\b[^.]{0,60}\b(?:unpaid|free|no pay)/i },
-  { id: "cheque-or-equipment", pattern: /\b(?:cheque|check deposit|buy (?:the )?equipment|purchase (?:the )?equipment|gift cards?)\b/i },
-  { id: "crypto-only", pattern: /\b(?:paid|pay(?:ment)?) (?:only )?in (?:crypto|usdt|bitcoin|btc|eth)\b|\bcrypto only\b/i },
-  { id: "account-use", pattern: /\b(?:use|rent|borrow) (?:your|ur) (?:upwork |fiverr )?account\b|\baccount (?:rental|sharing)\b/i }
-];
-export function freelanceScamSignals(text: string): string[] {
-  return FREELANCE_SCAM_RULES.filter((rule) => rule.pattern.test(text)).map((rule) => rule.id);
-}
+export const FREELANCE_SCAM_SIGNALS = ["move-to-messenger", "unpaid-test", "cheque-or-equipment", "crypto-only", "account-use"] as const;
 
 // ---- mailbox --------------------------------------------------------------------------------------
 /** The IMAP work mailbox the copilot reads codes, job alerts and client notifications from. */

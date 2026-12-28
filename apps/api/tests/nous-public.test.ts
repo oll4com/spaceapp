@@ -5,13 +5,13 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { InMemoryNousRepository } from "@space/db";
-import { createNousService, NOUS_PROVIDER_FAILURE } from "../src/nous/service.js";
+import { createNousService } from "../src/nous/service.js";
 import { computeNousTokens } from "../src/nous/tokens.js";
 import { NOUS_CLOUD_BUSY, NOUS_CONNECT_CLAUDE, NOUS_FREE_MODEL_NOTE, NOUS_UPDATE_CLI, nousFilesRoots, nousTurnBackend } from "../src/nous/wiring.js";
 import { createNousFiles, NOUS_FILES_ROOT } from "../src/nous/files.js";
 import { afterRunningInstall } from "../src/nous/nous-cloud-turn.js";
 import { createNousTools, nousToolDefinitions } from "../src/nous/tools.js";
-import { NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, nousLowSpendSettingsSchema, nousSettingsSchema, withNousPublicDefaults } from "@space/contracts";
+import { nousLowSpendSettingsSchema, nousSettingsSchema, withNousPublicDefaults } from "@space/contracts";
 
 const owner = "user:operator";
 const config = (extra: Record<string, unknown>) => ({ instance: "stable", publicDistribution: false, cliEnabled: true, cliHostSocketPath: "/run/x/host.sock", ...extra }) as never;
@@ -179,10 +179,11 @@ describe("where Nous's turns run (plan clipboard:1NF6u6gcCwtj, operator decision
       // Claude and Antigravity both refuse: one neutral line the service retries (no quota hold, no pause, no provider wording), never the free model (operator 29/11 nous_msg:7600fd2e).
       gatewayFails = true;
       tried = inputs.length;
-      await expect(backend.run!(turn, new AbortController().signal, (event) => drafts.push(event), (model) => labels.push(model))).rejects.toThrow(NOUS_CLOUD_BUSY);
+      const refused = await backend.run!(turn, new AbortController().signal, (event) => drafts.push(event), (model) => labels.push(model)).catch((error: unknown) => error as Error & { code?: string });
+      expect(refused).toMatchObject({ message: NOUS_CLOUD_BUSY });
+      expect((refused as { code?: string }).code).toBeUndefined();
       expect(inputs.slice(tried).map((input) => (input.gateway as { route?: string } | undefined)?.route)).toEqual(["claude", "gemini", "auto"]);
       expect(labels.slice(1)).toEqual(["claude", "gemini", "auto"]);
-      for (const pattern of [NOUS_PROVIDER_FAILURE, NOUS_QUOTA_EXHAUSTED, NOUS_GATEWAY_UNREACHABLE]) expect(NOUS_CLOUD_BUSY).not.toMatch(pattern);
       gatewayFails = false;
       // A CLI container that ignores `gateway` (run-spaceapp 1.2.4) answers on the free model: that answer is refused too.
       ignoresGateway = true;

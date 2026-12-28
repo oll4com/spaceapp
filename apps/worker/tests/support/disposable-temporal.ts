@@ -12,7 +12,7 @@ import { Connection } from "@temporalio/client";
 import pg from "pg";
 
 /** Same images as the production compose file. Tests never pull them. */
-export const disposablePostgresImage = process.env.SPACE_TEST_PG_IMAGE ?? "pgvector/pgvector:0.8.7-pg17-trixie";
+export const disposablePostgresImage = process.env.SPACE_TEST_PG_IMAGE ?? "pgvector/pgvector:pg17-trixie@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061";
 // shortcut: the compose file runs temporalio/server 1.30.10 with admin-tools jobs, but auto-setup ended at 1.29.7 and sets up a
 // disposable Temporal in one container; move to the two-image setup when a test needs 1.30 server behaviour.
 export const disposableTemporalImage = process.env.SPACE_TEST_TEMPORAL_IMAGE ?? "temporalio/auto-setup:1.29.7";

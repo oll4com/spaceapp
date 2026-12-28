@@ -170,6 +170,9 @@ describe("decisions service optional fallback", () => {
     expect(evaluated.available).toBe(true);
     expect(evaluated.hasSilentFailure).toBe(true);
     expect(evaluated.confidence).toBe(0.94);
+
+    const withoutClassifier = await createDecisionsService({ enabled: false }).evaluateSilentFailure("Renamed the pane to: Fatal error ECONNREFUSED");
+    expect(withoutClassifier).toMatchObject({ available: false, hasSilentFailure: false, degraded: true });
   });
 
   it("judges task completion and selects recovery action", async () => {
@@ -273,6 +276,7 @@ describe("decisions service optional fallback", () => {
     });
     const fallbackTier = await serviceWithoutTokens.evaluateModelTier("view /etc/hosts");
     expect(fallbackTier.tier).toBe("standard");
+    expect((await serviceWithoutTokens.evaluateModelTier("Translate the word security")).tier).toBe("standard");
   });
 
   it("evaluates tool surface to filter out unnecessary browser tools", async () => {
@@ -297,19 +301,15 @@ describe("decisions service optional fallback", () => {
     expect(filtered.needsBrowser).toBe(false);
     expect(filtered.filteredTools).toEqual(["file:read", "file:write", "shell:run"]);
 
-    // Test fallback when Jev is unavailable
+    // Without the classifier nothing is filtered, whatever the words of the prompt.
     const serviceWithoutTokens = createDecisionsService({
       tokenFile: "/nonexistent",
       readFileImpl: async () => { throw new Error("no token"); }
     });
     const fallbackFiltered = await serviceWithoutTokens.evaluateToolSurface("Fix typo in README", allTools);
     expect(fallbackFiltered.available).toBe(false);
-    expect(fallbackFiltered.needsBrowser).toBe(false);
-    expect(fallbackFiltered.filteredTools).toEqual(["file:read", "file:write", "shell:run"]);
-
-    const fallbackBrowser = await serviceWithoutTokens.evaluateToolSurface("Navigate to https://example.com and check login", allTools);
-    expect(fallbackBrowser.needsBrowser).toBe(true);
-    expect(fallbackBrowser.filteredTools).toEqual(allTools);
+    expect(fallbackFiltered.degraded).toBe(true);
+    expect(fallbackFiltered.filteredTools).toEqual(allTools);
   });
 
   it("evaluates concurrency conflicts between active file locks and targets", async () => {

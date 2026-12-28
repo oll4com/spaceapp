@@ -3,15 +3,19 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { NOUS_MCP_PATH } from "@space/contracts";
 import { gatewayRequestIdHeader } from "../gateway-request-id.js";
+import { CHESS_MOVE_SOCKET } from "../chess/chess-cli.js";
 import type { NousAttachments } from "./attachments.js";
 import { registerNousCapabilitiesRoute } from "./capabilities.js";
 import type { NousService } from "./service.js";
 import type { NousToolDefinition } from "./tools.js";
-import { NOUS_HELPER_PREFIX, NOUS_SUBAGENT_EXCLUDED, nousSubagentTools, type NousSubagents } from "./subagents.js";
+import { effectsMissing } from "./pane-text-effects.js";
+import { NOUS_HELPER_EXCLUDED, NOUS_HELPER_PREFIX, nousSubagentTools, type NousSubagents } from "./subagents.js";
 import { NOUS_CLOUD_BROWSER_TOOLS, NOUS_CLOUD_OPERATOR_TOOLS } from "./nous-cloud-operator.js";
 import { NOUS_SELFTEST_TURN_PREFIX } from "./selftest.js";
 import { isNousEvalTurn, nousEvalToolsEnabled } from "./eval-tools.js";
+import { ROOM_AGENT_TURN_PREFIX, type RoomAgentNous } from "../room-agent-nous.js";
 
 /**
  * Nous's tools over HTTP MCP for its headless Claude Code turn. The CLI reaches the API with the turn's token (an HMAC
@@ -19,7 +23,7 @@ import { isNousEvalTurn, nousEvalToolsEnabled } from "./eval-tools.js";
  * skips session authentication for /api/cli/nous/, so this route verifies the token itself.
  */
 export const cliNousPathPrefix = "/api/cli/nous/";
-export const NOUS_MCP_PATH = "/api/cli/nous/mcp";
+export { NOUS_MCP_PATH };
 
 /** `deferred`: a runner without Claude Code's ToolSearch (Gemini, OpenCode, Codex, Chat) gets the short list (compactNousTools) and space_tool_schema. */
 /** `tenant`: a turn run in that tenant's Nous Computer cell; its MCP calls count only through that cell's relay (x-space-cell). */
@@ -96,7 +100,8 @@ export function slimNousTools(tools: NousToolDefinition[]): NousToolDefinition[]
  * Listed whole: the tools of >=30% of turns (7 d to 3/12: send 57%, pane_checked 47%, followup 39%, reports 34%) and the gate itself.
  */
 export const NOUS_LISTED_WHOLE: ReadonlySet<string> = new Set(["space_send_to_pane", "space_pane_checked", "space_nous_followup", "space_pane_reports", "space_ask_operator"]);
-const GATE_SENTENCE = /\b(?:RELEASE|DESTRUCTIVE|EXTERNAL|DIRECTION)\b|space_ask_operator|ask the operator/;
+/** A gate sentence names a gate by its id: a hold category or the ask tool. */
+const GATE_SENTENCE = /\b(?:RELEASE|DESTRUCTIVE|EXTERNAL|DIRECTION|space_ask_operator)\b/;
 const compactSchemaTool = {
   ...toolSchemaTool,
   description: "Most tools are listed in short (no argument fields). Call this once with the names of all the tools you will use to read their whole "
@@ -118,11 +123,13 @@ const rpcSchema = z.object({ jsonrpc: z.literal("2.0"), id: z.union([z.string(),
 const callSchema = z.object({ name: z.string().max(100), arguments: z.record(z.string(), z.unknown()).optional(), _meta: z.record(z.string(), z.unknown()).optional() });
 
 export function registerNousMcpRoute(app: FastifyInstance, deps: {
-  secret: string; service: Pick<NousService, "turnRunning" | "callTool"> & Partial<Pick<NousService, "turnLaneTools">>; tools: NousToolDefinition[] | (() => Promise<NousToolDefinition[]>); routeOptions: Record<string, unknown>;
+  secret: string; service: Pick<NousService, "turnRunning" | "callTool"> & Partial<Pick<NousService, "turnLaneTools" | "operatorTurn">>; tools: NousToolDefinition[] | (() => Promise<NousToolDefinition[]>); routeOptions: Record<string, unknown>;
   /** The operator's attached files: their tools answer with image blocks, which Nous's own tools cannot. */
   attachments?: Pick<NousAttachments, "tools" | "handles" | "callTool">;
   /** The turn's helpers: a helper's token works only while it and its parent turn run, with the helpers' tools only. */
   subagents?: Pick<NousSubagents, "running" | "countCall">;
+  /** The Room Agent's turns on Nous's models: their token gets only the Room Agent's tools, never Nous's. */
+  roomAgent?: Pick<RoomAgentNous, "running">;
   answerMs?: number;
   /** Nous Computer: does this x-space-cell proof come from the tenant's own cell? Without it, a cell turn's token is refused. */
   cellProven?: (tenantId: string, proof: string | string[] | undefined) => boolean;
@@ -130,7 +137,11 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
   cloudBrowser?: boolean;
   /** Sandbox-only training-data harness (eval-tools.ts): an eval turn's token needs no running turn. Default: the environment's flag. */
   evalTools?: boolean;
+  /** A Dot's Claude Code turn uses this address too: its token and tools live in the worker (dot-cli-turn.ts), never Nous's. */
+  dotMcp?: (token: string, message: unknown) => Promise<{ status: number; body?: unknown }>;
 }): void {
+  const dotMcp = deps.dotMcp ?? ((token: string, message: unknown) =>
+    postToWorker<{ status: number; body?: unknown }>(CHESS_MOVE_SOCKET, "/dot-mcp", { token, message }, AbortSignal.timeout(60_000)));
   // The short-listed tools a deferred runner has read whole, by its turn token (one runner session; a failover's new token loads again).
   const loaded = new Map<string, { expiresAt: number; names: Set<string> }>();
   const evalTools = deps.evalTools ?? nousEvalToolsEnabled();
@@ -145,15 +156,23 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
   // The MCP client's optional SSE GET: 405 is the spec's answer (no stream here), so it is no "request completed" line (stable 17/12: 853 a day).
   app.get(NOUS_MCP_PATH, { ...deps.routeOptions, logLevel: "warn" }, async (_request, reply) => reply.code(405).header("allow", "POST").send());
   app.post(NOUS_MCP_PATH, deps.routeOptions, async (request, reply) => {
+    // format: http-header
     const bearer = /^Bearer (.+)$/.exec(String(request.headers.authorization ?? ""))?.[1];
+    // format: a Dot turn's token
+    if (bearer && /^dot\.[A-Za-z0-9_-]{43}$/.test(bearer)) {
+      const { status, body } = await dotMcp(bearer, request.body);
+      return reply.code(status).send(body);
+    }
     const claims = verifyNousToken(deps.secret, bearer);
     if (!claims) return reply.code(401).send({ error: "A Nous turn token is required." });
     if (claims.tenant && !deps.cellProven?.(claims.tenant, request.headers["x-space-cell"])) return reply.code(403).send({ error: "This Nous turn runs in a cell; call through its relay." });
     const helper = claims.turnId.startsWith(NOUS_HELPER_PREFIX) ? deps.subagents?.running(claims.owner, claims.turnId) ?? null : undefined;
     if (helper === null) return reply.code(403).send({ error: "This Nous helper is over." });
+    const room = claims.turnId.startsWith(ROOM_AGENT_TURN_PREFIX) ? deps.roomAgent?.running(claims.owner, claims.turnId) ?? null : undefined;
+    if (room === null) return reply.code(403).send({ error: "This Room Agent turn is over." });
     // run-spaceapp selftest (1.2.6 lab: a 403 here failed it on the free model): its server-signed turn gets the server, no tools.
     const selftest = !helper && claims.turnId.startsWith(NOUS_SELFTEST_TURN_PREFIX);
-    if (!helper && !selftest && !isNousEvalTurn(evalTools, claims.turnId) && !deps.service.turnRunning(claims.owner, claims.turnId)) return reply.code(403).send({ error: "This Nous turn is over." });
+    if (!helper && !room && !selftest && !isNousEvalTurn(evalTools, claims.turnId) && !deps.service.turnRunning(claims.owner, claims.turnId)) return reply.code(403).send({ error: "This Nous turn is over." });
     const parsed = rpcSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } });
     const { id, method, params } = parsed.data;
@@ -163,6 +182,12 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
       return answer({ protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "space-nous", version: "1.0.0" } });
     }
     if (method === "ping") return answer({});
+    if (room && method === "tools/list") return answer({ tools: room.tools });
+    if (room && method === "tools/call") {
+      const call = callSchema.safeParse(params);
+      if (!call.success) return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid tool call." } };
+      return answer({ content: [{ type: "text", text: await room.call(call.data.name) }] });
+    }
     const visibleTools = async () => {
       const tools = typeof deps.tools === "function" ? await deps.tools() : deps.tools;
       const lane = helper ? null : deps.service.turnLaneTools?.(claims.owner, claims.turnId) ?? null;
@@ -170,7 +195,9 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
     };
     if (method === "tools/list") {
       if (selftest) return answer({ tools: [] });
-      const tools = await visibleTools();
+      // Claude Code defers every tool behind a ToolSearch round (57 of 62 operator turns of 20-22/12 spent one to load this); the operator's first answer skips it.
+      const upfront = !helper && deps.service.operatorTurn?.(claims.owner, claims.turnId) === true;
+      const tools = (await visibleTools()).map((tool) => upfront && tool.name === "space_reply_now" ? { ...tool, _meta: { "anthropic/alwaysLoad": true } } : tool);
       const listed = claims.lean ? tools.filter((tool) => NOUS_CLOUD_OPERATOR_TOOLS.has(tool.name) || (deps.cloudBrowser === true && NOUS_CLOUD_BROWSER_TOOLS.has(tool.name))) : tools;
       return answer({ tools: [...(claims.lean ? slimNousTools(listed) : claims.deferred ? compactNousTools(listed) : listed), ...(deps.attachments?.tools ?? [])] });
     }
@@ -191,7 +218,7 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
           : `${NOUS_TOOL_SCHEMA} takes {"names": ["space_..."]}, names from your tool list.`;
         return answer({ content: [{ type: "text", text }], isError: !found.length });
       }
-      if (helper && NOUS_SUBAGENT_EXCLUDED.has(call.data.name)) {
+      if (helper && NOUS_HELPER_EXCLUDED.has(call.data.name)) {
         return answer({ content: [{ type: "text", text: `${call.data.name} stays with Nous: say in your report what it should do.` }], isError: true });
       }
       if (compact && !NOUS_LISTED_WHOLE.has(call.data.name) && !loadedFor(bearer!, claims.expiresAt).has(call.data.name)) {
@@ -202,6 +229,8 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
             + `Call it again with arguments that follow it.\n${JSON.stringify(tool)}` }], isError: true });
         }
       }
+      const undeclared = effectsMissing(call.data.name, call.data.arguments);
+      if (undeclared) return answer({ content: [{ type: "text", text: undeclared }], isError: true });
       if (helper) deps.subagents!.countCall(claims.turnId);
       if (deps.attachments?.handles(call.data.name)) {
         const result = await deps.attachments.callTool(claims.owner, call.data.name, call.data.arguments ?? {});
@@ -251,6 +280,10 @@ export async function postToWorkerWhenUp<T>(socketPath: string, path: string, bo
  * `onLine`: a streamed answer (200 application/x-ndjson, operator request 2026-10-24) hands each event line over as it arrives;
  * the stream ends with {"result": …} (resolves) or {"error": …} (rejects). A plain JSON answer is read whole as before.
  */
+/** The worker's error answer as an Error that keeps its code (Φ2: e.g. CLI_KILLED). */
+const workerError = (payload: Record<string, unknown>, fallback: string) =>
+  Object.assign(new Error(typeof payload.error === "string" ? payload.error : fallback), typeof payload.code === "string" ? { code: payload.code } : {});
+
 export function postToWorker<T>(socketPath: string, path: string, body: unknown, signal: AbortSignal, onLine?: (line: Record<string, unknown>) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) { reject(new Error("The turn was stopped.")); return; }
@@ -265,7 +298,7 @@ export function postToWorker<T>(socketPath: string, path: string, body: unknown,
       const settle = (line: Record<string, unknown>) => {
         if (settled) return;
         if ("result" in line) { settled = true; resolve(line.result as T); }
-        else if ("error" in line) { settled = true; reject(new Error(typeof line.error === "string" ? line.error : "The worker's answer failed.")); }
+        else if ("error" in line) { settled = true; reject(workerError(line, "The worker's answer failed.")); }
         else onLine?.(line);
       };
       const takeLines = (final: boolean) => {
@@ -290,7 +323,7 @@ export function postToWorker<T>(socketPath: string, path: string, body: unknown,
         let payload: Record<string, unknown> = {};
         try { payload = JSON.parse(text) as Record<string, unknown>; } catch { /* not JSON */ }
         if (response.statusCode === 200) resolve(payload as T);
-        else reject(new Error(typeof payload.error === "string" ? payload.error : `The worker answered HTTP ${response.statusCode ?? 0}.`));
+        else reject(workerError(payload, `The worker answered HTTP ${response.statusCode ?? 0}.`));
       });
     });
     signal.addEventListener("abort", onAbort, { once: true });

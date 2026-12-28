@@ -1,23 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   VAULT_PASSWORD_SYMBOLS, VaultCryptoError, canonicalVaultOrigin, generateVaultPassword, parseVaultOtp, vaultItemLink, vaultLoginPageProblem, vaultOtpStoredValue,
-  type VaultHandoffKey, type VaultItemMetadata, type VaultItemRecord, type VaultPasswordPolicy, type VaultPendingSecret
+  GATEWAY_FREE_KEY_PROVIDERS, type GatewayFreeKeyProvider, type VaultHandoffKey, type VaultItemMetadata, type VaultItemRecord, type VaultPasswordPolicy, type VaultPendingSecret
 } from "@space/contracts";
 import { api } from "../../api.js";
 import type { GoogleAccountSummary, VaultItemStats, VaultStateResponse } from "../../live-api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
-import { DockButton, DockChips, DockIconButton, DockNotice, DockSearch, DockState, DockToolbar, useDockConfirm } from "../dock-kit/DockKit.js";
+import { DockButton, DockChips, DockIconButton, DockNotice, DockSearch, DockState, useDockConfirm } from "../dock-kit/DockKit.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { ArrowLeft, Eye, EyeOff, FileUp, Lock, Pencil, Plus, RefreshCw, ShieldOff, Trash2, Unlink, Unlock, Vault } from "../ui-theme/app-icons.js";
+import { ArrowLeft, CreditCard, Eye, EyeOff, FileUp, History, KeyRound, Lock, Pencil, Plus, RefreshCw, Server, Settings, ShieldCheck, ShieldOff, Timer, Trash2, Unlink, Unlock, UserCheck, Vault } from "../ui-theme/app-icons.js";
 import {
   VAULT_AGENT_POLICY, changeMasterPassword, confirmVaultItem, decryptVaultItem, deleteVaultItems, encryptVaultItem, planDuplicateRemoval, revealHandoffKey, setUpVault,
   createTransferReseal, recoverVault, unlockVault, vaultCardExpiry, vaultCardMetadata, vaultCardNumberValid, type UnlockedVault, type VaultItemSecrets
 } from "./vault-client.js";
 import { ChromeImportError, parseChromePasswords, planChromeImport, runChromeImport, type ChromeExport, type ChromeImportPlan } from "./chrome-import.js";
 import { handOverToAgents, holdVaultKeys, lockVaultSession, openVaultInbox, subscribeVaultSession, vaultInboxProblem, vaultInboxRowProblem, vaultSessionKeys } from "./vault-session.js";
+import { ProtectionPin } from "./ProtectionPin.js";
 import { useVaultDefaults, type VaultDefaults } from "./vault-defaults.js";
 import { VAULT_IDLE_CHOICES, useVaultAutoLockSettings, type VaultAutoLockSettings } from "./vault-auto-lock.js";
 import { VaultItemTotp, VaultTotpCode, readVaultOtpQr } from "./VaultTotp.js";
+import { providerLabel } from "../space-gateway/space-gateway-model.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./vault.css";
 
 // The Vault dock (plan clipboard:vEYtT6-bEN0J step 5). Everything secret is decrypted in this tab's memory (vault-session.ts)
@@ -34,6 +37,7 @@ const CARD_BRAND_NAMES: Record<NonNullable<VaultItemMetadata["card"]>["brand"], 
   MAESTRO: "Maestro", DISCOVER: "Discover", DINERS: "Diners Club", JCB: "JCB", UNIONPAY: "UnionPay", OTHER: "Card" };
 /** The only clear facts of a card: its brand and last four digits. */
 const cardLine = (card: NonNullable<VaultItemMetadata["card"]>) => `${CARD_BRAND_NAMES[card.brand]} ••${card.last4}`;
+const initial = (label: string) => [...label.trim()][0]?.toUpperCase();
 /** The origins the editor saves (each address as its origin); the login page must be on one of them. */
 const draftOrigins = (text: string) => text.split(/\s+/).filter(Boolean).map((origin) => canonicalVaultOrigin(origin)?.origin ?? origin);
 const warningText = { INSECURE_HTTP: "not encrypted (http)", IP_LITERAL: "an IP address", PUNYCODE: "an international (punycode) name that can imitate another site" } as const;
@@ -106,10 +110,15 @@ export function VaultDock() {
   return (
     <section className="dock-panel vault-dock" aria-label="Vault">
       {confirmDialog}
-      <DockToolbar summary={state.enrolled ? `${unlocked ? "Unlocked" : "Locked"} · ${agentLine}` : "Set up your Vault"}>
-        {state.enrolled && state.agentAccess ? <DockButton icon={ShieldOff} tone="danger" onClick={() => void revoke()} disabled={busy}>Revoke agent access</DockButton> : null}
+      <header className="vault-hero" data-unlocked={unlocked || undefined}>
+        <span className="vault-dial" aria-hidden="true">{unlocked ? <ShieldCheck /> : <Lock />}</span>
+        <div className="vault-hero-text">
+          <strong>{!state.enrolled ? "Set up your Vault" : unlocked ? "Unlocked" : "Locked"}</strong>
+          {state.enrolled ? <span>{agentLine}</span> : null}
+        </div>
         {unlocked ? <DockButton icon={Lock} onClick={() => void lock()} disabled={busy}>Lock</DockButton> : null}
-      </DockToolbar>
+        {state.enrolled && state.agentAccess ? <DockButton className="vault-revoke" icon={ShieldOff} tone="ghost" onClick={() => void revoke()} disabled={busy}>Revoke agent access</DockButton> : null}
+      </header>
       {notice ? <DockNotice tone="error" onDismiss={() => setNotice(null)}>{notice}</DockNotice> : null}
       {info ? <DockNotice tone="info" onDismiss={() => setInfo(null)}>{info}</DockNotice> : null}
       {recoveryKey ? <RecoveryKey value={recoveryKey} onDone={() => setRecoveryKey(null)} />
@@ -118,7 +127,7 @@ export function VaultDock() {
           holdKeys(created.unlocked); setRecoveryKey(created.recoveryKey); await openInbox(created.unlocked); await load();
         })} />
         // Locked shows only the unlock card, no list (operator 12/11, replaces the locked list of 30/10).
-        : !unlocked ? <UnlockForm busy={busy} brokerAvailable={state.brokerAvailable} hasRecovery={Boolean(state.vault?.hasRecovery)}
+        : !unlocked ? <UnlockForm busy={busy} pinReset={<ProtectionPin vaultState={state} locked />} brokerAvailable={state.brokerAvailable} hasRecovery={Boolean(state.vault?.hasRecovery)}
             onSubmit={(password) => run(async () => { const keys = await unlockVault(api, state.ownerUserId, password); holdKeys(keys); await openInbox(keys); })}
             onRecover={(recoveryKey, password) => run(async () => {
               const keys = await recoverVault(api, state.ownerUserId, recoveryKey, password);
@@ -126,11 +135,12 @@ export function VaultDock() {
             })} />
         : (
           <>
-            <DockChips label="Vault view" value={view} onChange={setView} options={[{ id: "items", label: "Items" }, { id: "keys", label: "Passwords & keys" }, { id: "audit", label: "Activity" }, { id: "settings", label: "Settings" }]} />
+            <DockChips className="vault-segments vault-tabs" label="Vault view" value={view} onChange={setView} options={[{ id: "items", label: "Items", icon: Vault }, { id: "keys", label: "Passwords & keys", icon: KeyRound },
+              { id: "audit", label: "Activity", icon: History }, { id: "settings", label: "Settings", icon: Settings }]} />
             {view === "items" ? <ItemsView version={itemsVersion} keys={unlockedRef} run={run} confirm={confirm} defaults={defaults} vaultState={state} onVaultChanged={load} />
               : view === "keys" ? <KeysView run={run} confirm={confirm} busy={busy} agentAccess={state.agentAccess} />
               : view === "audit" ? <AuditView />
-              : <SettingsView run={run} confirm={confirm} busy={busy} defaults={defaults} onDefaultsChange={setDefaults} autoLock={autoLock} onAutoLockChange={setAutoLock} onChangePassword={(password) => run(async () => { holdKeys(await changeMasterPassword(api, unlockedRef.current!, password)); setNotice(null); await load(); })} />}
+              : <SettingsView vaultState={state} run={run} confirm={confirm} busy={busy} defaults={defaults} onDefaultsChange={setDefaults} autoLock={autoLock} onAutoLockChange={setAutoLock} onChangePassword={(password) => run(async () => { holdKeys(await changeMasterPassword(api, unlockedRef.current!, password)); setNotice(null); await load(); })} />}
           </>
         )}
       <p className="vault-risk">A site you trust can still read what you give it, and anyone with control of this device can see what you reveal here.</p>
@@ -155,7 +165,7 @@ function PasswordPair({ busy, submitLabel, onSubmit }: { busy: boolean; submitLa
 function SetupForm({ busy, onSubmit }: { busy: boolean; onSubmit: (password: string) => void }) {
   return (
     <div className="vault-card">
-      <h3>Set up your Vault</h3>
+      <h3>Choose a master password</h3>
       <p>Your master password never leaves this browser. Opening the Vault needs it and the server's Vault key together; neither alone opens anything. If you lose both the password and the recovery key, the Vault cannot be opened again.</p>
       <PasswordPair busy={busy} submitLabel="Create Vault" onSubmit={onSubmit} />
     </div>
@@ -173,31 +183,32 @@ function RecoveryKey({ value, onDone }: { value: string; onDone: () => void }) {
   );
 }
 
-function UnlockForm({ busy, brokerAvailable, hasRecovery, onSubmit, onRecover }: {
-  busy: boolean; brokerAvailable: boolean; hasRecovery: boolean; onSubmit: (password: string) => void; onRecover: (recoveryKey: string, password: string) => void;
+function UnlockForm({ busy, pinReset, brokerAvailable, hasRecovery, onSubmit, onRecover }: {
+  busy: boolean; pinReset: ReactNode; brokerAvailable: boolean; hasRecovery: boolean; onSubmit: (password: string) => void; onRecover: (recoveryKey: string, password: string) => void;
 }) {
   const [password, setPassword] = useState("");
   const [recovering, setRecovering] = useState(false);
   const [recoveryKey, setRecoveryKey] = useState("");
   if (recovering) {
-    return (
+    return (<>
       <div className="vault-card">
         <h3>Recover the Vault</h3>
         <p>Enter the recovery key you saved when you created the Vault, then choose a new master password. A wrong key is refused in this browser before anything is sent.</p>
         {!brokerAvailable ? <DockNotice tone="warning">The Vault's key service is not running, so the Vault cannot open right now.</DockNotice> : null}
-        <label className="vault-form">Recovery key<input type="password" autoComplete="off" spellCheck={false} value={recoveryKey} onChange={(event) => setRecoveryKey(event.target.value)} /></label>
+        <div className="vault-form"><label>Recovery key<input type="password" autoComplete="off" spellCheck={false} value={recoveryKey} onChange={(event) => setRecoveryKey(event.target.value)} /></label></div>
         <PasswordPair busy={busy} submitLabel="Recover and set the new password" onSubmit={(next) => { if (recoveryKey.trim() && brokerAvailable) onRecover(recoveryKey, next); }} />
         <DockButton onClick={() => setRecovering(false)} disabled={busy}>Back to unlock</DockButton>
       </div>
-    );
+      {pinReset}
+    </>);
   }
   return (
-    <form className="vault-card vault-form" onSubmit={(event) => { event.preventDefault(); if (password) onSubmit(password); }}>
-      <h3>Unlock the Vault</h3>
+    <form className="vault-card vault-form" aria-label="Unlock the Vault" onSubmit={(event) => { event.preventDefault(); if (password) onSubmit(password); }}>
       {!brokerAvailable ? <DockNotice tone="warning">The Vault's key service is not running, so the Vault cannot open right now.</DockNotice> : null}
       <label>Master password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
       <DockButton type="submit" icon={Unlock} tone="primary" busy={busy} disabled={busy || !password || !brokerAvailable}>Unlock</DockButton>
-      {hasRecovery ? <DockButton onClick={() => setRecovering(true)} disabled={busy}>Forgot it? Use the recovery key</DockButton> : null}
+      <p className="vault-hint">Your master password never leaves this browser.</p>
+      {hasRecovery ? <DockButton tone="ghost" onClick={() => setRecovering(true)} disabled={busy}>Forgot it? Use the recovery key</DockButton> : null}
     </form>
   );
 }
@@ -229,7 +240,7 @@ function ItemsView({ version, keys, run, confirm, defaults, vaultState, onVaultC
   }, []);
   useEffect(() => { void run(reload, true); }, [reload, version]); // eslint-disable-line react-hooks/exhaustive-deps
   // A login an agent saves while the dock is open shows within 30 s.
-  useEffect(() => { const timer = window.setInterval(() => void reload().catch(() => undefined), 30_000); return () => window.clearInterval(timer); }, [reload]);
+  useEffect(() => startVisiblePoll(() => void reload().catch(() => undefined), 30_000), [reload]);
   const matches = useCallback((text: string) => text.toLowerCase().includes(search.trim().toLowerCase()), [search]);
   const itemIds = useMemo(() => new Set((items ?? []).map((item) => item.id)), [items]);
   const newPassword = useMemo(() => new Map(waiting.filter((entry) => entry.kind === "CHANGE_PASSWORD" && itemIds.has(entry.handle)).reverse().map((entry) => [entry.handle, entry])), [waiting, itemIds]);
@@ -283,11 +294,16 @@ function ItemsView({ version, keys, run, confirm, defaults, vaultState, onVaultC
       <div className="vault-items-bar">
         <DockSearch value={search} onChange={setSearch} label="Search the Vault" placeholder="Search by name or address" />
         <DockButton icon={Plus} tone="primary" onClick={() => setDraft(emptyDraft())}>Add item</DockButton>
-          <DockButton icon={Plus} onClick={() => setDraft(emptyDraft(true))}>Add card</DockButton>
+        <DockButton icon={CreditCard} onClick={() => setDraft(emptyDraft(true))}>Add card</DockButton>
+      </div>
+      <details className="vault-more">
+        <summary>Import and clean up</summary>
+        <div className="vault-form-actions">
           <DockButton icon={FileUp} onClick={() => setImporting(true)}>Import from Chrome</DockButton>
           <DockButton icon={Unlink} disabled={!items.some((item) => !item.card)} onClick={() => setCheckingSites(true)}>Check sites</DockButton>
           <DockButton icon={Trash2} disabled={items.length < 2} onClick={() => void removeDuplicates()}>Remove duplicates</DockButton>
-      </div>
+        </div>
+      </details>
       {accounts.length ? <label className="vault-filter">Google account
         <select value={accountFilter} onChange={(event) => setAccountFilter(event.target.value)}>
           <option value="">All accounts</option>
@@ -301,6 +317,7 @@ function ItemsView({ version, keys, run, confirm, defaults, vaultState, onVaultC
           const problem = vaultInboxRowProblem(entry.id);
           return (
             <li key={entry.id} className="vault-row" data-status="ACTIVE">
+              <span className="vault-mark" aria-hidden="true">{initial(entry.label)}</span>
               <div className="vault-row-main">
                 <strong>{entry.label}</strong>
                 <span className="vault-origins">{entry.origin}</span>
@@ -314,6 +331,7 @@ function ItemsView({ version, keys, run, confirm, defaults, vaultState, onVaultC
           const fresh = newPassword.get(item.id);
           return (
             <li key={item.id} className="vault-row" data-status={item.status}>
+              <span className="vault-mark" aria-hidden="true">{item.card ? <CreditCard /> : initial(item.label)}</span>
               <div className="vault-row-main">
                 <strong>{item.label}</strong>
                 {/* nous_msg:cc5aba71: the login page when the item has one (Shopflix's origin answers 500), else its first origin. */}
@@ -330,12 +348,12 @@ function ItemsView({ version, keys, run, confirm, defaults, vaultState, onVaultC
                 </span>
               </div>
               <div className="vault-row-actions">
-                <DockButton icon={Pencil} aria-label={`Edit ${item.label}`} onClick={() => void run(async () => {
+                <DockIconButton icon={Pencil} label={`Edit ${item.label}`} onClick={() => void run(async () => {
                   const full = (await api.vaultItem(item.id)).item;
                   const secrets = await decryptVaultItem(keys.current!, full);
                   setDraft({ id: item.id, label: item.label, origins: item.origins.join("\n"), loginPage: item.loginPage ?? "", acceptedRisks: item.policy.acceptedOriginRisks, secrets, agentUse: item.policy.agentUse, card: Boolean(item.card), previous: full });
                 })} />
-                <DockButton icon={Trash2} tone="danger" aria-label={`Delete ${item.label}`} onClick={() => void (async () => {
+                <DockIconButton icon={Trash2} tone="danger" label={`Delete ${item.label}`} onClick={() => void (async () => {
                   if (await confirm({ title: `Delete ${item.label}?`, message: "Its encrypted fields are deleted for good.", confirmLabel: "Delete" })) await remove(item.id);
                 })()} />
               </div>
@@ -547,7 +565,7 @@ function SiteCheck({ items, keys, run, confirm, onClose, onDeleted }: {
                 <span className="vault-meta">{siteProblem(results!.get(item.origins[0]!)!)}</span>
               </div>
               <div className="vault-row-actions">
-                <DockButton icon={Trash2} tone="danger" aria-label={`Delete ${item.label}`} onClick={() => void remove([item.id])} />
+                <DockIconButton icon={Trash2} tone="danger" label={`Delete ${item.label}`} onClick={() => void remove([item.id])} />
               </div>
             </li>
           ))}
@@ -685,15 +703,16 @@ function AuditView() {
   );
 }
 
-function SettingsView({ run, confirm, busy, defaults, onDefaultsChange, autoLock, onAutoLockChange, onChangePassword }: {
-  run: Runner; confirm: Confirm; defaults: VaultDefaults; onDefaultsChange: (next: VaultDefaults) => void;
+function SettingsView({ vaultState, run, confirm, busy, defaults, onDefaultsChange, autoLock, onAutoLockChange, onChangePassword }: {
+  vaultState: VaultStateResponse; run: Runner; confirm: Confirm; defaults: VaultDefaults; onDefaultsChange: (next: VaultDefaults) => void;
   busy: boolean; autoLock: VaultAutoLockSettings; onAutoLockChange: (next: VaultAutoLockSettings) => void; onChangePassword: (password: string) => void;
 }) {
   const generator = (patch: Partial<VaultPasswordPolicy>) => onDefaultsChange({ ...defaults, generator: { ...defaults.generator, ...patch } });
   return (
     <div className="vault-settings">
+      <ProtectionPin vaultState={vaultState} />
       <div className="vault-card vault-form">
-        <h3>Auto-lock</h3>
+        <h3><Timer aria-hidden="true" />Auto-lock</h3>
         <label>Lock after inactivity
           <select value={autoLock.idleMinutes} onChange={(event) => onAutoLockChange({ ...autoLock, idleMinutes: Number(event.target.value) })}>
             {VAULT_IDLE_CHOICES.map((minutes) => <option key={minutes} value={minutes}>{minutes === 0 ? "Never" : `${minutes} minute${minutes === 1 ? "" : "s"}`}</option>)}
@@ -702,7 +721,7 @@ function SettingsView({ run, confirm, busy, defaults, onDefaultsChange, autoLock
         <SpaceToggle compact checked={autoLock.lockOnHide} label="Lock when this tab is hidden or the computer sleeps" onChange={(lockOnHide) => onAutoLockChange({ ...autoLock, lockOnHide })} />
       </div>
       <div className="vault-card vault-form" role="region" aria-label="Password generator">
-        <h3>Password generator</h3>
+        <h3><RefreshCw aria-hidden="true" />Password generator</h3>
         <label>Length<input type="number" min={8} max={128} value={defaults.generator.length}
           onChange={(event) => generator({ length: Math.min(128, Math.max(8, Number(event.target.value) || 24)) })} /></label>
         <div className="vault-generator">
@@ -713,7 +732,7 @@ function SettingsView({ run, confirm, busy, defaults, onDefaultsChange, autoLock
         </div>
       </div>
       <details className="vault-card">
-        <summary>Change master password</summary>
+        <summary><Lock aria-hidden="true" />Change master password</summary>
         <p>Your items stay as they are; the recovery key keeps working.</p>
         <PasswordPair busy={busy} submitLabel="Change master password" onSubmit={onChangePassword} />
       </details>
@@ -737,7 +756,7 @@ function TransferReseal({ run, busy }: { run: Runner; busy: boolean }) {
   });
   return (
     <details className="vault-card vault-form">
-      <summary>Move the Vault to another server</summary>
+      <summary><Server aria-hidden="true" />Move the Vault to another server</summary>
       <p>After the new server has the transfer, paste the Vault key from its card.json. The file you get opens only on that server; give it to <code>space-transfer reseal</code> there. Your master password stays the same.</p>
       <label>New server's Vault key<input value={targetKey} onChange={(event) => setTargetKey(event.target.value)} autoComplete="off" spellCheck={false} /></label>
       <DockButton tone="primary" busy={busy} disabled={busy || !targetKey.trim()} onClick={() => void create()}>Create the reseal file</DockButton>
@@ -746,6 +765,14 @@ function TransferReseal({ run, busy }: { run: Runner; busy: boolean }) {
 }
 
 const KEY_HOURS = [[0, "Never"], [1, "1 hour"], [24, "1 day"], [168, "7 days"], [720, "30 days"]] as const;
+function GatewayPoolSelect({ value, onChange }: { value: GatewayFreeKeyProvider | null; onChange(value: GatewayFreeKeyProvider | null): void }) {
+  return (
+    <label>Space Gateway pool<select value={value ?? ""} onChange={(event) => onChange((event.target.value || null) as GatewayFreeKeyProvider | null)}>
+      <option value="">None (a password or another key)</option>
+      {GATEWAY_FREE_KEY_PROVIDERS.map((provider) => <option key={provider} value={provider}>{providerLabel(provider)}</option>)}
+    </select></label>
+  );
+}
 const keyState = (key: VaultHandoffKey) => key.kept ? [`Kept for agents${key.savedBy ? `, saved by ${key.savedBy}` : ""}`,
   key.usedAt ? `last written by ${key.usedByPaneId ?? "an agent"} ${formatUserTime(key.usedAt, { withDate: true })}` : null,
   !key.hasValue ? "expired" : key.expiresAt ? `until ${formatUserTime(key.expiresAt, { withDate: true })}` : null].filter(Boolean).join("; ")
@@ -768,11 +795,12 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
   const [value, setValue] = useState("");
   const [hours, setHours] = useState<number>(0);
   const [kept, setKept] = useState(true);
+  const [gatewayProvider, setGatewayProvider] = useState<GatewayFreeKeyProvider | null>(null);
   const [issued, setIssued] = useState<VaultHandoffKey | null>(null);
   const [copied, setCopied] = useState(false);
   const [search, setSearch] = useState("");
   const [shown, setShown] = useState<Record<string, string>>({});
-  const [editing, setEditing] = useState<{ id: string; label: string; value: string; kept: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; label: string; value: string; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null } | null>(null);
   const [revealEdit, setRevealEdit] = useState(false);
   const reload = useCallback(async () => setKeys((await api.vaultHandoffKeys()).keys), []);
   useEffect(() => { void reload().catch(() => undefined); }, [reload]);
@@ -783,7 +811,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
     event.preventDefault();
     const next = editing!;
     void run(async () => {
-      await api.vaultUpdateHandoffKey(next.id, { label: next.label.trim(), value: next.value, kept: next.kept });
+      await api.vaultUpdateHandoffKey(next.id, { label: next.label.trim(), value: next.value, kept: next.kept, gatewayProvider: next.gatewayProvider });
       hide(next.id); setEditing(null); await reload();
     });
   };
@@ -800,6 +828,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
           <DockIconButton icon={revealEdit ? EyeOff : Eye} label={revealEdit ? "Hide key" : "Show key"} onClick={() => setRevealEdit(!revealEdit)} />
         </div>
         <SpaceToggle compact checked={editing.kept} label="Keep it for every agent" onChange={(kept) => setEditing({ ...editing, kept })} />
+        <GatewayPoolSelect value={editing.gatewayProvider} onChange={(gatewayProvider) => setEditing({ ...editing, gatewayProvider })} />
         <DockButton type="submit" tone="primary" disabled={busy || !editing.label.trim() || !editing.value}>Save</DockButton>
       </form>
     );
@@ -807,25 +836,28 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
   const add = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      const { key } = await api.vaultCreateHandoffKey({ label: label.trim(), value, expiresInHours: hours || null, kept });
-      setIssued(key); setCopied(false); setLabel(""); setValue("");
+      const { key } = await api.vaultCreateHandoffKey({ label: label.trim(), value, expiresInHours: hours || null, kept, gatewayProvider });
+      setIssued(key); setCopied(false); setLabel(""); setValue(""); setGatewayProvider(null);
       await reload();
     });
   };
   return (
     <div className="vault-items">
-      <form className="vault-card" aria-label="New API key for an agent" onSubmit={add}>
-        <h3>Passwords and keys for agents</h3>
-        <p>Server, VM and admin passwords and API keys. A kept one stays here: agents find it by its label and write it into the file it belongs in with <code>space_vault_key_install</code>, and they keep the passwords they receive (a mail, a service) here too. A one-time key goes only to the agent you give its id to and is deleted once written. Space can read these, so keep website logins in Items.</p>
-        {agentAccess ? null : <p className="vault-hint">Agents take keys only while "Agents and Nous can use my Vault" is on (Items).</p>}
-        <label>Label<input value={label} onChange={(event) => setLabel(event.target.value)} maxLength={80} required placeholder="vm_lab_o macOS spaceadmin password" /></label>
-        <label>Key<input type="password" value={value} onChange={(event) => setValue(event.target.value)} maxLength={4096} required autoComplete="off" spellCheck={false} /></label>
-        <SpaceToggle compact checked={kept} label="Keep it for every agent" onChange={setKept} />
-        <label>Expires in<select value={hours} onChange={(event) => setHours(Number(event.target.value))}>
-          {KEY_HOURS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-        </select></label>
-        <DockButton type="submit" icon={Plus} tone="primary" disabled={busy || !label.trim() || !value}>Add key</DockButton>
-      </form>
+      <details className="vault-card">
+        <summary><Plus aria-hidden="true" />Add a password or key</summary>
+        <form className="vault-form" aria-label="New API key for an agent" onSubmit={add}>
+          <p>Server, VM and admin passwords and API keys. A kept one stays here and agents find it by its label. A one-time key goes only to the agent you give its id to and is deleted once written. Space can read these, so keep website logins in Items.</p>
+          {agentAccess ? null : <p className="vault-hint">Agents take keys only while "Agents and Nous can use my Vault" is on (Items).</p>}
+          <label>Label<input value={label} onChange={(event) => setLabel(event.target.value)} maxLength={80} required placeholder="vm_lab_o macOS spaceadmin password" /></label>
+          <label>Key<input type="password" value={value} onChange={(event) => setValue(event.target.value)} maxLength={4096} required autoComplete="off" spellCheck={false} /></label>
+          <SpaceToggle compact checked={kept} label="Keep it for every agent" onChange={setKept} />
+          <GatewayPoolSelect value={gatewayProvider} onChange={setGatewayProvider} />
+          <label>Expires in<select value={hours} onChange={(event) => setHours(Number(event.target.value))}>
+            {KEY_HOURS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          </select></label>
+          <DockButton type="submit" icon={Plus} tone="primary" disabled={busy || !label.trim() || !value}>Add key</DockButton>
+        </form>
+      </details>
       {issued ? (
         <div className="vault-card" role="status" aria-label="Key id for the agent">
           <p>{issued.kept ? <>Agents find <strong>{issued.label}</strong> by its label; its id:</> : <>Give this id to the agent for <strong>{issued.label}</strong>:</>}</p>
@@ -839,6 +871,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
       <ul className="vault-list">
         {listed.map((key) => (
           <li key={key.id} className="vault-row" data-status={!key.hasValue || (key.usedAt && !key.kept) ? "PENDING" : "ACTIVE"}>
+            <span className="vault-mark" aria-hidden="true"><KeyRound /></span>
             <div className="vault-row-main">
               <strong>{key.label}</strong>
               <span className="vault-meta"><code>{key.id}</code> · {keyState(key)}</span>
@@ -850,7 +883,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
                   onClick={() => shown[key.id] !== undefined ? hide(key.id) : void run(async () => { const value = await reveal(key.id); setShown((current) => ({ ...current, [key.id]: value })); })} />
                 <DockIconButton icon={Pencil} disabled={busy} label={`Edit ${key.label}`} onClick={() => void run(async () => {
                   const value = shown[key.id] ?? await reveal(key.id);
-                  setRevealEdit(false); setEditing({ id: key.id, label: key.label, value, kept: key.kept });
+                  setRevealEdit(false); setEditing({ id: key.id, label: key.label, value, kept: key.kept, gatewayProvider: key.gatewayProvider });
                 })} />
               </> : null}
               <DockIconButton icon={Trash2} tone="danger" disabled={busy} label={`Delete the key ${key.label}`} onClick={() => void (async () => {
@@ -877,7 +910,7 @@ function SignupGrants({ run, confirm, busy }: { run: Runner; confirm: Confirm; b
   if (!grants.length) return null;
   return (
     <div className="vault-card" role="region" aria-label="Sign-up grants">
-      <h3>Sign-up grants</h3>
+      <h3><UserCheck aria-hidden="true" />Sign-up grants</h3>
       <p>Older permissions to create accounts on these sites. Agent access already covers sign-ups, so you can revoke them.</p>
       <ul className="vault-list">
         {grants.map((grant) => (

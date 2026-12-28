@@ -3,7 +3,7 @@ import type { Pane } from "@space/contracts";
 import { roomAgentSessionSchema } from "@space/contracts";
 import {
   buildRoomAgentSnapshot, createRoomAgentSnapshotProvider, formatRoomActivityHeadline, formatRoomPaneLines,
-  roomAgentPaneStrip, roomSnapshotFallbackAnswer
+  roomAgentPaneStrip
 } from "../src/room-agent-snapshot.js";
 import type { DashboardActivityDetail } from "../src/agents-dashboard.js";
 
@@ -53,17 +53,16 @@ describe("room agent snapshot", () => {
     });
   });
 
-  it("puts panes that need attention first and keeps compact lines short", () => {
+  it("puts panes that need attention first", () => {
     const snapshot = buildRoomAgentSnapshot("room:alpha1", panes, details);
     const headline = formatRoomActivityHeadline(snapshot);
     expect(headline).toContain("5 open panes");
     expect(headline).toContain("waiting 1 (Bob: Permission prompt)");
     expect(headline).toContain("working 1 (Dana)");
-    const compact = formatRoomPaneLines(snapshot, "compact");
-    expect(compact[0]).toMatch(/^- Bob \[paneId=pane:bob; TERMINAL cli:claude; session=cli_session:bob; model=claude-opus-5-5; minimized\]: WAITING \(Permission prompt\)/);
-    expect(compact[0]).toContain('task "Fix login redirect" — Fixes the redirect loop');
-    expect(compact.every((line) => line.length < 420)).toBe(true);
-    const full = formatRoomPaneLines(snapshot, "full").join("\n");
+    const lines = formatRoomPaneLines(snapshot);
+    expect(lines[0]).toMatch(/^- Bob \[paneId=pane:bob; TERMINAL cli:claude; session=cli_session:bob; model=claude-opus-5-5; minimized\]: WAITING \(Permission prompt\)/);
+    const full = lines.join("\n");
+    expect(full).toContain('task "Fix login redirect"\n  summary: Fixes the redirect loop');
     expect(full).toContain("steps: Read code | Fix redirect");
     expect(full).toContain("cwd: /opt/spaceapp/var/worktrees/space/wt-a");
   });
@@ -74,24 +73,9 @@ describe("room agent snapshot", () => {
     expect(strip[1]).not.toHaveProperty("taskSummary");
     expect(strip[1]).not.toHaveProperty("cwd");
     const session = roomAgentSessionSchema.parse({
-      roomId: "room:alpha1", paneId: null, sessionId: null, threadId: null, status: "IDLE", statusReason: "Ready.", modelId: "m",
-      messages: [], activeMission: null, queuedMissionCount: 0, currentPaneId: null, paneStrip: strip,
-      capabilities: { canSend: true, canStop: false }
+      roomId: "room:alpha1", messages: [], paneStrip: strip
     });
     expect(session.paneStrip?.[1]?.activity).toBe("WAITING");
-  });
-
-  it("answers from the live state when no model replies", () => {
-    const snapshot = buildRoomAgentSnapshot("room:alpha1", panes, details);
-    expect(roomSnapshotFallbackAnswer(snapshot, false)).toBe([
-      "I see 5 open panes: 1 working, 1 waiting, 1 done, 0 idle.",
-      "- **Andy** (BROWSER): open",
-      "- **Bob** (cli:claude): waiting (Permission prompt) — Fix login redirect",
-      "- **Dana** (openai): working",
-      "- **Emma** (cli:codex): done",
-      "- **Finn** (cli:codex): unknown"
-    ].join("\n"));
-    expect(roomSnapshotFallbackAnswer(snapshot, true)).toContain("- **Bob** (cli:claude): περιμένει (Permission prompt) — Fix login redirect");
   });
 
   it("caches briefly per room and falls back to pane metadata when activity cannot be read", async () => {

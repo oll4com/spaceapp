@@ -75,7 +75,7 @@ describe("AppVersionMeta", () => {
     render(<AppVersionMeta />);
     const update = screen.getByText(/Update available: v0\.1\.17/);
     expect(update.closest("a")!.getAttribute("href")).toBe("https://github.com/oll4com/spaceapp/releases");
-    expect(screen.getByText("v0.1.17").closest("a")!.getAttribute("href")).toBe(
+    expect(screen.getByText("v0.1.16").closest("a")!.getAttribute("href")).toBe(
       "https://github.com/oll4com/spaceapp/releases",
     );
   });

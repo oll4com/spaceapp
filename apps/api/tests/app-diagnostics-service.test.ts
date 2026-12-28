@@ -534,7 +534,9 @@ describe("AppDiagnosticsService", () => {
     expect(first.notice).toContain("nous-android 0.6.13 (613), Pixel 8, Android 15");
     expect(first.notice).toContain("No handshake");
     expect(first.notice).toContain("12:01 WG handshake failed: timeout");
-    expect(first.notice).not.toContain("tunnel up");
+    const long = await service.createSupportReport("user:c", { ...input, logText: `first line\n${"later line\n".repeat(5)}` });
+    expect(long.notice).toContain("later line");
+    expect(long.notice).not.toContain("first line");
     const again = await service.createSupportReport("user:a", { ...input, logText: "other" });
     expect(again).toMatchObject({ created: false, report: { reportId: first.report.reportId, logText: first.report.logText } });
     const otherUser = await service.createSupportReport("user:b", input);

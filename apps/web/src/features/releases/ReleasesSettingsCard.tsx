@@ -2,6 +2,8 @@ import type { DeployQueueTicket, ReleaseActionResponse, ReleasesReport } from "@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api.js";
 import { RefreshCw } from "../ui-theme/app-icons.js";
+import { useUiText } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "../deploy-queue/deploy-queue.css";
 import "./releases.css";
 
@@ -27,6 +29,7 @@ function promotionState(ticket: DeployQueueTicket | null): { tone: string; label
 }
 
 export function ReleasesSettingsCard({ client = api }: { client?: ReleasesClient }) {
+  const t = useUiText();
   const [report, setReport] = useState<ReleasesReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -44,8 +47,7 @@ export function ReleasesSettingsCard({ client = api }: { client?: ReleasesClient
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), REFRESH_MS);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), REFRESH_MS);
   }, [load]);
 
   const run = useCallback(async (action: () => Promise<ReleaseActionResponse>) => {
@@ -67,7 +69,7 @@ export function ReleasesSettingsCard({ client = api }: { client?: ReleasesClient
   if (!report) {
     return (
       <section className="releases-card" aria-label="Releases">
-        {error ? <div className="releases-error" role="alert">{error}</div> : <div className="releases-muted">Loading releases…</div>}
+        {error ? <div className="releases-error" role="alert">{t(error)}</div> : <div className="releases-muted">{t("Loading releases…")}</div>}
       </section>
     );
   }
@@ -75,7 +77,7 @@ export function ReleasesSettingsCard({ client = api }: { client?: ReleasesClient
   if (!report.available) {
     return (
       <section className="releases-card" aria-label="Releases">
-        <div className="releases-muted">There is no dev instance on this server. Changes deploy straight to this instance.</div>
+        <div className="releases-muted">{t("There is no dev instance on this server. Changes deploy straight to this instance.")}</div>
       </section>
     );
   }
@@ -95,18 +97,18 @@ export function ReleasesSettingsCard({ client = api }: { client?: ReleasesClient
         <div className="releases-version">
           <span className="releases-dot tone-ok" aria-hidden="true" />
           <div className="releases-version-copy">
-            <div className="releases-version-name">Stable · your everyday Space</div>
-            <div className="releases-muted">The version you work in.</div>
+            <div className="releases-version-name">{t("Stable · your everyday Space")}</div>
+            <div className="releases-muted">{t("The version you work in.")}</div>
           </div>
           <code title={report.stable.commit ?? undefined}>{short(report.stable.commit)}</code>
         </div>
         <div className="releases-version">
           <span className="releases-dot tone-warn" aria-hidden="true" />
           <div className="releases-version-copy">
-            <div className="releases-version-name">Dev · the test copy</div>
+            <div className="releases-version-name">{t("Dev · the test copy")}</div>
             <div className="releases-muted">
-              {report.defaultTarget === "dev" ? "Agent changes land here first." : "Agent changes go straight to stable."}{" "}
-              <a href={report.dev.url} target="_blank" rel="noopener noreferrer">Open dev</a>
+              {t(report.defaultTarget === "dev" ? "Agent changes land here first." : "Agent changes go straight to stable.")}{" "}
+              <a href={report.dev.url} target="_blank" rel="noopener noreferrer">{t("Open dev")}</a>
             </div>
           </div>
           <code title={report.dev.commit ?? undefined}>{short(report.dev.commit)}</code>
@@ -115,49 +117,49 @@ export function ReleasesSettingsCard({ client = api }: { client?: ReleasesClient
 
       <div className="releases-status">
         {promotion && report.promotion ? (
-          <span className={`deploy-queue-chip tone-${promotion.tone}`} title={report.promotion.note ?? undefined}>{promotion.label}</span>
-        ) : <div className="releases-muted">No promotion yet.</div>}
-        <button type="button" className="deploy-queue-refresh" onClick={() => void load()} aria-label="Refresh releases" title="Refresh">
+          <span className={`deploy-queue-chip tone-${promotion.tone}`} title={report.promotion.note ?? undefined}>{t(promotion.label)}</span>
+        ) : <div className="releases-muted">{t("No promotion yet.")}</div>}
+        <button type="button" className="deploy-queue-refresh" onClick={() => void load()} aria-label={t("Refresh releases")} title={t("Refresh")}>
           <RefreshCw size={14} aria-hidden="true" />
         </button>
       </div>
-      {error ? <div className="releases-error" role="alert">{error}</div> : null}
-      {message ? <div role="status" className="releases-message">{message}</div> : null}
+      {error ? <div className="releases-error" role="alert">{t(error)}</div> : null}
+      {message ? <div role="status" className="releases-message">{t(message)}</div> : null}
 
       <div className="releases-pending-block">
-        <h4>On dev, not yet on stable ({report.pendingCount})</h4>
+        <h4>{t("On dev, not yet on stable ({count})", { count: report.pendingCount })}</h4>
         {report.pending.length ? (
           <ul className="releases-pending">
             {report.pending.map((change) => <li key={change.commit}>{change.summary}</li>)}
           </ul>
-        ) : <div className="releases-muted">Nothing is waiting.</div>}
+        ) : <div className="releases-muted">{t("Nothing is waiting.")}</div>}
       </div>
 
       {confirming ? (
         <div className="releases-confirm" role="group" aria-label="Confirm promotion">
           <div>
-            Stable builds and restarts once (about 5 minutes). CLI sessions keep running, and a failed check rolls stable back
-            automatically. Promote {report.pendingCount} change{report.pendingCount === 1 ? "" : "s"} now?
+            {t("Stable builds and restarts once (about 5 minutes). CLI sessions keep running, and a failed check rolls stable back automatically.")}{" "}
+            {t(report.pendingCount === 1 ? "Promote 1 change now?" : "Promote {count} changes now?", { count: report.pendingCount })}
           </div>
           <div className="releases-actions">
             <button type="button" className="releases-primary" disabled={busy} onClick={() => void run(() => client.promoteRelease())}>
-              {busy ? "Promoting…" : "Promote now"}
+              {t(busy ? "Promoting…" : "Promote now")}
             </button>
-            <button type="button" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
+            <button type="button" disabled={busy} onClick={() => setConfirming(false)}>{t("Cancel")}</button>
           </div>
         </div>
       ) : (
         <div className="releases-actions">
           <button type="button" className="releases-primary" disabled={Boolean(blocked) || busy} onClick={() => setConfirming(true)}>
-            Promote dev to stable
+            {t("Promote dev to stable")}
           </button>
-          {blocked ? <div className="releases-muted">{blocked}</div> : null}
+          {blocked ? <div className="releases-muted">{t(blocked)}</div> : null}
         </div>
       )}
 
       {report.hotfixes.length ? (
         <div className="releases-pending-block">
-          <h4>Urgent fixes waiting for your approval</h4>
+          <h4>{t("Urgent fixes waiting for your approval")}</h4>
           <ul className="releases-hotfixes">
             {report.hotfixes.map((hotfix) => (
               <li key={hotfix.id} className="releases-hotfix">
@@ -166,7 +168,7 @@ export function ReleasesSettingsCard({ client = api }: { client?: ReleasesClient
                   <div className="releases-muted"><code>{hotfix.sha.slice(0, 10)}</code> · {hotfix.branch}</div>
                 </div>
                 <button type="button" disabled={busy || !report.managedHere} onClick={() => void run(() => client.approveHotfix(hotfix.id))}>
-                  Approve
+                  {t("Approve")}
                 </button>
               </li>
             ))}

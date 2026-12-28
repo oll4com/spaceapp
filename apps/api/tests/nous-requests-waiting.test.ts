@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderNousWorld } from "../src/nous/digest.js";
-import { createRequestWaitAlerts, NOUS_OPERATOR_WAIT_MS, openedPaneId, operatorWaitOf, operatorWaitsFrom, queuedTexts, renderRequestsWaiting, requestScheduleOf, requestWaitLine, waitingRequestsOf, waitsBehindBusyPane,
+import { createRequestWaitAlerts, NOUS_OPERATOR_WAIT_MS, operatorWaitOf, operatorWaitsFrom, queuedTexts, renderRequestsWaiting, requestScheduleOf, requestWaitLine, waitingRequestsOf, waitsBehindBusyPane,
   type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "../src/nous/requests-waiting.js";
 
 const now = Date.parse("2026-10-31T04:00:00.000Z");
@@ -126,13 +126,6 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
     expect(lines).toHaveLength(2);
   });
 
-  it("reads the moved-to pane's id before a trailing memory note (step log 11/12: 4 moves failed, their panes never prompted)", () => {
-    expect(openedPaneId("Opened 1 pane: Leo (pane:1x_ZCauQ1_vr). They connect in a few seconds.\n\nFrom your memory (operator 11/12: reasoning on Auto, you choose it): set it with space_set_pane_model {modelId, reasoningEffort}."))
-      .toBe("pane:1x_ZCauQ1_vr");
-    expect(openedPaneId("Closed Max (pane:max00001) to free a slot.\nOpened 1 pane: Eva (pane:eva00001). They connect in a few seconds.")).toBe("pane:eva00001");
-    expect(openedPaneId("Room Dino is capped at 16 active panes.")).toBeNull();
-  });
-
   it("moves a request's queued text to a new pane itself after 3 min behind a busy pane (operator 16/11 05:42Z «αμεσως νεο pane»)", async () => {
     const lines: string[] = [];
     const moves: Array<{ pane?: string; id: string; prompt: string }> = [];
@@ -164,6 +157,20 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
     await refused(owner);
     expect(lines[1]).toContain("; Space could not move it: Room Dino is capped at 16 active panes. No other room has a free slot.: open a new pane for it now (space_open_panes)");
     expect(lines[1]).toContain("cancel the text queued for Dino/Cody (space_execute {\"kind\":\"watch\",\"operation\":\"cancel\",\"id\":\"control_schedule:fg\"})");
+  });
+
+  it("says why a queued text could not move: the move failed, or no schedule names the request", async () => {
+    const lines: string[] = [];
+    let moves = 0;
+    const alertsFor = (schedules: Array<{ id: string; text: string; prompt: string }>) => createRequestWaitAlerts({ notice: async (_owner, _key, line) => { lines.push(line); },
+      move: async () => { moves += 1; throw new Error("The pane host did not answer."); },
+      waits: async () => ({ requests: [{ key: "request-done:open:fg", messageId: "nous_msg:236c7dd4aa", summary: "FutureGrid", pane: "pane:cody0001", openedAt: minutesAgo(30) }],
+        now: now + 60_000, words: () => null, pane: () => ({ label: "Dino/Cody", status: "working", since: minutesAgo(40) }), queued: () => ({ at: minutesAgo(2), schedules }) }) });
+    await alertsFor([{ id: "control_schedule:fg", text: "Apply to FutureGrid\nnous_msg:236c7dd4aa", prompt: "Apply to FutureGrid" }])(owner);
+    expect(lines[0]).toContain("; Space could not move it: The pane host did not answer.");
+    await alertsFor([{ id: "control_schedule:other", text: "HOLD note", prompt: "HOLD note" }])(owner);
+    expect(lines[1]).toContain("; Space could not move it: no queued schedule names this request, so its text is not known");
+    expect(moves).toBe(1);
   });
 
   it("sits right after the goals in the world, in the part never cut", () => {

@@ -45,3 +45,11 @@ it("shows check details even when a stored runtime row is missing or partial", a
   expect(await screen.findByText("Codex CLI")).toBeTruthy();
   expect(screen.getByText("cli:gemini")).toBeTruthy();
 });
+it("starts from a new check instead of offering a day-old plan", async () => {
+  const old = { ...plan, updatedAt: new Date(Date.now() - 2 * 86_400_000).toISOString() };
+  const client = { listCliMaintenanceRuns: vi.fn(async () => ({ data: [old] })), createMaintenancePlan: vi.fn(), applyMaintenancePlan: vi.fn() };
+  render(<RecommendedMaintenance client={client} onBusyChange={() => {}} />);
+  await act(async () => {});
+  expect(client.listCliMaintenanceRuns).toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /Confirm/ })).toBeNull();
+});

@@ -143,6 +143,33 @@ describe("release trains", () => {
     expect(await changeReleaseTrain(repo, nous({ op: "publishing" }), self(jack))).toMatchObject({ status: "PUBLISHING" });
   });
 
+  it("counts a case as skipped only on a recent message the operator wrote to Nous, and shows it (nous_msg:c8ef04f25e7a4c6d8672eeb4)", async () => {
+    const repo = new InMemoryControlRepository();
+    const nous = (input: Record<string, unknown>) => op({ product: "nous-app", ...input });
+    await changeReleaseTrain(repo, nous({ op: "open", version: "0.7.8" }), agent(jack));
+    await changeReleaseTrain(repo, nous({ op: "candidate", sourceSha: "135bb6329b" }), self(jack));
+    await changeReleaseTrain(repo, nous({ op: "approve" }), { ...agent(null), operatorApproved: true });
+    const row = (id: string, person = true, ageMs = 0) => ({ id, person, createdAt: new Date(Date.now() - ageMs).toISOString() });
+    const messages = async (owner: string) => owner === "user:operator" ? [row("nous_msg:skip0001"), row("nous_msg:robot001", false), row("nous_msg:old00001", true, 49 * 3_600_000)] : [];
+    const captain = { ...self(jack), orders: { owner: "user:operator", messages } };
+    const lab = (gmailConsent: unknown, chat = true) => nous({ op: "lab", sourceSha: "135bb6329b", lab: { acceptanceSha256: "a".repeat(64), allCasesPass: false, freshInstall: true, ciGreen: false,
+      versionVerified: false, rollbackKeepsData: true, warm: "NONE", previousVersion: "0.7.7", realPhone: { device: "public-host", report: "reports/x",
+        cases: { signIn: true, chat, gmailConsent, photo: true, youtube: true, notification: true, decisionApproval: true, firstAnswerUnder10s: true } } } });
+
+    expect(() => lab("SKIPPED")).toThrow();
+    for (const id of ["nous_msg:unknown1", "nous_msg:robot001", "nous_msg:old00001"]) await expect(changeReleaseTrain(repo, lab(id), captain)).rejects.toThrow("is not a message the operator wrote");
+    await expect(changeReleaseTrain(repo, lab("nous_msg:skip0001"), self(jack))).rejects.toThrow("is not a message the operator wrote");
+    await expect(changeReleaseTrain(repo, lab("nous_msg:skip0001"), { ...captain, orders: { owner: "user:other", messages } })).rejects.toThrow("is not a message the operator wrote");
+
+    // A skip covers its own case only: another failed case still stops the release.
+    let train = await changeReleaseTrain(repo, lab("nous_msg:skip0001", false), captain);
+    expect((await releaseTrainLines([train], async () => true)).join("\n")).toContain("FAIL chat, SKIPPED by the operator gmailConsent (nous_msg:skip0001)");
+    await expect(changeReleaseTrain(repo, nous({ op: "publishing" }), captain)).rejects.toThrow("device-proof gate failed on public-host: chat.");
+    train = await changeReleaseTrain(repo, lab("nous_msg:skip0001"), captain);
+    expect((await releaseTrainLines([train], async () => true)).join("\n")).toContain("every other case PASS, SKIPPED by the operator gmailConsent (nous_msg:skip0001)");
+    expect(await changeReleaseTrain(repo, nous({ op: "publishing" }), captain)).toMatchObject({ status: "PUBLISHING" });
+  });
+
   // 1.2.0 (10/11): the captain pane closed, so no one could record the lab proof or publish.
   it("lets Nous or the Room Agent, never a pane for itself, name a new captain and keeps contributors, candidate and approval", async () => {
     const repo = new InMemoryControlRepository();

@@ -28,16 +28,19 @@ export interface PaneReportRouteDependencies {
 }
 
 /** Binds an open plan to the pane reporting work on it and records the reported step and percent on it; a closed, missing or managed plan stays as it is. */
-export async function bindReportedPlan(store: PaneReportRouteDependencies["store"], owner: string, planId: string, pane: Pane, report: { status: string; step?: number; percent?: number } = { status: "progress" }): Promise<void> {
+export async function bindReportedPlan(store: PaneReportRouteDependencies["store"], owner: string, planId: string, pane: Pane, report: { status: string; step?: number; percent?: number; left?: string[] } = { status: "progress" }): Promise<void> {
   const plan = await store.getClipboardItem(owner, planId);
   if (!plan || plan.source !== "PLAN" || plan.isCompleted || plan.executionStatus === "COMPLETED") return;
   // Operator 15/12: a pane's --step/--percent reached Nous only, the plan stayed PLANNED at 0% while its steps were done.
-  const steps = plan.steps ?? [], step = report.step !== undefined && steps.some((entry) => entry.order === report.step) ? report.step : undefined;
+  const steps = plan.steps ?? [], step = steps.find((entry) => entry.order === report.step);
+  // 22/12: a progress at 40% closed step 4 of g8S69Tp0HRwg twice. Only a done with nothing left and no lower percent, or a progress at 100%, closes a step (23/12, operator: what is left keeps it open, at 100% too; a done at 40% closed step 38 of G4TViMv5ia8q, a daily count with days left step 7 of USQ6ktIIN_1D); other progress only starts a pending one (an explicit started may reopen a closed one).
+  const stepStatus = (report.status === "done" && !report.left?.length && (report.percent ?? 100) === 100) || (report.status === "progress" && report.percent === 100) ? "COMPLETED" as const
+    : report.status === "started" || step?.status === "PENDING" ? "IN_PROGRESS" as const : undefined;
   const update = {
     ...(plan.paneId !== pane.id ? { paneId: pane.id, roomId: pane.roomId, paneTitle: pane.paneName ?? pane.title } : {}),
     // A report never closes a plan: closing stays an explicit plan-progress 100 or the operator's act.
     ...(report.percent !== undefined && !steps.length && report.percent !== plan.progressPercentage ? { progressPercentage: Math.min(report.percent, 99) } : {}),
-    ...(step !== undefined ? { stepUpdate: { stepIdOrOrder: step, status: report.status === "started" ? "IN_PROGRESS" as const : "COMPLETED" as const } } : {}),
+    ...(step && stepStatus ? { stepUpdate: { stepIdOrOrder: step.order, status: stepStatus } } : {}),
     ...(plan.executionStatus === "PLANNED" ? { executionStatus: "IN_PROGRESS" as const } : {})
   };
   if (!Object.keys(update).length) return;
@@ -64,7 +67,9 @@ export function registerPaneReportRoutes(app: FastifyInstance, deps: PaneReportR
     // W47 step 3 (Idle open browsers): not awaited, the agent's report never waits on a Browser Host stop.
     if (input.status === "done" || input.status === "failed") void deps.workEnded?.(pane.id).catch((error: unknown) => request.log.warn({ err: error, paneId: pane.id }, "Own browsers could not be released."));
     // The stored summary, redacted: what Nous will read.
-    return reply.code(201).send({ id: report.id, at: report.at, status: report.status, summary: report.summary });
+    // 22/12: two panes of a Keep Nous out room read "Reported to Nous" and waited for a Nous that never saw their ask (wiring.ts reportNotice).
+    return reply.code(201).send({ id: report.id, at: report.at, status: report.status, summary: report.summary,
+      ...(room.nousExcluded ? { notDelivered: `Nous did not get it: room ${room.name} has "Keep Nous out" on, so Nous never answers here. Do not wait for it; tell the operator in your reply what you need from Nous.` } : {}) });
   });
   // The record is the server's: stamped with the token's own pane and session, under the room's owner; never written by Nous.
   app.post(cliTestResourcePath, deps.routeOptions, async (request, reply) => {

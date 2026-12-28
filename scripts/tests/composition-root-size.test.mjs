@@ -6,6 +6,7 @@ import test from "node:test";
 // (docs/quality/domain-boundaries.md). After an extraction, lower the budget in
 // docs/quality/composition-root-budget.json to the new size. The three big Nous files are held the same way
 // (plan clipboard:ZejoseH6JnBe, docs/agents/context-economy.md): new Nous logic gets its own file under apps/api/src/nous/.
+// So are the store, its Postgres adapter, the shared schemas, TerminalPane.tsx and live-session.ts (plan clipboard:NtzEOzE3Ew00 step 22, 23/12).
 const root = new URL("../../", import.meta.url);
 const budget = JSON.parse(readFileSync(new URL("docs/quality/composition-root-budget.json", root), "utf8"));
 

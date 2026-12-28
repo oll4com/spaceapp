@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import type { SpaceStore } from "@space/runtime";
 import { optionalModuleIds, type OptionalModuleId } from "../src/config.js";
-import { MODULES, nextModules, registerModuleRoutes, storedModules } from "../src/module-registry.js";
+import { MODULES, modulesChangeable, nextModules, registerModuleRoutes, storedModules } from "../src/module-registry.js";
 
 const root = new URL("../../..", import.meta.url).pathname;
 const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
@@ -93,6 +93,18 @@ describe("module changes", () => {
     expect((await server.server.inject({ method: "PUT", url: "/api/admin/modules/design", payload: { enabled: true } })).statusCode).toBe(409);
     expect(server.settings).toEqual({});
     expect(server.restart).not.toHaveBeenCalled();
+  });
+
+  it("a public install changes modules from Settings unless it names them itself; a Nous Cloud box and other servers never do", async () => {
+    const install = { SPACE_PUBLIC_DISTRIBUTION: "true", SPACE_OPTIONAL_MODULES: "none" };
+    const changed = await app(install);
+    expect((await changed.server.inject({ method: "PUT", url: "/api/admin/modules/design", payload: { enabled: true } })).json()).toEqual({ restarting: true, modules: ["design"] });
+    expect([...await storedModules(changed.store) ?? []]).toEqual(["design"]);
+    expect((await changed.server.inject({ method: "PUT", url: "/api/admin/modules/design", payload: { enabled: true }, headers: { "x-role": "USER" } })).statusCode).toBe(403);
+    expect(modulesChangeable({ SPACE_PUBLIC_DISTRIBUTION: "true" })).toBe(true);
+    for (const named of ["all", "job-copilot,games"]) expect(modulesChangeable({ ...install, SPACE_OPTIONAL_MODULES: named }), named).toBe(false);
+    expect(modulesChangeable({ ...install, SPACE_NOUS_CLOUD_GATEWAY_URL: "https://box.example", SPACE_NOUS_CLOUD_GATEWAY_KEY_FILE: "/run/key" })).toBe(false);
+    expect(modulesChangeable({ SPACE_OPTIONAL_MODULES: "none" })).toBe(false);
   });
 
   it("a saved id this version no longer knows is dropped", async () => {

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { CopilotRunStart, CopilotRunStarter } from "@space/contracts";
+import type { CopilotNextStart, CopilotRunStart, CopilotRunStarter } from "@space/contracts";
+import { relativeTime } from "../job-apply-pane/QueueTab.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { PanelRight, Play, Square } from "../ui-theme/app-icons.js";
 
@@ -32,10 +33,37 @@ export interface CopilotStatusProps {
   needsControls?: string;
   /** Operator 19/12: who started or resumed the active run, and when. */
   started?: CopilotRunStart | null;
+  /** When the idle copilot starts next on its own, and for what. */
+  next?: CopilotNextStart | null;
+  /** The newest activity: what the copilot does now, or did last. */
+  now?: { message: string; createdAt: string } | null;
 }
 
 const STARTED_BY: Record<CopilotRunStarter, string> = { OPERATOR: "by you {time}", SPACE_CONTROL: "by Space Control {time}", AGENT: "by an agent {time}",
   SCHEDULE: "by the schedule {time}", NEW_MAIL: "by new mail {time}", BRIEF: "by a brief {time}" };
+
+const NEXT_START: Record<CopilotNextStart["reason"], string> = { FOLLOW_UP: "next: follow-ups {time}", JOB_HUNT: "next: job hunt {time}",
+  SCHEDULED_POST: "next: scheduled post {time}", DAILY_SORT: "next: daily sort {time}" };
+/** The time, with its date when it is not today. */
+const nextTime = (at: Date) => at.toLocaleString([], { hour: "2-digit", minute: "2-digit", ...(at.toDateString() === new Date().toDateString() ? {} : { day: "numeric", month: "short" }) });
+
+/** What starts each copilot besides its run route, which takes the operator, Space Control and agents alike (`requestRunStarter`). */
+export const OWN_STARTERS = {
+  FREELANCE: ["SCHEDULE"], JOB: ["SCHEDULE"], MARKETING: ["SCHEDULE"],
+  // New mail and hand-offs (`autostart`), and the daily sort (`dailyRun`).
+  MAIL: ["NEW_MAIL", "SCHEDULE"],
+  // Its watch pass types a kickoff only for briefs and the answers to its own questions and reviews.
+  MONITORING: ["BRIEF"],
+  // Its watch pass also starts an idle agent for new findings and hosts due a check.
+  SECURITY: ["BRIEF", "SCHEDULE"]
+} satisfies Record<string, CopilotRunStarter[]>;
+
+/** Setup's line on who can start the copilot, in the pill's words. */
+export function CopilotStarters({ copilot }: { copilot: keyof typeof OWN_STARTERS }) {
+  const language = useUiLanguage();
+  const starters: CopilotRunStarter[] = ["OPERATOR", "SPACE_CONTROL", "AGENT", ...OWN_STARTERS[copilot]];
+  return <p className="jc-muted">{uiText(language, "It can be started:")} {starters.map((by) => uiText(language, STARTED_BY[by], { time: "" }).trim()).join(" · ")}</p>;
+}
 
 /** The copilot's Paused flag: the operator's Stop sets it, Start clears it (nothing starts the copilot by itself while it is set). */
 export interface CopilotPausedProps { checked: boolean; disabled?: boolean; onChange(checked: boolean): unknown }
@@ -105,6 +133,8 @@ export function CopilotCommandBar({ ariaLabel, layout, agent, status, run, pause
           <span className="jc-run-label">{off ? t("Stopped") : status.label}</span>
           {status.started && !off ? <span className="jc-run-queue" data-started-by={status.started.by} title={t("Who started this run, and when")}>
             {t(STARTED_BY[status.started.by], { time: new Date(status.started.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</span> : null}
+          {status.next && !off && run.state === "IDLE" && Date.parse(status.next.at) > Date.now() ? <span className="jc-run-queue" data-next-start={status.next.reason} title={t("When its schedule starts the copilot next")}>
+            {t(NEXT_START[status.next.reason], { time: nextTime(new Date(status.next.at)) })}</span> : null}
           {status.details}
           {needs ? (status.onNeedsYou
             ? <button type="button" className="jc-run-needs" aria-expanded={status.needsExpanded} aria-controls={status.needsControls} title={status.needsTitle} onClick={status.onNeedsYou}>{needsText}</button>
@@ -123,6 +153,7 @@ export function CopilotCommandBar({ ariaLabel, layout, agent, status, run, pause
           ) : null}
         </div>
       </div>
+      {status.now ? <p className="jc-bar-now" title={status.now.message}><time dateTime={status.now.createdAt}>{relativeTime(status.now.createdAt, Date.now(), language)}</time> {status.now.message}</p> : null}
     </header>
   );
 }

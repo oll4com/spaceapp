@@ -15,7 +15,7 @@ export function sentMailReask(ask: { body: string; action: NousDecisionAction | 
   const to = ask.action ? recipients(ask.action) : "";
   if (!to) return null;
   const body = ask.body.toLowerCase();
-  return decisions.find((earlier) => earlier.status === "APPROVED" && !!earlier.action && recipients(earlier.action) === to && /^Sent /.test(earlier.outcome ?? "")
+  return decisions.find((earlier) => earlier.status === "APPROVED" && !!earlier.action && recipients(earlier.action) === to && earlier.outcomeCode === "OK"
     && now - Date.parse(earlier.answeredAt ?? earlier.createdAt) <= SENT_MAIL_REASK_MS
     && !body.includes(earlier.id.slice(earlier.id.indexOf(":") + 1, earlier.id.indexOf(":") + 9).toLowerCase())) ?? null;
 }

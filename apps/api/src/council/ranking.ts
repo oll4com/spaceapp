@@ -53,11 +53,11 @@ export function consensusLine(entry: CouncilRankingEntry): string {
 
 export const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
 
-const MODEL_NAMES = /\b(?:anthropic|claude(?:\s+code)?|opus|sonnet|haiku|fable|openai|chat\s?gpt|gpt[-\s]?[0-9][\w.-]*|codex|astra|gemini|google\s+deepmind|deepmind|bard|deepseek|qwen|kimi|grok|llama|mistral|opencode)\b/gi;
+const MODEL_NAMES = /https?:\/\/\S+|\b(?:anthropic|claude(?:\s+code)?|opus|sonnet|haiku|fable|openai|chat\s?gpt|gpt[-\s]?[0-9][\w.-]*|codex|astra|gemini|google\s+deepmind|deepmind|bard|deepseek|qwen|kimi|grok|llama|mistral|opencode)\b(?!\.[a-z])/gi;
 
-/** Removes who-wrote-it hints ("As Claude, …") so the merge and the reviews stay anonymous. */
+/** Removes who-wrote-it hints ("As Claude, …") so the merge and the reviews stay anonymous; links and site names stay whole. */
 export function anonymizeModelText(text: string): string {
-  return text.replace(MODEL_NAMES, "a model");
+  return text.replace(MODEL_NAMES, (match) => match.includes("://") ? match : "a model");
 }
 
 /** Email addresses and phone numbers never leave in the coordinator's draft of the personal context. */

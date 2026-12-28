@@ -26,9 +26,11 @@ function codeLocation(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const path = value.split(/[?#]/, 1)[0] ?? "";
   // Only Space build/source locations and Node's own frames are useful for symbolication.
+  // format: file-path
   const match = path.match(/(?:^|\/)((?:apps|packages)\/[a-z-]+\/(?:src|dist)\/[A-Za-z0-9_./-]+\.[cm]?[jt]sx?|assets\/[A-Za-z0-9_-]+\.js)$/);
   if (match && !match[1]?.split("/").includes("..")) return `app:///${match[1]}`;
   // A packaged desktop runs from <install>/resources/app.asar/dist/...: keep only the part inside the archive.
+  // format: file-path
   const asar = path.match(/\/app\.asar\/(dist\/(?:main|shared)\/[A-Za-z0-9_./-]+\.js)$/);
   if (asar && !asar[1]?.split("/").includes("..")) return `app:///apps/desktop/${asar[1]}`;
   return /^node:[a-z_]+(?:\/[a-z_]+)*$/.test(path) ? path : undefined;

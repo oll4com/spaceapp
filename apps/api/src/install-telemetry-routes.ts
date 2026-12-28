@@ -32,7 +32,8 @@ export function summarizeInstallPings(log: string, now = Date.now()): Omit<Syste
   const rows = new Map<string, SystemAnalyticsInstall>();
   const activeDays = new Map<string, Set<string>>();
   let unlinkedFirstAnswers = 0;
-  const pings = log.split("\n").flatMap((line) => {
+  // Also split where a record starts (install-ping.php writes "t" first): a disk-full write left half a line that the next ping joined (2026-12-14).
+  const pings = log.split(/\n|(?=\{"t":")/).flatMap((line) => {
     try {
       const ping = JSON.parse(line) as Ping;
       return ping && typeof ping.uid === "string" && typeof ping.t === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(ping.t) ? [ping] : [];

@@ -5,7 +5,7 @@ import type {
   GatewayHeadroomHistory, GatewayHeadroomLifetime, GatewayHeadroomSession, GatewayAnthropicAdminStatus, GatewayAnthropicBillingReport, GatewayApiKeyProvider,
   GatewayPoolModels, GatewayAzureLimits, GatewayFreeLedger
 } from "@space/contracts";
-import { api } from "../../api.js";
+import { api, SpaceApiError } from "../../api.js";
 import { announceGatewaySettings } from "./gateway-settings-events.js";
 import { fetchSharedQuotaMetrics } from "../desktop-widgets/shared-quota-cache.js";
 
@@ -147,5 +147,6 @@ export const defaultGatewayClient: SpaceGatewayClient = {
 };
 
 export function errorText(reason: unknown, fallback: string) {
+  if (reason instanceof SpaceApiError && reason.plainMessage) return reason.plainMessage;
   return reason instanceof Error && reason.message ? reason.message : fallback;
 }

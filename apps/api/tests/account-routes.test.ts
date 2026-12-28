@@ -38,7 +38,7 @@ async function appWith(options: { headless: boolean; tenant: string | null; life
   return app;
 }
 function headers(role: "USER" | "ADMIN" = "USER") {
-  const session = signSession({ id: "user:alice", email: "alice@example.test", role }, sessionSecret);
+  const session = signSession({ id: role === "ADMIN" ? "user:admin" : "user:alice", email: `${role.toLowerCase()}@example.test`, role }, sessionSecret);
   return { cookie: `space_session=${session}`, [csrfHeaderName]: createCsrfToken(session, sessionSecret)! };
 }
 

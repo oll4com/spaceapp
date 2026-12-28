@@ -78,6 +78,7 @@ describe("PostgresSpaceStore clipboard history", () => {
       "BEGIN",
       "SELECT pg_advisory_xact_lock(hashtext($1))",
       "INSERT INTO",
+      "SELECT id,",
       "DELETE FROM",
       "COMMIT"
     ]);
@@ -87,6 +88,7 @@ describe("PostgresSpaceStore clipboard history", () => {
     expect(insert?.values).toContain("fallback");
     const prune = pool.calls.find((call) => call.sql.includes("DELETE FROM clipboard_items"))?.sql;
     expect(prune).toContain("LIMIT 100");
+    expect(prune).toContain("last_used_at < now() - make_interval(days => CASE WHEN id = $2 THEN 0 ELSE 90 END)");
     expect(prune).toContain("source IN ('COPY', 'PASTE')");
   });
 
@@ -97,6 +99,9 @@ describe("PostgresSpaceStore clipboard history", () => {
     expect(await store.listClipboardItems("user:one", { q: "fall", source: "AGENT_NOTE", page: 1, pageSize: 25 }))
       .toEqual({ items: [clipboardRow], total: 1 });
     expect(await store.getClipboardItem("user:one", clipboardRow.id)).toEqual(clipboardRow);
+    expect(await store.listPlanProgress("user:one", [])).toEqual([]);
+    await store.listPlanProgress("user:one", [clipboardRow.id, "clipboard:other"]);
+    expect(pool.calls.at(-1)?.values).toEqual(["user:one", [clipboardRow.id, "clipboard:other"]]);
     expect(await store.deleteClipboardItem("user:one", clipboardRow.id)).toEqual(clipboardRow);
     expect(await store.clearClipboardItems("user:one")).toBe(3);
 
@@ -126,7 +131,7 @@ describe("PostgresSpaceStore clipboard history", () => {
     pool.calls.length = 0;
     await store.listClipboardItems("user:one", { unfinished: true, page: 1, pageSize: 25 });
     expect(pool.calls.find((call) => call.sql.includes("SELECT count(*) AS count"))?.sql)
-      .toContain("(is_completed = false OR progress_percentage < 100 OR (parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL) OR jsonb_path_exists(COALESCE(steps_json, '[]'::jsonb), '$[*] ? (@.status != \"COMPLETED\" && @.status != \"FAILED\")'))");
+      .toContain("(is_completed = false OR progress_percentage < 100 OR (parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL) OR jsonb_path_exists(COALESCE(steps_json, '[]'::jsonb), '$[*] ? (@.status != \"COMPLETED\" && @.status != \"FAILED\" && @.status != \"CANCELLED\")'))");
   });
 
   it("filters plans by pane with a bound parameter", async () => {
@@ -343,6 +348,30 @@ describe("PostgresSpaceStore plan map (operator request 2026-10-25)", () => {
     const update = pool.calls.find((call) => call.sql.includes("UPDATE clipboard_items"));
     expect(update?.values[2]).toBe("COMPLETED");
     expect(update?.values[3]).toBe(0);
+  });
+
+  it("operator 23/12: a plan with a dated check ahead is written open with the task's step, and its checkbox is refused", async () => {
+    const pool = new (class extends ClipboardPgPool {
+      override async query<T = unknown>(sql: string, values: unknown[] = []) {
+        if (sql.includes("FROM task_items")) {
+          this.calls.push({ sql, values });
+          return { rows: [{ id: "task:check001", title: "Check the refresh", nextRunAt: new Date("2030-01-02T00:00:00Z") } as T], rowCount: 1 };
+        }
+        if (sql.includes("SELECT") && sql.includes("FROM clipboard_items")) {
+          return { rows: [{ ...clipboardRow, source: "PLAN", title: "Plan", stepsJson: [{ id: "s1", order: 1, title: "Build", status: "IN_PROGRESS", progress: 90 }] } as T], rowCount: 1 };
+        }
+        return super.query<T>(sql, values);
+      }
+    })();
+    const store = new PostgresSpaceStore(pool);
+    await store.updateClipboardItemProgress("user:one", clipboardRow.id, { stepUpdate: { stepIdOrOrder: 1, status: "COMPLETED" } });
+    expect(pool.calls.find((call) => call.sql.includes("FROM task_items"))!.values).toEqual(["user:one", clipboardRow.id]);
+    const { values } = pool.calls.find((call) => call.sql.includes("UPDATE clipboard_items"))!;
+    expect(values.slice(2, 4)).toEqual(["IN_PROGRESS", 50]);
+    expect(values[6]).toBe(false);
+    expect(JSON.parse(values[5] as string)).toMatchObject([{ id: "s1", status: "COMPLETED" }, { id: "task:check001", order: 2, status: "BLOCKED" }]);
+    expect(JSON.parse(values[12] as string)).toMatchObject({ kind: "DATE", until: "2030-01-02T00:00:00.000Z" });
+    await expect(store.setClipboardItemCompleted("user:one", clipboardRow.id, true)).rejects.toThrow("task:check001");
   });
 
   it("an explicit percentage on a plan with steps follows the steps (report audit 8/12: 95 on a COMPLETED plan, 50 vs 63)", async () => {

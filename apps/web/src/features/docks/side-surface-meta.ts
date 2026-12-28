@@ -35,7 +35,7 @@ export const sideSurfaceMeta: Record<SideSurface, { icon: LucideIcon; label: str
   vault: { icon: Vault, label: "vault", surfaceLabel: "Vault" },
   links: { icon: LinkIcon, label: "links", surfaceLabel: "Links" },
   settings: { icon: Settings, label: "settings dock", surfaceLabel: "Settings dock" },
-  health: { icon: Activity, label: "health dock", surfaceLabel: "Health dock" },
+  health: { icon: Activity, label: "health dock", surfaceLabel: "Health" },
   cli: { icon: Terminal, label: "cli dock", surfaceLabel: "CLI dock" },
   "agent-sessions": { icon: Archive, label: "agent session history", surfaceLabel: "Agent Session History" }
 };

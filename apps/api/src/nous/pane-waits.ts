@@ -12,6 +12,10 @@ export const NOTE_PANE_WAIT_MS = 120 * 60_000;
 /** A report that waits on someone else (the operator, a decision, a queue): its pane's turn can still end without Space typing. */
 const WAITS_ON_OTHERS = new Set(["BLOCKED", "NEEDS_DECISION", "NEEDS_YOU", "WAITING", "QUESTION"]);
 
+/** What a held pane follow-up adds to finished()'s fact. */
+export const PANE_FINISHED_HELD = " Nothing was set; if you will send it work first, send it and add the follow-up after, or give reason. "
+  + "If it should still wait (a running job, a later time), make the call again with that time (at or inMinutes): in this turn it passes.";
+
 type PaneWaitDeps = Pick<NousToolDeps, "rooms" | "listPanes" | "inspectPane" | "paneLastReport">;
 
 /** Follow-ups that wait on a pane: one finished already is read now, one at work wakes Nous when its turn ends. */
@@ -39,8 +43,7 @@ export function createPaneWaits(deps: PaneWaitDeps, sent: Map<string, Array<{ te
       heldOnce.set(key, Date.now());
     }
     return `${paneLabel(pane)} reported ${last.status.toLowerCase().replace("_", " ")} at ${last.at.slice(11, 16)} UTC ("${clipText(last.summary, 160)}") and sits idle with nothing sent since: its result is there now and its turn will not end again on its own. `
-      + "Read it in this turn (space_pane_reports), then send its next step or close it. Nothing was set; if you will send it work first, send it and add the follow-up after, or give reason. "
-      + "If it should still wait (a running job, a later time), make the call again with that time (at or inMinutes): in this turn it passes.";
+      + "Read it in this turn (space_pane_reports), then send its next step or close it.";
   }
 
   /** The open panes a note names as "Room/Pane" or by its id. */

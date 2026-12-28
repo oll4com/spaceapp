@@ -1053,18 +1053,6 @@ describe("CLI runtime settings API", () => {
         url: "/api/panes/pane:missing/agent/interrupt",
         headers,
         payload: {}
-      }),
-      app.inject({
-        method: "POST",
-        url: "/api/rooms/room:missing/room-agent/stop",
-        headers,
-        payload: { reason: "Emergency cleanup." }
-      }),
-      app.inject({
-        method: "POST",
-        url: "/api/rooms/room:missing/room-agent/control",
-        headers,
-        payload: { action: "STOP", reason: "Emergency cleanup." }
       })
     ]);
     for (const response of emergency) {

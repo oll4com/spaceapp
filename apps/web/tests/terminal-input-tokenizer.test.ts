@@ -59,11 +59,13 @@ describe("terminal input tokenizer", () => {
     const tokenizer = createTerminalInputTokenizer();
     const synchronizedOutput = "\u001b[?2026;2$y";
     const graphemeClustering = "\u001b[?2027;0$y";
+    // Codex asks for ANSI mode 8 at start; its reply counted as the operator's Escape and stopped queued work.
+    const ansiMode = "\u001b[8;0$y";
     const paletteColor = "\u001b]4;0;rgb:2e2e/3434/3636\u001b\\";
 
-    expect(tokenizer.push(`${synchronizedOutput}${graphemeClustering}${paletteColor}R`)).toEqual([
+    expect(tokenizer.push(`${synchronizedOutput}${graphemeClustering}${ansiMode}${paletteColor}R`)).toEqual([
       {
-        data: `${synchronizedOutput}${graphemeClustering}${paletteColor}`,
+        data: `${synchronizedOutput}${graphemeClustering}${ansiMode}${paletteColor}`,
         display: "hidden"
       },
       { data: "R", display: "visible" }

@@ -9,10 +9,8 @@ import {
   accumulateTouchScrollLines,
   scrollXtermByTouchLines,
   terminalPendingInputAdmission,
-  claudePlanModeShiftTabCount,
   floatingTurnPauseSequence,
   floatingTurnControlStopLabel,
-  isTerminalScreenRunningText,
   buildTerminalCliSessionRequest,
   buildTerminalVoiceSubmit,
   cliReadyMatchesExpectedIdentity,
@@ -21,7 +19,6 @@ import {
   encodeSgrMouseWheel,
   wheelDeltaPx,
   isNonMutatingTerminalProtocolResponse,
-  isRetryableCliReconnectError,
   reasonixShortcutSequence,
   shouldReconnectTerminalSocket,
   nameTerminalInput,
@@ -30,6 +27,7 @@ import {
   terminalControlKeySequence,
   TerminalPane
 } from "../src/features/terminal-pane/TerminalPane.js";
+import { claudePlanModeShiftTabCount, isRetryableCliReconnectError, isTerminalScreenRunningText } from "../src/cli-adapters/terminal-screen.js";
 import { CodexModelPicker } from "../src/features/codex-model-picker/CodexModelPicker.js";
 import { terminalPlanModeAction } from "../src/features/pane-card/PaneCard.js";
 import { openDesktopMenu, workspaceAction } from "./responsive-shell-fixture.js";
@@ -483,6 +481,9 @@ describe("Space terminal panes", () => {
     expect(isTerminalScreenRunningText("Working (2s • esc to interrupt)")).toBe(true);
     expect(isTerminalScreenRunningText("thinking...")).toBe(true);
     expect(isTerminalScreenRunningText("● working · 15s")).toBe(true);
+    expect(isTerminalScreenRunningText(" Plan · Allow All · ◎ Working ctrl+c interrupt", "cli:copilot")).toBe(true);
+    expect(isTerminalScreenRunningText("  ⠧ Waiting for response… 0.6s      0.6s ⇣1.81k [stop]\n │ ❯ │", "cli:grok")).toBe(true);
+    expect(isTerminalScreenRunningText(" ← open sidebar · Plan · Allow All · / commands\n │ ❯ │", "cli:grok")).toBe(false);
     expect(isTerminalScreenRunningText("ctrl+c to interrupt")).toBe(true);
     expect(isTerminalScreenRunningText("Thinking for 2m 48s (esc to cancel)")).toBe(true);
     // Captured busy screens: Qoder/Qwen keep their placeholder visible, Cursor says "ctrl+c to stop".
@@ -731,7 +732,7 @@ describe("Space terminal panes", () => {
 
     fireEvent.click(trigger);
 
-    expect(screen.getByRole("dialog", { name: "Model and reasoning" }).style.maxHeight).toBe("301px");
+    expect(screen.getByRole("dialog", { name: "Model and reasoning" }).style.maxHeight).toBe("304px");
   });
 
   it("keeps the model popover within the available chat shell height", () => {
@@ -747,7 +748,7 @@ describe("Space terminal panes", () => {
 
     fireEvent.click(trigger);
 
-    expect(screen.getByRole("dialog", { name: "Model and reasoning" }).style.maxHeight).toBe("281px");
+    expect(screen.getByRole("dialog", { name: "Model and reasoning" }).style.maxHeight).toBe("284px");
   });
 
   it("keeps model names stable and exposes the selected reasoning as a description", () => {
@@ -2358,9 +2359,13 @@ describe("Space terminal panes", () => {
       expect(browserCard).toBeTruthy();
       // The lazily loaded browser pane can take over 1 s to load under test-runner load.
       expect(await screen.findByLabelText("Browser URL Browser 3", {}, { timeout: 10_000 })).toBeTruthy();
-      expect(await screen.findByLabelText("PC view Browser 3")).toBeTruthy();
-      expect(await screen.findByLabelText("Tablet view Browser 3")).toBeTruthy();
-      expect(await screen.findByLabelText("Mobile view Browser 3")).toBeTruthy();
+      const deviceButton = await screen.findByRole("button", { name: "Device view Browser 3" });
+      fireEvent.click(deviceButton);
+      const deviceMenu = within(await screen.findByRole("menu", { name: "Device view Browser 3" }));
+      for (const view of ["PC", "Tablet", "Mobile"]) {
+        expect(deviceMenu.getByRole("menuitem", { name: `${view} view Browser 3` })).toBeTruthy();
+      }
+      fireEvent.click(deviceButton);
       expect(await screen.findByRole("img", { name: "Browser 3 browser frame" })).toBeTruthy();
       expect(screen.queryByText("Browser pool is disabled until storage and worker gates pass.")).toBeNull();
       expect(screen.queryByText("No turns yet")).toBeNull();
@@ -2697,9 +2702,9 @@ describe("Space terminal panes", () => {
         await waitFor(() => expect(screen.queryByRole("menu", { name: `Pane actions ${paneTitle}` })).toBeNull());
       }
       // Once attached, the same item sends the runtime's own Plan control: Claude cycles to Plan mode,
-      // Gemini and Qwen enter their native Plan mode.
+      // Qwen enters its native Plan mode, Gemini cycles there with Shift+Tab (its /plan starts a turn).
       expect(terminalPlanModeAction("cli:claude")).toEqual({ action: "ensure_plan_mode" });
-      expect(terminalPlanModeAction("cli:gemini")).toEqual({ action: "enter_native_plan_mode", runtimeId: "cli:gemini" });
+      expect(terminalPlanModeAction("cli:gemini")).toEqual({ action: "enable_plan_mode" });
       expect(terminalPlanModeAction("cli:qwen")).toEqual({ action: "enter_native_plan_mode", runtimeId: "cli:qwen" });
 
       // New CLI panes default to the room project directory /opt/spaceapp since eda97abab6.

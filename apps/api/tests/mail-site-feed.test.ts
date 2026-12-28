@@ -32,14 +32,17 @@ describe("mail site feed", () => {
       expect((await feed({ "x-space-site-key": mailSiteFeedKey("another-secret-of-enough-length") })).statusCode).toBe(401);
       expect((await feed({})).statusCode).toBe(401);
 
-      const list = await repository.createList({ ownerUserId: owner, name: "example.invalid customers", description: "", source: "CSV", consentBasis: "CUSTOMER" });
+      const list = await repository.createList({ ownerUserId: owner, name: "example.invalid customers", description: "", source: "CSV", consentBasis: "CUSTOMER", site: "unboxexpert.example" });
       const contacts = await repository.upsertContacts(owner, Array.from({ length: 205 }, (_, index) => ({ address: `buyer${index}@shop.gr`, name: "", attributes: {} })));
       await repository.addMembers(owner, list.id, contacts.map((row) => row.id), "test");
-      // No sender writes from unboxexpert.example yet: nothing to show.
-      expect((await feed(key)).statusCode).toBe(404);
-      await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.example",
+      const siteSender = (ownerUserId: string) => repository.createSender({ ownerUserId, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.example",
         config: { route: "GMAIL_DELEGATED", subject: "info@unboxexpert.example", vaultKeyId: "vault_key:delegation1" }, replyTo: null, footerAddress: "UnboxExpert",
         status: "SETUP", warmup: { stage: 0, since: "2026-11-23T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
+      // Another member's sender with the site's address is not the site's, and the operator has none yet: nothing to show.
+      await repository.upsertContacts("user:a-member", [{ address: "buyer@shop.example", name: "", attributes: {} }]);
+      await siteSender("user:a-member");
+      expect((await feed(key)).statusCode).toBe(404);
+      await siteSender(owner);
 
       const overview = (await feed(key)).json();
       expect(overview.senders).toHaveLength(1);
@@ -60,7 +63,8 @@ describe("mail site feed", () => {
         templateVersion: 1, senderId, listIds: [listId], schedule: { startAt: null, timeZone: "Europe/Athens", days: [1], fromHour: 9, toHour: 18 }, pacing: { perMinute: 1, perDay: 300 },
         testSeeds: [], track: true, createdBy: "test" });
       const siteList = await repository.createList({ ownerUserId: owner, name: "Fav alerts chain", description: "", source: "CSV", consentBasis: "CONSENT" });
-      const otherList = await repository.createList({ ownerUserId: owner, name: "oll4 outreach", description: "", source: "CSV", consentBasis: "B2B" });
+      // Its name says the site, its field does not: it stays in Space.
+      const otherList = await repository.createList({ ownerUserId: owner, name: "UnboxExpert outreach", description: "", source: "CSV", consentBasis: "B2B" });
       await repository.addMembers(owner, otherList.id, [contacts[0]!.id], "test");
       const siteTemplate = await template("Site offer");
       const siteCampaign = await campaign("Site offer", site.id, siteList.id, siteTemplate.id);
@@ -149,7 +153,7 @@ describe("mail site feed", () => {
         status: "ACTIVE", warmup: { stage: 0, since: "2026-11-23T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
       const template = (await repository.createTemplate({ ownerUserId: owner, name: "t", language: "el", paneId: null, fingerprint: "t", madeBy: { by: "OPERATOR" },
         content: { subject: "t", preheader: "", html: "", text: "t", variables: [], attachments: [] } })).template;
-      const list = await repository.createList({ ownerUserId: owner, name: "UnboxExpert alerts", description: "", source: "CSV", consentBasis: "CONSENT" });
+      const list = await repository.createList({ ownerUserId: owner, name: "UnboxExpert alerts", description: "", source: "CSV", consentBasis: "CONSENT", site: "unboxexpert.example" });
       const campaign = await repository.createCampaign({ ownerUserId: owner, paneId: null, name: "c", goal: "", templateId: template.id, templateVersion: 1, senderId: sender.id,
         listIds: [list.id], schedule: { startAt: null, timeZone: "Europe/Athens", days: [1], fromHour: 9, toHour: 18 }, pacing: { perMinute: 1, perDay: 300 }, testSeeds: [], track: false, createdBy: "test" });
       // The key wiring.ts derives from the connector key.

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  CLI_PANE_TYPES, LIGHT_CODEX_RUNTIME_ID, PANE_TYPES, PANE_CATALOG_VERSION, roomPaneCommandSchema, isAgentRuntimeReady,
-  type AgentRuntimeRegistry, type CreatePaneInput, type PaneBatchClaim,
+  CLI_PANE_TYPES, LIGHT_CODEX_RUNTIME_ID, PANE_TYPES, PANE_CATALOG_VERSION, roomPaneCommandSchema, isAgentRuntimeReady, withHoldCode,
+  type AgentRuntimeRegistry, type CreatePaneInput, type NousHoldCode, type PaneBatchClaim,
   type PaneType, type RoomPaneBatchItem, type RoomPaneCommand
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
@@ -27,6 +27,7 @@ export interface RoomPaneCatalogEntry {
   definition: PaneType;
   available: boolean;
   reason: string | null;
+  holdCode?: NousHoldCode;
   // Zero until the adapter supplies measured, account/configuration-bound reservations.
   preparedCount: number;
 }
@@ -54,18 +55,20 @@ export function createRoomPaneCommands(options: {
       return enabled.has(id) && !!runtime?.capabilities.includes("CLI") && isAgentRuntimeReady(runtime);
     });
     return PANE_TYPES.map(definition => {
-      let reason: string | null = null;
+      let reason: string | null = null, holdCode: NousHoldCode | undefined;
       if (definition.runtimeId) {
         const runtime = runtimes.get(definition.runtimeId);
         if (!enabled.has(definition.runtimeId)) reason = "Runtime is disabled.";
         else if (!runtime?.capabilities.includes("CLI") || !isAgentRuntimeReady(runtime))
           reason = runtime?.statusReason || "Runtime is not available.";
-        else if (definition.typeId === "gemini" && geminiQuota && !geminiQuota.allowed)
+        else if (definition.typeId === "gemini" && geminiQuota && !geminiQuota.allowed) {
           reason = ("reason" in geminiQuota && geminiQuota.reason) ? geminiQuota.reason : "Google account quota is exhausted.";
+          holdCode = "GEMINI_NO_QUOTA";
+        }
       } else if (definition.mode === "CHAT" && !enabled.has("cli:codex")) reason = "Chat runtime is disabled.";
       else if (definition.mode === "HARNESS" && !harness) reason = "DeepSeek Harness is unavailable.";
       else if (isCopilotPaneMode(definition.mode) && readyCliRuntimeIds.length === 0) reason = "No AI CLI runtime is available.";
-      return { definition, available: reason === null, reason, preparedCount: 0 };
+      return { definition, available: reason === null, reason, ...(holdCode ? { holdCode } : {}), preparedCount: 0 };
     });
   }
 
@@ -95,7 +98,10 @@ export function createRoomPaneCommands(options: {
       const entry = entries.find(({ definition }) => definition.mode === item.mode &&
         (item.mode !== "TERMINAL" || definition.runtimeId === item.terminalRuntimeId) && (item.mode !== "CHAT" || (definition.typeId === "codex-light") === light));
       if (!entry) throw new SpaceConflictError("Pane type is not in the room command catalog.");
-      if (!entry.available) throw new SpaceConflictError(`${entry.definition.label}: ${entry.reason}`);
+      if (!entry.available) {
+        const refused = new SpaceConflictError(`${entry.definition.label}: ${entry.reason}`);
+        throw entry.holdCode ? withHoldCode(refused, entry.holdCode) : refused;
+      }
       if (isCopilotPaneMode(item.mode) && "terminalRuntimeId" in item && item.terminalRuntimeId && !readyCliRuntimeIds.includes(item.terminalRuntimeId)) {
         throw new SpaceConflictError(`${entry.definition.label}: ${item.terminalRuntimeId} is not available.`);
       }

@@ -4,11 +4,12 @@ SpaceApp's security boundary is one trusted owner operating one
 self-hosted instance. It does not provide tenant isolation or a SaaS control
 plane. The owner may give other people team accounts (off by default, `user
 enable`): each user's CLIs run in a CLI container and network of their own, with
-their own keys, logins, Space Memory and workspaces; a user sees only their own
-rooms and the rooms shared with them (View or Collaborate), and only a pane's
-owner types into it, others attach as observers. Users are trusted people the
-owner invited, not isolated tenants: the owner administers the host and every
-account.
+their own keys, logins, Space Memory and workspaces (the core joins that network
+to switch the model of the user's OpenCode panes, so the container reaches the
+core's web port, which asks for a sign-in); a user sees only their own rooms and
+the rooms shared with them (View or Collaborate), and only a pane's owner types
+into it, others attach as observers. Users are trusted people the owner invited,
+not isolated tenants: the owner administers the host and every account.
 
 ## Trust boundaries
 

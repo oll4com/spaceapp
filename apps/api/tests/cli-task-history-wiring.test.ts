@@ -20,8 +20,10 @@ vi.mock("../src/claude-native-turns.js", async (orig) => ({ ...await orig<object
   loadClaudeNativeTurns: async (input: unknown) => { captured.reads.push(["claude", input]); return { nativeSessionId: "claude-native" }; } }));
 
 const { createCliTaskHistory } = await import("../src/cli-task-history-wiring.js");
+const { opencodeNativeSessionIdPattern } = await import("../src/opencode-native-session.js");
+const { opencodeNativeSessionId } = await import("../src/qoder-native-session.js");
 
-afterEach(() => { captured.built = []; captured.reads = []; });
+afterEach(() => { vi.unstubAllEnvs(); captured.built = []; captured.reads = []; });
 
 const GEMINI_ID = "0123abcd-0123-4abc-8def-0123456789ab";
 function build(input: { options?: Input; config?: Input; pids?: (sessions: Session[]) => Promise<Map<string, number>> } = {}) {
@@ -76,6 +78,15 @@ describe("CLI task history wiring (ARCH-001 step 90)", () => {
     expect(await resolve({ runtimeId: "cli:kimi", paneId: "pane:k", sessionId: "s7" })).toBeNull();
     expect(captured.reads).toEqual([["codex", { paneId: "pane:x", sessionId: "s0", cwd: "/w" }], ["opencode", "s2", "/state"],
       ["claude", { paneId: "pane:c", sessionId: "s6", rootPid: 4242 }]]);
+  });
+
+  it("names a desktop OpenCode pane's own session", async () => {
+    vi.stubEnv("SPACE_LOCAL_AUTH_SECRET", "x".repeat(32));
+    build();
+    const ref = await resolve({ runtimeId: "cli:opencode", paneId: "pane:o", sessionId: "s2" });
+    expect(ref).toBe(opencodeNativeSessionId("s2"));
+    expect(ref).toMatch(opencodeNativeSessionIdPattern);
+    expect(captured.reads).toEqual([]);
   });
 
   it("falls back to the safe Codex thread finder and reads no Gemini tree without a live pid", async () => {

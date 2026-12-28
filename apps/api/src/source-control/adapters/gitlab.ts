@@ -1,4 +1,4 @@
-import type { CreateRemoteRepositoryInput, GitRemoteRepository, RepositoryListInput, RepositoryProviderAdapter, RepositoryTarget, RepositoryTargetListInput } from "@space/contracts";
+import type { CreateRemoteRepositoryInput, GitRemoteRepository, PullRequestStatus, RepositoryListInput, RepositoryProviderAdapter, RepositoryTarget, RepositoryTargetListInput } from "@space/contracts";
 import { AdapterBase, numericId, object, permission, repositoryName, segment, text } from "./base.js";
 import { GitControlError } from "../errors.js";
 
@@ -20,6 +20,10 @@ export class GitLabAdapter extends AdapterBase implements RepositoryProviderAdap
     const data: GitRemoteRepository[] = [];
     for (const value of page.values) { const r = object(value); data.push(r.permissions ? this.map(r) : await this.lookup(String(r.id))); }
     return this.result(page, data);
+  }
+  async createPullRequest(repository: Pick<GitRemoteRepository, "id" | "defaultBranch">, input: { branch: string; title: string; body: string }): Promise<PullRequestStatus> {
+    const mr = object(await this.data(`/projects/${numericId(repository.id)}/merge_requests`, "POST", { title: input.title, description: input.body, source_branch: input.branch, target_branch: repository.defaultBranch }));
+    return { number: Number(numericId(String(mr.iid))), title: input.title, state: "open", draft: mr.draft === true, url: this.clone(text(mr.web_url)), checks: null };
   }
   private async target(value: unknown): Promise<RepositoryTarget> {
     const n = object(value), id = numericId(String(n.id)), user = await this.user();

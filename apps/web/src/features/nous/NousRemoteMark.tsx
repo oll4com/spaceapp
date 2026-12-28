@@ -4,6 +4,7 @@ import { api, type InstanceLink, type LiveDevices } from "../../api.js";
 import { openSettingsSection } from "../settings/settings-section-request.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { Link, Link2, Network, ShieldHalf, Unlink, type LucideIcon } from "../ui-theme/app-icons.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 const time = (value: string) => new Date(value).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -31,8 +32,8 @@ export function NousRemoteMark({ active }: { active: boolean }) {
       void api.listInstanceLinks().then((result) => { if (!cancelled) setManaged(result.links ?? []); }, () => undefined);
     };
     load();
-    const timer = window.setInterval(load, 30_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const stopPoll = startVisiblePoll(load, 30_000);
+    return () => { cancelled = true; stopPoll(); };
   }, [active]);
 
   const remote = live.sessions.filter((session) => session.app === LINK_APP);

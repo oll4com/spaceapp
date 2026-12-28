@@ -1,7 +1,7 @@
 import type { CopilotRunStart } from "@space/contracts";
 import type { JobApplyRunCounters, JobApplyStats, Pane, UiLanguage } from "@space/contracts";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
-import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
+import { CopilotCommandBar, type CopilotStatusProps } from "../copilot-kit/CopilotCommandBar.js";
 import { JOB_COPILOT_KIND } from "../copilot-kit/copilot-kind.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import type { JobCopilotRuntimeOption } from "./agent-runtimes.js";
@@ -17,6 +17,7 @@ export interface CommandBarProps {
   stats?: JobApplyStats | null;
   runState: JobCopilotRunState;
   started?: CopilotRunStart | null;
+  now?: CopilotStatusProps["now"];
   /** Every run of the last 24 hours summed (operator 19/12). */
   last24h?: JobApplyRunCounters | null;
   /** Completed / total of the current run; null when idle. */
@@ -67,7 +68,7 @@ export function Counted({ text, count, t }: { text: string; count: number; t: Tr
 }
 
 /** Agent chip with runtime picker, run state, the counters since the first day and the compact toggles. */
-export function CommandBar({ pane, runtimeOptions, counts, stats = null, runState, started, last24h = null, progress, paused, railOpen, layout = "split", switching, needsYou, runBusy, onRun, onSwitchRuntime, onNewSession, onSetDefault, onTogglePaused, onToggleRail }: CommandBarProps) {
+export function CommandBar({ pane, runtimeOptions, counts, stats = null, runState, started, now, last24h = null, progress, paused, railOpen, layout = "split", switching, needsYou, runBusy, onRun, onSwitchRuntime, onNewSession, onSetDefault, onTogglePaused, onToggleRail }: CommandBarProps) {
   const language = useUiLanguage();
   const t: Translate = (text, vars) => uiText(language, text, vars);
   const shown = stats?.totals ?? counts;
@@ -81,7 +82,7 @@ export function CommandBar({ pane, runtimeOptions, counts, stats = null, runStat
           <span className="jc-run-queue" title={t("Queued postings")}>{t("{count} queued", { count: counts.queued })}</span>
           {counts.deferred ? <span className="jc-run-queue" title={t("Waiting for an employer limit; the next one is free on {date}", { date: counts.nextFreeAt?.slice(0, 10) ?? "" })}>{t("{count} deferred", { count: counts.deferred })}</span> : null}
         </>,
-        needsYou, needsTitle: t("Questions or reviews waiting for you"), started }}
+        needsYou, needsTitle: t("Questions or reviews waiting for you"), started, now }}
       run={{ state: runState, busy: runBusy, onRun, titles: {
         start: counts.queued > 0 ? t("Start working through the queue")
           : counts.deferred ? t("Find new postings, queue them and apply (every queued posting waits for an employer limit; the next one is free on {date})", { date: counts.nextFreeAt?.slice(0, 10) ?? "" })

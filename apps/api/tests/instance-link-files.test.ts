@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LinkFileError, pullLinkFile, type LinkCall } from "../src/instance-link/files.js";
 import type { InstanceLinks } from "../src/instance-link/routes.js";
 import { createNousFiles } from "../src/nous/files.js";
-import { historicalToolHold } from "../src/nous/tool-holds.js";
+import { expectStoredHolds } from "./support/held-facts.js";
 import { createNousTools } from "../src/nous/tools.js";
 
 const ctx = { owner: "user:operator", turnId: "nous_turn:rf25", callId: "toolu_rf25", traceId: "trace:rf25" };
@@ -165,10 +165,10 @@ describe("2026-11-25 REVIEW: space_remote_file folder and invalid/missing remote
   });
 
   it("historicalToolHold recognizes the 24/11 folder, 400 MOBILE_BAD_PATH and 404 NOT_FOUND samples, while keeping 500/transport failures counted", () => {
-    expect(historicalToolHold("space_remote_file", 'It answered 400: {"error":{"code":"MOBILE_BAD_PATH","message":"Only /api/ paths without traversal."}}')).toBe(true);
-    expect(historicalToolHold("space_remote_file", 'It answered 404: {"error":{"code":"NOT_FOUND","message":"No file or folder income-fallback-20261124.md under the agent workspace."}}')).toBe(true);
-    expect(historicalToolHold("space_remote_file", "income-research is a folder there; give one of its files: 13067306.html, ai/.")).toBe(true);
-    expect(historicalToolHold("space_remote_file", 'It answered 500: {"error":{"code":"INTERNAL","message":"boom"}}')).toBe(false);
-    expect(historicalToolHold("space_remote_file", "The pieces add up to SHA-256 aaa, not the bbb it named")).toBe(false);
+    expectStoredHolds("space_remote_file", ['It answered 400: {"error":{"code":"MOBILE_BAD_PATH","message":"Only /api/ paths without traversal."}}']);
+    expectStoredHolds("space_remote_file", ['It answered 404: {"error":{"code":"NOT_FOUND","message":"No file or folder income-fallback-20261124.md under the agent workspace."}}']);
+    expectStoredHolds("space_remote_file", ["income-research is a folder there; give one of its files: 13067306.html, ai/."]);
+    expectStoredHolds("space_remote_file", [], ['It answered 500: {"error":{"code":"INTERNAL","message":"boom"}}']);
+    expectStoredHolds("space_remote_file", [], ["The pieces add up to SHA-256 aaa, not the bbb it named"]);
   });
 });

@@ -20,7 +20,8 @@ import {
   type PilotCommand,
   type SensorSnapshot
 } from "../asteroids-arena/protocol.js";
-import { AGENT_CHAT_PROMPT_LIMIT, providerForModel, providerNoticeKind } from "../asteroids-arena/providers.js";
+import { providerNoticeKind } from "../cli-adapters/notices.js";
+import { AGENT_CHAT_PROMPT_LIMIT, providerForModel } from "../asteroids-arena/providers.js";
 
 type Policy = (snapshot: SensorSnapshot) => PilotCommand;
 

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import type { TextClassify } from "../src/text-classifier.js";
+import { kindRead } from "./support/text-read-fake.js";
 
 // 3/12 REVIEW (queue.md "factual review-note updates held as sourced instructions"): records citing the operator's message were held as unsourced rules.
 const owner = "user:operator";
@@ -15,7 +17,9 @@ function fixture(messages = [archiveOrder, closeOrder], notes: Array<{ key: stri
   const save = vi.fn(async () => ({ id: "memory:1" }));
   const setNote = vi.fn(async () => {});
   const listConversation = vi.fn(async () => messages.map((id) => ({ id, ownerUserId: owner, kind: "OPERATOR", content: "order", meta: { person: true } })));
-  const tools = createNousTools({ memory: { save }, setNote, listConversation, listNotes: async () => notes } as unknown as NousToolDeps);
+  const claim = kindRead("CLAIM", "operator ordered", "operator wants", "operator asked");
+  const classify: TextClassify = (input) => input.text.includes("Agents never answer") ? kindRead("RESTRICTION", "Agents never answer")(input) : claim(input);
+  const tools = createNousTools({ memory: { save }, setNote, listConversation, listNotes: async () => notes, classify } as unknown as NousToolDeps);
   return { tools, save, setNote, listConversation };
 }
 const held = { ok: false, refused: true };

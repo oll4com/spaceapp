@@ -27,12 +27,16 @@ const EARLY_SLACK_DAYS = 3;
 const iso = (ms: number) => new Date(ms).toISOString();
 const time = (value: string | null | undefined) => (value ? Date.parse(value) : Number.NaN);
 
-/** The approved programs' credit lines (ACTIVE, with a total, not a monthly seat, not expired), soonest trouble first. */
+/** The approved programs' credit lines (ACTIVE, with a total, not a monthly seat, not expired), or their amount when none, soonest trouble first. */
 export function creditRunway(programs: NousProgram[], now = Date.now()): CreditRunwayLine[] {
   const lines: CreditRunwayLine[] = [];
   for (const program of programs) {
-    if (program.status !== "APPROVED" || program.usage?.state === "UNUSED") continue;
-    for (const line of program.benefits) {
+    if (program.status !== "APPROVED") continue;
+    const counted = (line: NousProgram["benefits"][number]) => line.status === "ACTIVE" && typeof line.total?.value === "number" && line.total.value > 0 && !!line.total.currency;
+    // Operator 21/12 (AWS, UpCloud, B2 missing): a money program in use with no active credit line still shows, from its amount, until it gets one.
+    const fallback = !program.benefits.some(counted) && program.givesMoney === true && program.usage?.state !== "UNUSED" && (program.amount?.value ?? 0) > 0 && program.amount?.currency
+      ? [{ what: program.amount!.text, status: "ACTIVE", total: program.amount, used: null, remaining: null, usageAt: null, validUntil: null, since: null, perMonth: null } as unknown as NousProgram["benefits"][number]] : [];
+    for (const line of [...program.benefits, ...fallback]) {
       const total = line.total?.value;
       // A seat or subscription (perMonth) accrues month by month, and a total without a currency is a count (course codes): neither has a runway.
       if (line.status !== "ACTIVE" || typeof total !== "number" || total <= 0 || !line.total?.currency || typeof line.perMonth?.value === "number") continue;

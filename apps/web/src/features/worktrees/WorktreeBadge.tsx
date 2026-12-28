@@ -92,6 +92,7 @@ export function WorktreeBadge({
         if (document.visibilityState !== "hidden") void checkStatus();
       }, WORKTREE_BADGE_POLL_MS);
     };
+    // format: http-header
     const runImmediately = /\bjsdom\b/i.test(navigator.userAgent);
     if (runImmediately) {
       start();
@@ -125,8 +126,8 @@ export function WorktreeBadge({
         setIsExpanded(false);
       }
     };
-    document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("mousedown", handleOutsideClick, true);
+    return () => document.removeEventListener("mousedown", handleOutsideClick, true);
   }, [isExpanded]);
 
   const handleMerge = async (e: React.MouseEvent) => {
@@ -140,14 +141,7 @@ export function WorktreeBadge({
       setIsExpanded(false);
       onMerged?.();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Merge failed";
-      if (msg.toLowerCase().includes("already merged")) {
-        setIsMerged(true);
-        setIsExpanded(false);
-        onMerged?.();
-      } else {
-        setError(msg);
-      }
+      setError(err instanceof Error ? err.message : "Merge failed");
     } finally {
       setLoading(false);
     }

@@ -69,13 +69,14 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
   // A notification click (a held change, a question, a failed fix) opens Activity; a finding opens the findings.
   useEffect(() => {
     return onPaneTarget(pane.id, (target) => {
+      // format: id-prefix
       if (/^(review|question|action):/.test(target)) setRail((current) => ({ ...current, collapsed: false, tab: "activity" }));
       else if (/^finding:/.test(target) && layout === "stacked") setRail((current) => ({ ...current, tab: "findings" }));
     });
   }, [layout, pane.id]);
 
   const saveSettings = useCallback(async (update: (settings: SecurityCopilotPaneMetadata["settings"]) => Partial<SecurityCopilotPaneMetadata["settings"]>) => {
-    if (!state) return;
+    if (!state || !data.live) return;
     const next = { ...state.metadata, settings: { ...state.metadata.settings, ...update(state.metadata.settings) } };
     data.setSettings(next);
     try { data.setSettings((await api.updateSecurityCopilotSettings(pane.id, next)).metadata); } catch { void data.refresh(); }
@@ -133,10 +134,10 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
         agent={<AgentChip kind={SECURITY_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
         status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : counts && counts.P0 + counts.P1 ? "running" : "idle", label: runLabel,
         details: settings ? <span className="jc-run-queue sc-autonomy" title={t("Setup → Autonomy")}>{settings.autonomy === "FULL" ? t("Fully autonomous") : t("Assist")}</span> : null,
-          needsYou, needsTitle: t("Held changes and questions waiting for you"), started: run?.started }}
-        run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, onRun: (action) => void runAction(action),
+          needsYou, needsTitle: t("Held changes and questions waiting for you"), started: run?.started, now: state?.events[0] }}
+        run={{ state: run?.status ?? "IDLE", busy: runBusy || !data.live, onRun: (action) => void runAction(action),
           titles: { start: t("Start: the agent works through open findings, briefs and hosts due") } }}
-        paused={{ checked: paused, disabled: !state, onChange: togglePaused }}
+        paused={{ checked: paused, disabled: !data.live, onChange: togglePaused }}
         rail={{ open: railOpen, collapseLabel: t("Collapse the Security Copilot rail"), expandLabel: t("Expand the Security Copilot rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.state)} />
       <div className="jc-body">
@@ -149,7 +150,7 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
           {railOpen && activeTab === "activity" ? <ActivityTab paneId={pane.id} events={state?.events ?? []} onChanged={() => void data.refresh()} /> : null}
           {railOpen && activeTab === "hosts" ? <HostsTab hosts={state?.hosts ?? []} summary={state?.summary ?? null} excludedHosts={settings?.excludedHosts ?? []} onWatch={(hostId, watched) => void watchHost(hostId, watched)} /> : null}
           {railOpen && activeTab === "memory" ? <MemoryTab paneId={pane.id} /> : null}
-          {railOpen && activeTab === "setup" && state ? (
+          {railOpen && activeTab === "setup" && state && data.live ? (
             <SetupTab pane={pane} settings={state.metadata} hosts={state.hosts} runtimeOptions={runtimeOptions} switching={agent.switching} accountRevision={agent.accountRevision}
               onSettingsChange={data.setSettings} onSwitchAgent={(runtimeId, accountProfileId) => void agent.switchAgent(runtimeId, accountProfileId)} onSetDefault={() => void agent.setAsDefault()} />
           ) : null}

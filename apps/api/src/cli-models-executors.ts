@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { nativeCliCatalogBufferBytes } from "./cli-native-model-picker.js";
+import { nativeCliCatalogBufferBytes } from "./cli-adapters/model-picker.js";
 import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { spawn } from "./safe-child-process.js";
 import { SPACE_AGENT_USER, SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -22,21 +22,12 @@ export function createCliModelsExecutors(stateDir = `${SPACE_INSTALL_ROOT}/var`,
       }
     };
     const runModels = (): Promise<string> => new Promise((resolve, reject) => {
-      const isDeepSeek = runtimeId === "cli:deepseek";
-      const child = isDeepSeek
-        ? spawn("/usr/bin/sudo", [
-            "-n", "-u", SPACE_AGENT_USER, "--",
-            `${SPACE_INSTALL_ROOT}/bin/deepseek-vscode-parity`, "--run-inner", "models"
-          ], {
-            stdio: ["ignore", "pipe", "pipe"],
-            env: { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", LANG: "C.UTF-8" }
-          })
-        : spawn("/usr/bin/sudo", [
-            "-n", `${SPACE_INSTALL_ROOT}/bin/space-cli-vpn-broker`, "exec", runtimeId, "models"
-          ], {
-            stdio: ["ignore", "pipe", "pipe"],
-            env: { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", LANG: "C.UTF-8" }
-          });
+      const child = spawn("/usr/bin/sudo", runtimeId === "cli:deepseek"
+        ? ["-n", "-u", SPACE_AGENT_USER, "--", `${SPACE_INSTALL_ROOT}/bin/deepseek-vscode-parity`, "--run-inner", "models"]
+        : ["-n", `${SPACE_INSTALL_ROOT}/bin/space-cli-vpn-broker`, "exec", runtimeId, "models"], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", LANG: "C.UTF-8" }
+      });
       let stdout = "";
       let stderr = "";
       let settled = false;

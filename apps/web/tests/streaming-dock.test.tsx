@@ -499,7 +499,6 @@ describe("StreamingDock on the dock kit", () => {
       fallbackModelSelection: null,
       memoryEnabled: true,
       moderationEnabled: false,
-      jevEnabled: false,
       overlayTickerEnabled: false,
       updatedAt: "2026-08-11T12:00:00.000Z",
       updatedBy: null
@@ -523,7 +522,8 @@ describe("StreamingDock on the dock kit", () => {
     });
     await screen.findByLabelText("Streaming controls");
     fireEvent.click(screen.getByRole("tab", { name: "Bot" }));
-    expect(await screen.findByRole("switch", { name: "Fast message screening" })).toBeTruthy();
+    expect(await screen.findByRole("switch", { name: "Moderation active" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Fast message screening" })).toBeNull();
     expect(screen.queryByText(/Jev/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Add fact" }));
@@ -558,7 +558,6 @@ const upgradeBotSettings = {
   fallbackModelSelection: null,
   memoryEnabled: true,
   moderationEnabled: true,
-  jevEnabled: false,
   overlayTickerEnabled: false,
   updatedAt: "2026-08-11T12:00:00.000Z",
   updatedBy: null

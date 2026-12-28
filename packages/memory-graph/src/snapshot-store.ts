@@ -25,6 +25,7 @@ export function createMemoryGraphSnapshotStore(options: CreateMemoryGraphSnapsho
   const snapshotPath = join(options.rootDir, options.filename ?? "snapshot.json");
   const openFile = options.openFile ?? open;
   const syncRootDirectory = async () => {
+    if (process.platform === "win32") return; // Windows refuses to fsync a folder (EPERM).
     let directoryHandle: MemoryGraphSnapshotFileHandle;
     try {
       directoryHandle = await openFile(options.rootDir, "r");

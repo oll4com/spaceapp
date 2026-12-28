@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { validClaudeTurnReadIdentity } from "./claude-native-turns.js";
 import { procChildren } from "./muse-native-session.js";
+import { createNativeReadCache } from "./native-read-cache.js";
 import { execFile } from "./safe-child-process.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -75,17 +76,22 @@ export async function readDroidNativeSessionId(
   return ids.size === 1 ? [...ids][0]! : null;
 }
 
+// Context reads of one pane share one launcher read, as for Kimi and Muse.
+const droidSessionCache = createNativeReadCache<string>({ busyTtlMs: 10_000, idleTtlMs: 10_000, isBusy: () => false });
+
 /** Fixed privileged read: only the validated id leaves the native owner's process namespace. */
 export async function loadDroidNativeSessionId(
   session: Pick<PaneCliSession, "paneId" | "sessionId">, rootPid: number | null
 ): Promise<string | null> {
   const input = { paneId: session.paneId, sessionId: session.sessionId, rootPid };
   if (!validClaudeTurnReadIdentity(input)) return null;
-  try {
-    const { stdout } = await promisify(execFile)(`${SPACE_INSTALL_ROOT}/bin/droid-vscode-parity`,
-      ["native-session", input.paneId, input.sessionId, String(rootPid)],
-      { timeout: 3000, maxBuffer: 4096, env: { PATH: "/usr/bin:/bin" } });
-    const id = (JSON.parse(stdout) as { sessionId?: unknown } | null)?.sessionId;
-    return typeof id === "string" && droidNativeSessionIdPattern.test(id) ? id : null;
-  } catch { return null; }
+  return droidSessionCache.read(`${input.paneId}|${input.sessionId}|${rootPid}`, async () => {
+    try {
+      const { stdout } = await promisify(execFile)(`${SPACE_INSTALL_ROOT}/bin/droid-vscode-parity`,
+        ["native-session", input.paneId, input.sessionId, String(rootPid)],
+        { timeout: 3000, maxBuffer: 4096, env: { PATH: "/usr/bin:/bin" } });
+      const id = (JSON.parse(stdout) as { sessionId?: unknown } | null)?.sessionId;
+      return typeof id === "string" && droidNativeSessionIdPattern.test(id) ? id : null;
+    } catch { return null; }
+  });
 }

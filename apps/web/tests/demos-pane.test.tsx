@@ -202,7 +202,7 @@ describe("Demo Projects pane", () => {
   });
 
   it("reports a required connection instead of pretending the run started", async () => {
-    apiMock.demoStartRun.mockRejectedValue(new Error("Live mode requires these connections: Salesforce, Google Sheets."));
+    apiMock.demoStartRun.mockRejectedValue(Object.assign(new Error("DEMO_CONNECTION_REQUIRED: Live mode requires these connections: Salesforce, Google Sheets."), { code: "DEMO_CONNECTION_REQUIRED" }));
     apiMock.demoState.mockResolvedValue(
       state({
         selection: { projectId: "project-1-salesforce-crm", variantId: "javascript-react-node", mode: "LIVE" },

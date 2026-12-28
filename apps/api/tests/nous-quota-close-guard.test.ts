@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
-import { CLOSEOUT_NEXT, type CloseoutSkip } from "../src/nous/save-request.js";
+import { CLOSEOUT_ACTION, CLOSEOUT_NEXT, CloseoutAction, type CloseoutSkip } from "../src/nous/save-request.js";
 import type { NousProviderRoom } from "../src/nous/tokens.js";
-import { dashboardScreenState } from "../src/agents-dashboard.js";
+import { dashboardScreenState } from "../src/cli-adapters/activity.js";
 
 /** Operator 14/11 19:31 BKK (nous_msg:5d3c312e25ad4039b145b3bd): a pane waiting on its provider's quota is never closed as finished. */
 
@@ -295,21 +295,119 @@ describe("every reason a pane is kept open names its next step", () => {
       if (savePasses) expect(f.roomTool, reason).not.toHaveBeenCalledWith("close_pane", expect.anything(), expect.anything());
       const save = await f.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx);
       // Nous's own keep-open mark does not hold its later save (operator 28/11).
-      if (savePasses || reason === "keep-open") expect(save, reason).toMatchObject({ ok: true });
+      if (savePasses || reason === "keep-open") { expect(save, reason).toMatchObject({ ok: true }); expect(save, reason).not.toHaveProperty("holdCode"); }
       else expect(save, reason).toMatchObject({ refused: true, result: expect.stringContaining(`Bob is kept open (${reason}: ${CLOSEOUT_NEXT[reason]})`) });
       expect(f.roomTool.mock.calls.length > 0, reason).toBe(savePasses || reason === "keep-open");
+    }
+  });
+
+  it("engproj:I9sb11xsgjyb: every refusal carries PANE_NOT_READY and each pane's typed code and next action", async () => {
+    // Written out, not read back from CLOSEOUT_ACTION; operator rule: a pane waiting on the operator, a date or a plan is never closed, it stays KEEP_OPEN.
+    const expected: Record<CloseoutSkip, CloseoutAction> = { "always-on": CloseoutAction.KEEP_OPEN, "browser-held": CloseoutAction.WAIT, busy: CloseoutAction.WAIT,
+      unknown: CloseoutAction.CHECK, fresh: CloseoutAction.SAVE, "operator-test": CloseoutAction.KEEP_OPEN, "keep-open": CloseoutAction.KEEP_OPEN,
+      "waiting-operator": CloseoutAction.KEEP_OPEN, "card-check": CloseoutAction.CHECK, task: CloseoutAction.WAIT, managed: CloseoutAction.WAIT,
+      "plan-open": CloseoutAction.KEEP_OPEN, "board-waits": CloseoutAction.WAIT, "board-check": CloseoutAction.SAVE, "operator-park": CloseoutAction.CLOSE,
+      "awaits-operator": CloseoutAction.KEEP_OPEN, scheduled: CloseoutAction.KEEP_OPEN, prompted: CloseoutAction.WAIT, "operator-pane": CloseoutAction.KEEP_OPEN,
+      "pending-deliverables": CloseoutAction.SEND_WORK };
+    expect(CLOSEOUT_ACTION).toEqual(expected);
+    const closeouts = (rows: Array<{ pane: Pane; state: string; skip: CloseoutSkip | null }> | null) => ({ saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
+      // standing-orders.ts: an operator-park pane is closable (its CLOSE needs no save); every other skip holds it.
+      roomCloseouts: async () => rows?.map((row) => ({ ...row, since, idleMinutes: 40, save: "save not asked", closable: row.skip === "operator-park" })) ?? null as never });
+    for (const reason of reasons) {
+      const f = tools({ quotaWaits: async () => [], closeouts: closeouts([{ pane: bob, state: "done", skip: reason }]) });
+      const meta = { closeout: [{ paneId: bob.id, code: reason, action: expected[reason] }] };
+      const closed = await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"], force: true }, ctx);
+      if (reason !== "operator-park") expect(f.roomTool, reason).not.toHaveBeenCalledWith("close_pane", expect.anything(), expect.anything());
+      // fresh and board-check: the close asks their save instead of refusing (unchanged), so they carry no hold.
+      if (reason === "fresh" || reason === "board-check") { expect(closed, reason).toMatchObject({ ok: true }); expect(closed, reason).not.toHaveProperty("holdCode"); continue; }
+      // operator-park: the close passes and the save is held, naming CLOSE (close it without the save, operator 15/12 E).
+      if (reason === "operator-park") {
+        expect(closed, reason).toMatchObject({ ok: true });
+        expect(f.roomTool, reason).toHaveBeenCalledWith("close_pane", expect.anything(), expect.anything());
+        expect(await tools({ quotaWaits: async () => [], closeouts: closeouts([{ pane: bob, state: "done", skip: reason }]) }).tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx), reason)
+          .toMatchObject({ refused: true, holdCode: "PANE_NOT_READY", meta });
+        continue;
+      }
+      expect(closed, reason).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY", meta, result: expect.stringContaining(`Bob: kept open (${reason}: ${CLOSEOUT_NEXT[reason]})`) });
+      if (reason !== "keep-open") expect(await f.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx), reason).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY", meta });
+      expect(f.roomTool, reason).not.toHaveBeenCalled();
+    }
+    // A finished pane with no skip lacks only its save; a working one is busy; unreadable state is unread for every pane.
+    const andy = pane("pane:andy0001", "Andy");
+    const mixed = tools({ quotaWaits: async () => [], closeouts: closeouts([{ pane: bob, state: "idle", skip: null }, { pane: andy, state: "waiting", skip: null }]) });
+    expect(await mixed.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"], force: true }, ctx)).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY",
+      result: expect.stringContaining("Not finished with a verified memory save: Bob: save not asked; Andy: waiting. Nothing was closed."), meta: { closeout: [{ paneId: bob.id, code: "save-missing", action: CloseoutAction.SAVE }, { paneId: andy.id, code: "busy", action: CloseoutAction.WAIT }] } });
+    expect(await mixed.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Andy"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY",
+      result: expect.stringContaining(`Andy is waiting (${CLOSEOUT_NEXT.busy}): not finished or ready to close.`), meta: { closeout: [{ paneId: andy.id, code: "busy", action: CloseoutAction.WAIT }] } });
+    expect(mixed.roomTool).not.toHaveBeenCalled();
+    const unread = tools({ quotaWaits: async () => [], closeouts: closeouts(null) });
+    expect(await unread.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"] }, ctx)).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY",
+      result: expect.stringContaining("Space could not read the panes' finished and save state, so nothing was closed. Try again later."), meta: { closeout: [{ paneId: bob.id, code: "unread", action: CloseoutAction.CHECK }, { paneId: andy.id, code: "unread", action: CloseoutAction.CHECK }] } });
+    expect(unread.roomTool).not.toHaveBeenCalled();
+    // Across states the close and the save name the same code: a working fresh or parked pane waits (never SAVE or CLOSE), a working pane kept open stays KEEP_OPEN.
+    for (const [skip, code, action] of [["fresh", "busy", CloseoutAction.WAIT], ["board-check", "busy", CloseoutAction.WAIT], ["operator-park", "busy", CloseoutAction.WAIT], ["waiting-operator", "waiting-operator", CloseoutAction.KEEP_OPEN]] as const) {
+      const f = tools({ quotaWaits: async () => [], closeouts: closeouts([{ pane: bob, state: "waiting", skip }]) });
+      const meta = { closeout: [{ paneId: bob.id, code, action }] };
+      expect(await f.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx), skip).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY", meta,
+        result: expect.stringContaining(`Bob is waiting (${CLOSEOUT_NEXT.busy}): not finished or ready to close.`) });
+      expect(f.roomTool, skip).not.toHaveBeenCalled();
+      // An operator-park pane is closable in any state (standing-orders.ts), so only its save is held.
+      if (skip !== "operator-park") expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"], force: true }, ctx), skip).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY", meta });
+    }
+    // engproj:9x9t2Pm1rktR: fresh and board-check whose save was asked under 30 minutes ago wait for it; one asked longer ago is asked again (SAVE).
+    for (const reason of ["fresh", "board-check"] as const) for (const pending of [true, false]) {
+      const asked = tools({ quotaWaits: async () => [], closeouts: { saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
+        roomCloseouts: async () => [{ pane: bob, state: "done", since, idleMinutes: 40, save: "save asked 10:00 UTC, not verified", closable: false, skip: reason, ...(pending ? { saveAskedAt: since } : {}) }] } });
+      expect(await asked.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"] }, ctx), reason).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY",
+        result: expect.stringContaining("Not finished with a verified memory save: Bob: save asked 10:00 UTC, not verified. Nothing was closed."),
+        meta: { closeout: [pending ? { paneId: bob.id, code: "save-pending", action: CloseoutAction.WAIT } : { paneId: bob.id, code: reason, action: CloseoutAction.SAVE }] } });
+      expect(asked.roomTool, reason).not.toHaveBeenCalled();
+    }
+    // A save refused for an unfinished own report: progress is work still running (busy: WAIT), BLOCKED waits for the operator (KEEP_OPEN).
+    const working = tools({ quotaWaits: async () => [], paneLastReport: async (_owner: string, paneId: string) => paneId === andy.id ? { status: "PROGRESS", at: new Date(Date.now() - 600_000).toISOString(), summary: "Step 2 of 4" } as never : null });
+    expect(await working.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Andy"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY",
+      result: expect.stringContaining('Andy reported progress ("Step 2 of 4"): not finished or ready to close.'), meta: { closeout: [{ paneId: andy.id, code: "busy", action: CloseoutAction.WAIT }] } });
+    expect(working.roomTool).not.toHaveBeenCalled();
+    const blocked = tools({ quotaWaits: async () => [], paneLastReport: async (_owner: string, paneId: string) => paneId === andy.id ? { status: "BLOCKED", at: new Date(Date.now() - 600_000).toISOString(), summary: "Needs a key" } as never : null });
+    expect(await blocked.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Andy"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY",
+      result: expect.stringContaining('Andy reported blocked ("Needs a key"): not finished or ready to close.'), meta: { closeout: [{ paneId: andy.id, code: "awaits-operator", action: CloseoutAction.KEEP_OPEN }] } });
+    expect(blocked.roomTool).not.toHaveBeenCalled();
+    // engproj:9x9t2Pm1rktR: a pane held for the operator keeps that code past its own progress report; a save to two held panes names both; open work is typed too.
+    const both = tools({ quotaWaits: async () => [], closeouts: closeouts([{ pane: bob, state: "done", skip: "waiting-operator" }, { pane: andy, state: "done", skip: "scheduled" }]),
+      paneLastReport: async (_owner: string, paneId: string) => paneId === andy.id ? { status: "PROGRESS", at: new Date(Date.now() - 600_000).toISOString(), summary: "Step 2 of 4" } as never : null });
+    expect(await both.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob", "Andy"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY",
+      result: expect.stringMatching(/Bob is kept open[\s\S]*Andy reported progress/), meta: { closeout: [{ paneId: bob.id, code: "waiting-operator", action: CloseoutAction.KEEP_OPEN }, { paneId: andy.id, code: "scheduled", action: CloseoutAction.KEEP_OPEN }] } });
+    const open = tools({ quotaWaits: async () => [], paneLastWorkReport: async () => ({ status: "PROGRESS", at: new Date(Date.now() - 60_000).toISOString(), summary: "Step 1" }) as never });
+    expect(await open.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, holdCode: "PANE_NOT_READY",
+      meta: { closeout: [{ paneId: bob.id, code: "plan-open", action: CloseoutAction.KEEP_OPEN, reportStatus: "PROGRESS", reportAt: expect.any(String) }] } });
+    // Operator 21/12: a plan-open refusal names the plan step or the report that holds the pane, in the close and the save alike.
+    for (const [planOpen, text] of [[{ planId: "clipboard:a", stepOrder: 2, stepStatus: "BLOCKED" }, "clipboard:a step 2 is BLOCKED"], [{ planId: "clipboard:a", stepOrder: null, stepStatus: null }, "clipboard:a is unfinished and has no steps"],
+      [{ reportStatus: "BLOCKED", reportAt: since }, `its last own report is BLOCKED at ${since.slice(0, 16).replace("T", " ")} UTC`], [{ reportStatus: null, reportAt: null }, "no own report of it could be read"]] as const) {
+      const held = tools({ quotaWaits: async () => [], closeouts: { saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
+        roomCloseouts: async () => [{ pane: bob, state: "done", since, idleMinutes: 40, save: "save not asked", closable: false, skip: "plan-open", planOpen }] } });
+      const refusal = { refused: true, holdCode: "PANE_NOT_READY", result: expect.stringContaining(text), meta: { closeout: [{ paneId: bob.id, code: "plan-open", action: CloseoutAction.KEEP_OPEN, ...planOpen }] } };
+      expect(await held.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"] }, ctx), text).toMatchObject(refusal);
+      expect(await held.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx), text).toMatchObject(refusal);
+      expect(held.roomTool, text).not.toHaveBeenCalled();
     }
   });
 
   it("operator 18/12: a save the second reading holds is not sent, from the send or the close; a passed one goes", async () => {
     const closeouts = { saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
       roomCloseouts: async () => [{ pane: bob, state: "done", since, idleMinutes: 40, save: "save not asked", closable: false, skip: "fresh" as const }] };
-    const left = { ok: false, refused: true, display: "Save refused by the second check", result: "Bob: the second check read its last answer as leaving work: \"fix the tsc error\"." };
-    const held = tools({ quotaWaits: async () => [], closeouts, saveSecondCheck: vi.fn(async () => left) });
-    expect(await held.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("fix the tsc error") });
+    // Φ1.5 (operator 19/12): the reading of its answer is gone; the pane's own done report's left[] holds the save, the close and a forced close alike.
+    const done = (left: string[] | null) => async () => ({ status: "DONE", at: since, summary: "Fix shipped", left });
+    const held = tools({ quotaWaits: async () => [], closeouts, paneLastWorkReport: done(["fix the tsc error"]) });
+    expect(await held.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("leaves: \"fix the tsc error\"") });
     expect(await held.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"] }, ctx)).toMatchObject({ ok: false });
+    expect(await held.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"], force: true }, ctx)).toMatchObject({ ok: false });
     expect(held.roomTool).not.toHaveBeenCalled();
-    const passed = tools({ quotaWaits: async () => [], closeouts, saveSecondCheck: vi.fn(async () => null) });
+    const unnamed = tools({ quotaWaits: async () => [], closeouts, paneLastWorkReport: done(null) });
+    expect(await unnamed.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("names no left") });
+    // Φ1.5 (2): the save reads the pane state table; a CLI pane with no work report of its own is NO_DONE and is asked for its done report first.
+    const silent = tools({ quotaWaits: async () => [], closeouts, paneLastWorkReport: async () => null });
+    expect(await silent.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("no work report of its own") });
+    const passed = tools({ quotaWaits: async () => [], closeouts, paneLastWorkReport: done([]) });
     expect(await passed.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx)).toMatchObject({ ok: true });
   });
 });

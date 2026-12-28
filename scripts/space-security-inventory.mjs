@@ -92,7 +92,7 @@ export function parseProbe(text, host) {
     const [cve, , nevra] = line.trim().split(/\s+/);
     const split = splitNevra(nevra ?? "");
     if (!/^CVE-\d{4}-\d{4,8}$/.test(cve ?? "") || !split) continue;
-    for (const entry of pending.values()) if (entry.package === split.name && entry.version === split.version && !entry.cves.includes(cve) && entry.cves.length < 100) entry.cves.push(cve);
+    for (const entry of pending.values()) if (entry.package === split.name && entry.version === split.version && !entry.cves.includes(cve)) entry.cves.push(cve);
   }
   const products = [];
   for (const line of s.php ?? []) {
@@ -111,7 +111,7 @@ export function parseProbe(text, host) {
   // Images of the running containers; no "listed" line means Docker could not be listed (not: no images).
   const docker = s.docker ?? [];
   const images = docker.includes("listed") ? docker.filter((line) => line !== "listed").map((line) => line.split(" ")).filter(([ref, id]) =>
-    keep(IMAGE_REF.test(ref ?? "") && IMAGE_ID.test(id ?? ""))).map(([ref, id]) => ({ ref, id })).slice(0, 200) : null;
+    keep(IMAGE_REF.test(ref ?? "") && IMAGE_ID.test(id ?? ""))).map(([ref, id]) => ({ ref, id })) : null;
   const listening = new Set();
   for (const line of s.listening ?? []) {
     const match = /^(.*):(\d{1,5})$/.exec(line.trim());
@@ -123,7 +123,7 @@ export function parseProbe(text, host) {
     inventory: {
       alias: host.alias, label: LABEL.test(host.label) ? host.label : host.alias.replace(/[^A-Za-z0-9 ._()-]/g, "-"), reach: host.reach,
       os: { family, version: /^[A-Za-z0-9._-]{0,40}$/.test(os.version ?? "") ? os.version ?? "" : "", kernel: /^[A-Za-z0-9+._-]{0,80}$/.test(os.kernel ?? "") ? os.kernel ?? "" : "" },
-      packages, products, libraries: [], pendingSecurity: [...pending.values()], listening: [...listening].sort((a, b) => a - b).slice(0, 500),
+      packages, products, libraries: [], pendingSecurity: [...pending.values()], listening: [...listening].sort((a, b) => a - b),
       rebootRequired: (s.reboot ?? []).includes("yes"), ...(images ? { images } : {})
     },
     dropped
@@ -164,7 +164,7 @@ async function spaceLibraries() {
       }
     }
   }
-  return libraries.slice(0, 20_000);
+  return libraries;
 }
 
 /**
@@ -254,7 +254,7 @@ export function parseTrivyReport(report) {
       }
     }
   }
-  return [...out.values()].slice(0, 3000);
+  return [...out.values()];
 }
 
 /** Streams `docker save <id>` from a LOCAL or SSH host into a file, at most IMAGE_MAX_BYTES (read only on the host). */
@@ -391,10 +391,10 @@ export function parseWindowsProbe(text, host) {
     inventory: {
       alias: host.alias, label: LABEL.test(host.label) ? host.label : host.alias.replace(/[^A-Za-z0-9 ._()-]/g, "-"), reach: host.reach,
       os: { family: "WINDOWS", version, kernel: /^\d{1,6}$/.test(os.BuildNumber ?? "") ? os.BuildNumber : "" },
-      packages: packages.slice(0, 20_000),
+      packages,
       products: [...(version ? [{ product: os.ProductType === "1" ? "windows" : "windows_server", version }] : []),
         ...packages.filter((pkg) => pkg.name === "Google_Chrome" && /^\d+\.\d+\.\d+\.\d+$/.test(pkg.version)).slice(0, 1).map((pkg) => ({ product: "chrome", version: pkg.version }))],
-      libraries: [], pendingSecurity: pending.slice(0, 5000), listening: [...listening].sort((a, b) => a - b).slice(0, 500), rebootRequired: (s.reboot ?? []).includes("yes")
+      libraries: [], pendingSecurity: pending, listening: [...listening].sort((a, b) => a - b), rebootRequired: (s.reboot ?? []).includes("yes")
     },
     dropped
   };
@@ -423,8 +423,8 @@ export function parseMacProbe(text, host) {
     inventory: {
       alias: host.alias, label: LABEL.test(host.label) ? host.label : host.alias.replace(/[^A-Za-z0-9 ._()-]/g, "-"), reach: host.reach,
       os: { family: "MACOS", version, kernel: /^[0-9A-Za-z]{1,12}$/.test(os.BuildVersion ?? "") ? os.BuildVersion : "" },
-      packages: [], products: version ? [{ product: "macos", version }] : [], libraries: [], pendingSecurity: pending.slice(0, 500),
-      listening: [...listening].sort((a, b) => a - b).slice(0, 500), rebootRequired: false
+      packages: [], products: version ? [{ product: "macos", version }] : [], libraries: [], pendingSecurity: pending,
+      listening: [...listening].sort((a, b) => a - b), rebootRequired: false
     },
     dropped: 0
   };

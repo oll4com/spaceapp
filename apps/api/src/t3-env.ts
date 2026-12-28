@@ -21,6 +21,7 @@ const httpOrigin = () => text().refine((value) => {
     return false;
   }
 }, "must be an http(s) URL");
+// format: url
 const postgresUrl = () => text().refine((value) => /^postgres(?:ql)?:\/\/[^\s]+$/.test(value), "must be a postgres:// URL");
 
 export const t3ApiEnvServerSchema = {

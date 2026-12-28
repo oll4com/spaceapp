@@ -26,6 +26,9 @@ export function dayMetrics(events) {
   const unseenBy = {};
   for (const p of prompts) unseenBy[reasonOf.get(p.turnId) ?? "?"] = (unseenBy[reasonOf.get(p.turnId) ?? "?"] ?? 0) + p.unseen.length;
 
+  // The lanes are judged per open pane (docs/agents/nous-lanes.md): 19-21/12 had 2.7 times the panes of 15-17/12. The tick writes "76 open · …".
+  const open = events.map((e) => e.step === "tick" ? Number.parseInt(e.score?.why?.["Open panes"], 10) : NaN).filter(Number.isFinite);
+  const openPanes = open.length ? open.reduce((sum, n) => sum + n, 0) / open.length : null;
   const since = new Map(); const idle = new Set(); let peak = 0;
   for (const tick of events.filter((e) => e.step === "tick" && Array.isArray(e.idlePanes))) {
     const at = Date.parse(tick.at); const now = new Set(tick.idlePanes);
@@ -54,9 +57,24 @@ export function dayMetrics(events) {
     const r = (byReason[end.reason ?? "?"] ??= { turns: 0, context: 0, write: 0, out: 0, usd: 0 }); const t = tokensOf(end);
     r.turns += 1; r.context += t.context; r.write += t.write; r.out += t.out; r.usd += end.costUsd ?? 0;
   }
-  return { unseen: logsUnseen ? prompts.reduce((sum, p) => sum + p.unseen.length, 0) : null, unseenTurns: prompts.length, unseenBy,
+  // Plan clipboard:y53qIzTT8fWv 19: refused calls by tool and code; the turns that left their UTILIZATION item; the turns that got a held item again and moved none of theirs.
+  const refusals = {};
+  for (const e of events) if (e.step === "tool" && e.status === "REFUSED") { const key = `${e.name} ${e.holdCode ?? "no code"}`; refusals[key] = (refusals[key] ?? 0) + 1; }
+  const utilization = { turns: 0, left: 0 }, afterHold = { turns: 0, still: 0 }, heldKeys = new Set(), started = new Map();
+  for (const e of events) {
+    if (e.step === "items.held") for (const item of e.must ?? []) heldKeys.add(item.key);
+    // Read at the start: a turn's own items.held is written just before its turn.end.
+    if (e.step === "turn.start") started.set(e.turnId, { must: e.must ?? [], again: (e.must ?? []).filter((item) => heldKeys.delete(item.key)).length > 0 });
+    const turn = e.step === "turn.end" && started.get(e.turnId);
+    if (!turn) continue;
+    const left = new Set((e.left ?? []).map((item) => item.key)), fill = turn.must.filter((item) => item.kind === "UTILIZATION");
+    if (fill.length) { utilization.turns += 1; if (fill.some((item) => left.has(item.key))) utilization.left += 1; }
+    if (turn.again) { afterHold.turns += 1; if (turn.must.every((item) => left.has(item.key))) afterHold.still += 1; }
+  }
+  return { refusals, utilization, afterHold, unseen: logsUnseen ? prompts.reduce((sum, p) => sum + p.unseen.length, 0) : null, unseenTurns: prompts.length, unseenBy,
     givenUp: events.filter((e) => e.step === "items.left").reduce((sum, e) => sum + (e.must?.length ?? 0), 0),
-    idlePanes: logsIdle ? idle.size : null, idlePeak: peak,
+    idlePanes: logsIdle ? idle.size : null, idlePeak: peak, openPanes,
+    contextPerPane: openPanes ? Object.values(byReason).reduce((sum, r) => sum + r.context, 0) / openPanes : null,
     rewakes: held + rewakeLines.length, held, woken, toldLines: rewakeLines.length - woken,
     copilotLines: lines.filter((e) => COPILOT_KEY.test(e.key ?? "")).length, opsLines: lines.filter((e) => OPS_KEY.test(e.key ?? "")).length, lines: lines.length, handoff,
     operator: { asked: asked.length, answered: waits.length, medianMin: pct(waits, 0.5), p90Min: pct(waits, 0.9) }, byReason };
@@ -72,7 +90,11 @@ export function metricsReport(day, events) {
     `  items given up (items.left): ${m.givenUp}`,
     m.idlePanes === null ? "  idle panes: not in this day's log" :
     `  panes idle past ${IDLE_PANE_MS / 60_000}': ${m.idlePanes} (at most ${m.idlePeak} at once)`,
+    m.contextPerPane === null ? "  tokens in per open pane: open panes not in this day's log" : `  tokens in per open pane: ${k(m.contextPerPane)} (${m.openPanes.toFixed(0)} open on average)`,
     `  re-wakes: ${m.rewakes} (Held ${m.held}, Woken again ${m.woken}, Your answer … ${m.toldLines})`,
+    `  refused calls: ${Object.entries(m.refusals).sort((a, b) => b[1] - a[1]).map(([key, n]) => `${key} ${n}`).join(", ") || "none"}`,
+    `  utilization turns that filled nothing: ${m.utilization.left} of ${m.utilization.turns}`,
+    `  turns after a hold that moved nothing: ${m.afterHold.still} of ${m.afterHold.turns}`,
     `  copilot lines: ${m.copilotLines} of ${m.lines} lines`,
     `  ops lines: ${m.opsLines} of ${m.lines} lines`,
     `  Nous's hand-offs: ${m.handoff.panesOpened} space_open_panes, ${m.handoff.copilotBriefs} space_copilot_brief`,

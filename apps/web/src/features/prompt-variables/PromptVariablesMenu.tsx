@@ -11,6 +11,7 @@ import {
   type PromptVariablesImport
 } from "./prompt-variables-store.js";
 import { PromptVariableRow } from "./PromptVariableRow.js";
+import "../terminal-pane/cli-popovers.css";
 import "./prompt-variables-menu.css";
 
 export interface PromptVariablesMenuProps {
@@ -537,7 +538,7 @@ export function PromptVariablesMenu({
                 <input
                   type="text"
                   className="terminal-plans-search-input"
-                  placeholder="Search variables (#name, value, label)..."
+                  placeholder="Search variables…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   aria-label="Search prompt variables"
@@ -545,7 +546,7 @@ export function PromptVariablesMenu({
                 {search ? (
                   <button
                     type="button"
-                    className="terminal-plans-search-clear-btn"
+                    className="terminal-plans-search-clear"
                     onClick={() => setSearch("")}
                     aria-label="Clear search"
                   >

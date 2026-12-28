@@ -255,7 +255,7 @@ describe("Codex history purge API", () => {
       hideInactivePaneCliTasks: vi.fn(() => ["cli_task:audit-rollback"]),
       restorePaneCliTasks
     });
-    vi.spyOn(store, "recordAuditEvent").mockRejectedValueOnce(new Error("audit database path leaked"));
+    vi.spyOn(store, "recordAuditEvent").mockRejectedValue(new Error("audit database path leaked"));
     const { app } = await setup({ store, service });
     const admin = authHeaders("ADMIN");
     await app.inject({

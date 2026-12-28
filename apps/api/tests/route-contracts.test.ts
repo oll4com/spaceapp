@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance, HTTPMethods, InjectOptions, LightMyRequestResponse } from "fastify";
+import { PROTECTED_ROUTES } from "../src/protected-actions.js";
 import type { CataloguedRoute } from "./support/route-catalog.js";
 import { answerOf, buildRouteContractApp, sessionHeaders, structuredError } from "./support/route-contracts-app.js";
 
@@ -22,7 +23,9 @@ type Exceptions = {
 const LOCK_FILE = "./route-contracts/answers.json";
 const exceptions = JSON.parse(readFileSync(new URL("./route-contracts/exceptions.json", import.meta.url), "utf8")) as Exceptions;
 // Each list only shrinks: lower its ceiling with every removal, never raise it.
-const CEILINGS: Record<keyof Exceptions, number> = { excluded: 19, skippedCases: 3, open: 74, knownBugs: 38, protocolShapes: 20 };
+// 2026-12-22: knownBugs 38 → 36, pool-models (e78cbcd7c7) and azure-limits answer 503 GATEWAY_UNAVAILABLE on purpose (guard: gateway-admin-routes.test.ts).
+// 2026-12-23: knownBugs 36 → 33, /api/files/{read,raw,search} answer 400 VALIDATION_ERROR (guard: files-routes-security.test.ts).
+const CEILINGS: Record<keyof Exceptions, number> = { excluded: 19, skippedCases: 3, open: 74, knownBugs: 33, protocolShapes: 20 };
 const BODY_METHODS = new Set(["POST", "PUT", "PATCH"]);
 
 // format: find-my-way path syntax (":name", ":name(regex)", "*")
@@ -77,6 +80,16 @@ describe("HTTP route contracts", () => {
       }
       expect(count(list), `${name} only shrinks: lower its ceiling, never raise it`).toBeLessThanOrEqual(CEILINGS[name]);
     }
+  });
+
+  it("says of every writing route whether it needs the protection PIN", () => {
+    const noPin = JSON.parse(readFileSync(new URL("./route-contracts/no-pin.json", import.meta.url), "utf8")) as string[];
+    const writing = [...catalog.keys()].filter((key) => /^(POST|PUT|PATCH|DELETE) /.test(key));
+    expect(writing.filter((key) => !(key in PROTECTED_ROUTES) && !noPin.includes(key)),
+      "new writing routes: an irreversible or bulk delete goes into PROTECTED_ROUTES (src/protected-actions.ts), any other into route-contracts/no-pin.json").toEqual([]);
+    const tenancyOnly = ["DELETE /api/account"];
+    expect([...Object.keys(PROTECTED_ROUTES), ...noPin].filter((key) => !catalog.has(key) && !tenancyOnly.includes(key)), "listed routes that no longer exist").toEqual([]);
+    expect(noPin.filter((key) => key in PROTECTED_ROUTES), "listed as both").toEqual([]);
   });
 
   it("keeps each route's answers: no session, malformed body, ADMIN GET", async () => {

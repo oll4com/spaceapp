@@ -1,5 +1,6 @@
+import { MAX_ROOMS } from "@space/contracts";
+
 export const WARM_ROOM_MRU_STORAGE_KEY = "space.warmRoom.mru.v1";
-export const WARM_ROOM_MRU_LIMIT = 6;
 export const WARM_ROOM_HYDRATION_WINDOW_MS = 15_000;
 export const WARM_ROOM_STARTUP_HYDRATION_CONCURRENCY = 2;
 /** Hard ceiling for rooms hydrated during the shared startup window (active room excluded). */
@@ -8,18 +9,19 @@ export const STARTUP_REQUEST_CONCURRENCY = 4;
 /** Cool-down after output-pressure eviction before the same room may be auto-filled again. */
 export const WARM_ROOM_EVICTION_COOLDOWN_MS = 30_000;
 
-function parseRoomMru(value: string | null): string[] {
-  if (!value) return [];
+export function readRoomMru(storage: Storage, validRoomIds?: ReadonlySet<string>, roomLimit = MAX_ROOMS): string[] {
   try {
+    const value = storage.getItem(WARM_ROOM_MRU_STORAGE_KEY);
+    if (!value) return [];
     const parsed: unknown = JSON.parse(value);
     if (!Array.isArray(parsed)) return [];
     const seen = new Set<string>();
     const roomIds: string[] = [];
     for (const value of parsed) {
-      if (typeof value !== "string" || !value || seen.has(value)) continue;
+      if (typeof value !== "string" || !value || seen.has(value) || (validRoomIds && !validRoomIds.has(value))) continue;
       seen.add(value);
       roomIds.push(value);
-      if (roomIds.length >= WARM_ROOM_MRU_LIMIT) break;
+      if (roomIds.length >= roomLimit) break;
     }
     return roomIds;
   } catch {
@@ -27,14 +29,9 @@ function parseRoomMru(value: string | null): string[] {
   }
 }
 
-export function readRoomMru(storage: Storage, validRoomIds?: ReadonlySet<string>): string[] {
-  const roomIds = parseRoomMru(storage.getItem(WARM_ROOM_MRU_STORAGE_KEY));
-  return validRoomIds ? roomIds.filter((roomId) => validRoomIds.has(roomId)) : roomIds;
-}
-
-export function recordRoomMru(storage: Storage, roomId: string): string[] {
-  const next = [roomId, ...readRoomMru(storage).filter((candidate) => candidate !== roomId)]
-    .slice(0, WARM_ROOM_MRU_LIMIT);
+export function recordRoomMru(storage: Storage, roomId: string, roomLimit = MAX_ROOMS): string[] {
+  const next = [roomId, ...readRoomMru(storage, undefined, roomLimit).filter((candidate) => candidate !== roomId)]
+    .slice(0, roomLimit);
   try {
     storage.setItem(WARM_ROOM_MRU_STORAGE_KEY, JSON.stringify(next));
   } catch {

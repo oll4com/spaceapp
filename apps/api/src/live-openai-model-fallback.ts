@@ -47,11 +47,20 @@ export function voiceForModel(model: string, voice: string) {
   return isGptLiveModel(model) || REALTIME_VOICES.has(voice) ? voice : REALTIME_FALLBACK_VOICE;
 }
 
+export type OpenAiErrorBody = { error?: { message?: string; code?: string | null; type?: string | null; param?: string | null } | null } | null;
+
+export const openAiQuotaSpent = (body: OpenAiErrorBody) =>
+  [body?.error?.code, body?.error?.type].some(code => code === "insufficient_quota" || code === "credit_balance_exhausted");
+
 /** Only an unknown, inaccessible or failing model moves to the next one; quota and request errors do not. */
-export function voiceModelUnavailable(status: number, message: string) {
-  if (status === 429 || /insufficient_quota|credit_balance_exhausted/.test(message)) return false;
-  return status === 403 || status === 404 || status >= 500 || /model_not_found|invalid_model|does not exist|do not have access/i.test(message);
+export function voiceModelUnavailable(status: number, body: OpenAiErrorBody) {
+  if (status === 429 || openAiQuotaSpent(body)) return false;
+  const { code, param } = body?.error ?? {};
+  return status === 403 || status === 404 || status >= 500 || code === "model_not_found" || code === "invalid_model" || param === "model" || param === "session.model";
 }
+
+/** The key or its credits fail every model, so the check must not pick another one. */
+class OpenAiKeyError extends Error {}
 
 type Verdict = { works: boolean; reason: string; at: number };
 const verdicts = new Map<string, Verdict>();
@@ -74,18 +83,18 @@ async function verify(baseUrl: string, apiKey: string, model: string, effort: De
       signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS)
     });
     if (response.ok) return { works: true, reason: "", at: Date.now() };
-    const text = await response.text();
-    let reason = `HTTP ${response.status}`;
-    try { reason = (JSON.parse(text) as { error?: { message?: string } }).error?.message || reason; } catch { /* A body that is not JSON keeps the HTTP status as the reason. */ }
-    if (response.status === 401) throw new Error(`OpenAI rejected the Live API key: ${reason}`);
-    if (response.status === 429 && /insufficient_quota|credit_balance_exhausted|quota/i.test(text)) {
-      throw new Error("OpenAI API quota or credit balance exhausted. Please verify API key credits in the active organization.");
+    // A body that is not JSON keeps the HTTP status as the reason.
+    const body = await response.json().catch(() => null) as OpenAiErrorBody;
+    const reason = body?.error?.message || `HTTP ${response.status}`;
+    if (response.status === 401) throw new OpenAiKeyError(`OpenAI rejected the Live API key: ${reason}`);
+    if (response.status === 429 && openAiQuotaSpent(body)) {
+      throw new OpenAiKeyError("OpenAI API quota or credit balance exhausted. Please verify API key credits in the active organization.");
     }
     // Rate limits and outages say nothing about the model; do not switch on them.
     if (response.status === 429 || response.status >= 500) return null;
     return { works: false, reason, at: Date.now() };
   } catch (error) {
-    if (error instanceof Error && /^OpenAI /.test(error.message)) throw error;
+    if (error instanceof OpenAiKeyError) throw error;
     return null;
   }
 }

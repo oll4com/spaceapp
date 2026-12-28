@@ -4,6 +4,7 @@ import { InMemoryFreelanceCopilotRepository, PostgresFreelanceCopilotRepository,
 import { makeSpaceId, SpaceConflictError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { submitCliPrompt } from "../cli-prompt-submit.js";
 import { copilotKickWaitReason, copilotRunEndReason, createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
+import { startOnNewBrief } from "../pane-work-trigger.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
 import { isClaudeDirectParityRuntime } from "../cli-parity.js";
@@ -14,6 +15,7 @@ import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
 import { withStated } from "../notifications/needs-you-gate.js";
 import { registerFreelanceCopilotRoutes, type FreelanceCopilotRouteDependencies } from "./routes.js";
 import { createFreelanceCopilotScheduler } from "./scheduler.js";
+import { isOnlyOpenPane } from "../copilot-only-pane.js";
 import { createFreelanceCopilotService, type FreelanceCopilotService, type FreelanceCopilotServiceOptions } from "./service.js";
 
 export interface FreelanceCopilotWiring extends Omit<FreelanceCopilotRouteDependencies, "store" | "kickoff"> {
@@ -40,6 +42,7 @@ export interface FreelanceCopilotWiring extends Omit<FreelanceCopilotRouteDepend
   /** Plan clipboard:7L5KyWp3kQsP step 3: the operator's pinned Space Memory entries sharing a question's words. */
   operatorMemory?: FreelanceCopilotServiceOptions["operatorMemory"];
   operatorMessages?: FreelanceCopilotServiceOptions["operatorMessages"];
+  read?: FreelanceCopilotServiceOptions["read"];
 }
 
 const KICKOFF = (runId: string) => `Freelance Copilot run ${runId} started in this pane. Read the space-freelance-copilot skill (SKILL.md and its references), then loop: call space_freelancecopilot space_freelance_next until it returns done=true (without MCP tools in this session, call them on demand: JSON {"serverId","toolName","arguments"} on stdin to space-capability call --compact); recall memory before writing, ground every claim in PROFILE, CASE_STUDY and FACT memories, send only after space_freelance_send_begin succeeds, report the sent URL with space_freelance_send_done, and call space_freelance_client_ready as soon as a client wants to go ahead.`;
@@ -94,7 +97,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
     await notifications.raise(withStated({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "FREELANCE_COPILOT", kind: event.type, severity: "ATTENTION",
       title: clientReady ? `A client wants to go ahead (${pane.title})` : `Freelance Copilot needs you (${pane.title})`,
       body: event.message,
-      link: { roomId: pane.roomId, paneId: pane.id, target: event.leadId ? `lead:${event.leadId}` : `event:${event.id}` }, dedupeKey, payload: { eventId: event.id, ...(ask ? { ask } : {}),
+      link: { roomId: pane.roomId, paneId: pane.id, target: event.leadId ? `lead:${event.leadId}` : `event:${event.id}` }, dedupeKey, payload: { eventId: event.id, ...(clientReady ? {} : { asker: pane.title }), ...(ask ? { ask } : {}),
         // R24-2: a review goes to Nous first, and its inbox line carries the message's text.
         ...(event.type === "REVIEW_REQUESTED" && event.messageId ? await repository.getMessage(owner, event.messageId).then((message) => message ? { review: { id: message.id, channel: message.channel, text: message.body } } : {}, () => ({})) : {}) },
       telegram: settings.telegram ? true : null }, event));
@@ -115,7 +118,9 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
 
   const paneRooms = new Map<string, string>();
   const service = createFreelanceCopilotService({
-    repository, crypto: deps.crypto, mailboxes: deps.mailboxes, operatorMemory: deps.operatorMemory, operatorMessages: deps.operatorMessages, notice: deps.notice,
+    repository, read: deps.read, crypto: deps.crypto, mailboxes: deps.mailboxes, operatorMemory: deps.operatorMemory, operatorMessages: deps.operatorMessages, notice: deps.notice,
+    // Without the scheduler (dev, unless opted in) nothing starts the pane.
+    onlyAgent: async (owner, pane) => deps.scheduler && await hasAgent(pane) && isOnlyOpenPane(store, owner, pane),
     onEvent: (event) => {
       void (async () => {
         if (!event.paneId) return;
@@ -138,6 +143,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
     const session = await store.getActivePaneCliSession(pane.id);
     return session && session.purpose === "NORMAL" && session.isActive && session.status !== "EXITED" && session.status !== "ERROR" ? session : null;
   };
+  const hasAgent = async (pane: Pane) => deps.kickoff !== undefined || Boolean(pane.terminalRuntimeId) || Boolean(await activeSession(pane));
   // The copilot works without anyone watching: the kickoff starts the pane's CLI when it is not running (the Room
   // Agent's headless start) and types the prompt once the CLI's composer is ready.
   const kickoff = deps.kickoff ?? (async (pane: Pane, run: FreelanceRun) => {
@@ -161,7 +167,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
       service, store, log: deps.log, ...(deps.notice ? { notice: deps.notice } : {}),
       ...(deps.reopen ? { reopen: { reopen: (owner: string, pane: Pane) => deps.reopen!(pane, owner), ...(deps.notice ? { notice: deps.notice } : {}) } } : {}),
       // A pane with a CLI runtime always has an agent: the kickoff starts its CLI when needed.
-      hasAgent: async (pane) => deps.kickoff !== undefined || Boolean(pane.terminalRuntimeId) || Boolean(await activeSession(pane)),
+      hasAgent,
       hasActiveRun: async (pane) => Boolean(await service.activeRun(pane.id)),
       startRun: async (owner, pane) => {
         const started = await service.startRun(owner, pane.id, "SCHEDULE");
@@ -177,6 +183,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
       }
     });
     scheduler.start();
+    startOnNewBrief(app, { eventBus, updated: "FREELANCE_COPILOT_UPDATED", run: scheduler.tick, warn: (error) => deps.log.warn({ err: error }, "Freelance Copilot could not start its new brief") });
     app.addHook("onClose", async () => scheduler.stop());
     if (deps.inspect) {
       const kick = createCopilotRunKick({ mode: "FREELANCE_COPILOT", store, log: deps.log, inspect: deps.inspect, paused: (pane) => service.settingsOf(pane).paused,

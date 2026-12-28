@@ -5,7 +5,7 @@ import { getLiveSessionStats } from "../src/features/live-pane/live-stats.js";
 import { noteLiveUserTurn } from "../src/features/live-pane/live-command-origin.js";
 import type { LiveSessionCallbacks, LiveSessionHandle, LiveSessionOptions } from "../src/features/live-pane/live-session.js";
 import type { LiveRoomContext } from "@space/contracts";
-const context = (roomId: string, revision = roomId): LiveRoomContext => ({ roomId, name: roomId, description: null, objective: null, panes: [], revision, checkedAt: "2026-09-26" });
+const context = (roomId: string, revision = roomId): LiveRoomContext => ({ roomId, name: roomId, description: null, panes: [], revision, checkedAt: "2026-09-26" });
 const handle = (): LiveSessionHandle => ({ close: vi.fn(), setMuted: vi.fn(), isMuted: () => false, sendTextMessage: vi.fn(), updateContext: vi.fn() });
 const owned: Array<ReturnType<typeof createLiveCoordinator>> = [];
 function fixture(overrides: Partial<Parameters<typeof createLiveCoordinator>[0]> = {}) {
@@ -179,7 +179,7 @@ describe("application Live coordinator", () => {
     f.callbacks().onInputEnd?.();
     vi.setSystemTime(10_420);
     f.callbacks().onStatusChange?.("speaking");
-    expect(getLiveSessionStats().lastReplyMs).toBe(420);
+    expect(getLiveSessionStats().replyMs).toEqual([420]);
   });
   it("acknowledges a watch cancelled by its pane closing without showing or speaking it, and still speaks a finished task", async () => {
     vi.useFakeTimers();
@@ -217,6 +217,20 @@ describe("application Live coordinator", () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(f.coordinator.getSnapshot().transcripts).toHaveLength(1);
     expect(saved).toHaveLength(1);
+  });
+  it("forwards the voice levels, and warns about a silent microphone only when it never gave any sound", async () => {
+    let report!: (level: number) => void; const stopMeter = vi.fn();
+    const f = fixture({ meterVoice: (_stream, next) => { report = next; return stopMeter; } });
+    f.transport.tapPlayback = () => ({}) as MediaStream;
+    await f.coordinator.start();
+    f.callbacks().onMicSilence?.(true); expect(f.coordinator.getSnapshot().micSilent).toBe(true);
+    f.callbacks().onAudioLevel?.(0.5, "user");
+    expect(f.coordinator.levels.mic.getSnapshot()).toBe(50); expect(f.coordinator.getSnapshot().micSilent).toBe(false);
+    f.callbacks().onMicSilence?.(true); expect(f.coordinator.getSnapshot().micSilent).toBe(false);
+    f.callbacks().onStatusChange?.("speaking"); report(0.8);
+    expect(f.coordinator.levels.voice.getSnapshot()).toBe(80);
+    f.coordinator.stop();
+    expect(stopMeter).toHaveBeenCalled(); expect(f.coordinator.levels.voice.getSnapshot()).toBe(0);
   });
   it("supports StrictMode effect replay without losing restored enabled state", async () => {
     const f = fixture(); await f.coordinator.start(); f.coordinator.dispose(); f.coordinator.activate(); f.coordinator.setRoom("room:a");

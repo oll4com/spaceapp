@@ -1,0 +1,334 @@
+/* The windows of the CLI toolbar: shortcuts, prompt variables, plans, model picker. One surface, one row, one accent.
+   They open outside .space-shell, so the tokens read the theme (--modern-*) first and the classic room colours second. */
+
+:is(.terminal-shortcuts-popover, .terminal-plans-popover, .terminal-model-popover-quick) {
+  --pop-surface: var(--modern-surface-raised, var(--room-surface, #17191e));
+  --pop-text: var(--modern-text, var(--room-text, #eceef2));
+  --pop-muted: var(--modern-muted, var(--room-muted, #a9adb6));
+  --pop-accent: var(--modern-accent, var(--room-accent, #8fabff));
+  --pop-on-accent: var(--modern-on-accent, #0b1016);
+  --pop-danger: var(--modern-danger, #ff8092);
+  --pop-warning: var(--modern-warning, #f2c464);
+  --pop-progress: var(--modern-success, #6fdca0);
+  --pop-line: color-mix(in srgb, var(--pop-text) 14%, transparent);
+  --pop-hover: color-mix(in srgb, var(--pop-text) 7%, transparent);
+  --pop-field: color-mix(in srgb, var(--pop-text) 5%, transparent);
+}
+
+:is(.terminal-shortcuts-popover, .terminal-plans-popover, .terminal-model-popover-quick)[role] {
+  border: 1px solid var(--pop-line);
+  border-radius: var(--space-radius-md);
+  background: var(--pop-surface);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.32);
+  color: var(--pop-text);
+  font-size: var(--space-font-size-sm);
+}
+
+[data-color-mode="light"] :is(.terminal-shortcuts-popover, .terminal-plans-popover, .terminal-model-popover-quick) { box-shadow: 0 12px 32px rgb(20 40 56 / 0.16); }
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.terminal-shortcuts-popover, .terminal-plans-popover, .terminal-model-popover-quick) { animation: cli-popover-in 140ms ease-out; }
+}
+
+@keyframes cli-popover-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+/* Every button is text on the surface until it is used; the exceptions follow below. */
+:is(.terminal-shortcuts-popover, .terminal-plans-popover)[role] button {
+  border: 0;
+  border-radius: var(--space-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--pop-text);
+  cursor: pointer;
+}
+
+:is(.terminal-shortcuts-popover, .terminal-plans-popover)[role] button:is(:hover, :focus-visible):not(:disabled) { background: var(--pop-hover); }
+:is(.terminal-shortcuts-popover, .terminal-plans-popover)[role] :is(button, [role="button"]):focus-visible { outline: 2px solid var(--pop-accent); outline-offset: -2px; }
+:is(.terminal-shortcuts-popover, .terminal-plans-popover)[role] button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ── Shortcuts ── */
+
+.terminal-shortcuts-popover {
+  position: fixed;
+  z-index: 1500;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2px;
+  width: min(22rem, calc(100vw - 16px));
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.terminal-shortcuts-popover[role] button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: var(--space-font-size-sm);
+  text-align: start;
+}
+
+.terminal-shortcut-label { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; }
+.terminal-shortcut-label svg { flex: 0 0 16px; width: 16px; height: 16px; color: var(--pop-muted); }
+.terminal-shortcut-label span { min-width: 0; line-height: 1.2; overflow-wrap: anywhere; }
+.terminal-shortcuts-popover button:is(:hover, :focus-visible) .terminal-shortcut-label svg,
+.terminal-shortcuts-popover button[data-shortcut="continue"] .terminal-shortcut-label svg { color: var(--pop-accent); }
+
+/* Nearly every shortcut also sends Enter: the sign shows only on the one in use, out of the flow so it never shortens the name. */
+.terminal-shortcuts-popover kbd { position: absolute; inset-inline-end: 6px; color: var(--pop-muted); font: inherit; opacity: 0; }
+.terminal-shortcuts-popover button:is(:hover, :focus-visible) kbd { opacity: 1; }
+.terminal-shortcut-hint { flex: none; color: var(--pop-muted); font-size: var(--space-font-size-xs); }
+
+.terminal-shortcuts-popover[role] button[data-confirming="true"],
+.terminal-shortcuts-popover button[data-confirming="true"] .terminal-shortcut-label svg { color: var(--pop-danger); }
+
+.terminal-shortcuts-key-group {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pop-line);
+}
+
+.terminal-shortcuts-popover[role] .terminal-shortcut-key { justify-content: center; background: var(--pop-field); }
+
+/* ── Plans and prompt variables: frame ── */
+
+.terminal-plans-popover {
+  position: fixed;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  width: min(32rem, calc(100vw - 16px));
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+}
+
+.terminal-plans-header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 10px 0 16px; }
+.terminal-plans-header-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--space-font-size-md); font-weight: 600; white-space: nowrap; }
+.terminal-plans-header-title > svg { display: none; }
+.terminal-plans-count-badge { color: var(--pop-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.terminal-plans-header-actions { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
+
+.terminal-plans-popover[role] .terminal-plans-action-btn { display: inline-grid; width: 30px; height: 30px; padding: 0; place-items: center; color: var(--pop-muted); }
+.terminal-plans-popover[role] .terminal-plans-action-btn:hover:not(:disabled) { color: var(--pop-text); }
+.terminal-plans-popover[role] .terminal-plans-close-btn:hover { color: var(--pop-danger); }
+
+.terminal-plans-popover[role] :is(.terminal-plans-nav-btn, .terminal-plans-back-btn, .terminal-plans-active-banner-btn, .terminal-plans-clear-all-btn, .terminal-plans-models-action-btn, .terminal-plans-clear-models-btn, .terminal-variables-form-cancel) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 8px;
+  color: var(--pop-accent);
+  font-size: var(--space-font-size-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.terminal-plans-popover[role] .terminal-plans-back-btn { margin-inline-start: -8px; font-size: var(--space-font-size-sm); }
+
+.terminal-plans-popover[role] :is(.terminal-plan-preview-button.is-primary, .is-save-btn),
+.terminal-plans-popover[role] :is(.terminal-plan-preview-button.is-primary, .is-save-btn):is(:hover, :focus-visible):not(:disabled) { background: var(--pop-accent); color: var(--pop-on-accent); }
+
+.terminal-plans-popover .is-spinning { animation: cli-popover-spin 1s linear infinite; }
+@keyframes cli-popover-spin { to { transform: rotate(360deg); } }
+
+/* ── Search and filters ── */
+
+.terminal-plans-search-row { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; margin-inline-end: 10px; }
+.terminal-plans-search-container { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; min-height: 34px; margin: 8px 10px 0; padding: 0 10px; border: 1px solid var(--pop-line); border-radius: var(--space-radius-sm); background: var(--pop-field); }
+.terminal-variables-popover .terminal-plans-search-container { flex: 0 0 auto; }
+.terminal-plans-search-row .terminal-plans-search-container { margin-inline-end: 0; }
+.terminal-plans-search-container:focus-within { border-color: var(--pop-accent); }
+.terminal-plans-search-container svg { flex-shrink: 0; color: var(--pop-muted); }
+.terminal-plans-search-input { flex: 1; min-width: 0; padding: 0; border: 0; color: var(--pop-text); font-size: var(--space-font-size-sm); }
+.terminal-plans-search-input::placeholder { color: var(--pop-muted); opacity: 1; }
+.terminal-plans-popover[role] .terminal-plans-search-clear { display: inline-grid; width: 24px; height: 24px; padding: 0; place-items: center; }
+
+.terminal-plans-filters-bar { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 2px 8px; margin: 8px 10px 0; }
+.terminal-plans-status-filters { display: flex; flex-wrap: wrap; gap: 2px; }
+.terminal-plans-popover[role] :is(.terminal-plans-filter-chip, .terminal-plans-models-btn) { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 7px; color: var(--pop-muted); font-size: var(--space-font-size-xs); white-space: nowrap; }
+.terminal-plans-popover[role] :is(.terminal-plans-filter-chip, .terminal-plans-models-btn):hover { color: var(--pop-text); }
+.terminal-plans-popover[role] :is(.terminal-plans-filter-chip, .terminal-plans-models-btn).is-active { background: color-mix(in srgb, var(--pop-accent) 14%, transparent); color: var(--pop-accent); }
+
+.terminal-plans-models-filter-container { position: relative; flex: none; margin-top: 8px; }
+.terminal-plans-popover[role] .terminal-plans-models-btn { min-height: 34px; }
+/* Opaque even in Liquid Glass, where the popover's own fill is see-through. */
+.terminal-plans-models-menu { position: absolute; z-index: 50; top: calc(100% + 4px); right: 0; width: 17rem; max-width: 80vw; padding: 6px; border: 1px solid var(--pop-line); border-radius: var(--space-radius-md); background: linear-gradient(var(--pop-surface), var(--pop-surface)), var(--modern-bg, var(--pop-surface)); box-shadow: 0 12px 28px rgb(0 0 0 / 0.28); }
+.terminal-plans-models-menu-header { display: flex; align-items: center; justify-content: space-between; padding-inline-start: 8px; color: var(--pop-muted); font-size: var(--space-font-size-xs); }
+.terminal-plans-models-menu-list { max-height: 15rem; overflow-y: auto; }
+.terminal-plans-model-option.space-toggle { min-height: 32px; gap: 8px; padding: 0 8px; border-radius: var(--space-radius-sm); color: var(--pop-text); font-size: var(--space-font-size-xs); font-weight: 400; }
+.terminal-plans-model-option:hover { background: var(--pop-hover); }
+.terminal-plans-model-option .space-toggle-label { display: flex; align-items: center; gap: 6px; }
+/* Compact switch for the dense filter list: no state caption, smaller pill. */
+.terminal-plans-model-option .space-toggle-state { display: none; }
+.terminal-plans-model-option .space-toggle-track { width: 1.9rem; height: 1.05rem; }
+.terminal-plans-model-option .space-toggle-thumb { width: 0.66rem; height: 0.66rem; }
+.terminal-plans-model-option.space-toggle > input:checked ~ .space-toggle-control .space-toggle-thumb { transform: translateX(0.8rem); }
+.terminal-plans-model-option-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-plans-model-option-count { flex: none; color: var(--pop-muted); }
+
+.terminal-plans-active-model-chips { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 10px 0 17px; color: var(--pop-muted); font-size: var(--space-font-size-xs); }
+.terminal-plans-selected-chip { display: inline-flex; align-items: center; padding-inline-start: 8px; border-radius: var(--space-radius-sm); background: var(--pop-field); color: var(--pop-text); }
+.terminal-plans-popover[role] .terminal-plans-chip-remove { display: inline-grid; width: 24px; height: 24px; padding: 0; place-items: center; color: var(--pop-muted); }
+
+/* ── Plan list ── */
+
+.terminal-plans-list { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; margin-top: 6px; padding: 2px 6px 8px; overflow: hidden auto; overscroll-behavior: contain; }
+.terminal-plan-item-row { flex: 0 0 auto; min-width: 0; }
+.terminal-plans-popover[role] .terminal-plan-item { display: flex; flex-direction: column; gap: 7px; width: 100%; padding: 10px; text-align: start; }
+.terminal-plans-popover[role] .terminal-plan-item.is-current-active { background: color-mix(in srgb, var(--pop-accent) 9%, transparent); }
+.terminal-plan-item-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.terminal-plan-item-title { display: -webkit-box; min-width: 0; overflow: hidden; font-size: var(--space-font-size-sm); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.terminal-plan-card-progress-text { flex: none; color: var(--pop-progress); font-weight: 600; font-size: var(--space-font-size-xs); font-variant-numeric: tabular-nums; }
+
+.terminal-plan-progress-track, .terminal-plan-step-progress-mini { width: 100%; height: 3px; overflow: hidden; border-radius: var(--space-radius-full); background: var(--pop-line); }
+.terminal-plan-progress-fill, .terminal-plan-step-progress-fill { height: 100%; border-radius: inherit; background: var(--pop-progress); transition: width 0.3s ease; }
+
+.terminal-plan-item-meta, .terminal-plan-overview-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-width: 0; color: var(--pop-muted); font-size: var(--space-font-size-xs); line-height: 1.4; }
+.terminal-plan-item-meta > svg { display: none; }
+.terminal-plan-item-meta > span, .terminal-plan-overview-tags > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-plan-item .terminal-plan-item-meta > span:not(:last-child)::after, .terminal-plan-overview-tags > span:not(:last-child)::after { content: "·"; margin-inline: 6px; color: var(--pop-muted); font-weight: 400; }
+/* Progress keeps the theme's green and the model its amber even where the accent is white (Graphite). */
+.terminal-plan-status-tag:is([data-status="IN_PROGRESS"], [data-status="COMPLETED"]) { color: var(--pop-progress); }
+.terminal-plan-pane-tag[data-on-pane="true"] { color: var(--pop-accent); }
+.terminal-plan-min-model-tag, .terminal-plan-step-model-tag { color: var(--pop-warning); }
+.terminal-plan-status-tag:is([data-status="BLOCKED"], [data-status="PAUSED"], [data-status="PARKED"]) { color: var(--pop-warning); }
+.terminal-plan-status-tag[data-status="FAILED"], .terminal-plans-error { color: var(--pop-danger); }
+
+.terminal-plans-loading, .terminal-plans-empty, .terminal-plans-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 24px 16px; font-size: var(--space-font-size-sm); }
+.terminal-plans-loading, .terminal-plans-empty { color: var(--pop-muted); }
+
+.terminal-plans-active-banner { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 10px 0; padding: 4px 4px 4px 10px; border-radius: var(--space-radius-sm); background: color-mix(in srgb, var(--pop-accent) 9%, transparent); }
+.terminal-plans-active-banner-info { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--space-font-size-xs); }
+.terminal-plans-active-banner-info svg { flex-shrink: 0; color: var(--pop-accent); }
+.terminal-plans-active-banner-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-plan-progress-pill { flex: none; color: var(--pop-muted); font-variant-numeric: tabular-nums; }
+
+/* ── Plan preview and progress ── */
+
+.terminal-plan-preview, .terminal-plan-active-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 14px; min-height: 0; padding: 10px 16px 16px; overflow: hidden auto; overscroll-behavior: contain; }
+.terminal-plan-overview-card, .terminal-plan-graphic-progress { display: flex; flex-direction: column; gap: 10px; }
+.terminal-plan-overview-top { display: flex; flex-direction: column; gap: 4px; }
+.terminal-plan-active-title { font-size: var(--space-font-size-md); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.terminal-plan-preview > .terminal-plan-item-meta { gap: 2px 5px; margin-top: -10px; }
+
+.terminal-plan-preview-text, .terminal-plan-snippet-text { margin: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.terminal-plan-preview-text { min-height: 6rem; max-height: 45vh; padding: 10px 12px; overflow: auto; border-radius: var(--space-radius-sm); background: var(--pop-field); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--space-font-size-xs); white-space: pre-wrap; }
+.terminal-plan-preview-note, .terminal-plan-suggested-link { color: var(--pop-muted); font-size: var(--space-font-size-xs); line-height: 1.4; }
+.terminal-plan-preview-note.is-warning { color: var(--pop-warning); }
+.terminal-plan-suggested-link { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
+.terminal-plan-preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.terminal-plans-popover[role] .terminal-plan-preview-button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; background: var(--pop-field); font-size: var(--space-font-size-xs); font-weight: 600; }
+.terminal-plan-preview-button svg { width: 13px; height: 13px; }
+.terminal-plans-popover[role] .terminal-plan-preview-button[data-confirming="true"] { color: var(--pop-danger); }
+
+.terminal-plan-graphic-progress-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; color: var(--pop-muted); font-size: var(--space-font-size-xs); }
+.terminal-plan-graphic-progress-title strong { color: var(--pop-progress); }
+.terminal-plan-current-stage-callout { display: flex; gap: 6px; font-size: var(--space-font-size-xs); }
+.terminal-plan-current-stage-label { flex: none; color: var(--pop-muted); }
+.terminal-plan-current-stage-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-plan-current-stage-progress { flex: none; color: var(--pop-progress); }
+
+.terminal-plan-stepper-container { display: flex; flex-direction: column; gap: 6px; }
+.terminal-plan-stepper-title { display: flex; gap: 6px; color: var(--pop-muted); font-size: var(--space-font-size-xs); font-weight: 600; }
+.terminal-plan-stepper-badge { font-weight: 400; }
+/* A plan's scheduled tasks (operator 20/12): each opens its task in the Tasks dock. */
+.terminal-plans-popover[role] .plan-scheduled-task { display: flex; flex-direction: column; gap: 2px; margin-inline: -8px; padding: 6px 8px; font-size: var(--space-font-size-xs); text-align: start; }
+.plan-scheduled-task.is-done { opacity: 0.65; }
+.plan-scheduled-task-title { font-weight: 600; }
+.plan-scheduled-task-when { color: var(--pop-muted); }
+
+.terminal-plan-step-item { display: flex; gap: 8px; }
+.terminal-plan-step-node-col { display: flex; flex: 0 0 20px; flex-direction: column; align-items: center; padding-top: 6px; }
+.terminal-plan-step-node { display: grid; flex: none; width: 20px; height: 20px; place-items: center; border-radius: var(--space-radius-full); color: var(--pop-muted); font-size: var(--space-font-size-xs); font-variant-numeric: tabular-nums; }
+.terminal-plan-step-node.node-completed { color: var(--pop-progress); }
+.terminal-plan-step-node.node-in-progress { border: 1px solid var(--pop-progress); }
+.terminal-plan-step-pulse-dot { width: 8px; height: 8px; border-radius: var(--space-radius-full); background: var(--pop-progress); }
+.terminal-plan-step-line { flex: 1; width: 1px; margin-top: 4px; background: var(--pop-line); }
+.terminal-plan-step-line.line-completed { background: var(--pop-progress); }
+.terminal-plan-step-content { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; margin-bottom: 4px; padding: 6px 8px; border-radius: var(--space-radius-sm); }
+.terminal-plan-step-content.is-clickable { cursor: pointer; }
+.terminal-plan-step-content.is-clickable:hover { background: var(--pop-hover); }
+.terminal-plan-step-item.is-pending .terminal-plan-step-title { color: var(--pop-muted); }
+.terminal-plan-step-title { font-size: var(--space-font-size-sm); line-height: 1.4; overflow-wrap: anywhere; }
+.terminal-plan-step-item.is-in-progress .terminal-plan-step-title { font-weight: 600; }
+.terminal-plan-step-header { display: flex; flex-direction: column; gap: 2px; }
+.terminal-plan-step-tags { display: flex; flex-wrap: wrap; gap: 0; color: var(--pop-muted); font-size: var(--space-font-size-xs); }
+.terminal-plan-step-tags > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-plan-step-tags > span:not(:last-child)::after { content: "·"; margin-inline: 6px; color: var(--pop-muted); font-weight: 400; }
+.terminal-plan-step-badge.badge-in-progress { color: var(--pop-progress); }
+.terminal-plan-step-expand-hint, .terminal-plan-step-notes-label, .terminal-plan-step-proof-label, .terminal-plan-snippet-label { color: var(--pop-muted); font-size: var(--space-font-size-xs); }
+.terminal-plan-step-notes, .terminal-plan-step-proof { font-size: var(--space-font-size-xs); line-height: 1.5; overflow-wrap: anywhere; }
+.terminal-plan-step-proof-text { font-family: var(--font-mono, monospace); }
+
+/* ── Model picker ── */
+
+.terminal-model-popover-quick {
+  bottom: calc(100% + 8px);
+  width: min(max(18rem, var(--effort-stops, 0) * 3.8rem), calc(100cqw - 1rem));
+  padding: 8px;
+  gap: 8px;
+  scrollbar-gutter: auto;
+}
+
+.terminal-quick-provider-field { display: grid; gap: 4px; color: var(--pop-muted); font-size: var(--space-font-size-xs); }
+
+.terminal-model-popover-quick[role] :is(.terminal-quick-model-select, .terminal-quick-model-search) {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--pop-line);
+  border-radius: var(--space-radius-sm);
+  background-color: var(--pop-field);
+  color: var(--pop-text);
+  font-size: var(--space-font-size-sm);
+}
+
+.terminal-quick-model-count { color: var(--pop-muted); font-size: var(--space-font-size-xs); text-align: center; }
+
+.terminal-quick-effort { display: grid; gap: 4px; padding: 6px 0 4px; }
+.terminal-quick-effort strong { display: flex; justify-content: space-between; padding-inline: 4px; color: var(--pop-muted); font-weight: 400; }
+.terminal-quick-effort-pill { color: var(--pop-text); font-weight: 600; }
+
+/* The track is short by one label cell, so each stop sits over the middle of its label. */
+.terminal-model-popover-quick[role] .terminal-quick-effort input {
+  appearance: none;
+  width: calc(100% - 100% / var(--effort-stops) + 18px);
+  height: 28px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--space-radius-full);
+  background-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: calc(100% - 4px) 4px;
+  cursor: pointer;
+}
+
+.terminal-quick-effort input::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border: 0; border-radius: var(--space-radius-full); background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.4); }
+.terminal-quick-effort input::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: var(--space-radius-full); background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.4); }
+.terminal-model-popover-quick[role] .terminal-quick-effort input:focus-visible { box-shadow: none; outline: 2px solid var(--pop-accent); outline-offset: 0; }
+.terminal-quick-effort-labels { display: flex; color: var(--pop-muted); font-size: var(--space-font-size-xs); }
+.terminal-quick-effort-labels span { display: flex; flex: 1 1 0; justify-content: center; min-width: 0; white-space: nowrap; }
+.terminal-quick-effort-labels span[data-current] { color: var(--pop-text); font-weight: 600; }
+/* Six names do not fit a narrow pane: keep the two ends, the current one is written above the slider. */
+@container (max-width: 20rem) {
+  .terminal-quick-effort-labels:has(span:nth-child(6)) span:not(:first-child, :last-child) { visibility: hidden; }
+}
+
+@media (pointer: coarse) {
+  :is(.terminal-shortcuts-popover, .terminal-plans-popover)[role] button { min-height: 40px; }
+  .terminal-plans-popover[role] .terminal-plans-action-btn, .terminal-variables-popover[role] .terminal-variable-tools button { width: 40px; height: 40px; }
+}

@@ -16,7 +16,7 @@ import {
 describe("Live Audio Registry and Schemas", () => {
   it("registers all required providers with correct metadata", () => {
     const providers = getAllLiveAudioProviders();
-    expect(providers.map((p) => p.id)).toEqual(["openai", "google", "amazon", "local", "fish", "livekit", "cartesia", "murf", "assemblyai", "vercel"]);
+    expect(providers.map((p) => p.id)).toEqual(["openai", "google", "amazon", "local", "fish", "livekit", "cartesia", "murf", "assemblyai", "deepgram", "vercel"]);
 
     const openai = getLiveAudioProvider("openai");
     expect(openai.displayName).toBe("OpenAI");
@@ -62,7 +62,7 @@ describe("Live Audio Registry and Schemas", () => {
     for (const bad of ["s3", "drama-3+transcribe-1", "s1+transcribe-stream-1+x", "", null]) expect(fishModelParts(bad)).toBeNull();
     for (const model of fish.models) expect(inferProviderFromModel(model.id)).toBe("fish");
 
-    for (const id of ["livekit", "cartesia", "murf", "assemblyai"] as const) {
+    for (const id of ["livekit", "cartesia", "murf", "assemblyai", "deepgram"] as const) {
       const grant = getLiveAudioProvider(id);
       expect(grant.supportsTools).toBe(true);
       expect(inferProviderFromModel(grant.defaultModel)).toBe(id);

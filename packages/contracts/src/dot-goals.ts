@@ -11,6 +11,8 @@ import { dotIdSchema } from "./dots.js";
  * owner can pause, resume, cancel and steer it.
  */
 export const DOT_GOAL_SIGNAL = "dotGoalWake";
+/** How a Goal step's message opens, before its number. */
+export const GOAL_STEP = "Goal step ";
 export const dotGoalStatusSchema = z.enum(["ACTIVE", "PAUSED", "COMPLETED", "BLOCKED", "CANCELLED", "BUDGET_EXHAUSTED", "FAILED"]);
 /** BLOCKED waits for the user's answer and can resume; the other statuses are final. */
 export const dotGoalOpenStatuses = ["ACTIVE", "PAUSED", "BLOCKED"] as const;
@@ -50,7 +52,7 @@ export const dotGoalSchema = z.object({
   usage: dotGoalUsageSchema,
   status: dotGoalStatusSchema,
   statusReason: z.string().max(1000).nullable(),
-  steering: z.array(dotGoalSteeringSchema).max(50),
+  steering: z.array(dotGoalSteeringSchema),
   evidence: z.array(dotGoalEvidenceSchema).max(10).nullable(),
   workflowId: z.string().min(1).max(300),
   createdAt: z.iso.datetime(),
@@ -99,7 +101,7 @@ type MilestoneDetail = "FULL" | "SHORT" | "IDS";
  * goal.status.
  */
 export function dotGoalStepMessage(goal: DotGoalStepInput, step: number): { prompt: string; deliveredSteeringIds: string[] } {
-  const header = `Goal step ${step} of at most ${goal.budget.maxSteps}.`;
+  const header = `${GOAL_STEP}${step} of at most ${goal.budget.maxSteps}.`;
   const criteria = `Done when:\n${goal.criteria.length ? goal.criteria.map((criterion) => `- ${criterion}`).join("\n") : "- The objective is fully achieved."}`;
   const pending = goal.steering.filter((entry) => !entry.deliveredAt);
   const earlier = goal.steering.filter((entry) => entry.deliveredAt);

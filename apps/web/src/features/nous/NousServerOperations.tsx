@@ -3,16 +3,18 @@ import { useCallback, useEffect, useState } from "react";
 import { api, SpaceApiError, type ServerOpsService, type ServerOpsStatus, type ServerOpsUnit } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton } from "../dock-kit/DockKit.js";
-import { SettingsLabel } from "../settings/SettingsLabel.js";
+import { SettingsFold, SettingsLabel } from "../settings/SettingsLabel.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 import "./nous-server-operations.css";
 
 export interface ServerOpsClient {
   serverOps(): Promise<ServerOpsStatus>;
-  runServerOp(op: "clean-disk" | "deploy-remotes" | "clean-worktrees" | "restart", service?: ServerOpsService): Promise<{ message: string }>;
+  runServerOp(op: "clean-disk" | "deploy-remotes" | "clean-worktrees" | "restart", service?: ServerOpsService): Promise<ServerOpAnswer>;
   releases(): Promise<ReleasesReport>;
   promoteRelease(): Promise<ReleaseActionResponse>;
 }
+export type ServerOpAnswer = { message: string; status?: string; service?: string; cleaned?: unknown[]; preserved?: unknown[] };
 type OpId = "promote" | "deploy-remotes" | "clean-disk" | "clean-worktrees" | "restart";
 
 const OPS: Array<{ id: OpId; label: string; help: string; confirm: string }> = [
@@ -27,17 +29,16 @@ const SERVICES: Array<{ id: ServerOpsService; label: string }> = [{ id: "browser
 type T = (text: string, vars?: Record<string, string | number>) => string;
 const unitLine = (t: T, unit: ServerOpsUnit) => unit.state === "running" ? (unit.startedAt ? t("Running since {time}.", { time: formatUserTime(unit.startedAt) }) : t("Running since now."))
   : unit.result ? `${t(unit.result === "success" ? "Last run succeeded" : "Last run failed")}${unit.finishedAt ? ` · ${formatUserTime(unit.finishedAt)}` : ""}.` : t("Not run yet.");
-// The API's answers with a number or an id in them (server-ops-routes.ts) as table keys; the fixed ones are keys as they are, anything else stays as written.
-const ANSWERS: Array<[RegExp, string]> = [
-  [/^Removed (?<cleaned>\d+) worktrees, kept (?<kept>\d+)\.$/, "Removed {cleaned} worktrees, kept {kept}."],
-  [/^(?<service>\S+) restarted and ready\.$/, "{service} restarted and ready."],
-  [/^Not restarted: (?<count>\d+) sessions are running on it\.$/, "Not restarted: {count} sessions are running on it."],
-  [/^(?<action>\S+) is already running\.$/, "{action} is already running."],
-  [/^(?<action>\S+) failed; the API log has the cause\.$/, "{action} failed; the API log has the cause."]
-];
-const answer = (t: T, text: string) => {
-  for (const [pattern, key] of ANSWERS) { const groups = pattern.exec(text)?.groups; if (groups) return t(key, groups); }
-  return t(text);
+/** The answer in the operator's language from its status or error code; the API's fixed sentences are table keys as they are. */
+const doneText = (t: T, answer: ServerOpAnswer) => answer.cleaned && answer.preserved ? t("Removed {cleaned} worktrees, kept {kept}.", { cleaned: answer.cleaned.length, kept: answer.preserved.length })
+  : answer.status === "RESTARTED" && answer.service ? t("{service} restarted and ready.", { service: answer.service }) : t(answer.message);
+const failedText = (t: T, op: OpId | null, error: unknown) => {
+  if (!(error instanceof SpaceApiError)) return t(error instanceof Error ? error.message : "The operation failed.");
+  const sessions = (error.details as { sessions?: number } | undefined)?.sessions;
+  if (op && error.code === "ALREADY_RUNNING") return t("{action} is already running.", { action: op });
+  if (op && error.code === "OPERATION_FAILED") return t("{action} failed; the API log has the cause.", { action: op });
+  if (error.code === "HOST_BUSY" && sessions) return t("Not restarted: {count} sessions are running on it.", { count: sessions });
+  return t(error.plainMessage ?? error.message);
 };
 
 /** Settings → Nous → Operations (operator nous_msg:5249d11d): the guarded server operations, ADMIN only; gone where the API has no route (public installs). */
@@ -47,21 +48,20 @@ export function NousServerOperations({ client = api }: { client?: ServerOpsClien
   const [confirming, setConfirming] = useState<OpId | null>(null);
   const [service, setService] = useState<ServerOpsService>("browser-host");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<{ text: (t: T) => string } | null>(null);
   const language = useUiLanguage();
   const t: T = (text, vars) => uiText(language, text, vars);
 
   const load = useCallback(async () => {
     try { setStatus(await client.serverOps()); } catch (caught) {
       if (caught instanceof SpaceApiError && caught.status === 404) return setStatus("hidden");
-      setResult(caught instanceof Error ? caught.message : "Operations could not be loaded.");
+      setResult({ text: (t) => failedText(t, null, caught) });
     }
     setRelease(await client.releases().catch(() => null));
   }, [client]);
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 15_000);
-    return () => window.clearInterval(timer);
+    return startVisiblePoll(() => void load(), 15_000);
   }, [load]);
 
   if (status === "hidden") return null;
@@ -69,9 +69,10 @@ export function NousServerOperations({ client = api }: { client?: ServerOpsClien
     setBusy(true);
     setResult(null);
     try {
-      setResult((op === "promote" ? await client.promoteRelease() : await client.runServerOp(op, op === "restart" ? service : undefined)).message);
+      const done: ServerOpAnswer = op === "promote" ? await client.promoteRelease() : await client.runServerOp(op, op === "restart" ? service : undefined);
+      setResult({ text: (t) => doneText(t, done) });
     } catch (caught) {
-      setResult(caught instanceof Error ? caught.message : "The operation failed.");
+      setResult({ text: (t) => failedText(t, op, caught) });
     } finally {
       setBusy(false);
       setConfirming(null);
@@ -90,11 +91,9 @@ export function NousServerOperations({ client = api }: { client?: ServerOpsClien
 
   return (
     <section className="nous-server-ops" aria-label={t("Server operations")} aria-busy={busy || !status}>
-      <div className="settings-flat-subheading">
-        <strong>{t("Operations")}</strong>
-        <small>{t(!live ? "Loading operations…" : !live.managedHere ? "Operations run only on the stable instance."
-          : live.queueActive ? "The stable merge queue is busy; operations wait until it is idle." : "Each one asks you to confirm first and is recorded in the audit log.")}</small>
-      </div>
+      <SettingsFold label="Operations" help="Each one asks you to confirm first and is recorded in the audit log."
+        state={!live ? t("Loading operations…") : !live.managedHere ? t("Operations run only on the stable instance.")
+          : live.queueActive ? t("The stable merge queue is busy; operations wait until it is idle.") : null}>
       {OPS.map((op) => (
         <div key={op.id} className="settings-flat-row nous-server-ops-row">
           <SettingsLabel label={op.label} help={op.help}>{confirming === op.id ? t(op.confirm) : state[op.id]}</SettingsLabel>
@@ -115,7 +114,8 @@ export function NousServerOperations({ client = api }: { client?: ServerOpsClien
           </div>
         </div>
       ))}
-      <div role="status" className="nous-server-ops-result">{result ? answer(t, result) : null}</div>
+      <div role="status" className="nous-server-ops-result">{result?.text(t) ?? null}</div>
+      </SettingsFold>
     </section>
   );
 }

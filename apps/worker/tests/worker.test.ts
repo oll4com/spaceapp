@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CodexAppServerStdioProcess } from "@space/codex-app-server";
+import { CodexAppServerError, type CodexAppServerStdioProcess } from "@space/codex-app-server";
 import { dummyTurnInputSchema, roomAgentSupervisorQueueItemSchema } from "@space/contracts";
 import { InMemorySpaceStore, SpaceNotFoundError } from "@space/runtime";
 import { executeBrowserActionBridge, parseBrowserActionBlock } from "../src/browser-action-bridge.js";
@@ -2292,7 +2292,7 @@ describe("Space Temporal worker foundation", () => {
         SPACE_CODEX_APP_SERVER_ALLOW_TURN_EXECUTION: "true"
       },
       executeStdioTurn: async () => {
-        throw new Error("Codex App Server thread and turn session timed out.");
+        throw new CodexAppServerError("Codex App Server thread and turn session timed out.", "TURN_TIMEOUT");
       }
     });
 

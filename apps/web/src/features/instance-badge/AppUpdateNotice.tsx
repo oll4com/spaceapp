@@ -3,6 +3,8 @@ import { loadedAssets, loadedAssetsChanged } from "./chunk-fingerprint.js";
 
 const CHECK_MS = 5 * 60_000;
 const ENTRY = /\/assets\/index-[A-Za-z0-9_-]+\.js/;
+// The script tag's own: the page's import map before it names other index- files.
+const SERVED_ENTRY = /src="(\/assets\/index-[A-Za-z0-9_-]+\.js)"/;
 
 /** The entry script this tab runs; null under the dev server, which has no hashed entry. */
 export function loadedEntry(doc: Document = document): string | null {
@@ -13,7 +15,7 @@ export function loadedEntry(doc: Document = document): string | null {
 export async function servedEntry(fetcher: typeof fetch = fetch): Promise<string | null> {
   try {
     const response = await fetcher("/", { cache: "no-store", credentials: "same-origin" });
-    return response.ok ? (await response.text()).match(ENTRY)?.[0] ?? null : null;
+    return response.ok ? (await response.text()).match(SERVED_ENTRY)?.[1] ?? null : null;
   } catch {
     return null;
   }

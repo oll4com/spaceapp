@@ -11,11 +11,11 @@ export const controlScreenshotViewports = ["desktop", "desktop-hd", "desktop-4k"
 export const controlCaptureAspects = { "16:9": "desktop-hd", "1:1": "square", "4:5": "portrait", "9:16": "story", full: "desktop" } as const;
 // The engine's DOCKS (plus "none": the dock closed), SETTINGS_SECTIONS and HEALTH_SECTIONS (scripts/tests/space-media-capture.test.mjs keeps them equal).
 export const controlCaptureDocks = ["rooms", "notifications", "room-agent", "shared-chat", "media", "streaming", "source-control", "agent-files",
-  "clipboard", "tasks", "links", "settings", "health", "cli", "agent-sessions", "nous", "nous-fullscreen", "nous-load", "nous-quotas", "nous-task-runs", "nous-goals", "nous-needs-you", "nous-startup", "nous-funding" /* alias of nous-startup since 7/11 */, "nous-investors", "nous-jobs", "nous-crypto", "nous-marketing", "nous-score", "nous-plans", "nous-requests", "nous-affiliate", "nous-affiliate-fullscreen", "none"] as const;
+  "clipboard", "tasks", "links", "settings", "health", "cli", "agent-sessions", "nous", "nous-fullscreen", "nous-load", "nous-quotas", "nous-tokens", "nous-task-runs", "nous-goals", "nous-needs-you", "nous-startup", "nous-funding" /* alias of nous-startup since 7/11 */, "nous-investors", "nous-jobs", "nous-crypto", "nous-marketing", "nous-score", "nous-plans", "nous-requests", "nous-affiliate", "nous-affiliate-fullscreen", "none"] as const;
 export const controlCaptureSettingsSections = ["appearance", "docks", "panes", "widgets", "notifications", "dots", "plugins", "agent-capabilities",
   "default-provider", "voice-input", "releases", "cli-pane-controls", "date-time", "image-previews", "prompt-variables", "room-cache", "git-worktrees",
-  "diagnostics", "job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "nous", "history"] as const;
-export const controlCaptureHealthSections = ["overview", "topology", "performance", "processes", "services", "ai", "alerts", "usage",
+  "diagnostics", "copilots", "nous", "history"] as const;
+export const controlCaptureHealthSections = ["overview", "performance", "processes", "services", "ai", "alerts", "usage",
   "ai-antigravity", "ai-codex", "ai-claude", "ai-api"] as const;
 const captureView = { dock: z.enum(controlCaptureDocks).optional(), settings: z.enum(controlCaptureSettingsSections).optional(),
   health: z.enum(controlCaptureHealthSections).optional() };
@@ -28,7 +28,7 @@ const controlCaptureFields = {
   // The capture page's UI language for this run only (plan clipboard:32etNsBgtbI-); no account's saved Settings change.
   language: z.enum(["en", "el"]).optional(),
   ...captureView,
-  video: z.object({ steps: z.array(z.object({ ...captureView, dwellMs: z.number().int().min(500).max(30_000).default(3000) }).strict()).min(1).max(20) })
+  video: z.object({ steps: z.array(z.object({ ...captureView, dwellMs: z.number().int().min(500).max(30_000).default(3000) }).strict()).min(1) })
     .strict().refine((video) => video.steps.reduce((total, step) => total + step.dwellMs, 0) <= 180_000, "A video lasts at most 180 seconds.").optional()
 };
 const text = z.string().trim().min(1).max(100_000);
@@ -260,7 +260,7 @@ export const controlToolDescriptions = {
   space_capabilities:"Discover actual Space room controls and runtime support before targeting panes.",
   space_inspect:"Read authoritative room state, positions, times, content and available model/runtime information.",
   space_execute:"Apply one validated batch of Space controls. Preserve task identity on reopen. Returns verified per-target outcomes; pending is not completion.",
-  space_screenshot:"Photo or video of the room as the Space App shows it (read-only, the actor's own account), saved in the room's Media. aspect picks a social size (16:9, 1:1, 4:5, 9:16 mobile, full window), viewport a device size (default desktop); paneId, dock, settings or health pick what is shown, crop cuts the shot to the pane or dock. video {steps:[{dock?,settings?,health?,dwellMs}]} records an MP4 tour (at most 20 steps and 180 s) and returns RUNNING with an operationId: poll space_operations {operation:'get', id:operationId} until COMPLETED for the artifactId.",
+  space_screenshot:"Photo or video of the room as the Space App shows it (read-only, the actor's own account), saved in the room's Media. aspect picks a social size (16:9, 1:1, 4:5, 9:16 mobile, full window), viewport a device size (default desktop); paneId, dock, settings or health pick what is shown, crop cuts the shot to the pane or dock. video {steps:[{dock?,settings?,health?,dwellMs}]} records an MP4 tour (any number of steps within 180 s) and returns RUNNING with an operationId: poll space_operations {operation:'get', id:operationId} until COMPLETED for the artifactId.",
   space_operations:"Inspect or cancel durable operations belonging to the authenticated operator.",
   space_schedules:"Create explicit one-shot schedules or inspect/cancel them. Automatic policies are not enabled.",
   space_watches:"Durable room/task completion watch jobs for realtime voice assistant re-engagement, independent verification, and bounded remediation.",
@@ -606,7 +606,7 @@ export const controlActionCatalog: ControlActionCatalogItem[] = [
       settings: { type: "string", required: false, description: "Settings section to open, e.g. appearance" },
       health: { type: "string", required: false, description: "Health section to open, e.g. usage" },
       language: { type: "string", required: false, description: "en or el: the capture page's UI language for this run; no saved Settings change" },
-      video: { type: "object", required: false, description: "{steps:[{dock?,settings?,health?,dwellMs}]}: record an MP4 (at most 20 steps, 180 s)" },
+      video: { type: "object", required: false, description: "{steps:[{dock?,settings?,health?,dwellMs}]}: record an MP4 (any number of steps within 180 s)" },
       fitTerminals: { type: "boolean", required: false, description: "Room owner only, never Dots: first resize the room's CLI terminals to the columns the capture shows (the fit holds until a controlling client resizes)" }
     },
     voiceIntents: ["take a screenshot of the app", "look at the screen", "capture current UI"]

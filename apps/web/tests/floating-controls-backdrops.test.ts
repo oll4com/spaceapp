@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const src = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
 const css = readFileSync(resolve(src, "styles.css"), "utf8");
-const rule = css.match(/\.space-shell:has\(\.side-surface-drawer\)[^{]+\{\s*display: none;/)![0];
+const rule = css.match(/\.space-shell:has\(\.side-surface-drawer\[aria-modal\]\)[^{]+\{\s*display: none;/)![0];
 const selector = rule.slice(0, rule.indexOf("{"));
 function backdropClasses(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {

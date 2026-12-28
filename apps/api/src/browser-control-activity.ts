@@ -17,10 +17,10 @@ import { fenceCompletedHandoff } from "./vault/fence-hooks.js";
  */
 export const BROWSER_CONTROL_IDLE_RELEASE_MS = 60_000;
 /**
- * A handoff for a sign-in, a code or a CAPTCHA: the operator may wait on the pane (an SMS) without touching it, so its idle
+ * The handoff kinds (the reason starts with its kind) for a sign-in, a code or a CAPTCHA: the operator may wait on the pane (an SMS) without touching it, so its idle
  * time includes presence for a bounded reading window (operator 2026-10-29: an open phone must not hold control forever).
  */
-export const SIGN_IN_HANDOFF_REASON = /\b(?:sign[ -]?in|log[ -]?in|login|2fa|mfa|two[- ]factor|verif\w*|one[- ]time|otp|sms|codes?|captcha|password|passcode|human check)\b/i;
+export const SIGN_IN_HANDOFF_REASON = /^(?:LOGIN|MFA|CAPTCHA): /;
 /** Presence may hold a sign-in handoff only this long after the last real operator input. */
 export const BROWSER_CONTROL_PRESENCE_HOLD_MAX_MS = 3 * 60_000;
 /** A CLI agent of the room may take the browser back (space_browser_reclaim_control) after this much operator inactivity. */

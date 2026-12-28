@@ -55,6 +55,8 @@ const notify = (client: pg.PoolClient, keyHash: string) => client.query("SELECT 
 const audit = (client: pg.PoolClient, tenantId: string, actor: string, action: string, keyId: string | null, detail: object = {}) =>
   client.query("INSERT INTO ngw_audit (tenant_id, actor, action, key_id, detail) VALUES ($1, $2, $3, $4, $5)", [tenantId, actor, action, keyId, detail]);
 
+export class FirstKeyIncompleteError extends Error {}
+
 /**
  * Issues a tenant's key, or rotates it when one exists: the current key keeps 24 hours (`not_after`), a key already in its overlap
  * and, with `immediate` (incident, leak, resale signal), the current key too are revoked at once. The plaintext is answered once.
@@ -70,7 +72,7 @@ export async function issueTenantKey(pool: pg.Pool, input: {
       [input.tenantId])).rows.map(fromRow);
     const current = live.find((key) => key.notAfter === null) ?? live[0] ?? null;
     const plan = input.plan ?? current?.plan, region = input.region ?? current?.region, riskTier = input.riskTier ?? current?.riskTier;
-    if (!plan || !region || !riskTier) throw new Error("A tenant's first key needs its plan, region and risk tier");
+    if (!plan || !region || !riskTier) throw new FirstKeyIncompleteError("A tenant's first key needs its plan, region and risk tier");
     for (const key of live.filter((key) => input.immediate || key !== current)) {
       await client.query("UPDATE ngw_tenant_keys SET status = 'REVOKED', revoked_at = $2 WHERE id = $1", [key.id, now]);
       await notify(client, key.keyHash);

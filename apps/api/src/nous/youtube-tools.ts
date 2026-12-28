@@ -5,6 +5,11 @@ import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps
 type Runs = { runs?: Array<{ text?: string }> };
 type ApiItem = { id?: string | { videoId?: string }; snippet?: { title?: string; channelTitle?: string }; contentDetails?: { duration?: string } };
 type PageVideo = { videoId?: string; title?: Runs; ownerText?: Runs; lengthText?: { simpleText?: string } };
+type LockupText = { content?: string };
+type Lockup = { contentId?: string; contentType?: string;
+  contentImage?: { thumbnailViewModel?: { overlays?: Array<{ thumbnailBottomOverlayViewModel?: { badges?: Array<{ thumbnailBadgeViewModel?: { text?: string } }> } }> } };
+  metadata?: { lockupMetadataViewModel?: { title?: LockupText; metadata?: { contentMetadataViewModel?: { metadataRows?: Array<{ metadataParts?: Array<{
+    text?: LockupText; avatarStack?: { avatarStackViewModel?: { text?: LockupText } } }> }> } } } } };
 
 type Args<K extends keyof typeof schemas> = z.infer<(typeof schemas)[K]>;
 export interface YouTubeHit { url: string; title: string; channel: string; minutes: number | null }
@@ -45,7 +50,7 @@ async function pageSearch(query: string, long: boolean, fetchImpl: typeof fetch)
   const response = await fetchImpl(`https://www.youtube.com/results?${new URLSearchParams({ search_query: query, ...(long ? { sp: "EgIYAg==" } : {}) })}`,
     { headers: { "user-agent": BROWSER_UA, "accept-language": "en" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) throw new Error(`YouTube search page answered ${response.status}`);
-  const data = (await response.text()).match(/var ytInitialData = (\{.*?\});<\/script>/s)?.[1];
+  const data = (await response.text()).match(/var ytInitialData = (\{.*?\});<\/script>/s)?.[1]; // format: html
   if (!data) throw new Error("YouTube search page had no results data");
   const hits: YouTubeHit[] = [];
   const walk = (node: unknown): void => {
@@ -54,6 +59,17 @@ async function pageSearch(query: string, long: boolean, fetchImpl: typeof fetch)
     if (video?.videoId) {
       hits.push({ url: watchUrl(video.videoId), title: video.title?.runs?.[0]?.text ?? "", channel: video.ownerText?.runs?.[0]?.text ?? "",
         minutes: durationMinutes(video.lengthText?.simpleText) });
+      return;
+    }
+    // YouTube serves some results pages (about 1 in 8, seen live 6/12) with lockupViewModel only; playlists use it too.
+    const lockup = (node as { lockupViewModel?: Lockup }).lockupViewModel;
+    if (lockup) {
+      if (lockup.contentType !== "LOCKUP_CONTENT_TYPE_VIDEO" || !lockup.contentId) return;
+      const meta = lockup.metadata?.lockupMetadataViewModel;
+      const owner = meta?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0];
+      const badges = (lockup.contentImage?.thumbnailViewModel?.overlays ?? []).flatMap((overlay) => overlay.thumbnailBottomOverlayViewModel?.badges ?? []);
+      hits.push({ url: watchUrl(lockup.contentId), title: meta?.title?.content ?? "", channel: (owner?.text ?? owner?.avatarStack?.avatarStackViewModel?.text)?.content ?? "",
+        minutes: badges.map((badge) => durationMinutes(badge.thumbnailBadgeViewModel?.text)).find((minutes) => minutes !== null) ?? null });
       return;
     }
     Object.values(node).forEach(walk);

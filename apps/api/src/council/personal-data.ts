@@ -22,12 +22,12 @@ function candidateText(candidate: JobApplyCandidate): string {
     candidate.headline && `Headline: ${candidate.headline}`,
     [candidate.location, candidate.country].filter(Boolean).length ? `Location: ${[candidate.location, candidate.country].filter(Boolean).join(", ")}` : "",
     candidate.yearsOfExperience !== null ? `Years of experience: ${candidate.yearsOfExperience}` : "",
-    candidate.skills.length ? `Skills: ${candidate.skills.slice(0, 25).join(", ")}` : "",
+    candidate.skills.length ? `Skills: ${candidate.skills.join(", ")}` : "",
     candidate.languages.length ? `Languages: ${candidate.languages.join(", ")}` : "",
     candidate.workAuthorization && `Work authorization: ${candidate.workAuthorization}`,
     candidate.summary && `Summary: ${clip(candidate.summary, 600)}`,
-    candidate.experience.length ? `Experience:\n${candidate.experience.slice(0, 6).map((item) => `- ${[item.title, item.company].filter(Boolean).join(" at ")} (${[item.start, item.end].filter(Boolean).join("–")})`).join("\n")}` : "",
-    candidate.education.length ? `Education: ${candidate.education.slice(0, 3).map((item) => [item.degree, item.field, item.school].filter(Boolean).join(", ")).join("; ")}` : ""
+    candidate.experience.length ? `Experience:\n${candidate.experience.map((item) => `- ${[item.title, item.company].filter(Boolean).join(" at ")} (${[item.start, item.end].filter(Boolean).join("–")})`).join("\n")}` : "",
+    candidate.education.length ? `Education: ${candidate.education.map((item) => [item.degree, item.field, item.school].filter(Boolean).join(", ")).join("; ")}` : ""
   ];
   return lines.filter(Boolean).join("\n");
 }
@@ -52,9 +52,9 @@ export async function buildCouncilPersonalData(sources: CouncilPersonalSources, 
   const sections = [
     candidate ? `PROFILE:\n${candidateText(candidate)}` : "",
     cv ? `CV EXCERPT:\n${clip(cv.replace(/\s+\n/g, "\n").trim(), 1_800)}` : "",
-    personal.length ? `PERSONAL MEMORY:\n${clip(personal.slice(0, 40).map((item) => `- ${item.key}: ${item.value}`).join("\n"), 1_200)}` : "",
-    jobFacts.length || extraJobFacts.flat().length ? `JOB COPILOT MEMORY:\n${clip([...new Set([...jobFacts, ...extraJobFacts.flat()])].slice(0, 20).map((text) => `- ${text}`).join("\n"), 1_000)}` : "",
-    hits.length ? `SPACE MEMORY:\n${clip(hits.slice(0, 6).map((hit) => `- ${hit.title}: ${clip(hit.body.replace(/\s+/g, " "), 240)}`).join("\n"), 1_200)}` : ""
+    personal.length ? `PERSONAL MEMORY:\n${clip(personal.map((item) => `- ${item.key}: ${item.value}`).join("\n"), 1_200)}` : "",
+    jobFacts.length || extraJobFacts.flat().length ? `JOB COPILOT MEMORY:\n${clip([...new Set([...extraJobFacts.flat(), ...jobFacts])].map((text) => `- ${text}`).join("\n"), 1_000)}` : "",
+    hits.length ? `SPACE MEMORY:\n${clip(hits.map((hit) => `- ${hit.title}: ${clip(hit.body.replace(/\s+/g, " "), 240)}`).join("\n"), 1_200)}` : ""
   ].filter(Boolean);
   return sections.length ? scrubContactDetails(sections.join("\n\n")) : "(no stored data about the operator)";
 }

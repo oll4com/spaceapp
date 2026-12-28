@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemorySpaceStore } from "@space/runtime";
-import { CodexManagedTurnDeliveryError } from "@space/codex-app-server";
+import { withHoldCode } from "@space/contracts";
+import { CodexManagedTurnDeliveryError, CodexSettingsRejectedError } from "@space/codex-app-server";
 import { claudeTaskTimeline, type ClaudeNativeTurns } from "../src/claude-native-turns.js";
 import { PlanExecutionController } from "../src/plan-execution-controller.js";
 import { executionControlPatch } from "../src/plan-execution-mutations.js";
@@ -250,6 +251,14 @@ describe("managed Claude Code execution", () => {
     claude.pane.effort = "high";
     await driver.updateThreadSettings({ threadId: SESSION, model: "claude:haiku", reasoningEffort: "low" });
     expect(claude.picks).toHaveLength(4);
+  });
+
+  it("reads a model the account's menu lacks from its code, never from the words", async () => {
+    const claude = fakeClaude();
+    const update = (error: Error) => createClaudeManagedTurnDriver({ ...claude.deps, applyModel: async () => { throw error; } })
+      .updateThreadSettings({ threadId: SESSION, model: "claude:haiku", reasoningEffort: "low" });
+    await expect(update(withHoldCode(new Error("No such model."), "MODEL_NOT_LISTED"))).rejects.toBeInstanceOf(CodexSettingsRejectedError);
+    await expect(update(new Error("The menu was not advertised in time."))).rejects.toThrow("The menu was not advertised in time.");
   });
 
   it("blocks when the transcript shows another model answered the stage", async () => {

@@ -127,10 +127,13 @@ function providerOverview(provider: QuotaProvider, entries: AccountQuotaEntry[],
 }
 
 export function buildQuotaOverview(cache: SharedQuotaCache | null, clock: number): QuotaOverview {
+  // Space Gateway's pool row routes to accounts already listed here: counted only when it is all there is.
+  const claude = cache?.claude?.data ?? [];
+  const claudeAccounts = claude.filter((account) => account.status !== "GATEWAY");
   const providers = [
     providerOverview("codex", codexAccountEntries(cache?.codex?.data ?? [], clock), cache, clock),
     providerOverview("antigravity", antigravityAccountEntries(cache?.agy?.data ?? [], clock, { proOnly: false, geminiOnly: false }), cache, clock),
-    providerOverview("claude", claudeAccountEntries(cache?.claude?.data ?? [], clock), cache, clock),
+    providerOverview("claude", claudeAccountEntries(claudeAccounts.length ? claudeAccounts : claude, clock), cache, clock),
   ].filter((overview) => overview.entries.length > 0);
   const tagged = providers.flatMap((overview) => overview.entries.map((entry) => ({ entry, provider: overview.label })));
   return {

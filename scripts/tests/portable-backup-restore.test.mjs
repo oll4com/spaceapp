@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fsPromises, { chmod, mkdtemp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, mkdtemp, mkdir, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,7 +17,8 @@ import {
   restorePortableBackup,
   selectBackup,
   selectLatestBackup,
-  validateBackupManifest
+  validateBackupManifest,
+  validateTarArchive
 } from "../portable-restore.mjs";
 import { RESTORE_UNCHANGED_EXIT as LAUNCHER_RESTORE_UNCHANGED_EXIT } from "../../packages/run-spaceapp/src/cli.mjs";
 
@@ -171,6 +172,19 @@ test("restore never moves the browser's profiles and recordings; the backup's re
     ["backup rec", "live version", "live rec"]);
 });
 
+test("a dangling link in the data, such as Chromium's SingletonLock, does not fail a finished restore", async () => {
+  const restore = await restoreFixture();
+  const outside = join(await mkdtemp(join(tmpdir(), "spaceapp-portable-restore-link-")), "target");
+  await writeFile(outside, "x", { mode: 0o644 });
+  const ok = await restore({}, async (dataRoot) => {
+    await writeTree(dataRoot, { "artifacts/browser-profiles/acct/Cookies": "login" });
+    await symlink("host-123", join(dataRoot, "artifacts/browser-profiles/acct/SingletonLock"));
+    await symlink(outside, join(dataRoot, "artifacts/browser-profiles/acct/link"));
+  });
+  await ok.result;
+  assert.equal((await stat(outside)).mode & 0o777, 0o644);
+});
+
 test("restore swaps the files in only after every database restored", async () => {
   const restore = await restoreFixture();
   const failed = await restore({ FAIL_DB: "spaceapp" });
@@ -298,7 +312,7 @@ test("backup dumps the Temporal databases that exist next to the app database", 
     await writeFile(join(dataRoot, leftover, "x"), "x");
   }
   await writeFile(join(shims, "psql"), "#!/bin/sh\nprintf 'temporal\\ntemporal_visibility\\n'\n");
-  await writeFile(join(shims, "pg_dump"), `#!/bin/sh\necho "$PGDATABASE $*" >> ${join(work, "pg_dump.log")}\nfor arg; do case $arg in --file=*) echo "$PGDATABASE" > "\${arg#--file=}";; esac; done\n`);
+  await writeFile(join(shims, "pg_dump"), `#!/bin/sh\necho "$PGDATABASE $*" >> ${join(work, "pg_dump.log")}\necho "$PGDATABASE"\n`);
   await chmod(join(shims, "psql"), 0o755);
   await chmod(join(shims, "pg_dump"), 0o755);
   const target = await createPortableBackup({
@@ -321,4 +335,29 @@ test("backup dumps the Temporal databases that exist next to the app database", 
   const dumps = (await readFile(join(work, "pg_dump.log"), "utf8")).trim().split("\n");
   assert.equal(dumps.length, 3);
   for (const dump of dumps) assert.match(dump, /--lock-wait-timeout=120000/);
+});
+
+test("a dump that fails after it wrote something fails the backup and leaves no folder", async () => {
+  const work = await mkdtemp(join(tmpdir(), "spaceapp-portable-backup-fail-"));
+  await writeFile(join(work, "pg_dump"), "#!/bin/sh\necho partial\nexit 1\n", { mode: 0o755 });
+  await assert.rejects(createPortableBackup({
+    env: { PATH: `${work}:${process.env.PATH}`, SPACE_DATABASE_URL: "postgresql://spaceapp:pw@postgres:5432/spaceapp" },
+    stdout: { write() {} }, backupRoot: join(work, "backups"), dataRoot: work, memoryRoot: work
+  }), /pg_dump failed \(1\)/);
+  assert.deepEqual(await readdir(join(work, "backups")), []);
+});
+
+test("a backup's file list has no size limit, and an unsafe path or a broken archive is still refused", async () => {
+  const work = await mkdtemp(join(tmpdir(), "spaceapp-portable-restore-list-"));
+  const archive = join(work, "data.tar.gz");
+  await writeFile(join(work, "file"), "x");
+  const pack = (transform, count) => execFileSync("tar", ["--create", "--gzip", `--file=${archive}`, `--directory=${work}`,
+    "--hard-dereference", "--absolute-names", `--transform=${transform}`, ...Array(count).fill("file")], { stdio: ["ignore", "ignore", "ignore"] });
+  // 25,000 entries of about 200 characters list as 5 MB.
+  pack(`s,^,artifacts/${"d".repeat(190)}/,`, 25_000);
+  await validateTarArchive(archive);
+  pack("s,^,artifacts/../../,", 1);
+  await assert.rejects(validateTarArchive(archive), /unsafe path/);
+  await writeFile(archive, "not a tar");
+  await assert.rejects(validateTarArchive(archive), /tar failed/);
 });

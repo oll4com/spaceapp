@@ -83,6 +83,9 @@ describe("Nous's pane watch", () => {
     const kept = (await repository.list(owner)).find((check) => check.paneId === bob.id);
     expect(kept).toMatchObject({ verdict: "KEEP_OPEN", note: "Runs its own nightly import at 02:00", nextCheckAt: new Date(now + 55 * 60_000).toISOString() });
     expect(paneCheckedText({ room: bruno, pane: bob, state: "done", check: kept!, dueAt: kept!.nextCheckAt!, overdue: false }, clock)).toBe("checked 16:00 (keep open), keep open");
+    // Operator 21/12: a wait for someone else with no date is recorded with no minutes and looks again as KEEP_OPEN does.
+    expect(await tools.execute("space_pane_checked", { room: "Bruno", pane: "Bob", verdict: "WAITING_OTHER", note: "Waits for the vendor's reply" }, ctx))
+      .toMatchObject({ ok: true, display: "Checked Bob in Bruno: waiting other", result: `Recorded; next check ${new Date(now + 30 * 60_000).toISOString()}.` });
     // A later read keeps the verdict and moves only the time.
     await watch.read(owner, bruno.id, andy.id);
     expect((await repository.list(owner)).find((check) => check.paneId === andy.id)).toMatchObject({ verdict: "OPERATOR_TEST" });
@@ -139,8 +142,8 @@ describe("Nous's pane watch", () => {
     for (const text of ["Done: η ομάδα ΣΕ ΠΕΡΙΜΕΝΟΥΝ του Inbox δείχνει πλέον 0 κάρτες.", "The WAITING FOR YOU group is gone from the board.", "Renamed `waits for you` to Inbox."])
       expect(waitsOnOperatorClaim(text)).toBeNull();
     for (const text of ["Done, αλλά περιμένω τον χειριστή για το promote.", "The ΣΕ ΠΕΡΙΜΕΝΟΥΝ fix is live; step 3 is waiting for the operator."]) expect(waitsOnOperatorClaim(text)).not.toBeNull();
-    expect(paneProgressSchema.safeParse({ status: "done", summary: "Η ομάδα ΣΕ ΠΕΡΙΜΕΝΟΥΝ του Inbox άδειασε (ticket q-1)." }).success).toBe(true);
-    expect(paneProgressSchema.safeParse({ status: "done", summary: "Έτοιμο, περιμένει εσένα η υπογραφή." }).success).toBe(false);
+    expect(paneProgressSchema.safeParse({ status: "done", left: [], summary: "Η ομάδα ΣΕ ΠΕΡΙΜΕΝΟΥΝ του Inbox άδειασε (ticket q-1)." }).success).toBe(true);
+    expect(paneProgressSchema.safeParse({ status: "done", left: [], summary: "Έτοιμο, περιμένει εσένα η υπογραφή." }).success).toBe(false);
     const repository = new InMemoryNousPaneChecksRepository();
     let cards: unknown[] = [];
     let decisions: unknown[] = [];
@@ -314,8 +317,8 @@ describe("paneVerdictHint (queue 5/12 REVIEW: repeated 'is not working' refusals
   });
   it("names the operator's pane the save guard keeps instead of 'save and close it' (4-5/12: 37 operator-pane save refusals)", () => {
     const why = "the operator prompted it last";
-    expect(paneVerdictHint(pane("p1", "Kate", opened), "done", { status: "DONE" }, now, why)).toBe(`the operator's pane (${why}): "save to memory" and close are refused; only their own close order closes it`);
-    expect(paneVerdictHint(pane("p1", "Kate", opened), "idle", { status: "TURN_END" }, now, why)).toMatch(/^the operator's pane/);
+    expect(paneVerdictHint(pane("p1", "Kate", opened), "done", { status: "DONE" }, now, why)).toBe(`the operator works there now (${why}): "save to memory" and close are refused until they stop; look again then`);
+    expect(paneVerdictHint(pane("p1", "Kate", opened), "idle", { status: "TURN_END" }, now, why)).toMatch(/^the operator works there now/);
     expect(paneVerdictHint(pane("p1", "Kate", opened), "working", { status: "DONE" }, now, why)).toBeNull();
     expect(paneVerdictHint(pane("p1", "Kate", opened), "done", { status: "DONE" }, now, null)).toMatch(/^finished/);
   });

@@ -2,9 +2,9 @@ import { cellTurnBackend } from "../computer/cell-turn.js";
 import { managedBox } from "../app-version.js";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { nousModelLabel, NOUS_PROMPT_MAX_CHARS, NOUS_SPACE_ROUTES, nousFreePoolOf, nousSpaceModel, type NousFreePool, type NousRunProvider, type NousTurnReason, type NousLaneId } from "@space/contracts";
+import { nousModelLabel, NOUS_PROMPT_MAX_CHARS, NOUS_SPACE_ROUTES, nousFreePoolOf, nousSpaceModel, type NousFreePool, type NousRunProvider, type NousTurnReason, type NousTurnStopCode, type NousLaneId } from "@space/contracts";
 import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
-import { CLAUDE_CLI_WRAPPER, createPublicCredentialHost } from "../cli-auth-transfer.js";
+import { CLAUDE_CLI_WRAPPER, createPublicCredentialHost, credentialAgentOutdated } from "../cli-auth-transfer.js";
 import { afterRunningInstall, nousCloudGatewaySteps, withModelNote } from "./nous-cloud-turn.js";
 import { nousCloudPolicyReader } from "./nous-cloud-policy.js";
 import { NOUS_CLOUD_NO_MODEL } from "./nous-cloud-operator.js";
@@ -13,7 +13,8 @@ import { NOUS_MCP_PATH, postToWorkerWhenUp, signNousToken } from "./mcp.js";
 import { NOUS_NOTHING_NEW, nousTraceId, NousUnavailableError, type NousRunner, type NousRunResult, type NousTurnTextListener } from "./service.js";
 import { laneQuotaFailure } from "./lane-quota.js";
 import type { NousSelectedModel } from "./model-choice.js";
-import { classifySpaceFailure, SpaceRouteError, type SpaceAttempt, type SpaceRouter } from "./space-provider.js";
+import { refusalKind } from "./gateway-refusal.js";
+import { failureKindOf, SpaceRouteError, type SpaceAttempt, type SpaceRouter } from "./space-provider.js";
 import { type NousSubagentDeps } from "./subagents.js";
 import type { NousWiringOptions } from "./wiring-options.js";
 
@@ -27,7 +28,7 @@ export async function runOnWorker(body: Record<string, unknown>, signal: AbortSi
   onText?: NousTurnTextListener, spans = workerCallSpans()): Promise<NousRunResult> {
   // OBS-006: with OTLP export on, the turn's worker call is a CLIENT span and the worker's span its child (traceparent in the body).
   const span = startWorkerCallSpan(spans, "nous-turn", body.traceId);
-  let result: { text?: unknown; isError?: unknown; costUsd?: unknown; tokens?: unknown; sessionId?: unknown };
+  let result: { text?: unknown; isError?: unknown; costUsd?: unknown; tokens?: unknown; sessionId?: unknown; code?: unknown };
   try {
     // The worker streams the answer's text (stream-json) only when asked; each event line is a draft start or more text.
     result = await postToWorkerWhenUp<typeof result>(CHESS_MOVE_SOCKET, "/nous-turn", { ...body, claudeProfile: body.provider && body.provider !== "claude" ? null : CLAUDE_GATEWAY_PROFILE,
@@ -41,7 +42,7 @@ export async function runOnWorker(body: Record<string, unknown>, signal: AbortSi
   // What the run cost (the worker reads Claude Code's total_cost_usd and modelUsage, 2026-10-21) goes into the turn's facts.
   return { text: typeof result.text === "string" ? result.text : "", isError: result.isError === true,
     costUsd: typeof result.costUsd === "number" ? result.costUsd : null, tokens: result.tokens && typeof result.tokens === "object" ? result.tokens as Record<string, unknown> : null,
-    sessionId: typeof result.sessionId === "string" ? result.sessionId : null };
+    sessionId: typeof result.sessionId === "string" ? result.sessionId : null, ...(typeof result.code === "string" ? { code: result.code } : {}) };
 }
 
 /** The model and effort of a turn kind, from the owner's settings (`nous.models`; Opus 5.5 xhigh by default, operator decision 2026-10-21). */
@@ -153,7 +154,7 @@ export function nousTurnBackend(options: Pick<NousWiringOptions, "runner" | "con
       if (attempt.label) onModel?.(attempt.label);
       shown = true;
       const result = await attempt.run(AbortSignal.any([signal, AbortSignal.timeout(left)])).catch((error: unknown) => { last = error; return null; });
-      if (result && ((!result.isError && (result.text.trim() || body.acted?.())) || NOUS_STEP_LIMIT.test(result.text))) return { text: result.text, isError: result.isError, model: result.model, costUsd: result.costUsd, tokens: result.tokens };
+      if (result && ((!result.isError && (result.text.trim() || body.acted?.())) || result.code === NOUS_STEP_LIMIT)) return { text: result.text, isError: result.isError, code: result.code, model: result.model, costUsd: result.costUsd, tokens: result.tokens };
       if (result) last = new Error(result.text);
       // Why each step gave way, so a turn that ends on a later model can be read back (28/11: a Gateway step fell back with no trace).
       options.log?.({ step: attempt.label ?? "claude-code", error: (last instanceof Error ? last.message : String(last)).slice(0, 300) }, "A Nous Cloud model step failed; the next one runs.");
@@ -178,17 +179,17 @@ export function nousTurnBackend(options: Pick<NousWiringOptions, "runner" | "con
         // With no Claude signed in, the Getting Started OpenCode pane's free model answers and suggests Claude; the CLI container picks the Zen model, so an interim answer never wears the Claude label (goal 401b115b).
         onModel?.("opencode");
         const result = await host.openCodeAgentTools(tools, turnSignal, onText).catch((error: unknown) => {
-          if (error instanceof Error && error.message.includes("FAILED bad-request")) { noOpenCode = true; throw new NousUnavailableError(NOUS_CONNECT_CLAUDE); }
+          if (credentialAgentOutdated(error)) { noOpenCode = true; throw new NousUnavailableError(NOUS_CONNECT_CLAUDE); }
           throw error;
         });
         const text = !result.isError && body.caller === "nous-operator" ? `${result.text}\n\n${NOUS_FREE_MODEL_NOTE}` : result.text;
-        return { text, isError: result.isError, model: Object.keys(result.tokens ?? {})[0] ?? "opencode", costUsd: result.costUsd, tokens: result.tokens };
+        return { text, isError: result.isError, code: result.code, model: Object.keys(result.tokens ?? {})[0] ?? "opencode", costUsd: result.costUsd, tokens: result.tokens };
       }
       const result = await host.claudeAgentTools({ ...tools, model: body.model, effort: body.effort, fallbackModel: body.fallbackModel ?? null }, turnSignal, onText).catch((error: unknown) => {
-        if (error instanceof Error && error.message.includes("FAILED bad-request")) { outdated = true; throw new NousUnavailableError(NOUS_UPDATE_CLI); }
+        if (credentialAgentOutdated(error)) { outdated = true; throw new NousUnavailableError(NOUS_UPDATE_CLI); }
         throw error;
       });
-      return { text: result.text, isError: result.isError, costUsd: result.costUsd, tokens: result.tokens };
+      return { text: result.text, isError: result.isError, code: result.code, costUsd: result.costUsd, tokens: result.tokens };
     },
     async unavailable() {
       if (cloud) return null;
@@ -214,10 +215,10 @@ const routeLabel = (attempt: SpaceAttempt) => `${nousModelLabel(attempt.id)}${ef
 const workerModel = (attempt: SpaceAttempt) => attempt.free || attempt.route === "AZURE_OPENAI" ? attempt.id : attempt.model;
 /** Claude credit pools use Messages; Azure selects its own Responses path by model prefix. */
 const POOL_ROUTE: Partial<Record<string, string>> = { BEDROCK: "bedrock", VERTEX: "vertex" };
-/** A runner that used its steps (Codex/OpenCode "… stopped at the Nous turn limit.", Gemini's tool call limit, Claude Code's max turns): the work is unfinished, not refused. */
-export const NOUS_STEP_LIMIT = /turn limit|tool call limit|max(?:imum)?[ _-]?turns/i;
+/** A runner that used its steps: the work is unfinished, not refused. */
+const NOUS_STEP_LIMIT: NousTurnStopCode = "TURN_LIMIT";
 /** The CLI broker could not start the turn (5/11 05:26 UTC, public-host out of memory and swap: three INBOX turns failed): transient, nothing ran. */
-export const NOUS_BROKER_TRANSIENT = /\bBROKER_(?:FAILED|TIMEOUT)\b/;
+const NOUS_BROKER_TRANSIENT = new Set<unknown>(["BROKER_FAILED", "BROKER_TIMEOUT"]);
 /** Waits before each retry of the same route on a transient broker failure, before the router fails over or the turn fails. */
 export const NOUS_BROKER_RETRY_MS = [2_000, 5_000];
 /** A route out of room or down (e.g. waiting for a VPN connection) is not the turn's fault. */
@@ -237,7 +238,7 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       picked = modelChoice ?? await pick(owner, reason);
     } catch (error) {
       refused = error instanceof Error ? error.message : String(error);
-      if (!operatorTurn || !space || classifySpaceFailure(refused) !== "quota") throw error;
+      if (!operatorTurn || !space || failureKindOf(error) !== "quota") throw error;
     }
     const shell = await shellOn(owner).catch(() => false);
     // The never-refuse note leads the system prompt (2/11: after the persona it lost to the model's own carve-out of the operator's tests).
@@ -261,7 +262,7 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
               lean: managedBox(options.config) && reason === "OPERATOR" })
           }, signal, onText, (model) => onModel?.(model, route.effort));
         } catch (error) {
-          if (retry >= NOUS_BROKER_RETRY_MS.length || signal.aborted || acted?.() || !NOUS_BROKER_TRANSIENT.test(error instanceof Error ? error.message : String(error))) throw error;
+          if (retry >= NOUS_BROKER_RETRY_MS.length || signal.aborted || acted?.() || !NOUS_BROKER_TRANSIENT.has((error as { code?: unknown } | null)?.code)) throw error;
           await delay(NOUS_BROKER_RETRY_MS[retry], undefined, { signal });
         }
       }
@@ -276,16 +277,16 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
     let continued: SpaceAttempt | null = null;
     const run = async (route: Route, label: string, extra = "", first?: () => Promise<SpaceAttempt | null>) => {
       continued = null;
-      const prefix = (route.provider === "gemini" && /flash/i.test(route.model)) ? "gemini-flash"
+      const prefix = (route.provider === "gemini" && route.model.includes("flash")) ? "gemini-flash"
         : (route.provider === "gemini" && route.model.startsWith("claude-")) ? NOUS_SPACE_ROUTES.ANTIGRAVITY_CLAUDE.prefix
         : Object.values(NOUS_SPACE_ROUTES).find((entry) => entry.provider === route.provider)?.prefix;
-      // A free pool's model is already its namespaced Space id ("adaption:deepseek-v4-flash").
+      // A free pool's model is already its namespaced Space id ("adaption:deepseek-v4.1-flash-1017").
       const named = nousSpaceModel(route.model);
       onModel?.((named && !("auto" in named)) || nousFreePoolOf(route.model) ? route.model : prefix ? `${prefix}:${route.model}` : route.model, route.effort);
       const result = await once({ ...route, prompt: withEarlierAttempts(prompt, extra) });
       // A background turn that used its route's budget ends quietly; the items it did not move are held for the next turn.
-      if (!operatorTurn && !claudeRunner(route) && result.isError && NOUS_STEP_LIMIT.test(result.text)) return { ...result, text: NOUS_NOTHING_NEW, isError: false };
-      if (!operatorTurn || !result.isError || !NOUS_STEP_LIMIT.test(result.text)) return result;
+      if (!operatorTurn && !claudeRunner(route) && result.isError && result.code === NOUS_STEP_LIMIT) return { ...result, text: NOUS_NOTHING_NEW, isError: false };
+      if (!operatorTurn || !result.isError || result.code !== NOUS_STEP_LIMIT) return result;
       continued = await first?.().catch(() => null) ?? null;
       if (continued) onModel?.(continued.id, continued.effort);
       const next = continued ? workerRoute(continued) : route;
@@ -298,7 +299,7 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       // Operator 9/12 (8 operator turns "out of tokens" 08:34-10:11 UTC while Z.AI served): the operator's turn takes Z.AI last; decision turns and the other pools do not.
       const choice = { ...asked, noRoom: picked?.noRoom, lastResort: operatorTurn, free: !operatorTurn, ...(reason === "OPERATOR" ? { operatorPools: ["ZAI"] as NousFreePool[] } : {}) };
       const served = await space.run(choice, (attempt, extra) => run(workerRoute(attempt),
-        routeLabel(attempt), extra, () => space.first(choice)), { signal, acted, lane, mayFailOver: lane ? () => !signal.aborted && !acted?.() : undefined,
+        routeLabel(attempt), extra, () => space.first(choice)), { signal, turnId, acted, lane, mayFailOver: lane ? () => !signal.aborted && !acted?.() : undefined,
           onAttempt: (attempt, _index, after) => nextAttempt(routeLabel(attempt), after?.reason ?? refused) });
       const ran = continued ?? served.attempt;
       return { ...served, model: ran.id, effort: ran.effort };
@@ -324,10 +325,13 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       }
     }
     // Claude Code's quota stop comes back thrown (the launcher's exit code), not as an error result, so a thrown refusal fails over the same way.
-    const direct = await run({ provider: provider ?? "claude", model, effort, fallbackModel: fallbackModel ?? null }, `${nousModelLabel(model)}${effortSuffix(effort)}`)
+    const startedAt = Date.now();
+    const direct: (Error | Awaited<ReturnType<typeof run>>) & { code?: string; provider?: string } = await run({ provider: provider ?? "claude", model, effort, fallbackModel: fallbackModel ?? null }, `${nousModelLabel(model)}${effortSuffix(effort)}`)
       .catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
     const failure = direct instanceof Error ? direct.message : direct.isError ? direct.text : null;
-    if (failure !== null && operatorTurn && space && !acted?.() && OUT_OF_ROOM.has(classifySpaceFailure(failure))) {
+    if (failure !== null) direct.provider = provider ?? "claude";
+    if (failure !== null && space && !signal.aborted) direct.code = await space.codeOf(turnId, provider ?? "claude", direct.code, startedAt) ?? undefined;
+    if (failure !== null && operatorTurn && space && !acted?.() && OUT_OF_ROOM.has(refusalKind(direct.code, provider ?? "claude") ?? "other")) {
       refused = failure;
       return viaSpace({ model: "auto", effort });
     }
@@ -351,7 +355,7 @@ export function helperRunner(options: NousWiringOptions, backend: ReturnType<typ
       // Operator 7/12: helpers may run on the granted/free pools ahead of the Claude API key.
       return space.run({ model, effort, noRoom, free: true }, (attempt) => helperRunner(options, backend, pick)({ owner, subagentId, system, prompt, timeoutMs,
         modelChoice: { provider: attempt.provider, model: workerModel(attempt), effort: attempt.effort as NousSelectedModel["effort"], fallbackModel: null } }, signal),
-      { signal, onAttempt: () => { before = calls?.() ?? 0; return ""; }, mayFailOver: () => (calls?.() ?? 0) === before });
+      { signal, turnId: subagentId, onAttempt: () => { before = calls?.() ?? 0; return ""; }, mayFailOver: () => (calls?.() ?? 0) === before });
     }
     const start = calls?.() ?? 0;
     return backend.run({

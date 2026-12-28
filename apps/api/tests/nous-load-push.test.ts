@@ -39,10 +39,28 @@ function fixture(panes: Array<{ pane: Pane; state: string; since: string; modelI
     reportsSince: async () => [], standing, notice, now: () => clock, utilizationLow: async () => "Utilization stayed under the 90% target for 15 min.",
     review: { facts: async () => [], decisions: async () => [], timeZone: async () => "Asia/Bangkok" }, sweep: () => [], ...deps });
   const pushes = () => notice.mock.calls.filter((call) => call[1] === "utilization-low").map((call) => call[3] as NousTurnItem[]);
-  return { orders, panes, standing, notice, pushes, advance: (ms: number) => { clock += ms; } };
+  return { orders, panes, plans, standing, notice, pushes, advance: (ms: number) => { clock += ms; } };
 }
 
 describe("Load push (13/11)", () => {
+  it("22/12 (plan y53qIzTT8fWv step 4): a plan item keeps its shape while only its pane's name, state or its step's status changes; the next step or a closed pane changes it", async () => {
+    const f = fixture([{ pane: andy, state: "done", since: iso(T0 - 15 * MIN) }], [plan("clipboard:a", andy.id, ["COMPLETED", "PENDING", "PENDING"])]);
+    const shapeOf = async (patch: () => void) => {
+      patch();
+      f.advance(11 * MIN);
+      await f.orders.tickOwner(owner);
+      return f.pushes().at(-1)!.find((item) => item.key === "plan:clipboard:a")!;
+    };
+    const steps = (...statuses: string[]) => { f.plans[0] = plan("clipboard:a", andy.id, statuses); };
+    const first = await shapeOf(() => {});
+    const renamed = await shapeOf(() => { steps("COMPLETED", "IN_PROGRESS", "PENDING"); f.panes[0] = { pane: cli(andy.id, "Andrew"), state: "idle", since: iso(T0) }; });
+    expect(renamed.line).not.toBe(first.line);
+    expect(renamed.shape).toBe(first.shape);
+    const next = await shapeOf(() => steps("COMPLETED", "COMPLETED", "PENDING"));
+    expect(next.shape).not.toBe(first.shape);
+    expect((await shapeOf(() => { f.panes.length = 0; f.panes.push({ pane: bob, state: "idle", since: iso(T0) }); })).shape).not.toBe(next.shape);
+  });
+
   it("pushes a pane that finished since the last push at once, not at the next 10-minute push", async () => {
     const f = fixture([{ pane: andy, state: "done", since: iso(T0 - 15 * MIN) }, { pane: bob, state: "working", since: iso(T0 - 5 * MIN) }],
       [plan("clipboard:a", andy.id, ["COMPLETED", "PENDING"]), plan("clipboard:b", bob.id, ["COMPLETED", "PENDING"])]);
@@ -159,7 +177,9 @@ describe("Load push (13/11)", () => {
       [plan("clipboard:b", bob.id, ["PENDING"])],
       // Bob's plan step already is his item; Cody's task runs again tomorrow; an unscheduled saved task is no work in itself.
       [ran, task("task:ran00002", andy.id, null, "RUNNING"), task("task:bob00003", bob.id, null, "RUNNING"), task("task:daily004", cody.id, { recurrence: { kind: "DAILY" }, nextRunAt: iso(T0 + 20 * 60 * MIN) }),
-        task("task:saved005", cody.id, null)]);
+        task("task:saved005", cody.id, null),
+        // 23/12: it ran once and waits for its trigger again, so closing it is refused (closesWaitingTrigger) and it is never offered.
+        { ...task("task:event006", cody.id, { lastRunAt: iso(T0 - 30 * MIN) }), trigger: "WEBHOOK", source: "AGENT" }]);
     await f.orders.tickOwner(owner);
     const items = f.pushes()[0]!;
     // Cody owns open tasks (2026-11-25 REVIEW / cee65d2bb1): task-bound panes stay out of free-pane hand-outs.
@@ -306,7 +326,7 @@ describe("Load push (13/11)", () => {
     expect(dispatch.mock.calls).toEqual([[owner, room.id, bob.id, "Implement the following plan. Plan ID: clipboard:u", "plan:clipboard:u"], [owner, room.id, andy.id, "Fix cause x", "upgrade:cause x"]]);
     const push = f.notice.mock.calls.filter((call) => call[1] === "utilization-low").at(-1)!;
     expect(push[2]).toContain("Space handed free panes work itself (nothing to send): Main/Bob ← plan:clipboard:u; Main/Andy ← upgrade:cause x");
-    expect((push[3] as NousTurnItem[]).map((item) => item.key)).toEqual(["utilization", `free:${cody.id}`]);
+    expect((push[3] as NousTurnItem[]).map((item) => item.key)).toEqual([`free:${cody.id}`]);
     // Next push: the plan still waits for Bob to take it and the fix is given; nothing goes twice.
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
@@ -671,8 +691,8 @@ describe("Load push (13/11)", () => {
     expect(sendWorkKeys("Quality-registry finding SEC-014 (P2) in the quality registry (review-findings.json under docs/quality) (resolution open or partial).")).toEqual([]);
   });
 
-  // 12/12 Jack: standing-dispatch injected goal e803a663 into the operator's Azure thread at 13:56Z.
-  it("keeps unrelated work out of idle operator panes past the grace and close timeout, while dispatching to a Space pane", async () => {
+  // Operator 22/12: a line they once typed holds no pane; only their turn and the 5 minutes after it, or a question it still asks, do.
+  it("hands work to a pane the operator prompted once their time on it is over, not while they work there or its question is open", async () => {
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
     const alex = cli("pane:alex0001", "Alex"), finn = cli("pane:finn0001", "Finn"), gus = cli("pane:gus00001", "Gus"), ivy = cli("pane:ivy1212a", "Ivy");
     noteOperatorPromoteLine(alex.id, "look at the load", "pane-prompt", T0 - 150 * MIN);
@@ -685,7 +705,7 @@ describe("Load push (13/11)", () => {
       [report(alex.id, "Load fixed, ticket q-1 deployed."), report(finn.id, "Shall I deploy it to stable?"), report(gus.id, "Done.")]);
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
-    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, ivy.id, "Fix a"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, alex.id, "Fix a"], [owner, room.id, ivy.id, "Fix b"]]);
   });
 
   // Operator 23/11 (supersedes 22/11 nous_msg:f7088455): a pane whose question is open, in a card or not, gets no backlog until it is answered.
@@ -702,10 +722,11 @@ describe("Load push (13/11)", () => {
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(dispatch).not.toHaveBeenCalled();
+    // Φ1.5 (operator 19/12): Cody's question is its own question report; the words of an answer are never read.
     const cody2 = cli("pane:cody0002", "Cody"), body = "1. Fix the seed.\n\nΘες να τα υλοποιήσω, με tests, και να τα στείλω στο dev μέσω του merge queue;\n\n---\nΔεν έλεγξα τη βάση του spaceapp-hz.";
     const fay = cli("pane:fay00001", "Fay"), turnEnd = (paneId: string, text: string) => ({ ...report(paneId), status: "TURN_END", source: "AUTO", summary: text, body: text });
     const g = fixture([{ pane: cody2, ...opus }, { pane: fay, ...opus }], [], [], { dispatch, backlog: async () => [{ key: "upgrade:a", text: "Fix a" }] }, [], [],
-      [turnEnd(cody2.id, body), turnEnd(fay.id, "Deployed.\n\n---\nΔεν έλεγξα τη βάση του spaceapp-hz.")]);
+      [{ ...report(cody2.id), summary: body, body, status: "QUESTION" }, turnEnd(fay.id, "Deployed.\n\n---\nΔεν έλεγξα τη βάση του spaceapp-hz.")]);
     g.advance(10 * MIN);
     await g.orders.tickOwner(owner);
     expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, fay.id, "Fix a"]]);
@@ -727,16 +748,12 @@ describe("Load push (13/11)", () => {
     expect(sweepAreaTouched("sweep:lint-ceiling", [])).toBe(false);
     expect(sweepAreaTouched("sweep:lint-ceiling", ["apps/web/src/features/Foo.tsx"])).toBe(true);
 
-    expect(isCleanSweepReport({ status: "DONE", summary: "Hygiene sweep apps/api/src/computer: nothing to fix.", ticket: null })).toBe(true);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Hygiene sweep apps/api/src/vault: τίποτα να διορθωθεί.", ticket: null })).toBe(true);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Lint ceiling: 1074 = current --max-warnings", ticket: null })).toBe(true);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Fixed warning (nothing left to fix).", ticket: "q-20261125-010000-abcd" })).toBe(false);
-    expect(isCleanSweepReport({ status: "PROGRESS", summary: "nothing to fix so far", ticket: null })).toBe(false);
-    // 26/11: wordings the old list missed count; provider stops and named tickets do not.
-    expect(isCleanSweepReport({ status: "DONE", summary: "apps/api/src/vault sweep clean on dev; lint 0 warnings.", ticket: null })).toBe(true);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Η σάρωση σταμάτησε λόγω 503 του Gemini.", ticket: null })).toBe(false);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Gemini usage limit reached; sweep not run.", ticket: null })).toBe(false);
-    expect(isCleanSweepReport({ status: "DONE", summary: "Fixed 2 warnings, submitted q-20261125-010000-abcd.", ticket: null })).toBe(false);
+    // The pane states what is left (`done --left`); the words of its summary decide nothing.
+    expect(isCleanSweepReport({ status: "DONE", ticket: null, left: [] })).toBe(true);
+    expect(isCleanSweepReport({ status: "DONE", ticket: null, left: ["the sweep: Gemini answered 503"] })).toBe(false);
+    expect(isCleanSweepReport({ status: "DONE", ticket: null, left: null })).toBe(false);
+    expect(isCleanSweepReport({ status: "DONE", ticket: "q-20261125-010000-abcd", left: [] })).toBe(false);
+    expect(isCleanSweepReport({ status: "PROGRESS", ticket: null, left: [] })).toBe(false);
 
     const sam = { ...cli("pane:sam00002", "Sam"), title: NOUS_SWEEP_PANE_TITLE, titleSource: "manual" } as Pane;
     const idle = { state: "idle", since: iso(T0 - 20 * MIN), modelId: "gpt-6-astra" };
@@ -748,7 +765,7 @@ describe("Load push (13/11)", () => {
     let persisted: Record<string, CleanSweepMark> = {};
     const cleanSweepStore = { read: async () => ({ ...persisted }), write: async (entries: Record<string, CleanSweepMark>) => { persisted = { ...entries }; } };
     const sweepGit = { head: async () => head, changed: async () => changedFiles };
-    const paneReports: Array<{ id: string; paneId: string; status: string; source: string; summary: string; ticket: string | null; at: string }> = [];
+    const paneReports: Array<{ id: string; paneId: string; status: string; source: string; summary: string; ticket: string | null; left: string[]; at: string }> = [];
     const reportsSince: StandingOrdersDeps["reportsSince"] = async (_o, paneId, since) =>
       paneReports.filter((r) => r.paneId === paneId && r.at >= since) as never;
     const areas = [
@@ -763,7 +780,7 @@ describe("Load push (13/11)", () => {
     expect(dispatch.mock.calls.map((c) => c[3])).toEqual(["Sweep computer"]);
 
     // Sam finishes computer with "nothing to fix" (no ticket).
-    paneReports.push({ id: "r1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Hygiene sweep apps/api/src/computer: nothing to fix.", ticket: null, at: iso(T0 + 12 * MIN) });
+    paneReports.push({ id: "r1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Hygiene sweep apps/api/src/computer: nothing to fix.", ticket: null, left: [], at: iso(T0 + 12 * MIN) });
     // Tick 2: computer is marked clean & persisted; Sam gets features.
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
@@ -771,7 +788,7 @@ describe("Load push (13/11)", () => {
     expect(persisted[`${owner}\u0000sweep:apps/api/src/computer`]).toEqual({ at: T0 + 20 * MIN, head: "rev-1" });
 
     // Sam fixes one file in features (DONE with ticket) -> features stays dirty and gets dispatched again; computer stays skipped.
-    paneReports.push({ id: "r2", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Cleared 3 eslint warnings.", ticket: "q-20261125-010000-1111", at: iso(T0 + 22 * MIN) });
+    paneReports.push({ id: "r2", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Cleared 3 eslint warnings.", ticket: "q-20261125-010000-1111", left: [], at: iso(T0 + 22 * MIN) });
     head = "rev-2";
     changedFiles = ["apps/web/src/features/Foo.tsx"];
     f.advance(10 * MIN);
@@ -783,7 +800,7 @@ describe("Load push (13/11)", () => {
     // Sam now finishes features with "nothing to fix" too -> both clean, so nothing is dispatched and no extra sweep pane opens!
     openSweepPane.mockClear();
     allowOpen = true;
-    paneReports.push({ id: "r3", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Nothing to fix in apps/web/src/features.", ticket: null, at: iso(T0 + 32 * MIN) });
+    paneReports.push({ id: "r3", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Nothing to fix in apps/web/src/features.", ticket: null, left: [], at: iso(T0 + 32 * MIN) });
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(dispatch).toHaveBeenCalledTimes(3);
@@ -817,7 +834,7 @@ describe("Load push (13/11)", () => {
     let persisted: Record<string, CleanSweepMark> = {};
     const cleanSweepStore = { read: async () => ({ ...persisted }), write: async (entries: Record<string, CleanSweepMark>) => { persisted = { ...entries }; } };
     const sweepGit = { head: async () => "rev-1", changed: async () => [] };
-    const paneReports: Array<{ id: string; paneId: string; status: string; source: string; summary: string; ticket: string | null; at: string }> = [];
+    const paneReports: Array<{ id: string; paneId: string; status: string; source: string; summary: string; ticket: string | null; left: string[] | null; at: string }> = [];
     const reportsSince: StandingOrdersDeps["reportsSince"] = async (_o, paneId, since) => paneReports.filter((r) => r.paneId === paneId && r.at >= since) as never;
     const areas = [{ key: "sweep:apps/api/src/council", text: "Sweep council" }, { key: "sweep:apps/api/src/mail", text: "Sweep mail" }, { key: "sweep:apps/api/src/vault", text: "Sweep vault" }];
     const deps = { dispatch, openSweepPane: async () => null, reportsSince, cleanSweepStore, sweepGit, sweep: () => areas };
@@ -830,14 +847,14 @@ describe("Load push (13/11)", () => {
     expect(persisted[councilKey]).toEqual({ at: T0 + 10 * MIN, head: null, pane: sam.id });
 
     // A late TURN_END of the previous turn and 5 min of work: the sweep stays pending.
-    paneReports.push({ id: "t1", paneId: sam.id, status: "TURN_END", source: "HOOK", summary: "turn ended", ticket: null, at: iso(T0 + 11 * MIN) });
+    paneReports.push({ id: "t1", paneId: sam.id, status: "TURN_END", source: "HOOK", summary: "turn ended", ticket: null, left: null, at: iso(T0 + 11 * MIN) });
     f.panes[0] = { pane: sam, state: "working", since: iso(T0 + 11 * MIN), modelId: "gpt-6-astra" };
     f.advance(5 * MIN);
     await f.orders.tickOwner(owner);
     expect(persisted[councilKey]?.pane).toBe(sam.id);
 
     // The API restarts; the DONE lands afterwards and the new process still marks council clean.
-    paneReports.push({ id: "d1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "apps/api/src/council sweep clean on dev.", ticket: null, at: iso(T0 + 17 * MIN) });
+    paneReports.push({ id: "d1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "apps/api/src/council sweep clean on dev.", ticket: null, left: [], at: iso(T0 + 17 * MIN) });
     const restarted = fixture([{ pane: sam, state: "done", since: iso(T0 + 17 * MIN), modelId: "gpt-6-astra" }], [], [], deps);
     restarted.advance(20 * MIN);
     await restarted.orders.tickOwner(owner);
@@ -851,7 +868,7 @@ describe("Load push (13/11)", () => {
     await restarted.orders.tickOwner(owner);
     expect(dispatch.mock.calls.at(-1)?.[3]).toBe("Sweep vault");
     expect(persisted[`${owner}\u0000sweep:apps/api/src/mail`]).toBeUndefined();
-    paneReports.push({ id: "d2", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Nothing to fix in apps/api/src/vault.", ticket: null, at: iso(T0 + 35 * MIN) });
+    paneReports.push({ id: "d2", paneId: sam.id, status: "DONE", source: "AGENT", summary: "Nothing to fix in apps/api/src/vault.", ticket: null, left: [], at: iso(T0 + 35 * MIN) });
     restarted.advance(10 * MIN);
     await restarted.orders.tickOwner(owner);
     expect(persisted[`${owner}\u0000sweep:apps/api/src/vault`]).toEqual({ at: T0 + 40 * MIN, head: "rev-1" });

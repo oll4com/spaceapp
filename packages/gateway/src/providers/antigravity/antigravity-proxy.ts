@@ -107,6 +107,7 @@ function forwardHeaders(inbound: Record<string, string | string[] | undefined>, 
 
 function bearer(request: FastifyRequest): string | null {
   const value = request.headers.authorization;
+  // format: http-header
   const match = /^Bearer\s+(\S+)$/i.exec(Array.isArray(value) ? value[0] ?? "" : value ?? "");
   return match ? match[1]! : null;
 }

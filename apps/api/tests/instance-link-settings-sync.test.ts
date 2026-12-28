@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
-import { userSettingsSchema, type UserSettings } from "@space/contracts";
+import { nousSettingsSchema, userSettingsSchema, type UserSettings } from "@space/contracts";
 import { InMemorySiteSigninsRepository } from "@space/db";
-import { LINK_SYNC_FORMAT, registerLinkSettingsSync, settingsDigest, signinsDigest, syncedSettings } from "../src/instance-link/settings-sync.js";
+import { HOST_NOUS_KEYS, LINK_SYNC_FORMAT, registerLinkSettingsSync, settingsDigest, signinsDigest, syncedSettings } from "../src/instance-link/settings-sync.js";
 
 // B's side of settings and Space Memory over a Space Link (plan clipboard:TcX66vjNuZDv step 3).
 const owner = "user:operator";
@@ -39,11 +39,11 @@ describe("settings and memory over a Space Link, the receiving side", () => {
   });
 
   it("takes the settings but keeps this host's limits and Nous allowances, and then reports the same digest", async () => {
-    const { app, settings } = await linked(["sync"], { roomLimit: 3, nous: { enabled: true, mayPromote: false } as never });
-    const source = userSettingsSchema.parse({ uiTheme: "classic", roomLimit: 9, nous: { enabled: false, mayPromote: true, maxTurnsPerHour: 99, fallbackModel: "none" } });
+    const { app, settings } = await linked(["sync"], { roomLimit: 3, nous: { enabled: true, mayPromote: false, autonomy: "observe" } as never });
+    const source = userSettingsSchema.parse({ uiTheme: "classic", roomLimit: 9, nous: { enabled: false, mayPromote: true, autonomy: "category", maxTurnsPerHour: 99, fallbackModel: "none" } });
     const answer = await app.inject({ method: "POST", url: "/api/instance-link/sync", payload: { commit: "c0ffee", settings: { ...syncedSettings(source), roomLimit: 9, unknownField: 1 } } });
     expect(answer.statusCode).toBe(200);
-    expect(settings()).toMatchObject({ uiTheme: "classic", roomLimit: 3, nous: { enabled: true, mayPromote: false, maxTurnsPerHour: 20 } });
+    expect(settings()).toMatchObject({ uiTheme: "classic", roomLimit: 3, nous: { enabled: true, mayPromote: false, autonomy: "observe", maxTurnsPerHour: 20 } });
     expect(answer.json().settings).toBe(settingsDigest(source));
     expect((await app.inject({ method: "GET", url: "/api/instance-link/sync" })).json()).toMatchObject({ commit: "c0ffee", settings: settingsDigest(source) });
   });
@@ -187,4 +187,11 @@ it("never carries host paths, prompt variables (secrets go Vault to Vault) or No
   expect(synced).not.toHaveProperty("projectPresets");
   expect(synced).not.toHaveProperty("promptVariables");
   expect(synced.nous).not.toHaveProperty("copilotQuestionsNousFirst");
+});
+
+// Security review 23/12: the list of kept fields fails open, so `autonomy` (added 1/12) crossed unnoticed. A new Nous setting is decided here:
+// an allowance or a loop of this host goes into HOST_NOUS_KEYS, anything else into this list.
+it("carries only the Nous settings named here", () => {
+  expect(Object.keys(nousSettingsSchema.shape).filter((key) => !(HOST_NOUS_KEYS as readonly string[]).includes(key)).sort()).toEqual(["bedrockDailyTokens", "characterMode",
+    "cloudMode", "dockTabs", "fallbackModel", "lanes", "liveVoice", "lowSpend", "lowTokenAutomatic", "mediaPresets", "memoryReview", "models", "paneBoard", "panePlacement", "provider"]);
 });

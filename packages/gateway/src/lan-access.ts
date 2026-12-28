@@ -94,19 +94,20 @@ export function lanDecision(
   return lanPathAllowed(url) ? "allow" : "not_found";
 }
 
-/** LAN access from the environment, or null when no LAN address is set. */
-export function loadLanAccess(env: NodeJS.ProcessEnv): LanAccess | null {
+/** LAN access from the environment, or null when no LAN address is set. `names` is what a refusal calls each setting. */
+export function loadLanAccess(env: NodeJS.ProcessEnv,
+  names = { host: "SPACE_GATEWAY_LAN_HOST", sources: "SPACE_GATEWAY_LAN_ALLOWED_SOURCES" }): LanAccess | null {
   const host = env.SPACE_GATEWAY_LAN_HOST?.trim();
   if (!host) return null;
   const hostRange = plainIpv4(host) === null ? null : parseCidr(host);
-  if (!hostRange || !isPrivateCidr(hostRange)) throw new Error("SPACE_GATEWAY_LAN_HOST must be a private IPv4 address.");
+  if (!hostRange || !isPrivateCidr(hostRange)) throw new Error(`${names.host} must be a private IPv4 address.`);
   const rawPort = env.SPACE_GATEWAY_LAN_PORT?.trim();
   const port = rawPort ? Number(rawPort) : defaultLanPort;
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error(`Gateway setting out of range: ${rawPort}`);
   const allowedSources = (env.SPACE_GATEWAY_LAN_ALLOWED_SOURCES ?? "").split(",").map((item) => item.trim()).filter(Boolean).map(parseCidr);
-  if (allowedSources.length === 0) throw new Error("SPACE_GATEWAY_LAN_ALLOWED_SOURCES must list the internal ranges that may connect.");
+  if (allowedSources.length === 0) throw new Error(`${names.sources} must list the internal ranges that may connect.`);
   const outside = allowedSources.find((range) => !isPrivateCidr(range));
-  if (outside) throw new Error(`SPACE_GATEWAY_LAN_ALLOWED_SOURCES may list only private ranges: ${outside.text}`);
+  if (outside) throw new Error(`${names.sources} may list only private ranges: ${outside.text}`);
   return { host, port, allowedSources };
 }
 
@@ -140,8 +141,8 @@ export function lanAccessFromSettings(settings: { lanMode: "ENV" | "OFF" | "ON";
   if (!settings.lanHost?.trim()) return { lan: null, error: "Give the LAN address to listen on." };
   try {
     return { lan: loadLanAccess({ SPACE_GATEWAY_LAN_HOST: settings.lanHost ?? "", SPACE_GATEWAY_LAN_PORT: settings.lanPort ? String(settings.lanPort) : "",
-      SPACE_GATEWAY_LAN_ALLOWED_SOURCES: settings.lanAllowedSources.join(",") }), error: null };
+      SPACE_GATEWAY_LAN_ALLOWED_SOURCES: settings.lanAllowedSources.join(",") }, { host: "The LAN address", sources: "The allowed ranges" }), error: null };
   } catch (error) {
-    return { lan: null, error: error instanceof Error ? error.message.replace(/SPACE_GATEWAY_LAN_HOST/g, "The LAN address").replace(/SPACE_GATEWAY_LAN_ALLOWED_SOURCES/g, "The allowed ranges") : "Invalid LAN settings." };
+    return { lan: null, error: error instanceof Error ? error.message : "Invalid LAN settings." };
   }
 }

@@ -1,6 +1,6 @@
 import type { Pane, PaneCliSession } from "@space/contracts";
 import type { CliAccountBalancer } from "./cli-account-balancer.js";
-import { screenShowsAccountLimit } from "./agents-dashboard.js";
+import { screenShowsAccountLimit } from "./cli-adapters/activity.js";
 
 /**
  * Moves panes on Auto to another account when theirs runs out (session-level balancing). Every tick reads the

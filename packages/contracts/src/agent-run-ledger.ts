@@ -148,3 +148,12 @@ export function transitionAgentRunLedger(input: {
     evaluation
   });
 }
+
+/** The worker stores these as a turn's reason; the Room Agent panel explains them. */
+export const CODEX_RUNTIME_UNAVAILABLE_TEXTS = {
+  COMMAND_UNAVAILABLE: "Codex App Server command could not be started by the Space worker. Verify SPACE_CODEX_APP_SERVER_COMMAND and the space service-user command path.",
+  EXITED: "Codex App Server exited before the turn completed. Run the Codex App Server handshake/turn smoke and inspect space-worker logs."
+} as const;
+
+/** The worker writes it as the reply of a timed-out turn; the transcript hides it beside the failure notice. */
+export const CODEX_TURN_TIMEOUT_TEXT = "Codex App Server turn timed out before completion. The worker now keeps the session fail-closed; inspect worker readiness or increase SPACE_CODEX_APP_SERVER_TURN_TIMEOUT_MS.";

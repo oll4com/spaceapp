@@ -14,9 +14,11 @@ const app = (id: string, company: string, status = "VERIFIED", extra: Partial<Jo
   evidenceArtifactIds: [], externalConfirmation: null, notes: null, appliedAt: status === "VERIFIED" || status === "SUBMITTED" ? "2026-10-20T03:00:00.000Z" : null,
   queuePosition: null, notBefore: null, createdAt: "2026-10-20T02:00:00.000Z", updatedAt: "2026-10-20T03:00:00.000Z", ...extra });
 let n = 0;
+// The sender's name as the triage stores it, read here from the fixture's line.
+const senderIn = (category: string, message: string) => category === "REJECTION" ? message.split(": ")[0]!.replace("Rejection email from ", "") : message.split(" from ").at(-1)!;
 const mail = (category: string, subject: string, message: string, payload: Record<string, unknown> = {}, applicationId: string | null = null): JobApplyEventRecord => ({
   id: `jobevt:e${(n += 1)}`, ownerUserId: "user:operator", paneId: null, applicationId, runId: null, type: "MAIL", message, artifactId: null, createdAt: `2026-10-2${n % 9}T05:00:00.000Z`,
-  payload: { category, account: "me@x.com", messageId: `m${n}`, subject, receivedAt: `2026-10-2${n % 9}T04:00:00.000Z`, ...payload } });
+  payload: { category, account: "me@x.com", messageId: `m${n}`, subject, sender: senderIn(category, message), receivedAt: `2026-10-2${n % 9}T04:00:00.000Z`, ...payload } });
 const task = (id: string, kind: "Test" | "Interview", subject: string, from: string, thread: string, status: TaskItem["status"] = "OPEN", deadline = "not stated"): TaskItem => ({
   id, title: `${kind}: ${subject}, deadline not stated`, status, source: "AGENT", roomId: null, paneId: null, paneTitle: null, occurrenceCount: 1, characterCount: 10,
   createdAt: "2026-10-25T00:00:00.000Z", lastUsedAt: "2026-10-25T00:00:00.000Z", schedule: null,
@@ -24,8 +26,8 @@ const task = (id: string, kind: "Test" | "Interview", subject: string, from: str
 
 describe("job report", () => {
   const applications = [app("jobapp:oura01", "Oura", "FAILED"), app("jobapp:snyk01", "Snyk"), app("jobapp:snyk02", "Snyk", "SUBMITTED"), app("jobapp:mongo1", "Mongodb"),
-    app("jobapp:scale1", "Scale AI"), app("jobapp:scale2", "Scaleai"), app("jobapp:junk01", "Software Engineer", "SUBMITTED"), app("jobapp:sword1", "Sword"),
-    app("jobapp:queued", "Queued Co", "QUEUED"), app("jobapp:wk0001", "Upstream", "VERIFIED", { ats: "other", url: "https://apply.workable.com/upstream/j/1" })];
+    app("jobapp:scale1", "Scale AI"), app("jobapp:scale2", "Scaleai"), app("jobapp:junk01", "Software Engineer", "SUBMITTED"), app("jobapp:sword1", "Sword", "VERIFIED", { role: "Senior AI Software Engineer" }),
+    app("jobapp:queued", "Queued Co", "QUEUED"), app("jobapp:wk0001", "Upstream", "VERIFIED", { role: "Software Engineer", ats: "other", url: "https://apply.workable.com/upstream/j/1" })];
   const events = [
     // The triage stored these under Oura ("y-OUR A-pplication"); the sender's domain and the subject say otherwise.
     mail("REJECTION", "Important information about your application to MongoDB", "Rejection email from no-reply@mongodb.com: Important information about your application to MongoDB", {}, "jobapp:oura01"),
@@ -118,7 +120,7 @@ describe("job report", () => {
 
   it("counts one step mailed several times once, and a title's 'Remote' names no company", () => {
     // Stable 3/11: Snyk's invitation, calendar invite and appointment read "passed stage 2"; FINN's assessment "- Remote at Ewa Services" invited Remote.
-    const steps = buildJobReport({ applications: [app("jobapp:snyk01", "Snyk"), app("jobapp:remot1", "Remote"), app("jobapp:finn01", "FINN")], events: [],
+    const steps = buildJobReport({ applications: [app("jobapp:snyk01", "Snyk"), app("jobapp:remot1", "Remote"), app("jobapp:finn01", "FINN", "VERIFIED", { role: "Frontend Engineer - Remote" }), app("jobapp:finn02", "FINN", "VERIFIED", { role: "Data Engineer (Remote)" })], events: [],
       tasks: [task("task:a", "Interview", "You're invited to an interview at Snyk!", "Pat <pat@snyk.example>", "t-a"), task("task:b", "Interview", "Invitation: Interview with Snyk", "Pat <pat@snyk.example>", "t-b"),
         task("task:f", "Test", "FINN Frontend Engineer - React Assessment - Remote at Ewa Services", "Ewa Services <support@hackerrankforwork.com>", "t-f")],
       appointments: [{ id: "appt:s", ownerUserId: "user:operator", title: "Snyk: recruiter call", startsAt: "2026-10-27T05:00:00.000Z", endsAt: null, timeZone: "Asia/Bangkok", kind: "INTERVIEW",
@@ -130,15 +132,36 @@ describe("job report", () => {
     expect(steps.pending.find((entry) => entry.company === "Snyk")?.deadline).toBe("2026-10-27T05:00:00.000Z");
   });
 
+  it("lets a mail's words name a company unless other companies' role titles hold the name more often than it was applied to", () => {
+    const rejection = (subject: string) => mail("REJECTION", subject, `Rejection email from no-reply@us.greenhouse-mail.io: ${subject}`);
+    // Stable 23/12: "Applied" stands in 99 titles of other companies (4 applications of its own), "Stripe" in 1 (28 of its own).
+    const report = buildJobReport({ applications: [app("jobapp:appl01", "Applied"), app("jobapp:strp01", "Stripe"), app("jobapp:acme01", "Acme", "VERIFIED", { role: "Applied AI Engineer" }),
+      app("jobapp:acme02", "Acme", "VERIFIED", { role: "Applied Scientist, Stripe" })],
+      events: [rejection("Your application for Applied AI Engineer"), rejection("Your application to Stripe"), mail("REJECTION", "An update", "Rejection email from no-reply@applied.co: An update")],
+      tasks: [], appointments: [], timeZone: "Asia/Bangkok", now: new Date("2026-11-03T00:00:00.000Z") });
+    expect(Object.fromEntries(report.companies.map((entry) => [entry.name, entry.rejections.map((item) => item.subject)]))).toEqual({ Acme: [], Applied: ["An update"], Stripe: ["Your application to Stripe"] });
+    expect(report.unmatched.map((entry) => entry.subject)).toEqual(["Your application for Applied AI Engineer"]);
+  });
+
+  it("shows an offer from the triage's typed OFFER event, never from a subject's words", () => {
+    const report = buildJobReport({ applications: [app("jobapp:acme01", "Acme"), app("jobapp:zeta01", "Zeta")],
+      events: [mail("OFFER", "Welcome aboard", "Job offer from Acme Talent: Welcome aboard", { from: "Acme Talent <people@acme.example>" }),
+        mail("ACTION_NEEDED", "Interview at Zeta before your offer", "Action needed: Interview at Zeta before your offer from Zeta", { from: "talent@zeta.example" })],
+      tasks: [], appointments: [], timeZone: "Asia/Bangkok", now: new Date("2026-11-03T00:00:00.000Z") });
+    expect(report.companies.map((entry) => [entry.name, entry.outcome])).toEqual([["Acme", "OFFER"], ["Zeta", "NO_REPLY"]]);
+    expect(report.funnel.offers).toBe(1);
+  });
+
   it("counts a test appointment as a stage and the same subject again after 14 days as another (Agoda, stable 5/11)", () => {
-    const appt = (id: string, title: string, kind: Appointment["kind"], startsAt: string): Appointment => ({ id, ownerUserId: "user:operator", title, startsAt, endsAt: null,
+    // Φ3 (17): a test appointment is known by its typed format (TEST), the visa deadline by none.
+    const appt = (id: string, title: string, kind: Appointment["kind"], startsAt: string, format: Appointment["format"] = null): Appointment => ({ id, ownerUserId: "user:operator", title, startsAt, endsAt: null, format,
       timeZone: "Asia/Bangkok", kind, location: null, notes: null, sourceRef: "manual", status: "DONE", remindersSent: [], createdAt: startsAt, updatedAt: startsAt });
     const hackerrank = "Agoda Software Engineer - HackerRank Test";
     const report = buildJobReport({ applications: [app("jobapp:agoda1", "Agoda"), app("jobapp:hackr1", "HackerRank")], events: [],
       tasks: [{ ...task("task:h1", "Test", hackerrank, "Agoda <noreply@hackerrankforwork.com>", "t-h1", "DONE"), createdAt: "2026-10-18T03:00:00.000Z" },
         { ...task("task:h2", "Test", hackerrank, "Agoda <noreply@hackerrankforwork.com>", "t-h2", "DONE"), createdAt: "2026-11-02T03:00:00.000Z" }],
       appointments: [appt("appointment:7bce0d7350fd438b", "Agoda: recruiter screen", "INTERVIEW", "2026-08-20T07:00:00.000Z"),
-        appt("appointment:ed72d611f740460d", "Agoda: SHL assessment", "DEADLINE", "2026-08-31T07:00:00.000Z"),
+        appt("appointment:ed72d611f740460d", "Agoda: SHL assessment", "DEADLINE", "2026-08-31T07:00:00.000Z", "TEST"),
         appt("appointment:29ea2718f25f42fb", "Agoda · Back End Lead Software Engineer: HackerRank Coding Interview (Andrei Chalkov)", "INTERVIEW", "2026-09-04T09:30:00.000Z"),
         appt("appointment:agodavisa0000001", "Agoda: send visa documents", "DEADLINE", "2026-09-10T07:00:00.000Z")],
       timeZone: "Asia/Bangkok", now: new Date("2026-11-05T00:00:00.000Z") });
@@ -162,12 +185,12 @@ describe("crypto report", () => {
     "| D28 | yield | Stablecoin lending | aave | paper | public-host | 29/10 | 179 pool events | 97 % | 1.8 | 1000 | L | WORKS | Dana | dana/D28.md |",
     "| F12 | testnet | Monad tasks | docs | testnet | public-host | 29/10 | 0 runtime; eligibility/source review only | n/a | 0 | 0 | M | SKIP (operator action required) | Finn | finn/F12 |"].join("\n");
   const table = ["# Draft of the final table", "", "- **189 rows** checked.", "", "| State | Count |", "|---|---:|", "| PASS | 1 |", "",
-    "| ID | Μέθοδος | Κατηγορία | Ποσοστό επιτυχίας / δείγμα | Κέρδος ανά μήνα / βάση πηγής | Κεφάλαιο | Κίνδυνος | Πηγή / τεκμήριο | PASS/FAIL ≥70% / εκκρεμότητα |",
-    "|---|---|---|---|---|---|---|---|---|",
-    "| B01 | Cross-exchange arb | Arbitrage | 16/64 = 25 % (CI 10.2-49.5) | -0.2 €/mo | 0 | M | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:5) | FAIL βάσει καταγεγραμμένης αξιολόγησης |",
+    "| ID | Μέθοδος | Κατηγορία | Ποσοστό επιτυχίας / δείγμα | Κέρδος ανά μήνα / βάση πηγής | Κεφάλαιο | Κίνδυνος | Πηγή / τεκμήριο | PASS/FAIL ≥70% / εκκρεμότητα | Reasons |",
+    "|---|---|---|---|---|---|---|---|---|---|",
+    "| B01 | Cross-exchange arb | Arbitrage | 16/64 = 25 % (CI 10.2-49.5) | -0.2 €/mo | 0 | M | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:5) | FAIL βάσει καταγεγραμμένης αξιολόγησης | Success rate below 70% · Net result negative after costs |",
     "| D28 | Stablecoin lending | Staking / yield | 75/77 = 97.4 % (CI 91.0-99.3) | 1.8 per 1,000 | 1000 | L | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:6)<br>aave.com | **PASS ≥70%** στην παραλλαγή USD |",
     "| D28-n2 | Stablecoin lending retest | Staking / yield | pending | – | 1000 | L | [rows](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:6) | εκκρεμεί έως 03/11 23:12 BKK |",
-    "| F12 | Monad tasks | node/testnet | 48 h logged | 0 | 0 | M | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:7) [code](/var/lib/spaceapp-user/agent-workspace/nous/crypto/binance-code.txt:1) | SKIP / χωρίς οικονομική τεκμηρίωση ≥70% |",
+    "| F12 | Monad tasks | node/testnet | 48 h logged | 0 | 0 | M | [registry](/var/lib/spaceapp-user/agent-workspace/active/x/methods.md:7) [code](/var/lib/spaceapp-user/agent-workspace/nous/crypto/binance-code.txt:1) | SKIP / χωρίς οικονομική τεκμηρίωση ≥70% | Needs capital or the operator · Reviewed only, never run |",
     "| X1 | Research | Other | – | – | – | – | none | ΕΡΕΥΝΑ / δεν υπάρχει οικονομικό δείγμα |", ""].join("\n");
 
   it("reads every row with its registry cells, days run, second checks and reasons", () => {
@@ -177,7 +200,7 @@ describe("crypto report", () => {
     expect(report.notes).toEqual(["189 rows checked."]);
     expect(report.rows.map((row) => [row.id, row.verdict])).toEqual([["B01", "FAIL"], ["D28", "PASS"], ["D28-n2", "PENDING"], ["F12", "SKIP"], ["X1", "RESEARCH"]]);
     const [b01, d28, retest, f12] = report.rows;
-    // The source column is found by its first word, not "βάση πηγής" in the monthly column.
+    // Columns by position; a row without a Reasons cell (the older tables) has none.
     expect(b01!.monthly).toBe("-0.2 €/mo");
     expect(b01!.registry).toMatchObject({ where: "public-host /opt/crypto/bob/B01", "test mode": "paper", started: "2026-10-29 12:30Z", owner: "Bob" });
     expect(b01!.hours).toBe(60.4);
@@ -228,12 +251,8 @@ describe("crypto report", () => {
     const now = Date.parse("2026-11-04T03:00:00Z");
     expect(["2026-10-29 12:30Z", "14/10", "29/10 19:30 BKK", "25/12", "-", undefined, "31/13"].map((text) => startedOf(text, now))).toEqual(["2026-10-29T00:00:00.000Z",
       "2026-10-14T00:00:00.000Z", "2026-10-29T00:00:00.000Z", "2025-12-25T00:00:00.000Z", null, null, null]);
-    expect(reasonsOf("COMPLETED_ECONOMIC: FAILS")).toEqual(["Not grouped (see the row)"]);
-    // How a test ran and what it counted are no reason (stable 3/11: 19 of 26 "Needs capital" and 8 of 17 "Program closed" rows).
-    expect(reasonsOf("SKIP (no live contests) zero-capital (read) 0.3")).toEqual(["Program closed or nothing open"]);
-    expect(reasonsOf("FAIL 0/4 closed trades; mean -2.98% after costs")).toEqual(["Net result negative after costs"]);
-    expect(reasonsOf("SKIP (closed, no date for the next)")).toEqual(["Program closed or nothing open"]);
-    expect(reasonsOf("FAILS (every route needs capital) zero-capital (read)")).toEqual(["Needs capital or the operator"]);
-    expect(reasonsOf("hardware unavailable; zero operator money.")).toEqual(["Not grouped (see the row)"]);
+    // Only the named reasons count, never other words of the row.
+    expect(["", "FAILS: below 70, needs capital", "One-off or not repeatable · Not eligible"].map(reasonsOf)).toEqual([["Not grouped (see the row)"], ["Not grouped (see the row)"],
+      ["One-off or not repeatable", "Not eligible"]]);
   });
 });

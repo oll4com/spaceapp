@@ -5,9 +5,12 @@ const input = { ownerId: "user:owned", roomId: "room:owned", query: "Ποια ta
 const answer = (choice = "TASKS", confidence = 0.95): JevDecideResult => ({ available: true, answers: { safe_read: { choice, confidence } }, model: "owned", latencyMs: 1 });
 describe("Concurrent Jev read shortcut", () => {
   it.each(["δείξε την κατάσταση της αποστολής", "Τώρα δείξε την κατάσταση της αποστολής", "Show mission status", "List missions"])("delegates mission scope normally: %s", async query => {
-    const decide = vi.fn(async () => answer());
+    const decide = vi.fn<Parameters<typeof createLiveReadClassifier>[0]>(async () => answer("MISSION"));
     expect(await createLiveReadClassifier(decide)({ ...input, query })).toMatchObject({ available: false });
-    expect(decide).not.toHaveBeenCalled();
+    expect(decide.mock.calls[0]![0]).toMatchObject({ questions: { safe_read: { criteria: { MISSION: expect.any(String) } } } });
+  });
+  it("reads a room whose name says mission: the typed choice decides, not the word", async () => {
+    expect(await createLiveReadClassifier(async () => answer())({ ...input, query: "Which tasks run in Mission Control?" })).toMatchObject({ available: true, readSection: "TASKS" });
   });
   it("keeps explicit model overrides on the ordinary delegation path", async () => {
     const decide = vi.fn(async () => answer());

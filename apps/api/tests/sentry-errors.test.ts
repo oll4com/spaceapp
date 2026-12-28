@@ -1,6 +1,8 @@
 import Fastify from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
+import { SpaceConflictError } from "@space/runtime";
 import { captureSentryException } from "@space/contracts/sentry-node";
+import { GmailMailboxError } from "../src/job-apply/gmail-mailbox.js";
 import { internalErrorText, registerApiErrorHandler } from "../src/api-error-handler.js";
 vi.mock("@space/contracts/sentry-node", () => ({ captureSentryException: vi.fn() }));
 afterEach(() => vi.clearAllMocks());
@@ -51,5 +53,19 @@ it("leaves a client that closed during the answer out of Sentry, but not the sam
     expect(captureSentryException).not.toHaveBeenCalled();
     expect((await app.inject({ url: "/waiting" })).statusCode).toBe(500);
     expect(captureSentryException).toHaveBeenCalledTimes(1);
+  } finally { await app.close(); }
+});
+
+it("answers a Gmail rate limit as 429 with its wait, and any other Gmail refusal as the conflict it was", async () => {
+  const app = Fastify();
+  registerApiErrorHandler(app);
+  const refused = (cause: GmailMailboxError) => async () => { throw Object.assign(new SpaceConflictError(`me@mail.example: ${cause.message}`), { cause }); };
+  app.get("/limited", refused(new GmailMailboxError(403, "Try later", true, 6_200)));
+  app.get("/scope", refused(new GmailMailboxError(403, "Gmail rate limit settings need full access")));
+  try {
+    const limited = await app.inject({ url: "/limited" });
+    expect([limited.statusCode, limited.json().error]).toMatchObject([429, { code: "GMAIL_RATE_LIMITED", message: "me@mail.example: Try later", details: { retryAfterSeconds: 7 } }]);
+    const scope = await app.inject({ url: "/scope" });
+    expect([scope.statusCode, scope.json().error.code]).toEqual([409, "CONFLICT"]);
   } finally { await app.close(); }
 });

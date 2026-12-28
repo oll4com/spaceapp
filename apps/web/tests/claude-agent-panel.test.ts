@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Terminal } from "@xterm/xterm";
-import { claudeAgentPanelStart, claudeBackgroundAgentRunning, claudeWaitingForBackgroundWork } from "../src/features/terminal-pane/claude-agent-panel.js";
+import { claudeAgentPanelStart, claudeBackgroundAgentRunning, claudeWaitingForBackgroundWork } from "../src/cli-adapters/claude-agent-panel.js";
 
 // Colours as Claude Code 2.1.296 draws them in its dark theme: dimColor is a gray RGB foreground.
 const GRAY = "\u001b[38;2;153;153;153m";

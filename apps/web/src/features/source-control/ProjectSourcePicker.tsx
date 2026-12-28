@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { pressedBackdrop } from "../ui-controls/backdrop.js";
 import { ArrowLeft, FolderOpen, FolderPlus, Link2, Lock, Search, X } from "../ui-theme/app-icons.js";
 import type { GitRemoteRepository, OpenProjectInput, OpenProjectResult, RepositoryProviderId, RepositoryProviderState } from "@space/contracts";
 import { SOURCE_CONTROL_CONNECTION_EVENT, sourceControlClient, type SourceControlClient } from "./client.js";
@@ -172,7 +173,7 @@ export function ProjectSourcePicker({ context, defaultParent, isAdmin, client = 
   </div> : null;
 
   return (
-    <dialog ref={dialog} className="project-source-picker" aria-label={title} aria-busy={!!busy} onCancel={event => { event.preventDefault(); close(); }} onKeyDown={onKeyDown}>
+    <dialog ref={dialog} className="project-source-picker" aria-label={title} aria-busy={!!busy} onCancel={event => { event.preventDefault(); close(); }} onMouseDown={event => { if (pressedBackdrop(event)) close(); }} onKeyDown={onKeyDown}>
       <header className="project-picker-header">
         {view !== "home" ? <button type="button" className="project-picker-icon-button" aria-label="Back to project sources" onClick={back} disabled={!!busy}><ArrowLeft size={16} aria-hidden="true" /></button> : null}
         <div><strong>{title}</strong>{context.kind === "dock" ? <small>Adds the project to your Source Control presets. Rooms are not changed.</small> : <small>Running CLI sessions keep their current folder; new tools open in the chosen project.</small>}</div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { NOTIFICATION_SOURCE_LABELS, agentLanguageOf, uiLanguageOf, type NotificationSource, type UiLanguage } from "@space/contracts";
+import { NOTIFICATION_SOURCE_LABELS, RECOMMENDED_BY_ANSWERS, RECOMMENDED_BY_RULE, agentLanguageOf, recommendedByLine, recommendedByOf, uiLanguageOf, type NotificationSource,
+  type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 
 export const UI_LANGUAGE_STORAGE_KEY = "space.uiLanguage.v1";
@@ -108,30 +109,10 @@ export const uiText = (language: UiLanguage, text: string, vars?: Record<string,
   return vars ? base.replace(/\{(\w+)\}/g, (slot, key: string) => key in vars ? String(vars[key]) : slot) : base;
 };
 
-/**
- * The lines the server writes into a card's text (pane-notices.ts, notifications/service.ts) in the operator's language; the rest of the
- * text is the producer's and stays as written. Records already stored read the same way.
- */
-const SERVER_LINES: Array<[RegExp, (language: UiLanguage, ...parts: string[]) => string]> = [
-  [/\(Recommended "([^"]+)" by your rule \[([^\]]+)\] "([^"]*)"\.\)/g, (l, option, id, title) => `(Προτείνεται «${uiText(l, option)}» από τον κανόνα σου [${id}] «${title}».)`],
-  [/Recommended "([^"]+)" by your last (\d+) answers\./g, (l, option, count) => `Προτείνεται «${uiText(l, option)}» από τις τελευταίες ${count} απαντήσεις σου.`],
-  [/\(Since your answer: /g, () => "(Από την απάντησή σου: "],
-  [/\(answers the (.+?)'s question\)/g, (_l, source) => `(απαντά στην ερώτηση του ${source})`],
-  [/^Space's account facts:$/gm, () => "Στοιχεία λογαριασμών του Space:"],
-  // The account and mail facts Space writes on decisions and cards (nous/tools.ts accountFacts, nous/mail-context.ts; nous_msg:40900116).
-  [/\bVault: (\d+) logins? for (\S+):/g, (_l, count, site) => `Vault: ${count} ${count === "1" ? "σύνδεση" : "συνδέσεις"} για το ${site}:`],
-  [/\bSign-ins for (\S+): Space never signed in there \(do not call it an existing account\)/g,
-    (_l, site) => `Συνδέσεις στο ${site}: το Space δεν έχει συνδεθεί ποτέ εκεί (μην το λες υπάρχοντα λογαριασμό)`],
-  [/\bSign-ins for (\S+): (.*)$/gm, (_l, site, records) => `Συνδέσεις στο ${site}: ${records.replace(/ with /g, " με ").replace(/ as /g, " ως ")
-    .replace(/\((\d+) successful\)/g, (_m, count: string) => `(${count} ${count === "1" ? "επιτυχής" : "επιτυχείς"})`)}`],
-  [/\bConnected Google accounts: /g, () => "Συνδεδεμένοι λογαριασμοί Google: "],
-  [/\bMail (from|with) (\S+) in (\d+) days: (.*)$/gm, (_l, way, target, days, rest) => `Αλληλογραφία ${way === "from" ? "από" : "με"} ${target} τις τελευταίες ${days} ημέρες: ${
-    rest === "none" ? "καμία" : rest === "unknown (the mail read failed)" ? "άγνωστο (η ανάγνωση της αλληλογραφίας απέτυχε)"
-      : rest.replace(/^(\d+\+?) threads? in a connected mailbox, newest (\S+) /, (_m, count: string, date: string) => `${count} ${count === "1" ? "νήμα" : "νήματα"} σε συνδεδεμένο γραμματοκιβώτιο, νεότερο ${date} `)
-        .replace(/: (\d+\+?) threads?, newest (\S+) /, (_m, count: string, date: string) => `: ${count} ${count === "1" ? "νήμα" : "νήματα"}, νεότερο ${date} `)}`]
-];
-export const uiServerText = (language: UiLanguage, text: string): string =>
-  language === "el" ? SERVER_LINES.reduce((out, [pattern, to]) => out.replace(pattern, (_match, ...parts: string[]) => to(language, ...parts)), text) : text;
+/** A card's text with the lines Space wrote on why it recommends an option (`payload.recommendedBy`) in the operator's language; the rest stays as written. */
+export const uiServerText = (language: UiLanguage, text: string, payload: SpaceNotification["payload"]): string =>
+  recommendedByOf(payload).reduce((out, by) => out.replaceAll(recommendedByLine(by),
+    () => uiText(language, "id" in by ? RECOMMENDED_BY_RULE : RECOMMENDED_BY_ANSWERS, { ...by, option: uiText(language, by.option) })), text);
 
 /** `t("Go to pane")` in the operator's language. */
 export function useUiText(): (text: string, vars?: Record<string, string | number>) => string {

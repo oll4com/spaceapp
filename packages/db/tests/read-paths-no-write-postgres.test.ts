@@ -46,6 +46,18 @@ describe.skipIf(unavailable !== null)(`Read paths on PostgreSQL${unavailable ? `
     await expect(store.upsertUser({ id: "user:fresh", email: "fresh@space.local", role: "OPERATOR" })).resolves.toEqual({ id: "user:fresh", email: "fresh@space.local", role: "OPERATOR" });
   });
 
+  it("η ανάγνωση του GET /api/auth/owner βρίσκει τον χρήστη του upsertUser και δεν αλλάζει καμία γραμμή του users (EXT121-G21)", async () => {
+    const store = new PostgresSpaceStore(pool);
+    const stored = await store.upsertUser({ id: "user:owner-read", email: "Owner@example.invalid", role: "ADMIN" });
+    const emails = ["Owner@example.invalid", "owner@example.invalid", "OWNER@EXAMPLE.INVALID"];
+    const users = async () => (await pool.query("SELECT xmin, * FROM users ORDER BY id")).rows;
+    const before = await users();
+    for (const email of emails) expect((await store.getControlActor(email, email))?.id).toBe(stored.id);
+    expect(await store.getControlActor("unknown@example.invalid", "unknown@example.invalid")).toBeNull();
+    expect(await users()).toEqual(before);
+    for (const email of emails) expect((await store.upsertUser({ id: "user:owner-session", email, role: "ADMIN" })).id).toBe(stored.id);
+  });
+
   it("gateway settings reads create the row once and never rewrite it", async () => {
     const repository = new PostgresGatewayRepository(pool);
     await pool.query("DELETE FROM space_gateway_settings");

@@ -8,6 +8,7 @@ import type { SideSurface } from "./dock-types.js";
 import { sideSurfaceMeta } from "./side-surface-meta.js";
 import { DOCK_DEFINITIONS } from "./use-docks-visibility.js";
 import { useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
+import { isFlag, isIdOrNull, useNousUiState } from "../nous/nous-ui-state.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { SPACE_TASK_OPEN_EVENT } from "../task-dock/task-events.js";
 
@@ -48,6 +49,10 @@ export interface SideSurfaces {
   activeSideSurfaceCloseLabel: string;
   showInlineSideSurface: boolean;
   showOverlaySideSurface: boolean;
+  /** The drawer blocks the rest of the page, only on a phone; elsewhere, and for the maximized Nous, the right rail stays usable. */
+  isSideSurfaceModal: boolean;
+  /** A press outside the drawer or Escape closes it; the maximized Nous handles its own exit. */
+  isSideSurfaceDismissible: boolean;
   /** Preserve the compact dock's view and drafts, hidden and inert, only for the duration of a focus visit. */
   retainCompactSideSurface: boolean;
   /** The desktop dock stays mounted (hidden) once opened. */
@@ -103,11 +108,16 @@ export function useSideSurfaces({
   // The visible title uses the same short name as the dock button and Docks settings.
   const activeSideSurfaceDockTitle = useMemo(() => {
     const definition = DOCK_DEFINITIONS.find((dock) => dock.id === activeSideSurface);
-    return definition?.label ?? (sideSurfaceMeta[activeSideSurface]?.surfaceLabel || activeSideSurface).replace(/ dock$/i, "");
+    return definition?.label ?? sideSurfaceMeta[activeSideSurface].surfaceLabel;
   }, [activeSideSurface]);
   const activeSideSurfaceCloseLabel = `Close ${sideSurfaceMeta[activeSideSurface].label}`;
   const showInlineSideSurface = !isCompactShell && isDesktopSideSurfaceOpen;
   const showOverlaySideSurface = isCompactShell && isCompactSideSurfaceOpen;
+  const [nousFullscreen] = useNousUiState("fullscreen", false, isFlag);
+  const [nousPlan] = useNousUiState("plan", null, isIdOrNull);
+  const isSideSurfaceDismissible = showOverlaySideSurface && !(activeSideSurface === "nous" && (nousFullscreen || nousPlan !== null));
+  // A narrow desktop window also has the mobile shell; only a touch phone gives the drawer the rail's width.
+  const isSideSurfaceModal = isSideSurfaceDismissible && shellMode === "mobile" && window.matchMedia?.("(pointer: coarse)")?.matches === true;
   // Once opened, the desktop dock stays mounted (hidden) after closing so a
   // reopen keeps its cached docks, data, filters and scroll position. Compact
   // shells use the drawer instead, so the inline host is dropped there.
@@ -207,6 +217,8 @@ export function useSideSurfaces({
     activeSideSurfaceCloseLabel,
     showInlineSideSurface,
     showOverlaySideSurface,
+    isSideSurfaceModal,
+    isSideSurfaceDismissible,
     retainCompactSideSurface,
     mountInlineSideSurface,
     availableDocks,
@@ -252,11 +264,17 @@ export function useSideSurfaceEffects(
     const trigger = compactSideSurfaceTriggerRef.current;
     const drawer = compactSideSurfaceRef.current;
     const focusableSelector = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+    // format: http-header (User-Agent)
     const isJSDOM = /\bjsdom\b/i.test(navigator.userAgent);
     const focusableElements = () => Array.from(drawer?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
       .filter((element) => isJSDOM || element.getClientRects().length > 0);
     window.requestAnimationFrame(() => focusableElements()[0]?.focus());
     function handleKeyDown(event: KeyboardEvent) {
+      // Beside the right rail the drawer is not modal: Tab leaves it, and Escape closes it only from inside, never a rail menu's.
+      if (!drawer?.hasAttribute("aria-modal")) {
+        if (event.key !== "Escape" || !drawer?.previousElementSibling?.matches(".surface-dismiss-layer")) return;
+        if (event.target instanceof Element && event.target !== document.body && !drawer.contains(event.target)) return;
+      }
       // A modal opened from inside the drawer (project picker, diff dialog) owns its own Escape and focus.
       const nestedModal = event.target instanceof Element ? event.target.closest('dialog[open], [aria-modal="true"]') : null;
       if (nestedModal && nestedModal !== drawer) return;

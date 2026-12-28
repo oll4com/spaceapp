@@ -12,23 +12,25 @@ const daysFor = (range: SystemAnalyticsRange) => (range === "30d" ? 30 : range =
  * Admin API key, next to the gateway's list-price estimate. Hidden for users who are not administrators.
  */
 export function AnthropicBillingPanel({ range, refreshToken }: { range: SystemAnalyticsRange; refreshToken: number }) {
-  const [report, setReport] = useState<GatewayAnthropicBillingReport | null>(null);
+  const days = daysFor(range);
+  // Kept per period, so choosing one again shows it at once and under its own label.
+  const [reports, setReports] = useState<Partial<Record<number, GatewayAnthropicBillingReport | null>>>({});
   useEffect(() => {
-    let active = true;
-    api.gatewayAnthropicBilling(daysFor(range)).then((next) => { if (active) setReport(next); }).catch(() => { if (active) setReport(null); });
-    return () => { active = false; };
-  }, [range, refreshToken]);
+    const keep = (report: GatewayAnthropicBillingReport | null) => setReports((current) => ({ ...current, [days]: report }));
+    api.gatewayAnthropicBilling(days).then(keep, () => keep(null));
+  }, [days, refreshToken]);
+  const report = reports[days];
   if (!report) return null;
-  const { status, days } = report;
-  const sum = (pick: (day: GatewayAnthropicBillingReport["days"][number]) => number) => days.reduce((total, day) => total + pick(day), 0);
+  const { status, days: billedDays } = report;
+  const sum = (pick: (day: GatewayAnthropicBillingReport["days"][number]) => number) => billedDays.reduce((total, day) => total + pick(day), 0);
   const models = new Map<string, { billedUsd: number; listUsd: number; gatewayEstimateUsd: number; gatewayBilledUsd: number }>();
-  for (const model of days.flatMap((day) => day.models)) {
+  for (const model of billedDays.flatMap((day) => day.models)) {
     const entry = models.get(model.model) ?? { billedUsd: 0, listUsd: 0, gatewayEstimateUsd: 0, gatewayBilledUsd: 0 };
     models.set(model.model, { billedUsd: entry.billedUsd + model.billedUsd, listUsd: entry.listUsd + model.listUsd,
       gatewayEstimateUsd: entry.gatewayEstimateUsd + model.gatewayEstimateUsd, gatewayBilledUsd: entry.gatewayBilledUsd + model.gatewayBilledUsd });
   }
-  const period = daysFor(range) === 1 ? "Today (UTC)" : `Last ${daysFor(range)} days (UTC)`;
-  const unreported = days.filter((day) => !day.reported).map((day) => day.day);
+  const period = days === 1 ? "Today (UTC)" : `Last ${days} days (UTC)`;
+  const unreported = billedDays.filter((day) => !day.reported).map((day) => day.day);
   return <section className="system-analytics-panel" aria-label="Anthropic bill">
     <header><CreditCard aria-hidden="true" /><div><strong>Anthropic bill</strong>
       <small>{status.configured ? `${period} · from Anthropic's Admin API · last sync ${status.lastSyncAt ? formatUserTime(status.lastSyncAt, { withDate: true }) : "pending"}`

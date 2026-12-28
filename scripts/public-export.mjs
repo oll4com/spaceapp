@@ -205,6 +205,7 @@ const publicScripts = new Set([
   "scripts/space-dots-home-check.mjs",
   "scripts/space-video-engine.mjs",
   "scripts/space-video-tools-setup.mjs",
+  "scripts/space-video-worker.py",
   "scripts/video-tools/manifest.json",
   "scripts/video-tools/requirements.txt",
   "scripts/video-tools/requirements-chatterbox.txt",
@@ -218,12 +219,16 @@ const publicScripts = new Set([
   "scripts/space-monitoring-copilot-mcp.mjs",
   "scripts/space-engineer-copilot-mcp.mjs",
   "scripts/space-site-signins-tools.mjs",
+  // apps/api/tests/user-mcp-servers.test.ts starts it; missing, the public API suite failed (1.3.2 candidate 7571ac5b).
+  "scripts/space-user-mcp.mjs",
   "scripts/space-security-inventory.mjs",
   "scripts/space-security-probe.sh",
   "scripts/space-security-scanner-setup.mjs",
   // Runs only on the maintainer's cloud host and holds no key; shipped because space-security-inventory.mjs loads it.
   "scripts/space-security-e2b.mjs",
   "scripts/lib/mcp-result.mjs",
+  "scripts/lib/space-settings-category.mjs",
+  "scripts/lib/stated-ask.mjs",
   // Pure helpers apps/api/tests/support/needs-you-fixed.ts imports (six API test files).
   "scripts/lib/space-needs-you-audit.mjs",
   // Public-owned: signs install.sh's launcher manifest; install-sh.test.mjs imports it.
@@ -268,6 +273,17 @@ const publicBinaryFiles = new Map([
   ["apps/web/public/design-templates/logo.webp", "5c4c9ae9e73cf4d5d2a7d5ed4d5a94d57f105ebeec665583c66edb385c01b323"],
   ["apps/web/public/design-templates/release-announcement.webp", "58192adaafa6d8bc23f9046b7343fa977abcbe2db7b427cbe69fd42f06f39714"],
   ["apps/web/public/design-templates/stat-card.webp", "01c980330440917fc861138eadc1b5ae4de819eacadbe52357c07513a1e5c585"],
+  // Theme backgrounds, all 10 (abstract landscapes, no text or people; reviewed 23/12).
+  ["apps/web/public/brand/bg-aira-dark.webp", "84a8470d62161c899efb8c52b3e8b5ffa1c886b8243660d4b657af88fe096923"],
+  ["apps/web/public/brand/bg-aira-light.webp", "5ece3f6b3a44dc7db569d4ccf05b1276f1813472a60cde6a16adda9c3628faca"],
+  ["apps/web/public/brand/bg-aurora-dark.webp", "b80351ea037d3f28d0bdde295fc8224a071953212e559a9751e9d072aa9fd28a"],
+  ["apps/web/public/brand/bg-aurora-light.webp", "f87b53d31c9c641b2aa1fcf8bb359be8bfb294b96d62e5f6b39ec96cee084d43"],
+  ["apps/web/public/brand/bg-jarvis-dark.webp", "805ea908801c2c6c9bd390af84cf56f742967704a93b2337c593121681bb163f"],
+  ["apps/web/public/brand/bg-jarvis-light.webp", "1f1f3c6b3c34933901608757356a4481a93cc152ef478809b4db79850eda426b"],
+  ["apps/web/public/brand/bg-liquid-glass-dark.webp", "2fd575190bacdc4dde563377ff16ceb9594ec57c125f2ef15ae4e23ce8cd63ff"],
+  ["apps/web/public/brand/bg-liquid-glass-light.webp", "7c324527d38dd091f7475d2c41300146248a4efcefe71750b5af5b5d5e5e7acd"],
+  ["apps/web/public/brand/bg-spaceapp-dark.webp", "ffd279bcbbc8e997ff31851e9726d94f9008027765f9431996fc3c7fae5aeaf7"],
+  ["apps/web/public/brand/bg-spaceapp-light.webp", "2dc53046c68274648f7e0979fb043bfde4c70728775eedf5825c1f8061cac083"],
   // The README's Nous demo GIF (public-owned in docs/images, like the other README images).
   ["docs/images/nous-orchestration-hero.gif", "94c13de48bd6366cd766b8b02d2a9f6944eeab70137e78aec711656aa6d74b06"],
   // Synthetic setup QRs for the vault OTP decoder tests (the public example key JBSWY3DPEHPK3PXP).
@@ -497,6 +513,10 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACXBIWXM
     return text.replace('      await new PostgresSpaceStore(pool).createRoom({ name: "Before M2" }, undefined, "user:operator");',
       `      await client.query(\`INSERT INTO rooms (id, name, description, room_order, pane_cap, trace_id, created_at, updated_at, kind, owner_user_id)
         VALUES ('room:beforem2', 'Before M2', '', 0, 16, 'trace:tenants', now(), now(), 'WORKSPACE', 'user:operator')\`);`);
+  }
+  if (path === "apps/api/tests/vault-broker-pin.test.ts") {
+    // 1.3.2 rehearsal: deploy/space-guard is a private host script; its one case goes, the broker's own PIN cases stay.
+    return text.replace(/  it\("lets deploy\/space-guard run [\s\S]*?\n  \}\);\n\n?/, "").replace('import { spawnSync } from "node:child_process";\n', "");
   }
   if (path === "apps/api/tests/setup.test.ts") {
     return text.replace('expect(login.cookies[0]?.name).toBe("space_session")', 'expect(login.cookies.find(cookie => cookie.name === "space_session")?.value).toBeTruthy()');
@@ -1112,6 +1132,11 @@ export async function runCli(argv) {
   }
   const sourceCommit = git(["rev-parse", "HEAD"], sourceRoot);
   const tree = trackedTree(sourceCommit, sourceRoot);
+  // Without this a fixed or renamed test leaves its entry behind and the list only grows (review 1.2.1: 60 entries, then 74).
+  const staleExclusions = resolve(sourceRoot) === repoRoot ? [] : [...privateOnlyTests.keys()].filter((path) => !tree.paths.includes(path));
+  if (staleExclusions.length) {
+    throw new Error(`scripts/public-test-exclusions.json names tests the source does not have: ${staleExclusions.join(", ")}`);
+  }
   let temporaryRoot = null;
   const outputRoot = options.verify
     ? join(temporaryRoot = await mkdtemp(join(tmpdir(), "spaceapp-public-export-")), "tree")

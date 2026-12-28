@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NousOverview, NousPlanHold, NousPlanHolds } from "@space/contracts";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockChips, DockState } from "../dock-kit/DockKit.js";
@@ -100,7 +100,7 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
         </section>
 
         {holds.dates.length ? (
-          <section className="nous-plans-section" aria-label={t("Dates")}>
+          <section className="nous-plans-section is-dates" aria-label={t("Dates")}>
             <h3>{t("Dates")}</h3>
             <ol className="nous-plan-dates">
               {dates.map((date) => (
@@ -153,7 +153,7 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
 const sortTime = (plan: PlanRow) => plan.hold?.kind === "DATE" && plan.hold.until ? plan.hold.until : plan.dueAt ?? null;
 
 /** A closed plan with work left (operator nous_msg:8076f33e): when it closed, why, and each condition that reopens it. */
-export function ClosedPlanDetail({ plan }: { plan: PlanRow }) {
+function ClosedPlanDetail({ plan }: { plan: PlanRow }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   return (
@@ -203,14 +203,23 @@ function PlanItem({ plan, chip, onOpen, closed }: { plan: PlanRow; chip(id: stri
   );
 }
 
-const NODE_W = 248; const NODE_H = 88; const GAP_X = 56; const GAP_Y = 12;
+const NODE_MIN_W = 248; const NODE_H = 88; const GAP_X = 56; const GAP_Y = 12;
 
 /**
  * Blockers on the left, the plans they hold to the right (one column per dependency level), an arrow from each blocker to its
- * plans and from each plan to the plans that depend on it. Fixed-size HTML boxes over an SVG of the arrows: the text stays
- * readable at every size and the diagram scrolls instead of shrinking.
+ * plans and from each plan to the plans that depend on it. HTML boxes over an SVG of the arrows: the columns share the width there
+ * is, and under NODE_MIN_W the diagram scrolls instead of shrinking.
  */
 function PlanDiagram({ plans, blockers, onOpen }: { plans: PlanRow[]; blockers: Blocker[]; onOpen(id: string): void }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const resize = new ResizeObserver(([entry]) => setRoom(Math.floor(entry!.contentRect.width)));
+    resize.observe(box);
+    return () => resize.disconnect();
+  }, []);
   const byId = new Map(plans.map((plan) => [plan.id, plan]));
   const dependents = new Map<string, string[]>();
   for (const plan of plans) for (const dep of plan.dependsOn ?? []) if (byId.has(dep)) dependents.set(dep, [...(dependents.get(dep) ?? []), plan.id]);
@@ -238,12 +247,13 @@ function PlanDiagram({ plans, blockers, onOpen }: { plans: PlanRow[]; blockers: 
   if (!at.size) return <DockState kind="empty" icon={Nous} title="Nothing to unblock" detail="No plan waits on you, a third party, a promote, Nous or another plan." />;
   // Without blocker boxes the plans start at the left edge.
   const shift = boxes.length ? 0 : 1;
-  const x = (col: number) => (col - shift) * (NODE_W + GAP_X);
   const cols = Math.max(...[...at.values()].map((entry) => entry.col)) + 1 - shift;
-  const width = cols * (NODE_W + GAP_X) - GAP_X;
+  const nodeW = Math.max(NODE_MIN_W, Math.floor((room + GAP_X) / cols) - GAP_X);
+  const x = (col: number) => (col - shift) * (nodeW + GAP_X);
+  const width = cols * (nodeW + GAP_X) - GAP_X;
   const height = top() - GAP_Y;
   const edge = (fromX: number, fromY: number, toX: number, toY: number) => {
-    const startX = fromX + NODE_W; const startY = fromY + NODE_H / 2; const endY = toY + NODE_H / 2;
+    const startX = fromX + nodeW; const startY = fromY + NODE_H / 2; const endY = toY + NODE_H / 2;
     return `M${startX},${startY} C${startX + GAP_X / 2},${startY} ${toX - GAP_X / 2},${endY} ${toX},${endY}`;
   };
   const edges = [
@@ -253,8 +263,8 @@ function PlanDiagram({ plans, blockers, onOpen }: { plans: PlanRow[]; blockers: 
   const left = plans.length - at.size;
   return (
     <div className="nous-plan-diagram-wrap">
-      <div className="nous-plan-diagram-scroll">
-      <div className="nous-plan-diagram" role="group" aria-label="Plan dependencies" style={{ width, height }}>
+      <div ref={scrollRef} className="nous-plan-diagram-scroll">
+      <div className="nous-plan-diagram" role="group" aria-label="Plan dependencies" style={{ width, height, "--node-w": `${nodeW}px` } as CSSProperties}>
         <svg className="nous-plan-edges" width={width} height={height} aria-hidden="true">
           <defs>
             <marker id="nous-plan-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" /></marker>

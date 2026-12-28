@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
  * more than two; the caller passes it verbatim (node-pty's string args, child_process `windowsVerbatimArguments`).
  */
 export function cmdLauncherLine(command: string, args: readonly string[], exists: (path: string) => boolean = existsSync): string | null {
+  // format: file-path
   const launcher = /\.(cmd|bat)$/i.test(command) ? command : !/\.[^\\/.]+$/.test(command) && exists(`${command}.cmd`) ? `${command}.cmd` : null;
   if (launcher === null) return null;
   // cmd.exe expands %…% and !…! even inside quotes, and an escaped `\"` still flips its quoting, which would bare & | < > ^;
@@ -23,5 +24,6 @@ export function cmdLauncherLine(command: string, args: readonly string[], exists
 
 /** The credential agent's socket next to the pane host's; a Windows pipe name holds no folder, so it gets a suffix instead. */
 export function credentialAgentSocket(paneHostSocket: string): string {
+  // format: file-path
   return /^\\\\[.?]\\pipe\\/i.test(paneHostSocket) ? `${paneHostSocket}-credentials` : join(dirname(paneHostSocket), "credentials.sock");
 }

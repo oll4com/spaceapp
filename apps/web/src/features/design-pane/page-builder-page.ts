@@ -28,7 +28,7 @@ const EXPORT_HEAD = [
 
 /** One standalone HTML document from the builder's HTML (GrapesJS wraps it in <body>) and CSS. */
 export function pageDocument(html: string, css: string): string {
-  const body = /^\s*<body[\s>]/i.test(html) ? html : `<body>${html}</body>`;
+  const body = /^\s*<body[\s>]/i.test(html) ? html : `<body>${html}</body>`; // format: html
   return `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Page</title>\n${EXPORT_HEAD}\n<style>${css}</style>\n</head>\n${body}\n</html>\n`;
 }
 

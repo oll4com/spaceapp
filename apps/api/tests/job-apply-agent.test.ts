@@ -1,3 +1,5 @@
+import { ruleRead, salaryRead } from "./support/text-read-fake.js";
+import type { TextRead } from "../src/text-classifier.js";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -41,7 +43,7 @@ const mailboxes: MailboxFactory = {
   }
 };
 
-async function fixture(extra: { jobApplyGoogle?: JobApplyGoogleAccess } = {}) {
+async function fixture(extra: { jobApplyGoogle?: JobApplyGoogleAccess; copilotWordingRead?: TextRead; jobApplyMailRead?: TextRead } = {}) {
   const root = await mkdtemp(join(tmpdir(), "space-job-apply-agent-"));
   temporaryRoots.push(root);
   const wrapper = join(root, "codex-vscode-parity");
@@ -56,7 +58,8 @@ async function fixture(extra: { jobApplyGoogle?: JobApplyGoogleAccess } = {}) {
   });
   await writeFile(join(root, "connector.key"), "synthetic-connector-key-with-enough-length-0123456789\n");
   const store = new InMemorySpaceStore();
-  const app = statedByDefault(await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, jobApplyMailboxes: mailboxes, ...extra,
+  const app = statedByDefault(await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, jobApplyMailboxes: mailboxes,
+    copilotWordingRead: ruleRead({ "Never ask the operator for school": { forbids: ["QUESTION"] }, "do NOT ask the operator": { forbids: ["QUESTION"] } }), ...extra,
     auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } }));
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
@@ -461,7 +464,9 @@ describe("job copilot salary research (operator rule 2026-10-25)", () => {
   });
 
   it("a salary rule forbids only a salary question, never another one sharing the role's words (Sur jobapp:80pB5y-0BPL-)", async () => {
-    const { app, agent } = await fixture();
+    const rules = ruleRead({ "do NOT ask the operator": { forbids: ["QUESTION"] } });
+    const { app, agent } = await fixture({ copilotWordingRead: async (input) => input.name === "text_kind"
+      ? input.parse.parse({ kind: input.text.includes("expected annual salary") ? "OTHER" : "ELSEWHERE", confidence: 0.95 }) : rules(input) });
     try {
       // jobmem:5LIIFGJWHYCL: its «do NOT ask the operator» and "Software Engineer" refused Sur's voice-recording link (16/11).
       const rule = (await app.inject({ method: "POST", url: "/api/cli/job-apply/memory", headers: agent, payload: { kind: "LESSON", key: "salary-low-confidence",
@@ -493,7 +498,7 @@ describe("job copilot salary research (operator rule 2026-10-25)", () => {
       const text = name ? await readFile(join(import.meta.dirname, "fixtures", "job-salary", name), "utf8") : "";
       return { url, status: name ? 200 : 404, ok: Boolean(name), headers: {}, text };
     });
-    const { app, headers, agent } = await fixture();
+    const { app, headers, agent } = await fixture({ jobApplyMailRead: salaryRead({ position: "Software Engineer" }) });
     try {
       await app.inject({ method: "PATCH", url: "/api/cli/job-apply/profile/candidate", headers: agent, payload: { candidate: { fullName: "Candidate", salaryBelowMarketPercent: 20 } } });
       const posting = "https://job-boards.greenhouse.io/optasia/jobs/7012345";
@@ -508,7 +513,7 @@ describe("job copilot salary research (operator rule 2026-10-25)", () => {
       expect(result).toMatchObject({ confidence: "medium", askOperator: false, postingRange: null, market: { currency: "EUR", paymentsPerYear: 14, yearly: { median: 38_932 } } });
       // The application's own posting is read first; Greenhouse has no such job here, so it is skipped, not guessed.
       expect(requested).toContain("https://boards-api.greenhouse.io/v1/boards/optasia/jobs/7012345?pay_transparency=true");
-      expect(result.skipped).toContainEqual({ source: "posting", url: "https://boards-api.greenhouse.io/v1/boards/optasia/jobs/7012345?pay_transparency=true", reason: "no page for this query" });
+      expect(result.skipped).toContainEqual({ source: "posting", url: "https://boards-api.greenhouse.io/v1/boards/optasia/jobs/7012345?pay_transparency=true", reason: "no page for this query", missing: true });
 
       const events = (await app.inject({ method: "GET", url: `/api/job-apply/events?applicationId=${encodeURIComponent(application.id)}&limit=20`, headers })).json().events as Array<{ type: string; message: string; payload: { salaryResearch: { market: { sources: Array<{ source: string }> } } } }>;
       const note = events.find((event) => event.type === "NOTE" && event.message.startsWith("Salary research"));

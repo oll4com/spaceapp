@@ -2,10 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { CLI_PANE_TYPES, type ClipboardItem, type Pane, type TaskItem } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { openOverlapNames } from "../room-agent-monitor.js";
+import { BUSY_PANE_GUARD } from "../space-lines.js";
 import { paneLabel } from "./digest.js";
 import { isCliPane } from "../pane-guards.js";
 import { NOUS_SAVE_REQUEST, staleAutoQuestion, workOpen } from "./save-request.js";
-import { openRequestsOf } from "./request-done.js";
+import { paneState, waitsElsewhere } from "./pane-state.js";
+import { openRequestsOf, requestMessageIds } from "./request-done.js";
 import { openPlanStep } from "./stalled-plans.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
 import { BRIEF_MODES, CODE_WORK } from "./tool-guards.js";
@@ -51,6 +53,8 @@ export interface BusyPaneFacts {
   running: boolean;
   /** Prompts Space Control holds for after the pane's turn. */
   queued: number;
+  /** Idle, and its turn ended after its own newest mid-task report. */
+  turnEnded?: boolean;
   /** The pane's newest work report and newest report of any kind. */
   reports: Array<{ id?: string; status: string; summary: string; planId?: string | null } | null | undefined>;
   /** Plans bound to the pane with an open step ("N. title (STATUS)"). */
@@ -72,6 +76,7 @@ const bare = (id: string) => id.replace(/^[a-z_]+:/i, "");
 const namesWhole = (text: string, name: string) => new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-]|\\.\\w)`).test(text);
 
 const FINISHED = new Set(["DONE", "FAILED"]);
+const MID_TASK = new Set(["STARTED", "PROGRESS", "HEARTBEAT"]);
 const ASKS = new Set(["NEEDS_DECISION", "NEEDS_YOU", "QUESTION"]);
 /** Commit hashes (hex with a digit and a letter) and merge-queue tickets a text names, lower-cased. */
 const workRefs = (text: string): string[] => Array.from(text.matchAll(/(?<![\w:-])(q-\d{8}-\d{6}-[0-9a-f]{4}|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40})(?![\w-])/gi), (match) => match[1]!.toLowerCase());
@@ -87,6 +92,7 @@ const namesReportRef = (facts: BusyPaneFacts, text: string): boolean => {
 const continuationIds = (facts: BusyPaneFacts): string[] => [
   ...(facts.taskKey ? [facts.taskKey] : []),
   ...facts.reports.flatMap((report) => report && OPEN_REPORTS.has(report.status)
+    // format: id-prefix
     ? Array.from(report.summary.matchAll(/\bgoal\s+(?:nous_goal:)?([A-Za-z0-9_-]{8,})\b/g), (match) => `nous_goal:${match[1]}`) : []),
 ];
 
@@ -111,7 +117,7 @@ const ownWork = (facts: Omit<BusyPaneFacts, "running" | "queued">, text: string)
 /** Texts cite an operator message by its first 8 hex characters (nous_msg:b83e0fcb). 14/12 DestockPlus (Zoe, Max opened for Hugo's own plan): the plan of its newest work report is its own, even once that report settled. */
 // 14/12 07:13Z: Andy, the Engineer worker of engproj:zkg550pR0x-r, mid-test; «κλείσε το engproj:zkg550pR0x-r» opened Cody, who closed it beside him.
 const ownIdsOf = (pane: Pane, work: { planId?: string | null } | null | undefined, requests: ReturnType<typeof openRequestsOf>) => [pane.taskMetadata?.planId, work?.planId, pane.engineerCopilotMetadata?.projectId,
-  ...requests.filter((entry) => entry.pane === pane.id).flatMap((entry) => [entry.requestId, entry.plan, entry.messageId, entry.messageId?.slice(0, "nous_msg:".length + 8)])].filter((id): id is string => Boolean(id));
+  ...requests.filter((entry) => entry.pane === pane.id).flatMap((entry) => [entry.requestId, entry.plan, ...requestMessageIds(entry).flatMap((id) => [id, id.slice(0, "nous_msg:".length + 8)])])].filter((id): id is string => Boolean(id));
 
 /** 14/12 Kate, Zoe: the operator's pane takes no unrelated Nous work, yet the next step of its own plan went to new panes (two panes did one step); the panes whose own work this text is. */
 export async function ownWorkPanes(deps: NousToolDeps, panes: Pane[], text: string, ctx: NousToolContext): Promise<Set<string>> {
@@ -156,7 +162,9 @@ export function busyPaneReason(facts: BusyPaneFacts, text: string): string | nul
   if (!facts.queued && (continuation || CONTINUE.test(text) || facts.overlap?.some((name) => namesWhole(text, name)))) return null;
   // Operator 17/12 (the 5/12 rule was only about other work): an answer, rule change or follow-up on its project queues behind its turn; 14-17/12 46 such texts opened new panes.
   const foreign = [...properNames(folded)].some((name) => !(facts.topic ?? "").toLowerCase().includes(name));
-  if (!NOT_OWN.test(folded) && !NEW_WORK.test(folded) && !OTHER_WORK_ID.test(folded) && !workRefs(text).length && !foreign && !(facts.queued && BARE_RESUME.test(folded))) return null;
+  // Operator 22/12 (nous_decision:06db84ac): Finn, idle after a finished turn, was refused an answer whose ticket id "ce26" read as another project's name; the approval covers ticket ids, commits and names.
+  const answerable = facts.turnEnded && !facts.queued && !facts.plans.length;
+  if (!NOT_OWN.test(folded) && !NEW_WORK.test(folded) && !OTHER_WORK_ID.test(folded) && (answerable || (!workRefs(text).length && !foreign)) && !(facts.queued && BARE_RESUME.test(folded))) return null;
   return [...new Set(reasons), ...(identities.length ? [`same-task continuation identifiers: ${identities.join(", ")}`] : [])].join("; ");
 }
 
@@ -194,9 +202,10 @@ export function freshPanes(held: Pane[], open: (type: string, count: number) => 
 async function openFresh(held: Pane[], open: (type: string, count: number) => Promise<NousToolOutcome>, list: () => Promise<Pane[]>): Promise<{ opened: Pane[]; note: string }> {
   const counts = new Map<string, number>();
   for (const pane of held) { const type = CLI_PANE_TYPES.find((entry) => entry.id === pane.terminalRuntimeId)?.typeId; if (type) counts.set(type, (counts.get(type) ?? 0) + 1); }
-  const before = new Set((await list().catch(() => [] as Pane[])).map((pane) => pane.id)), failed: string[] = [];
-  for (const [type, count] of counts) { const outcome = await open(type, count).catch((error: unknown) => fail(String(error))); if (!outcome.ok) failed.push(`${type}: ${outcome.result}`); }
-  const opened = counts.size ? (await list().catch(() => [] as Pane[])).filter((pane) => !before.has(pane.id) && !pane.isClosed) : [];
+  const ids = new Set<string>(), failed: string[] = [];
+  for (const [type, count] of counts) { const outcome = await open(type, count).catch((error: unknown) => fail(String(error))); if (!outcome.ok) failed.push(`${type}: ${outcome.result}`); else if (!outcome.paneIds?.length) failed.push(`${type}: the open returned no pane ids`); for (const id of outcome.paneIds ?? []) ids.add(id); }
+  // Only the panes this open returned: a pane another sender opened meanwhile in the room is not this hand-off's.
+  const opened = ids.size ? (await list().catch(() => [] as Pane[])).filter((pane) => ids.has(pane.id) && !pane.isClosed) : [];
   return { opened, note: failed.length ? ` No new pane opened for it (${failed.join("; ")}).` : "" };
 }
 const fail = (result: string): NousToolOutcome => ({ ok: false, display: "Open failed", result });
@@ -262,10 +271,14 @@ export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: str
     const [work, newest, since] = await Promise.all([read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id)), read(() => deps.paneLastReport?.(ctx.owner, pane.id)), read(() => deps.paneSince?.(pane.roomId, pane.id))]);
     // engproj:1TJyjBe5pIXp: an open report the closeout tick reads settled (workOpen) no longer holds the pane; needs-you and question never settle.
     const live = <R extends { status: string; at: string },>(report: R | null | undefined) => report && OPEN_REPORTS.has(report.status) && !workOpen(report, newest, since, Date.now()) ? null : report;
-    const seen = observed.get(pane.id), current = staleAutoQuestion(newest, seen?.state) ? null : live(newest);
+    const seen = observed.get(pane.id);
+    if (waitsElsewhere(work) && seen?.state !== "RUNNING" && !queued?.get(pane.id)) return null;
+    const current = staleAutoQuestion(newest, seen?.state) ? null : live(newest);
     // 11/12 Emma: a turn end, done or failed after an ask closes it (her old needs-decision held her idle pane); mid-task reports stay open past a turn end (pane state matrix 4, 13).
     const closed = work && newest && ASKS.has(work.status) && ["TURN_END", ...FINISHED].includes(newest.status) && Date.parse(newest.at) > Date.parse(work.at);
-    const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: seen?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [closed ? null : live(work), current],
+    const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: seen?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0,
+      // An unread queue or plan list is no proof that nothing else holds it.
+      turnEnded: Boolean(seen?.state === "IDLE" && queued && plans && work && MID_TASK.has(work.status) && newest?.status === "TURN_END" && Date.parse(newest.at) > Date.parse(work.at)), reports: relayed.has(pane.id) ? [] : [closed ? null : live(work), current],
       plans: relayed.has(pane.id) ? [] : (plans ?? [] as ClipboardItem[]).filter((plan) => plan.paneId === pane.id).flatMap((plan) => { const step = openPlanStep(plan); return step ? [{ id: plan.id, step }] : []; }),
       tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), taskKey: pane.taskMetadata?.taskKey, topic: work?.summary, ownIds: ownIdsOf(pane, work, requests) }, text);
     return why ? { pane, why } : null;
@@ -276,12 +289,12 @@ export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: str
   for (const [key, at] of held) if (now - at > HELD_KEY_MS) held.delete(key);
   const again = busy.filter(({ pane }) => { const key = `${ctx.owner}|${ctx.turnId}|${pane.id}`, seen = held.has(key); held.set(key, now); return seen; });
   const repeat = again.length ? `refused again this turn for ${again.map(({ pane }) => paneLabel(pane)).join(", ")}: it stays busy until its own task ends, so do not send it this work again. ` : "";
-  return { held: busy.map(({ pane }) => pane), text: `Busy-pane guard: ${repeat}not sent to ${busy.map(({ pane, why }) => `${paneLabel(pane)} (${why})`).join("; ")}: ${BUSY_PANE_NEXT}` };
+  return { held: busy.map(({ pane }) => pane), text: `${BUSY_PANE_GUARD}: ${repeat}not sent to ${busy.map(({ pane, why }) => `${paneLabel(pane)} (${why})`).join("; ")}: ${BUSY_PANE_NEXT}` };
 }
 
 /** A pane whose turn still runs is not finished, so it gets no close and no "save to memory". Null: none runs. */
 export async function workingGuard(deps: Pick<NousToolDeps, "inspectPane">, panes: Pane[], act: string): Promise<NousToolOutcome | null> {
-  const working = (await Promise.all(panes.map(async (pane) => (await read(() => deps.inspectPane(pane)))?.state === "RUNNING" ? pane : null)))
+  const working = (await Promise.all(panes.map(async (pane) => paneState({ live: (await read(() => deps.inspectPane(pane)))?.state, last: null }) === "BUSY" ? pane : null)))
     .filter((pane): pane is Pane => pane !== null);
   if (!working.length) return null;
   return refusal(`${working.map(paneLabel).join(", ")} still ${working.length === 1 ? "works" : "work"}`, `${working.map(paneLabel).join(", ")}: the CLI turn still runs, so the work is not finished. `

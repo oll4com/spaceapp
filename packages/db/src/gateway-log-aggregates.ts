@@ -1,4 +1,6 @@
-import type { GatewayLogStatusCategory, GatewayRequestLog, GatewayRequestLogFilter, GatewayUsageAggregate } from "@space/contracts";
+import {
+  gatewayLogStatusCategory, gatewayQuotaCodes, gatewayRateLimitCodes, isRateLimitCode, type GatewayRequestLog, type GatewayRequestLogFilter, type GatewayUsageAggregate
+} from "@space/contracts";
 
 /**
  * Request-log filters and aggregates for the Space Gateway admin views: the SQL the Postgres repository runs and the
@@ -7,20 +9,8 @@ import type { GatewayLogStatusCategory, GatewayRequestLog, GatewayRequestLogFilt
  */
 
 /** Groups for request-log aggregates. Times are UTC. */
-export type GatewayLogGroup = "total" | "model" | "provider" | "account" | "apiKey" | "client" | "project" | "route" | "errorCode" | "status"
+export type GatewayLogGroup = "total" | "model" | "provider" | "account" | "apiKey" | "client" | "project" | "route" | "errorCode" | "failure" | "status"
   | "hour" | "day" | "minute";
-
-export const gatewayRateLimitCodes = ["rate_limit_exceeded", "usage_limit_reached", "rate_limit_error", "http_429"] as const;
-export const gatewayQuotaCodes = ["insufficient_quota", "usage_not_included", "quota_exceeded"] as const;
-
-/** How a request ended. */
-export function gatewayLogStatusCategory(log: { status: string; errorCode: string | null }): GatewayLogStatusCategory {
-  if (log.status === "success") return "SUCCESS";
-  if ((gatewayRateLimitCodes as readonly string[]).includes(log.errorCode ?? "")) return "RATE_LIMITED";
-  if ((gatewayQuotaCodes as readonly string[]).includes(log.errorCode ?? "")) return "QUOTA";
-  if (log.errorCode === "client_closed") return "CLIENT_CLOSED";
-  return "ERROR";
-}
 
 /** The upstream route of a request as codex-lb groups it: provider, model, service tier and gateway key, joined by `|`. */
 export function gatewayLogRoute(log: { provider: string; model: string; serviceTier: string | null; apiKeyId: string | null }): string {
@@ -28,6 +18,9 @@ export function gatewayLogRoute(log: { provider: string; model: string; serviceT
 }
 
 const sqlList = (items: readonly string[]) => items.map((item) => `'${item.replace(/'/g, "''")}'`).join(",");
+
+/** A failed request; one that met a limit is not a failure. Unqualified columns, so it also reads subqueries. */
+export const failedSql = `status <> 'success' AND COALESCE(error_code, '') NOT IN (${sqlList(gatewayRateLimitCodes)})`;
 
 export const statusCategorySql = `CASE WHEN l.status = 'success' THEN 'SUCCESS'
   WHEN l.error_code IN (${sqlList(gatewayRateLimitCodes)}) THEN 'RATE_LIMITED'
@@ -44,6 +37,7 @@ export const groupSql: Record<GatewayLogGroup, string> = {
   project: "COALESCE(l.project, '')",
   route: "l.provider || '|' || l.model || '|' || COALESCE(l.service_tier, '') || '|' || COALESCE(l.api_key_id, '')",
   errorCode: "COALESCE(l.error_code, l.status)",
+  failure: "l.provider || '|' || l.model || '|' || COALESCE(l.error_code, l.status)",
   status: statusCategorySql,
   hour: `to_char(date_trunc('hour', l.requested_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24":00:00.000Z"')`,
   day: "to_char(l.requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
@@ -80,7 +74,8 @@ export function logFilterConditions(filter: GatewayRequestLogFilter | undefined,
 }
 
 export const aggregateSelectSql = `count(*) AS requests,
-  count(*) FILTER (WHERE l.status <> 'success') AS errors,
+  count(*) FILTER (WHERE ${failedSql}) AS errors,
+  count(*) FILTER (WHERE l.status = 'success' AND l.cost_usd IS NULL) AS unpriced,
   count(*) FILTER (WHERE l.error_code IN (${sqlList(gatewayRateLimitCodes)})) AS rate_limited,
   COALESCE(sum(l.input_tokens), 0) AS input_tokens, COALESCE(sum(l.cached_input_tokens), 0) AS cached_input_tokens,
   COALESCE(sum(l.cache_creation_tokens), 0) AS cache_creation_tokens, COALESCE(sum(l.output_tokens), 0) AS output_tokens,
@@ -103,7 +98,7 @@ const roundCost = (value: number) => Math.round(value * 1e9) / 1e9;
 export function aggregateRecord(row: Record<string, unknown>): GatewayUsageAggregate {
   return {
     key: String(row.key ?? ""),
-    requests: Number(row.requests ?? 0), errors: Number(row.errors ?? 0), rateLimited: Number(row.rate_limited ?? 0),
+    requests: Number(row.requests ?? 0), errors: Number(row.errors ?? 0), rateLimited: Number(row.rate_limited ?? 0), unpriced: Number(row.unpriced ?? 0),
     inputTokens: Number(row.input_tokens ?? 0), cachedInputTokens: Number(row.cached_input_tokens ?? 0),
     cacheCreationTokens: Number(row.cache_creation_tokens ?? 0), outputTokens: Number(row.output_tokens ?? 0),
     reasoningTokens: Number(row.reasoning_tokens ?? 0), costUsd: roundCost(Number(row.cost_usd ?? 0)),
@@ -135,6 +130,7 @@ function groupKey(log: GatewayRequestLog, group: GatewayLogGroup): string {
     case "project": return log.project ?? "";
     case "route": return gatewayLogRoute(log);
     case "errorCode": return log.errorCode ?? log.status;
+    case "failure": return `${log.provider}|${log.model}|${log.errorCode ?? log.status}`;
     case "status": return gatewayLogStatusCategory(log);
     case "hour": return `${log.requestedAt.slice(0, 13)}:00:00.000Z`;
     case "day": return log.requestedAt.slice(0, 10);
@@ -178,8 +174,9 @@ export function aggregateLogs(logs: GatewayRequestLog[], group: GatewayLogGroup,
   };
   const sum = (rows: GatewayRequestLog[], pick: (log: GatewayRequestLog) => number | null) => rows.reduce((total, log) => total + (pick(log) ?? 0), 0);
   const result = [...groups].map(([key, rows]): GatewayUsageAggregate => ({
-    key, requests: rows.length, errors: rows.filter((log) => log.status !== "success").length,
-    rateLimited: rows.filter((log) => (gatewayRateLimitCodes as readonly string[]).includes(log.errorCode ?? "")).length,
+    key, requests: rows.length, errors: rows.filter((log) => log.status !== "success" && !isRateLimitCode(log.errorCode)).length,
+    rateLimited: rows.filter((log) => isRateLimitCode(log.errorCode)).length,
+    unpriced: rows.filter((log) => log.status === "success" && log.costUsd === null).length,
     inputTokens: sum(rows, (log) => log.inputTokens), cachedInputTokens: sum(rows, (log) => log.cachedInputTokens),
     cacheCreationTokens: sum(rows, (log) => log.cacheCreationTokens), outputTokens: sum(rows, (log) => log.outputTokens),
     reasoningTokens: sum(rows, (log) => log.reasoningTokens), costUsd: roundCost(sum(rows, (log) => log.costUsd)),

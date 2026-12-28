@@ -26,6 +26,7 @@ async function pages<T>(path: string, token: string, fetchImpl: typeof fetch, mo
     if (!response.ok) throw new SentryApiError(response.status);
     const page = await response.json() as T[];
     all.push(...page);
+    // format: http-header
     const next: string | undefined = /<([^>]+)>;\s*rel="next";\s*results="true"/.exec(response.headers.get("link") ?? "")?.[1];
     url = next && next.startsWith(`${SENTRY_BASE}/`) && more(page) ? next : null;
   }

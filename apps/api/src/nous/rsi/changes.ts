@@ -90,9 +90,11 @@ const notLoweredVerdict = (verdict: NousChangeVerdict, before: NousChangeCounts,
  * names. This replaces ACE's per-turn helpful/harmful marks: a lesson is recalled exactly when its tool is about to be used, so a
  * mark per turn would count the hard turns against it; the rate of that tool's mistakes before and after the lesson does not.
  * A user skill (`skills-<name>`, plan clipboard:lIJvTm_bz0ck step Δ7) is measured the same way, by the tools its steps name.
+ * 22/12 (40 of a week's lessons UNMEASURED): a text with no metric is a note, not an improvement, and gets no row; review.ts counts it.
  */
 export const lessonChanges = (notes: NousNote[]): Array<Pick<NousChange, "kind" | "ref" | "cause" | "metric" | "deployedAt">> =>
-  notes.filter((note) => /^lessons(?:-|$)|^skills-/.test(note.key)).map((note) => ({ kind: "LESSON" as const, ref: `${note.key}@${note.updatedAt}`, cause: note.key, metric: lineMetric(note.text), deployedAt: note.updatedAt }));
+  // format: id-prefix
+  notes.filter((note) => /^lessons(?:-|$)|^skills-/.test(note.key) && lineMetric(note.text)).map((note) => ({ kind: "LESSON" as const, ref: `${note.key}@${note.updatedAt}`, cause: note.key, metric: lineMetric(note.text), deployedAt: note.updatedAt }));
 
 /** Plan step 9: a module text that runs is a change too, measured by the misses of Nous's own live predictions a week each side of it. */
 export const NOUS_PREDICTIONS_METRIC = "predictions";

@@ -1,6 +1,7 @@
 import type { HealthTelemetry } from "../system-health/use-health-telemetry.js";
 import {
   formatAppDateTime,
+  formatAppTime,
   useDateTimeSettings,
   type DateTimeSettings,
 } from "../date-time-settings/date-time-settings.js";
@@ -11,6 +12,7 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  Fragment,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -35,14 +37,13 @@ import type {
   ToolbarModelStats,
   ToolbarModelStatsModel,
 } from "@space/contracts";
-import type { SystemAnalyticsTab } from "../system-analytics/SystemAnalyticsWorkspace.js";
 import { api, SpaceApiError } from "../../api.js";
 import { closeOrConfirm } from "../marketing-copilot-pane/close-or-confirm.js";
 import { measureHealthRtt } from "../system-health/measure-health-rtt.js";
 import { DEMO_LOCAL_REPLY, getSpaceRuntime, getSpaceRuntimeKind } from "../../runtime/SpaceRuntime.js";
 import { useAutoDismiss } from "../../use-auto-dismiss.js";
 import { claudeApiKeyAlertText, useClaudeApiKeyFallbackWatch } from "./claude-api-key-alert.js";
-import { Activity, X } from "../ui-theme/app-icons.js";
+import { Activity, BookOpen, Loader2, RefreshCw, RotateCcw, Timer, X } from "../ui-theme/app-icons.js";
 import { ResourcesDrawer } from "./ResourcesDrawer.js";
 import {
   AccountQuotaCard,
@@ -396,13 +397,12 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   onOpenResources?: () => void;
   hideTrigger?: boolean;
   canManage?: boolean;
-  allowChanges?: boolean;
   client?: ToolbarMetricsClient;
   environment: CodexEnvironment | null;
   onChanged?: () => void | Promise<void>;
   roomName?: string;
   roomId?: string | null;
-  onOpenAnalytics?: (tab: SystemAnalyticsTab) => void;
+  onOpenAnalytics?: (section: "analytics" | "processes") => void;
   onReopenPane?: (roomId: string, paneId: string) => Promise<void> | void;
   onReopenAllDetached?: () => Promise<void> | void;
   onCloseSession?: (paneId: string) => Promise<void> | void;
@@ -412,7 +412,6 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   sharedTelemetry,
   hideTrigger = false,
   canManage = true,
-  allowChanges = canManage,
   client = defaultClient,
   environment,
   onChanged,
@@ -686,11 +685,11 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   }
 
   const openConfirmation = useCallback((kind: ConfirmationKind, trigger?: HTMLButtonElement | null) => {
-    if (!canManage || !allowChanges) return;
+    if (!canManage) return;
     actionTriggerRef.current = trigger ?? anchorsRef.current[kind === "cli" ? "cli" : "memory"];
     setActionMessage(null);
     setConfirmation(kind);
-  }, [canManage, allowChanges]);
+  }, [canManage]);
 
   useEffect(() => {
     const dismiss = () => { setDrawerOpen(false); setActivePanel(null); };
@@ -724,7 +723,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   }
 
   async function confirmAction() {
-    if (!confirmation || actionBusy || !allowChanges || !canManage) return;
+    if (!confirmation || actionBusy || !canManage) return;
     setActionBusy(true);
     setActionMessage(null);
     try {
@@ -824,23 +823,30 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
     }
   }
 
-  function resetLabel(accountId: string): { disabled: boolean; label: string; grants?: string } {
+  /** `icons`: one per kind of reset the account holds (week, 5-hour, Fable) with how many are left; `label` stays the button's name. */
+  function resetLabel(accountId: string, account: string): { disabled: boolean; label: string; title: string; icons: Array<[typeof RotateCcw, ReactNode]> } {
     const attempt = resetAttempts[accountId];
-    if (attempt?.status === "resetting") return { disabled: true, label: "Resetting…" };
-    if (attempt?.status === "retry") return { disabled: false, label: "Retry reset" };
+    if (attempt?.status === "resetting") return { disabled: true, label: "Resetting…", title: "Resetting…", icons: [[Loader2, null]] };
+    if (attempt?.status === "retry") return { disabled: false, label: "Retry reset", title: `Retry reset for ${account}: checks the same request, never spends a second credit`, icons: [[RefreshCw, null]] };
     if (resetCredits.loading || (!resetCredits.data && !resetCredits.error)) {
-      return { disabled: true, label: "Resets …" };
+      return { disabled: true, label: "Resets …", title: "Reading reset credits…", icons: [[RotateCcw, "…"]] };
     }
     const availability = resetCredits.data?.data.find((item) => item.accountId === accountId);
     if (resetCredits.error || resetCredits.data?.error || availability?.availableCreditCount == null) {
-      return { disabled: true, label: "Resets —" };
+      return { disabled: true, label: "Resets —", title: `Reset credits for ${account} are unavailable`, icons: [[RotateCcw, "—"]] };
     }
     // A Claude Fable or session grant still clears its own window when that is used up (else NO_CREDIT, nothing spent), never a week.
-    const grants = availability.grants?.length ? gatewayResetGrantsText(availability.grants) : "";
+    const week = availability.availableCreditCount;
+    // Codex names no grants: its credits are week resets.
+    const grants = availability.grants?.length ? availability.grants : [{ kind: "weekly" as const, left: week }];
+    const text = gatewayResetGrantsText(grants);
+    const left = (kind: "session" | "fable") => grants.reduce((sum, grant) => sum + (grant.kind === kind ? grant.left : 0), 0);
+    const icons = ([[RotateCcw, week], [Timer, left("session")], [BookOpen, left("fable")]] as Array<[typeof RotateCcw, number]>).filter(([, count]) => count > 0);
     return {
-      disabled: availability.availableCreditCount === 0 && !grants,
-      label: gatewayResetButtonLabel(availability.availableCreditCount, availability.grants),
-      ...(grants ? { grants } : {}),
+      disabled: week === 0 && !text,
+      label: gatewayResetButtonLabel(week, availability.grants),
+      title: text ? `Use the earliest-expiring reset credit for ${account}: ${text}` : `No reset credits left for ${account}`,
+      icons: icons.length ? icons : [[RotateCcw, 0]],
     };
   }
 
@@ -934,7 +940,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
   }
 
   function panelContent() {
-    const analysisButton = (target: SystemAnalyticsTab, label: string) => onOpenAnalytics ? (
+    const analysisButton = (target: "analytics" | "processes", label: string) => onOpenAnalytics ? (
       <button
         type="button"
         className="toolbar-metric-open-analysis"
@@ -968,14 +974,15 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
       const codexCredits = quotaResetCredits(accounts.data?.data ?? []);
       // The operator's own button: spending a reset is theirs alone (nous_msg:734436b0), never Nous's or an agent's.
       const resetButton = (accountId: string, label: string) => {
-        const reset = resetLabel(accountId);
+        const reset = resetLabel(accountId, label);
         return (
           <button
             type="button"
             disabled={reset.disabled}
-            title={reset.disabled ? undefined : `Use the earliest-expiring reset credit for ${label}${reset.grants ? `: ${reset.grants}` : ""}`}
+            aria-label={reset.label}
+            title={reset.title}
             onClick={() => void redeemReset(accountId)}
-          >{reset.label}</button>
+          >{reset.icons.map(([Icon, count], index) => <Fragment key={index}><Icon className={Icon === Loader2 ? "spin" : undefined} aria-hidden="true" />{count}</Fragment>)}</button>
         );
       };
       const codexEntries = codexAccountEntries(accounts.data?.data ?? [], clock, (account) => resetButton(account.id, account.label));
@@ -1009,9 +1016,11 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
         { key: "api" as const, label: "API", name: "API Providers" },
       ].filter((tab) => present[tab.key]);
       const providerFilter = providerTabs.some((tab) => tab.key === accountProviderFilter) ? accountProviderFilter : "all";
-      // API providers live only on their own tab (operator 17/12); All still shows them when nothing else is set up.
-      const onlyApi = !present.antigravity && !present.codex && !present.claude;
-      const shows = (key: keyof typeof present) => present[key] && (providerFilter === key || (providerFilter === "all" && (key !== "api" || onlyApi)));
+      // All covers the API providers too (operator 23/12, over the 17/12 "only on their own tab").
+      const shows = (key: keyof typeof present) => present[key] && (providerFilter === key || providerFilter === "all");
+      // Nous → Quotas: the cards already say when each account is back, and no Resources header says when they were read.
+      const quotasPage = presentation === "embedded" && !sharedTelemetry;
+      const checkedAt = [accounts, antigravityAccounts, claudeAccounts, apiProviderAccounts].flatMap((list) => list.data?.checkedAt ?? []).sort().at(-1);
       const loadingAny = [accounts, antigravityAccounts, claudeAccounts, apiProviderAccounts].some((list) => list.loading && !list.data);
       const scopedEntries = providerFilter === "all"
         ? [...antigravityEntries, ...codexEntries, ...claudeEntries]
@@ -1065,7 +1074,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
       };
       return (
       <>
-        {cooldown && <p role="status">Next Codex account available: {cooldown.accountLabel} in {cooldown.formatted}</p>}
+        {cooldown && !quotasPage && <p role="status">Next Codex account available: {cooldown.accountLabel} in {cooldown.formatted}</p>}
         {!providerTabs.length ? (
           <p className="toolbar-metric-note resources-empty-state" role="status">
             {loadingAny ? "Loading accounts…" : "No AI accounts or API keys are connected in this installation yet. Connect them in Space Gateway → Accounts."}
@@ -1134,7 +1143,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
                 />
               </> : null}
               {/* Each reset credit is one more fresh week on top of the windows above (operator 2/11 15:38 BKK). */}
-              {codexCredits ? <MetricRow label="Reset credits" value={quotaResetCreditsText(codexCredits)} /> : null}
+              {codexCredits && !quotasPage ? <MetricRow label="Reset credits" value={quotaResetCreditsText(codexCredits)} /> : null}
             </div>
           ) : undefined,
           footer: resetStatus((accounts.data?.data ?? []).map((account) => account.id)),
@@ -1150,7 +1159,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
           dataError: claudeAccounts.data?.error,
           hasData: Boolean(claudeAccounts.data),
           empty: "No Claude accounts configured.",
-          intro: claudeCredits ? (
+          intro: claudeCredits && !quotasPage ? (
             <div className="toolbar-metric-grid">
               <MetricRow label="Reset credits" value={quotaResetCreditsText(claudeCredits)} />
             </div>
@@ -1171,11 +1180,14 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
             {apiProviderAccounts.data?.error ? <p className="toolbar-metric-error">{apiProviderAccounts.data.error}</p> : null}
             {apiProviderAccounts.data ? (
               <ul className="toolbar-metric-list api-provider-grid">
-                {apiProviders.map((account) => <ApiProviderCard key={account.id} account={account} atReset={accountAtReset} />)}
+                {apiProviders.map((account) => <ApiProviderCard key={account.id} account={account} />)}
               </ul>
             ) : null}
           </div>
         )}
+        {quotasPage && checkedAt ? (
+          <p className="toolbar-metric-note">Updated {formatAppTime(checkedAt)} · refreshes every minute</p>
+        ) : null}
       </>
       );
     }
@@ -1209,7 +1221,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
               </div>
             ) : null}
             <ul className="toolbar-metric-list">
-              {(analyticsSessions.data?.sessions ?? []).slice(0, 8).map((session) => {
+              {(analyticsSessions.data?.sessions ?? []).map((session) => {
                 const isDetached = session.status === "RUNNING" && session.attachmentCount === 0;
                 const isBusy = reopeningSessionId === session.sessionId || closingSessionId === session.sessionId;
                 return (
@@ -1239,7 +1251,9 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
                         </div>
                       ) : null}
                     </div>
-                    <span>{session.roomName} · {session.runtimeName} · {session.attachmentCount} attachment{session.attachmentCount === 1 ? "" : "s"}{isDetached ? " · detached" : ""}</span>
+                    <span>{session.roomName} · {session.runtimeName} · {session.attachmentCount} attachment{session.attachmentCount === 1 ? "" : "s"}{isDetached ? " · detached" : ""}{session.status === "RUNNING" ? "" : ` · ${session.status.toLowerCase()}`}</span>
+                    <span>{session.modelId ?? "model unavailable"} · {session.reasoningEffort} · {session.processCount} process{session.processCount === 1 ? "" : "es"} · started {formatAppDateTime(session.startedAt)}</span>
+                    <span>CPU {session.cpuOneCorePercent.toFixed(1)}% (avg {session.avgCpuOneCorePercent.toFixed(1)}%, max {session.maxCpuOneCorePercent.toFixed(1)}%) · RAM avg {formatBytes(session.avgRssBytes)}, max {formatBytes(session.maxRssBytes)}</span>
                   </li>
                 );
               })}
@@ -1248,7 +1262,6 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
                 <span>{session.attachmentCount} attachments · {session.cleanupEligible ? "eligible" : "protected"}</span>
               </li>)}
             </ul>
-            {analysisButton("sessions", "Open full CLI session analysis")}
           </> : null}
         </>
       );
@@ -1288,7 +1301,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
             {!analyticsResources.data?.entities.length && !memory.data?.topProcesses.length ? <li><span>No process sample available.</span></li> : null}
           </ul>
           <p className="toolbar-metric-note">Top processes are the largest contributors to the used total above.</p>
-          {analysisButton("resources", "Open full RAM analysis")}
+          {analysisButton("processes", "Open all processes")}
         </> : null}
       </>
     );
@@ -1322,7 +1335,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
             {!analyticsResources.data?.entities.length && !memory.data?.topCpuProcesses.length ? <li><span>No process sample available.</span></li> : null}
           </ul>
           <p className="toolbar-metric-note">Top processes are the highest CPU consumers at sample time.</p>
-          {analysisButton("resources", "Open full CPU analysis")}
+          {analysisButton("processes", "Open all processes")}
         </> : null}
       </>
     );
@@ -1353,7 +1366,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
             {analyticsModels.data.backfill.errors.join(" · ")}
           </p> : null}
           <p className="toolbar-metric-note">All running CLI models are included. Native tokens and timing are shown only where the CLI exposes them.</p>
-          {analysisButton("models", "Open full model analysis")}
+          {analysisButton("analytics", "Open token usage")}
         </> : modelStats.data ? <>
           <div className="toolbar-metric-grid">
             <MetricRow label="Models" value={String(modelStats.data.models.length)} />
@@ -1376,7 +1389,7 @@ export const ToolbarMetrics = forwardRef<ToolbarMetricsHandle, {
             {modelStats.data.errors.join(" · ")}
           </p> : null}
           <p className="toolbar-metric-note">Average per model from recorded CLI data. OpenCode sessions do not record TTFT.</p>
-          {analysisButton("models", "Open full model analysis")}
+          {analysisButton("analytics", "Open token usage")}
         </> : null}
         {!analyticsModels.data && modelStats.error ? <p className="toolbar-metric-error" role="alert">{modelStats.error}</p> : null}
       </>

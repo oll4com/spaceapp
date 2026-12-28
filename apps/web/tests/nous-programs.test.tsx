@@ -12,13 +12,13 @@ const base: NousProgram = { id: "x", page: "startup", parent: "NVIDIA", program:
   appliedAt: null, decidedAt: null, expectedReplyBy: null, validUntil: null, amount: null, commitments: null, account: null, contacts: [], mails: [], nextAction: null,
   reapply: null, sources: [], notes: null, givesMoney: null, tags: [], whatItIs: null, howWeUse: null, benefits: [], tiers: [], createdAt: "2026-11-03T10:00:00.000Z", updatedAt: "2026-11-03T10:00:00.000Z" };
 const programs: NousProgram[] = [
-  { ...base, id: "nvidia-inception", program: "NVIDIA Inception", status: "APPROVED", givesMoney: true, url: "https://www.nvidia.com/startups/", amount: { text: "$10.000 AWS credits", value: 10000, currency: "USD" },
+  { ...base, id: "nvidia-inception", program: "NVIDIA Inception", status: "APPROVED", givesMoney: true, url: "https://www.nvidia.com/startups/", amount: { text: "$10.000 AWS credits", value: 10000, currency: "USD" }, tags: ["server-access"],
     commitments: "Keep the profile current", account: "space_owner@spaceapp.example", decidedAt: "2026-10-22T09:00:00.000Z",
     whatItIs: "NVIDIA's program for AI startups", howWeUse: "AWS credits for SpaceApp's GPU tests; nothing from you",
     mails: [{ date: "2026-10-21T08:00:00.000Z", direction: "SENT", from: "space_owner@spaceapp.example", to: ["inception@nvidia.com"], subject: "Inception application",
       gmailAccount: "space_owner@spaceapp.example", threadId: "19a0b2c3d4" }] },
   { ...base, id: "nvidia-dli", program: "Deep Learning Institute", status: "IN_PROGRESS", givesMoney: false, amount: { text: "2 course credits", value: null, currency: null } },
-  { ...base, id: "google-cloud", parent: "Google", program: "Google for Startups Cloud", status: "REJECTED", givesMoney: true, statusReason: "Founding team not verified",
+  { ...base, id: "google-cloud", parent: "Google", program: "Google for Startups Cloud", status: "REJECTED", givesMoney: true, statusReason: "Founding team not verified", tags: ["server-access"],
     reapply: { needed: true, why: "Appeal #00317095 open", when: "2099-11-10T00:00:00.000Z" }, amount: { text: "€5.000", value: 5000, currency: "EUR" } },
   { ...base, id: "microsoft-hub", parent: "Microsoft", program: "Founders Hub", project: "Nous Pro", expectedReplyBy: "2026-10-01T00:00:00.000Z" }
 ];
@@ -48,7 +48,11 @@ it("counts, filters, searches and groups the page's programs, and opens a progra
   // Only approved amounts with a number count: Google's €5.000 was rejected; NVIDIA's AWS credits are not cash.
   expect(document.querySelector(".nous-programs-total")!.textContent).toMatch(/^Approved in totalCash: \$0Credits & perks \(not cash\): \$10,000$/);
   expect(screen.getAllByRole("region").map((group) => group.getAttribute("aria-label"))).toEqual(["Google", "Microsoft", "NVIDIA"]);
+  // Only a parent with more programs has a heading; a single row names its parent and project. The tag filters stay folded.
+  expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["NVIDIA 2"]);
+  expect(document.querySelector<HTMLDetailsElement>(".nous-programs-filters")!.open).toBe(false);
   const google = within(screen.getByRole("region", { name: "Google" })).getByRole("button");
+  expect(google.textContent).toContain("Google · SpaceApp");
   expect(google.textContent).toContain("Re-apply");
   expect(google.getAttribute("aria-expanded")).toBe("false");
   expect(within(screen.getByRole("region", { name: "Microsoft" })).getByRole("button").textContent).toContain("Reply overdue since");
@@ -165,10 +169,10 @@ it("sums approved amounts per currency in two lines, cash and credits, a recurri
     validUntil: "2027-05-01T00:00:00.000Z", status: "ACTIVE" as const, source: null, notes: null, allocations: [] };
   const list: NousProgram[] = [...programs,
     { ...base, id: "eu-grant", parent: "EU", program: "Founders grant", status: "APPROVED", tags: ["cash-grants"], amount: { text: "€50,000 non-dilutive", value: 50000, currency: "EUR" } },
-    // The registry's own words: Claude for Startups is AI tokens, never cash, whatever its tags say.
-    { ...base, id: "anthropic-claude-for-startups", parent: "Anthropic", program: "Claude for Startups", status: "APPROVED", tags: ["ai-tokens", "cash-grants", "dev-tools", "perks"],
+    // The declared categories: Claude for Startups is AI tokens, never cash, whatever its tags say.
+    { ...base, id: "anthropic-claude-for-startups", parent: "Anthropic", program: "Claude for Startups", status: "APPROVED", tags: ["ai-tokens", "cash-grants", "dev-tools", "perks"], categories: ["ai-tokens"],
       amount: { text: "$7,000 a year API credits ($500/month Team + $1,000 once)", value: 7000, currency: "USD" } },
-    { ...base, id: "tailscale", parent: "Tailscale", program: "Tailscale for Startups", status: "APPROVED", tags: ["cash-grants", "perks"], decidedAt: "2026-11-01T00:00:00.000Z",
+    { ...base, id: "tailscale", parent: "Tailscale", program: "Tailscale for Startups", status: "APPROVED", tags: ["cash-grants", "perks"], categories: ["perks"], decidedAt: "2026-11-01T00:00:00.000Z",
       amount: { text: "Premium plan free", value: null, currency: null }, benefits: [seat] },
     { ...base, id: "bounty", parent: "OpenAI", program: "Security Bug Bounty", status: "REJECTED", tags: ["cash-grants"], amount: { text: "$20,000", value: 20000, currency: "USD" } }];
   // 10,000 (NVIDIA) + 7,000 (Claude) + 18 × 6 months (Tailscale's seats, 1 Nov to 1 May); the rejected bounty is out.
@@ -273,12 +277,12 @@ it("lists an approval still awaiting completion under Approved and Waiting, badg
 });
 
 it("filters by a grouped tag with the status chips, and badges each line (operator 6/11 21:42 BKK, nous_msg:f0287998)", async () => {
-  const openai = { ...base, id: "openai-credits", parent: "OpenAI", program: "Startup credits", status: "APPROVED" as const, givesMoney: true, tags: ["ai-tokens", "cash-grants"],
+  const openai = { ...base, id: "openai-credits", parent: "OpenAI", program: "Startup credits", status: "APPROVED" as const, givesMoney: true, tags: ["ai-tokens", "cash-grants"], categories: ["ai-tokens"],
     amount: { text: "$2,500 API credits", value: 2500, currency: "USD" } };
   serve([...programs, openai]);
   render(<NousPrograms page="startup" active />);
   const counts = await screen.findByRole("group", { name: "Show programs" });
-  // The files' tags first; a line without them reads its words (AWS, Cloud: Servers/Cloud; none of the four: Perks). OpenAI's API credits are not cash.
+  // The declared categories first, else the tags, else Perks; the line's words are never read. OpenAI's API credits are not cash.
   const chip = (label: string) => screen.getByRole("button", { name: new RegExp(`^${label.replace(/[/]/g, "\\$&")}\\d`) });
   expect(["Cash", "AI tokens", "Servers/Cloud", "Dev tools", "Perks"].map((label) => chip(label).textContent))
     .toEqual(["Cash0", "AI tokens1", "Servers/Cloud2", "Dev tools0", "Perks2"]);
@@ -299,25 +303,18 @@ it("filters by a grouped tag with the status chips, and badges each line (operat
   expect(screen.getAllByRole("region").map((group) => group.getAttribute("aria-label"))).toEqual(["OpenAI"]);
   fireEvent.click(chip("AI tokens"));
   expect(screen.getAllByRole("region")).toHaveLength(4);
-  expect(programTags({ ...base, program: "Sentry for Startups", whatItIs: "Error monitoring SaaS" })).toEqual(["dev-tools"]);
-  expect(programTags({ ...base, program: "Founders grant", amount: { text: "€50,000 non-dilutive", value: 50000, currency: "EUR" } })).toEqual(["cash-grants"]);
-  // Operator 7/11 (nous_msg:02ad746e): Codex and the Gateway pools are AI tokens only, a cloud provider Servers/Cloud only, Cash only money paid.
-  expect(programTags({ ...base, id: "openai-codex-oss", parent: "OpenAI", program: "Open Source Developer Grant", tags: ["ai-tokens", "cash-grants", "perks"] })).toEqual(["ai-tokens"]);
-  expect(programTags({ ...base, id: "agentrouter-free-credits", parent: "AgentRouter", program: "Sign-up credits" })).toEqual(["ai-tokens"]);
-  expect(programTags({ ...base, parent: "UpCloud", program: "UpCloud for Startups", tags: ["server-access", "dev-tools", "perks"] })).toEqual(["server-access"]);
-  expect(programTags({ ...base, parent: "Kiro AI / AWS", program: "Kiroween 2026 Hackathon", tags: ["server-access", "cash-grants"], amount: { text: "$20,000 Cash and AWS Compute Credits", value: 20000, currency: "USD" } })).toEqual(["server-access", "cash-grants"]);
-  expect(programTags({ ...base, program: "Inception", tags: ["cash-grants", "perks"], amount: { text: "Membership (no cash value)", value: null, currency: null } })).toEqual(["perks"]);
-  expect(programTags({ ...base, program: "Partner Network", tags: ["cash-grants", "perks"], amount: { text: "Registered Partner: no credits or funding", value: 0, currency: "USD" } })).toEqual(["perks"]);
-  expect(programTags({ ...base, program: "Cybersecurity Grant Program", tags: ["cash-grants"], amount: { text: "$10,000 in API credits", value: 10000, currency: "USD" } })).toEqual(["perks"]);
-  expect(programTags({ ...base, program: "GenAI Bug Bounty", tags: ["ai-tokens", "cash-grants"], amount: { text: "Low $500, Severe $15,000", value: 15000, currency: "USD" } }))
-    .toEqual(["ai-tokens", "cash-grants"]);
+  expect(programTags({ ...base })).toEqual(["perks"]);
+  expect(programTags({ ...base, tags: ["cash-grants"], categories: null })).toEqual(["cash-grants"]);
+  expect(programTags({ ...base, tags: ["cash-grants"], categories: ["perks"] })).toEqual(["perks"]);
+  // Operator 7/11 (nous_msg:02ad746e): a Gateway pool's program is AI tokens only, whatever it declares.
+  expect(programTags({ ...base, id: "agentrouter-free-credits", categories: ["perks"] })).toEqual(["ai-tokens"]);
 });
 
 it("marks the programs worth joining with Choose on top of their type, and the totals follow its chip (operator 13/11, plan clipboard:mmmeF0-e3x4G)", async () => {
-  // choose rides along the type paths that ignore stored tags (a cloud provider, the AI-token programs) and never replaces a type.
-  expect(programTags({ ...base, parent: "UpCloud", program: "UpCloud for Startups", tags: ["server-access", "perks", "choose"] })).toEqual(["server-access", "choose"]);
-  expect(programTags({ ...base, id: "codex-x", parent: "OpenAI", program: "Codex", tags: ["choose"] })).toEqual(["ai-tokens", "choose"]);
-  expect(programTags({ ...base, program: "Sentry for Startups", whatItIs: "Error monitoring SaaS", tags: ["choose"] })).toEqual(["dev-tools", "choose"]);
+  // choose rides along the declared categories and the Gateway pools, and never replaces a type.
+  expect(programTags({ ...base, tags: ["server-access", "perks", "choose"], categories: ["server-access"] })).toEqual(["server-access", "choose"]);
+  expect(programTags({ ...base, id: "agentrouter-free-credits", tags: ["choose"] })).toEqual(["ai-tokens", "choose"]);
+  expect(programTags({ ...base, tags: ["choose"] })).toEqual(["perks", "choose"]);
   const pick = (id: string, value: number, tags: string[]) => ({ ...base, id, parent: id, program: `${id} credits`, status: "APPROVED" as const, tags,
     amount: { text: `$${value} credits`, value, currency: "USD" } });
   serve([pick("chosen", 4000, ["ai-tokens", "choose"]), pick("other", 6000, ["dev-tools"])]);
@@ -427,7 +424,7 @@ it("tags investors with ticket, stages and replies and filters by each", async (
   const investor = (id: string, checkSize: string | null, stages: string[], extra: Partial<NousProgram> = {}): NousProgram => ({ ...base, id, page: "investors", parent: id, program: `${id} fund`, project: null,
     investor: { kind: "VC", stages, checkSize, geography: null, focus: null, partnerOf: [], fit: null }, ...extra });
   const list = [
-    investor("alpha", "$100K-$1M", ["pre-seed", "seed"], { status: "IN_PROGRESS", mails: [{ date: "2026-11-10T10:00:00.000Z", direction: "RECEIVED", from: "a@alpha.vc", to: [], subject: "Invitation: Alpha <> OLL4", gmailAccount: null, threadId: null }] }),
+    investor("alpha", "$100K-$1M", ["pre-seed", "seed"], { status: "IN_PROGRESS", mails: [{ date: "2026-11-10T10:00:00.000Z", direction: "RECEIVED", from: "a@alpha.vc", to: [], subject: "Invitation: Alpha <> OLL4", gmailAccount: null, threadId: null, meeting: true }] }),
     investor("beta", "$2M-$10M", ["series A"], { status: "APPLIED" }),
     investor("gamma", "Not published", ["seed"], { status: "NOT_APPLIED" })
   ];

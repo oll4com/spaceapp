@@ -3,37 +3,17 @@
  * answer. The card stays open with it (`payload.back`), the asker's reply comes back onto the same card, and it never ends silently.
  * Here: which answers are one, the fixed words each side gets, and what a later raise of the card added.
  */
-import { NEEDS_YOU_BACK_REPLY_MS, needsYouAsk, needsYouBack, needsYouBriefGaps, needsYouBackOwed, nousAnswerIntent,
+import { NEEDS_YOU_BACK_REPLY_MS, needsYouAsk, needsYouBack, needsYouBriefGaps, needsYouBackOwed, NEEDS_YOU_PROBLEM_OPTIONS,
   type NeedsYouBack, type NeedsYouBackKind, type SpaceNotification } from "@space/contracts";
+import { CARD_STAYS_OPEN } from "../space-lines.js";
 
 type Card = Pick<SpaceNotification, "source" | "title" | "body" | "payload">;
-const folded = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
-/** The preset answers that report a problem: the cards' own "There is a problem" / "Failed" / "Need links/steps", and their Greek twins (pane-notices EXTRAS_EL). */
-const PROBLEM_ANSWER = /^(?:there is a problem|failed|απετυχε|need (?:links|help(?! from an agent))|χρειαζομαι (?:link|βηματα|οδηγιες)|θελω βοηθεια)(?!\p{L})/u;
-// Words that say no ("don't explain", "no need to tell me more") before the words below make them an order, not a question back.
-const NOT = "(?<!(?:μην?|δεν?|don'?t|do not|not|never|no|χωρις|without)\\s+(?:(?:να|μου|το|τα|σου|χρειαζεται|need|to)\\s+)*)";
-/** A negation right before "understand" (at most two small words between), or the card called not clear. */
-const NOT_UNDERSTOOD = new RegExp("(?<!\\p{L})(?:δεν?|don'?t|do not|didn'?t|did not|can'?t|cannot)\\s+(?:(?:το|τα|την|τον|σε|εχω|μπορω να|really|quite|fully|yet)\\s+){0,2}(?:καταλαβ|understand|βγαζω νοημα)"
-  + "|(?<!\\p{L})δεν?\\s+(?:μου\\s+)?ειναι\\s+(?:καθολου\\s+)?(?:σαφ|ξεκαθαρ)|(?<!\\p{L})(?:is|it'?s|was|that'?s)\\s*(?:n'?t|\\s+not)\\s+(?:at all\\s+|very\\s+|really\\s+)?clear|(?<!\\p{L})(?:unclear|ασαφ)", "u");
-/** Asks to be told: "explain to me", "what do you mean", "I need more information". */
-const TELL_ME = new RegExp(`${NOT}(?<!\\p{L})(?:εξηγησ\\p{L}*\\s+μου|μου\\s+(?:το\\s+|τα\\s+)?εξηγησ|explain\\s+(?:(?:it|this|that)\\s+)?to\\s+me|what\\s+do\\s+you\\s+mean|τι\\s+εννοεις`
-  + "|(?:need|want|θελω|χρειαζομαι)\\s+(?:more\\s+(?:info|information|details)|περισσοτερες\\s+(?:πληροφοριες|λεπτομερειες)))", "u");
-const QUESTION_END = /[?;\u037e][\s!?;\u037e]*$/u;
-
 /**
- * Which kind of answer back this is, or null for an answer that closes the card. The button (`input.back`) and the preset problem answers
- * always count. Typed words are a question back only when they clearly are one: they say the card was not understood or not clear, ask to be
- * told, or end in a question mark without opening with a yes, a no or an order. Anything else, a field form and every other option are answers.
+ * Which kind of answer back this is, or null for an answer that closes the card (Φ1.3: never read from words). The card's button (`input.back`)
+ * and the preset problem options (NEEDS_YOU_PROBLEM_OPTIONS) count; typed words, a field form and every other option are answers.
  */
-export function needsYouBackKind(card: Card, input: { option?: string; text?: string; back?: NeedsYouBackKind }): NeedsYouBackKind | null {
-  if (input.back) return input.back;
-  if (input.option) return PROBLEM_ANSWER.test(folded(input.option)) ? "PROBLEM" : null;
-  const text = folded(input.text ?? "");
-  if (!text || needsYouAsk(card).fields?.length) return null;
-  if (PROBLEM_ANSWER.test(text)) return "PROBLEM";
-  if (NOT_UNDERSTOOD.test(text) || TELL_ME.test(text)) return "UNCLEAR";
-  // Its first clause decides the opening: "Yes, and can you also …?" is an answer whatever follows the yes.
-  return QUESTION_END.test(text) && nousAnswerIntent((input.text ?? "").trim().split(/[,;:.!?\u037e\n—–-]/u)[0]!) === null ? "UNCLEAR" : null;
+export function needsYouBackKind(_card: Card, input: { option?: string; text?: string; back?: NeedsYouBackKind }): NeedsYouBackKind | null {
+  return input.back ?? (input.option && NEEDS_YOU_PROBLEM_OPTIONS.includes(input.option) ? "PROBLEM" : null);
 }
 
 const GAP_WORDS: Record<string, string> = { SUBJECT: "what it is about", SUBJECT_IS_QUESTION: "a subject that is not the question again", WHY: "why it needs the operator",
@@ -44,9 +24,9 @@ const minutes = NEEDS_YOU_BACK_REPLY_MS / 60_000;
 const said = (kind: NeedsYouBackKind) => kind === "UNCLEAR" ? "asked back (the card was not clear to them: a correction)" : "reported a problem";
 
 /** How a reader tells a question back from an answer in Nous's conversation (`cardAnswerOnly`, progress.ts): the start of the note below. */
-export const NEEDS_YOU_ASKED_BACK_NOTE = "\n(Card stays open: the operator asked back";
+export const NEEDS_YOU_ASKED_BACK_NOTE = `\n(${CARD_STAYS_OPEN}: the operator asked back`;
 /** Appended to the operator's words when they go to Nous: stop-order.ts and work-claims.ts strip it from his own words by its first three words. */
-export const needsYouBackNousNote = (kind: NeedsYouBackKind, id: string) => `\n(Card stays open: the operator ${said(kind)}; reply on this same card ${id}, never a new one.)`;
+export const needsYouBackNousNote = (kind: NeedsYouBackKind, id: string) => `\n(${CARD_STAYS_OPEN}: the operator ${said(kind)}; reply on this same card ${id}, never a new one.)`;
 
 /** Appended to the operator's words in the asking pane: the card is still open, and the reply belongs on it. */
 export function needsYouBackPaneNote(card: Card, kind: NeedsYouBackKind): string {

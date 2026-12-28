@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { z } from "zod";
 import {
   effectiveFreelanceAutonomy, freelanceChannelAlias, freelanceChannelSettings, FREELANCE_CHANNEL_LABELS, FREELANCE_CHANNELS, freelanceChannelOfSender, freelanceMailboxConfigSchema, freelanceRuleMatches,
-  freelanceOffPlatformIssues, freelanceScamSignals, freelanceUrlMatchesChannel, freelanceWordingIssues, resolveFreelanceCopilotPaneMetadata,
+  freelanceOffPlatformIssues, freelanceUrlMatchesChannel, freelanceWordingIssues, resolveFreelanceCopilotPaneMetadata,
   type FreelanceAccount, type FreelanceAccountUpdate, type FreelanceChannel, type FreelanceEvent, type FreelanceEventType, type FreelanceFunnel, type FreelanceLead, type FreelanceLeadCreate,
   type FreelanceLeadDecision, type FreelanceLeadUpdate, type FreelanceMailboxInput, type FreelanceMemoryCreate, type FreelanceMemoryQuery, type FreelanceMessage, type FreelanceMessageCreate,
   type FreelanceMessageReviewDecision, type FreelanceMessageUpdate, type FreelancePendingItem, type FreelanceRule, type FreelanceRuleProposal, type FreelanceRun, type FreelanceRunView, type Pane,
@@ -9,10 +10,13 @@ import {
 } from "@space/contracts";
 import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
 import { latestRunStart } from "../copilot-run-starter.js";
-import type { CopilotRunStarter, NeedsYouStated } from "@space/contracts";
+import { withHoldCode, type CopilotNextStart, type CopilotRunStarter, type NeedsYouStated } from "@space/contracts";
 import type { FreelanceCopilotRepository } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText } from "@space/db";
+import { keptWording, OFF_PLATFORM_PAYMENT, readOffPlatformPayment, readScamSignals, SCAM_NOT_CHECKED, wordingClaims } from "../copilot-wording.js";
+import { ruleReader } from "../rule-memory-reading.js";
+import type { TextRead } from "../text-classifier.js";
 import type { PinnedMemoryHit } from "../nous/operator-facts.js";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { operatorOrder, operatorOrderOverride, type OperatorMessageRefs } from "../copilot-operator-order.js";
@@ -26,6 +30,8 @@ export interface FreelanceCopilotServiceOptions {
   crypto: ConnectorCrypto;
   /** Opens the IMAP mailbox (the Job Copilot reader). */
   mailboxes: MailboxFactory;
+  /** What a message claims and whether a lead reads as a scam are typed answers of the model (copilot-wording.ts); unset or unanswered, nothing goes out without the operator's approval. */
+  read?: TextRead;
   /** Every activity event, for the room stream and notifications. */
   onEvent?(event: FreelanceEvent): void;
   now?(): string;
@@ -35,6 +41,8 @@ export interface FreelanceCopilotServiceOptions {
   operatorMessages?: OperatorMessageRefs;
   /** A line for Nous (its inbox): a standing block that stopped the job hunts, once per block. */
   notice?(owner: string, key: string, line: string): Promise<void> | void;
+  /** The scheduler runs, the pane can take a run and is the owner's only open Freelance pane (`isOnlyOpenPane`): follow-ups are owner-wide. */
+  onlyAgent?(owner: string, pane: Pane): Promise<boolean>;
 }
 
 /** The owner's own freelance sites, set per instance (stable: deploy/space-api.service; review EXT-C-F18 R2). */
@@ -48,6 +56,8 @@ const NEXT_MAX_WAIT_MS = 120_000;
 const TAKEN_STALE_MS = 30 * 60_000;
 const DAY_MS = 86_400_000;
 const FOLLOW_UP_DAYS = [3, 4];
+/** 22/12: 60 of a day's 77 runs only re-took Upwork follow-ups nobody could write: a take that writes nothing comes back after these waits, then the round ends. */
+const FOLLOW_UP_RETRY_MS = [TAKEN_STALE_MS, DAY_MS];
 /** Six weeks without a contract: change niche or channel (Research Council stop rule). */
 const STOP_RULE_MS = 42 * DAY_MS;
 /** Where pollMail files DMARC reports (imapflow adds the server's namespace prefix). */
@@ -56,6 +66,10 @@ const REPORT_FOLDER = "DMARC";
 const HUNT_EVERY_MS = 20 * 60_000;
 /** 21/11 (Dana: Upwork Connects 0, a hunt every 20 min ended "skipped" all day): after hunts ending without a job, the next waits this long or a new mail. */
 const HUNT_BLOCKED_BACKOFF_MS = 3 * 60 * 60_000;
+/** 22/12: Connects stay 0 for weeks, so from the fifth jobless hunt in a row the wait doubles, up to a day. */
+const huntBackoffMs = (jobless: number) => Math.min(DAY_MS, HUNT_BLOCKED_BACKOFF_MS * 2 ** Math.max(0, jobless - 4));
+/** From this many hunts in a row without a job huntBackoffMs stays at its day, so the header reads no older hunt. */
+const HUNTS_TO_LONGEST_WAIT = 7;
 const HUNT_BRIEF = "Job hunt: scan Upwork Most Recent, Best Matches and the saved searches, then the other enabled channels, and apply to every job that passes the send gate, following the skill's \"Volume until the first 5 reviews\" rules. Report what you applied to and what you skipped and why.";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -77,6 +91,7 @@ const askPayload = ({ ask, options, recommended, stated }: FreelanceAsk) => ({ .
 export function createFreelanceCopilotService(options: FreelanceCopilotServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const { repository } = options;
+  const rules = ruleReader(options.read);
   const settingsOf = (pane: Pane | null) => resolveFreelanceCopilotPaneMetadata(pane?.mode === "FREELANCE_COPILOT" ? pane.freelanceCopilotMetadata : null).settings;
   const ago = (ms: number) => new Date(Date.parse(now()) - ms).toISOString();
   const later = (ms: number) => new Date(Date.parse(now()) + ms).toISOString();
@@ -99,7 +114,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
   }
   /** R12-5: a review or question the copilot's own memory forbids (scoped to the platform, or about the same words) is never raised. */
   async function refuseForbidden(owner: string, item: string, channel?: FreelanceMessage["channel"], itemIds: string[] = [], order?: string): Promise<string | undefined> {
-    const memory = await forbiddingMemory((query) => repository.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE", "CHANNEL_RULE", "CLIENT"], channel }), item,
+    const memory = await forbiddingMemory((query) => repository.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE", "CHANNEL_RULE", "CLIENT"], channel }), rules, item,
       (found) => Boolean(channel && found.channel), itemIds);
     if (memory && !order) throw new SpaceConflictError(forbiddenByMemoryText("Freelance Copilot", memory));
     return memory && order ? operatorOrderOverride(order, memory.id) : undefined;
@@ -110,10 +125,26 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
     await repository.updateRun(owner, run.id, { counters: { ...run.counters, [counter]: run.counters[counter] + 1 }, lastActivityAt: now() });
     return run.id;
   }
-  function issuesOf(pane: Pane | null, lead: FreelanceLead, message: Pick<FreelanceMessage, "body" | "bid">): string[] {
-    const issues = freelanceWordingIssues(message.body, { channel: lead.channel, bid: message.bid, rateFloorHourly: settingsOf(pane).rateFloorHourly });
-    if (Array.isArray(lead.payload.scamSignals) && lead.payload.scamSignals.length) issues.push("scam-signals");
-    return issues;
+  /** The lead's scam signs once its texts were read; null while they were not (`[]`: read, none found). */
+  const scamSignalsOf = (lead: FreelanceLead) => Array.isArray(lead.payload.scamSignals) ? lead.payload.scamSignals as string[] : null;
+  /** What was read of the message and its lead, for a list that must not wait for the model. */
+  const keptIssues = (pane: Pane | null, lead: FreelanceLead, message: FreelanceMessage): string[] => [...(keptWording(message.evidence, message.body) ?? []),
+    ...freelanceWordingIssues(message.body, { channel: lead.channel, bid: message.bid, rateFloorHourly: settingsOf(pane).rateFloorHourly }), ...(scamSignalsOf(lead)?.length ? ["scam-signals"] : [])];
+  async function issuesOf(owner: string, pane: Pane | null, lead: FreelanceLead, message: FreelanceMessage): Promise<string[]> {
+    const [claims, scam] = await Promise.all([
+      wordingClaims(options.read, message.evidence, message.body, async (wording) =>
+        repository.updateMessage(owner, message.id, { evidence: { ...(await messageOf(owner, message.id)).evidence, wording } }, ["DRAFT", "FAILED", "IN_REVIEW"]), readOffPlatformPayment),
+      scamSignalsOf(lead) ?? readLeadScam(owner, lead)
+    ]);
+    return [...claims, ...freelanceWordingIssues(message.body, { channel: lead.channel, bid: message.bid, rateFloorHourly: settingsOf(pane).rateFloorHourly }),
+      ...(!scam ? [SCAM_NOT_CHECKED] : scam.length ? ["scam-signals"] : [])];
+  }
+  /** A lead whose post or message the model did not read when it came (or from before 23/12) is read whole before anything is sent. */
+  async function readLeadScam(owner: string, lead: FreelanceLead): Promise<string[] | null> {
+    const received = (await repository.listMessages(owner, { leadId: lead.id })).filter((message) => message.direction === "IN").map((message) => message.body);
+    const scamSignals = await readScamSignals(options.read, [lead.title, lead.description ?? "", ...received].join("\n"));
+    if (scamSignals) await repository.updateLead(owner, lead.id, { payload: { ...(await leadOf(owner, lead.id)).payload, scamSignals } });
+    return scamSignals;
   }
   const describe = (message: Pick<FreelanceMessage, "kind" | "channel">) => `${FREELANCE_CHANNEL_LABELS[message.channel]} ${message.kind.toLowerCase().replace("_", "-")}`;
 
@@ -136,9 +167,10 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       if (perDay > 0 && await repository.sumConnects(owner, ago(DAY_MS)) + message.connects > perDay) throw new SpaceConflictError(`FREELANCE_CONNECTS: the daily Connects budget (${perDay}) would be exceeded.`);
       if (perMonth > 0 && await repository.sumConnects(owner, ago(30 * DAY_MS)) + message.connects > perMonth) throw new SpaceConflictError(`FREELANCE_CONNECTS: the monthly Connects budget (${perMonth}) would be exceeded.`);
     }
+    const issues = await issuesOf(owner, pane, lead, message);
+    if (issues.includes(OFF_PLATFORM_PAYMENT)) throw new SpaceConflictError(`FREELANCE_OFF_PLATFORM: ${OFF_PLATFORM_PAYMENT}; ${label} work is paid only through ${label}. Remove it and send again.`);
     if (message.status === "APPROVED") return { ruleId: null };
     if (lead.status === "CLIENT_READY" || lead.status === "WON") throw new SpaceConflictError("FREELANCE_NEEDS_REVIEW: the operator has taken over this client; ask for a review with space_freelance_review_request.");
-    const issues = issuesOf(pane, lead, message);
     if (issues.length) throw new SpaceConflictError(`FREELANCE_NEEDS_REVIEW: ${issues.join(", ")}; rewrite the message or ask for a review.`);
     const autonomy = effectiveFreelanceAutonomy(settings, message.channel);
     if (autonomy === "FULL") return { ruleId: null };
@@ -180,15 +212,53 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
   async function followUpsDue(owner: string, pane: Pane | null): Promise<FreelanceLead[]> {
     const settings = settingsOf(pane);
     if (!settings.followUps) return [];
-    const due: FreelanceLead[] = [];
-    for (const lead of await repository.listLeads(owner, { status: ["PROPOSED"], dueBefore: now() })) {
-      if (!freelanceChannelSettings(settings, lead.channel).enabled) continue;
-      // A follow-up written since its take (in review, approved, failed, rejected) goes its own way; only a take that wrote none comes back.
-      const takenAt = lead.payload.followUpTakenAt;
-      if (typeof takenAt === "string" && (await repository.listMessages(owner, { leadId: lead.id })).some((message) => message.kind === "FOLLOW_UP" && message.direction === "OUT" && message.createdAt >= takenAt)) continue;
-      due.push(lead);
+    return followUpsOpen(owner, settings, await repository.listLeads(owner, { status: ["PROPOSED"], dueBefore: now() }));
+  }
+  async function followUpsOpen(owner: string, settings: ReturnType<typeof settingsOf>, leads: FreelanceLead[]): Promise<FreelanceLead[]> {
+    const takenAt = (lead: FreelanceLead) => typeof lead.payload.followUpTakenAt === "string" ? lead.payload.followUpTakenAt : null;
+    const enabled = leads.filter((lead) => freelanceChannelSettings(settings, lead.channel).enabled);
+    const takes = enabled.flatMap((lead) => takenAt(lead) ?? []);
+    // An agent's lead facts can hold any text under this key: one that is no ISO time only drops the bound.
+    const since = takes.every((at) => z.string().datetime().safeParse(at).success) ? takes.sort()[0] : undefined;
+    // A follow-up written since its take (in review, approved, failed, rejected) goes its own way; only a take that wrote none comes back.
+    const written = takes.length ? (await repository.listMessages(owner, since ? { since } : {})).filter((message) => message.kind === "FOLLOW_UP" && message.direction === "OUT") : [];
+    return enabled.filter((lead) => { const at = takenAt(lead); return !(at !== null && written.some((message) => message.leadId === lead.id && message.createdAt >= at)); });
+  }
+  /** The pane's job hunts, newest first. */
+  const huntsOf = (owner: string, pane: Pane, limit?: number) => repository.listEvents(owner, { paneId: pane.id, types: ["BRIEF"], hunt: true, ...(limit ? { limit } : {}) });
+  /** queueHunt starts no hunt while one waits or is taken. */
+  const huntOpen = (hunts: FreelanceEvent[]) => hunts.some((hunt) => hunt.status === "PENDING" || hunt.status === "TAKEN");
+  /** `jobless`: how many hunts in a row found no job while a standing block holds them (0: no block); `dueAt`: when the next may start. */
+  async function huntState(owner: string, pane: Pane, hunts: FreelanceEvent[]) {
+    // A standing block (no Connects, a site refusing): the last two hunts closed without a job ("skipped" or "needs_user").
+    const since = hunts.at(-1)?.createdAt;
+    const notes = hunts.length >= 2 ? await repository.listEvents(owner, { paneId: pane.id, types: ["NOTE", "NEEDS_USER"], since }) : [];
+    const jobs = hunts.length >= 2 ? await repository.listEvents(owner, { types: ["LEAD_ADDED", "LEAD_UPDATED", "MESSAGE_DRAFTED", "SENT"], since }) : [];
+    const closed = (hunt: FreelanceEvent) => notes.find((note) => note.payload.itemId === hunt.id);
+    // 1/12: 51 of 55 hunts in a day closed "done" with 0 proposals (Upwork Connects 0), so the block never held them: a hunt that found, drafted or sent nothing found no job either.
+    const failed = (hunt: FreelanceEvent) => { const end = closed(hunt);
+      return ["skipped", "needs_user"].includes(String(end?.payload.outcome)) || (end?.payload.outcome === "done" && !jobs.some((job) => job.createdAt >= hunt.createdAt && job.createdAt <= end.createdAt)); };
+    let jobless = 0;
+    if (hunts.length >= 2 && failed(hunts[0]!) && failed(hunts[1]!)
+      && !(await repository.listEvents(owner, { paneId: pane.id, types: ["MAIL"], since: hunts[0]!.createdAt })).some((mail) => mail.payload.channel && mail.createdAt > hunts[0]!.createdAt)) {
+      const lastJob = hunts.findIndex((hunt) => !failed(hunt));
+      jobless = lastJob < 0 ? hunts.length : lastJob;
     }
-    return due;
+    const dueAt = hunts[0] ? Date.parse(hunts[0].createdAt) + (jobless ? huntBackoffMs(jobless) : HUNT_EVERY_MS) : 0;
+    return { notes, closed, jobless, dueAt };
+  }
+  /** What starts an idle pane with nothing waiting: its next job hunt or a proposal's follow-up, whichever comes first; null when that is due already. */
+  async function nextStart(owner: string, pane: Pane): Promise<CopilotNextStart | null> {
+    const settings = settingsOf(pane);
+    if (settings.paused || !await options.onlyAgent?.(owner, pane)) return null;
+    const hunts = await huntsOf(owner, pane, HUNTS_TO_LONGEST_WAIT);
+    const huntAt = huntOpen(hunts) ? null : (await huntState(owner, pane, hunts)).dueAt;
+    if (huntAt !== null && huntAt <= Date.parse(now())) return null;
+    const leads = settings.followUps ? (await repository.listLeads(owner, { status: ["PROPOSED"], ...(huntAt === null ? {} : { dueBefore: new Date(huntAt).toISOString() }) }))
+      .filter((lead) => lead.nextActionAt).sort((left, right) => Date.parse(left.nextActionAt!) - Date.parse(right.nextActionAt!)) : [];
+    const [followUp] = await followUpsOpen(owner, settings, leads);
+    if (followUp) return { reason: "FOLLOW_UP", at: followUp.nextActionAt! };
+    return huntAt === null ? null : { reason: "JOB_HUNT", at: new Date(huntAt).toISOString() };
   }
   async function approvedDue(owner: string, pane: Pane | null): Promise<FreelanceMessage[]> {
     const settings = settingsOf(pane);
@@ -198,7 +268,8 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       // 13/11 Dino/Emma (flmsg:OGcRFcyEljnY): a follow-up approved for later waits for its lead's follow-up time. Returned as SEND before it, it held
       // the run open with nothing the agent could do, so the agent stopped and the briefs that came after waited 13 h.
       const lead = message.kind === "FOLLOW_UP" ? await repository.getLead(owner, message.leadId) : null;
-      if (lead?.nextActionAt && Date.parse(lead.nextActionAt) > Date.parse(now())) continue;
+      // A take's own retry time is no such date: a follow-up written and approved in that take goes out at once.
+      if (lead?.nextActionAt && lead.nextActionAt !== lead.payload.followUpRetryAt && Date.parse(lead.nextActionAt) > Date.parse(now())) continue;
       due.push(message);
     }
     return due;
@@ -213,24 +284,17 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
     },
     /** Operator 14/11: an idle pane hunts for jobs on its own. One open hunt at a time, HUNT_EVERY_MS after the last; null when none is due. */
     async queueHunt(owner: string, pane: Pane) {
-      const hunts = (await repository.listEvents(owner, { paneId: pane.id, types: ["BRIEF"] })).filter((brief) => brief.payload.hunt === true);
-      if (hunts.some((hunt) => hunt.status === "PENDING" || hunt.status === "TAKEN") || (hunts[0] && Date.parse(now()) - Date.parse(hunts[0].createdAt) < HUNT_EVERY_MS)) return null;
-      // A standing block (no Connects, a site refusing): the last two hunts closed without a job ("skipped" or "needs_user").
-      const notes = hunts.length >= 2 ? await repository.listEvents(owner, { paneId: pane.id, types: ["NOTE", "NEEDS_USER"] }) : [];
-      const jobs = hunts.length >= 2 ? await repository.listEvents(owner, { types: ["LEAD_ADDED", "LEAD_UPDATED", "MESSAGE_DRAFTED", "SENT"] }) : [];
-      const closed = (hunt: FreelanceEvent) => notes.find((note) => note.payload.itemId === hunt.id);
-      // 1/12: 51 of 55 hunts in a day closed "done" with 0 proposals (Upwork Connects 0), so the block never held them: a hunt that found, drafted or sent nothing found no job either.
-      const failed = (hunt: FreelanceEvent) => { const end = closed(hunt);
-        return ["skipped", "needs_user"].includes(String(end?.payload.outcome)) || (end?.payload.outcome === "done" && !jobs.some((job) => job.createdAt >= hunt.createdAt && job.createdAt <= end.createdAt)); };
-      if (hunts.length >= 2 && failed(hunts[0]!) && failed(hunts[1]!)
-        && !(await repository.listEvents(owner, { paneId: pane.id, types: ["MAIL"] })).some((mail) => mail.createdAt > hunts[0]!.createdAt)) {
-        const since = hunts[hunts.findIndex((hunt) => !failed(hunt)) - 1] ?? hunts[hunts.length - 1]!;
+      const hunts = await huntsOf(owner, pane);
+      if (huntOpen(hunts) || (hunts[0] && Date.parse(now()) - Date.parse(hunts[0].createdAt) < HUNT_EVERY_MS)) return null;
+      const { notes, closed, jobless, dueAt } = await huntState(owner, pane, hunts);
+      if (jobless) {
+        const since = hunts[jobless - 1]!;
         if (!notes.some((note) => note.payload.huntBlockedSince === since.id)) {
           const line = `${pane.title}'s job hunts end without a job since ${since.createdAt}: ${closed(hunts[0]!)?.message ?? ""}`.trim();
-          await record(owner, { paneId: pane.id, type: "NOTE", message: `Job hunts wait ${HUNT_BLOCKED_BACKOFF_MS / 3_600_000} h or a new job mail: ${line}`, payload: { huntBlockedSince: since.id } });
-          await options.notice?.(owner, `freelance-hunt-blocked:${since.id}`, `${line}. Space holds the next hunt ${HUNT_BLOCKED_BACKOFF_MS / 3_600_000} h or until a new job mail (pane ${pane.id}); the block itself needs a decision.`);
+          await record(owner, { paneId: pane.id, type: "NOTE", message: `Job hunts wait 3 h, later up to a day, or a new job mail: ${line}`, payload: { huntBlockedSince: since.id } });
+          await options.notice?.(owner, `freelance-hunt-blocked:${since.id}`, `${line}. Space holds the next hunt 3 h, later up to a day, or until a new job mail (pane ${pane.id}); the block itself needs a decision.`);
         }
-        if (Date.parse(now()) - Date.parse(hunts[0]!.createdAt) < HUNT_BLOCKED_BACKOFF_MS) return null;
+        if (Date.parse(now()) < dueAt) return null;
       }
       const settings = settingsOf(pane);
       const channels = FREELANCE_CHANNELS.filter((id) => freelanceChannelSettings(settings, id).enabled);
@@ -245,11 +309,12 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
     /** A lead the agent found (or the operator added); the same platform id or URL on a channel returns the existing one. */
     async addLead(owner: string, pane: Pane | null, input: FreelanceLeadCreate, by: "AGENT" | "USER" = "AGENT") {
       const existing = await repository.findLead(owner, input.channel, { externalId: input.externalId ?? null, url: input.url ?? null });
-      if (existing) return { lead: existing, duplicate: true, scamSignals: Array.isArray(existing.payload.scamSignals) ? existing.payload.scamSignals as string[] : [] };
-      const scamSignals = freelanceScamSignals(`${input.title}\n${input.description ?? ""}`);
+      if (existing) return { lead: existing, duplicate: true, scamSignals: scamSignalsOf(existing) ?? [] };
+      const read = await readScamSignals(options.read, `${input.title}\n${input.description ?? ""}`);
+      const scamSignals = read ?? [];
       const lead = await repository.createLead({ ownerUserId: owner, paneId: pane?.id ?? null, channel: input.channel, url: input.url ?? null, externalId: input.externalId ?? null, title: input.title,
         client: input.client ?? null, description: input.description ?? null, budget: input.budget ?? null, score: input.score ?? null, status: input.status, nextActionAt: null, contractValue: null,
-        notes: input.notes ?? null, payload: { ...input.facts, ...(scamSignals.length ? { scamSignals } : {}), addedBy: by } });
+        notes: input.notes ?? null, payload: { ...input.facts, ...(read ? { scamSignals } : {}), addedBy: by } });
       await record(owner, { paneId: pane?.id ?? null, leadId: lead.id, type: "LEAD_ADDED", message: `${by === "USER" ? "You added" : "Found"} a ${FREELANCE_CHANNEL_LABELS[lead.channel]} lead: ${lead.title}${scamSignals.length ? ` (scam signals: ${scamSignals.join(", ")})` : ""}`,
         payload: { status: lead.status, score: lead.score, scamSignals } });
       return { lead, duplicate: false, scamSignals };
@@ -296,23 +361,25 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
         bid: input.bid ?? null, connects: input.connects ?? null, status: "DRAFT", reviewNote: null, ruleId: null, sentUrl: null, sentAt: null, evidence: {} });
       const runId = pane ? await bumpRun(owner, pane.id, "drafted") : null;
       await record(owner, { paneId: pane?.id ?? null, runId, leadId: lead.id, messageId: message.id, type: "MESSAGE_DRAFTED", message: `Drafted a ${describe(message)} for "${lead.title}"` });
-      return { message, wordingIssues: issuesOf(pane, lead, message) };
+      return { message, wordingIssues: await issuesOf(owner, pane, lead, message) };
     },
     /** The agent edits its own drafts (and failed messages); messages in review wait for the operator. */
     async updateMessage(owner: string, pane: Pane | null, id: string, patch: FreelanceMessageUpdate) {
       const message = await repository.updateMessage(owner, id, patch, ["DRAFT", "FAILED"]);
       if (!message) throw new SpaceConflictError("Only a draft (or a failed message) can be edited; a message in review waits for the operator.");
-      return { message, wordingIssues: issuesOf(pane, await leadOf(owner, message.leadId), message) };
+      return { message, wordingIssues: await issuesOf(owner, pane, await leadOf(owner, message.leadId), message) };
     },
     /** A client's message the agent read: the lead moves to TALKING and its follow-ups stop. */
     async recordIncoming(owner: string, pane: Pane | null, input: { leadId: string; body: string; url?: string; receivedAt?: string }) {
       const lead = await leadOf(owner, input.leadId);
-      const scamSignals = freelanceScamSignals(input.body);
+      const read = await readScamSignals(options.read, input.body);
+      const scamSignals = read ?? [];
       const message = await repository.createMessage({ ownerUserId: owner, paneId: pane?.id ?? null, leadId: lead.id, channel: lead.channel, direction: "IN", kind: "MESSAGE", body: input.body,
         bid: null, connects: null, status: "RECEIVED", reviewNote: null, ruleId: null, sentUrl: input.url ?? null, sentAt: input.receivedAt ?? now(), evidence: scamSignals.length ? { scamSignals } : {} });
       const advance = ["NEW", "QUALIFIED", "PROPOSED"].includes(lead.status);
       await repository.updateLead(owner, lead.id, { nextActionAt: null, ...(advance ? { status: "TALKING" as const } : {}),
-        ...(scamSignals.length ? { payload: { ...lead.payload, scamSignals: [...new Set([...(Array.isArray(lead.payload.scamSignals) ? lead.payload.scamSignals as string[] : []), ...scamSignals])] } } : {}) });
+        // An unread message leaves a lead without signs as "not read": the next send reads all its texts first.
+        ...(scamSignals.length || (!read && !scamSignalsOf(lead)?.length) ? { payload: { ...lead.payload, scamSignals: read ? [...new Set([...(scamSignalsOf(lead) ?? []), ...scamSignals])] : undefined } } : {}) });
       await record(owner, { paneId: pane?.id ?? null, leadId: lead.id, messageId: message.id, type: "MESSAGE_RECEIVED", message: `${lead.client ?? "The client"} wrote on ${FREELANCE_CHANNEL_LABELS[lead.channel]} about "${lead.title}"`,
         payload: { scamSignals } });
       return { message, scamSignals };
@@ -325,10 +392,10 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       const vouched = (await repository.listRules(owner, ["APPROVED"])).some((rule) => freelanceRuleMatches(rule, draft)) ? "RULE"
         : (await repository.listEvents(owner, { paneId: pane?.id ?? draft.paneId, types: ["BRIEF"] })).some((brief) => brief.payload.from === "NOUS"
           && (brief.status === "TAKEN" || brief.leadId === draft.leadId)) ? "NOUS" : null;
+      const lead = await leadOf(owner, draft.leadId);
+      const wordingIssues = await issuesOf(owner, pane, lead, draft);
       const message = await repository.updateMessage(owner, input.messageId, { reviewNote: null }, ["DRAFT", "FAILED"]).then((updated) => updated && repository.updateMessage(owner, input.messageId, { status: "IN_REVIEW" }));
       if (!message) throw new SpaceConflictError("Only a draft (or a failed message) can be sent for review.");
-      const lead = await leadOf(owner, message.leadId);
-      const wordingIssues = issuesOf(pane, lead, message);
       await record(owner, { paneId: pane?.id ?? message.paneId, leadId: lead.id, messageId: message.id, type: "REVIEW_REQUESTED", message: `Review: ${input.summary ?? `${describe(message)} for "${lead.title}"`}${overrides ? ` (${overrides})` : ""}`,
         payload: { wordingIssues, ...(order ? { operatorOrder: order } : {}), ...(vouched ? { vouched } : {}) } });
       return { message, wordingIssues, ...(overrides ? { overrides } : {}) };
@@ -340,7 +407,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
         ? { status: "APPROVED" as const, reviewNote: input.note ?? null, ...(input.decision === "edit" && input.body !== undefined ? { body: input.body } : {}) }
         : { status: input.decision === "revise" ? "DRAFT" as const : "REJECTED" as const, reviewNote: input.note ?? null };
       const message = await repository.updateMessage(owner, messageId, patch, ["DRAFT", "IN_REVIEW", "FAILED"]);
-      if (!message) throw new SpaceConflictError("This message is no longer waiting for a decision.");
+      if (!message) throw withHoldCode(new SpaceConflictError("This message is no longer waiting for a decision."), "ITEM_DECIDED");
       const label = FREELANCE_CHANNEL_LABELS[message.channel];
       if (input.decision === "edit" && message.body !== current.body) {
         await repository.upsertMemory({ ownerUserId: owner, kind: "LESSON", key: null, channel: message.channel, tags: ["review-edit"], source: "LEARNED", pinned: false,
@@ -419,6 +486,8 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       // A sent message ends the take: the next round is due on its own.
       const payload: Record<string, unknown> = { ...lead.payload, followUps };
       delete payload.followUpTakenAt;
+      delete payload.followUpTakes;
+      delete payload.followUpRetryAt;
       await repository.updateLead(owner, lead.id, { ...(opening && ["NEW", "QUALIFIED"].includes(lead.status) ? { status: "PROPOSED" as const } : {}), nextActionAt, payload });
       const runId = await bumpRun(owner, pane.id, "sent");
       await record(owner, { paneId: pane.id, runId, leadId: lead.id, messageId: message.id, type: "SENT", message: `Sent a ${describe(message)} for "${lead.title}"`, payload: { url: input.url, connects: message.connects } });
@@ -448,7 +517,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       const account = await repository.upsertAccount(owner, channel, { ...patch, ...(patch.email === undefined && !(await repository.listAccounts(owner)).some((entry) => entry.channel === channel) ? { email: freelanceChannelAlias(channel, freelanceSite().aliasDomain) } : {}) });
       const message = `${FREELANCE_CHANNEL_LABELS[channel]} account: ${account.status.toLowerCase().replace("_", " ")}${account.notes ? ` (${account.notes})` : ""}${by === "USER" ? " (you)" : ""}`;
       // The account's own line is the operator's act: its card asks it (no separate report).
-      await record(owner, { paneId: pane?.id ?? null, type: account.status === "NEEDS_OPERATOR" ? "NEEDS_USER" : "ACCOUNT_UPDATED", message: message.slice(0, 1000),
+      await record(owner, { paneId: pane?.id ?? null, type: account.status === "NEEDS_OPERATOR" ? "NEEDS_USER" : "ACCOUNT_UPDATED", message,
         payload: { channel, status: account.status, ...(account.status === "NEEDS_OPERATOR" ? { ask: message.slice(0, 300) } : {}) } });
       return account;
     },
@@ -534,7 +603,8 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
         return { messages, reportUids, closing, filed };
       });
       for (const item of closing) await repository.setEventStatus(owner, item.id, "DONE");
-      if (filed) await record(owner, { paneId: pane.id, type: "NOTE", message: `Skipped ${reportUids.length} DMARC report mail${reportUids.length === 1 ? "" : "s"} (domain reports, not client mail): ${filed}.`,
+      // A filed report is no news (290 such lines in 4 days buried the Activity); one still in the inbox or that held an item is.
+      if (filed && (closing.length || !filed.startsWith("moved"))) await record(owner, { paneId: pane.id, type: "NOTE", message: `Skipped ${reportUids.length} DMARC report mail${reportUids.length === 1 ? "" : "s"} (domain reports, not client mail): ${filed}.`,
         payload: { outcome: "skipped", uids: reportUids, itemIds: closing.map((item) => item.id) } });
       const newest = Math.max(0, ...messages.map((message) => message.uid ?? 0));
       if (lastUid === null) { if (newest) await repository.setMailboxCursor(owner, newest); return 0; }
@@ -574,11 +644,11 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       return { questionId };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */
-    async answerQuestion(owner: string, pane: Pane | null, input: { questionId: string; answer: string }, by: "USER" | "NOUS" = "USER") {
+    async answerQuestion(owner: string, pane: Pane | null, input: { questionId: string; answer: string }, by: "USER" | "NOUS" = "USER", railBy?: RailAnswerBy) {
       const question = (await repository.listEvents(owner, { types: ["QUESTION"] })).find((event) => event.payload.questionId === input.questionId);
-      if (!question) throw new SpaceNotFoundError("The question was not found.");
+      if (!question) throw withHoldCode(new SpaceNotFoundError("The question was not found."), "QUESTION_GONE");
       const memory = await repository.upsertMemory({ ownerUserId: owner, kind: "FACT", key: String(question.payload.question).toLowerCase().slice(0, 300), text: input.answer, channel: null, tags: ["question"], source: by === "NOUS" ? "AGENT" : "USER", pinned: false });
-      await record(owner, { paneId: pane?.id ?? question.paneId, leadId: question.leadId, type: "ANSWERED", message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by } });
+      await record(owner, { paneId: pane?.id ?? question.paneId, leadId: question.leadId, type: "ANSWERED", message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by, ...(railBy ? { by: railBy } : {}) } });
       return { memory };
     },
     async waitForAnswer(owner: string, input: { questionId: string; waitMs: number }) {
@@ -605,7 +675,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       return updated;
     },
     // ---- activity, pending items and runs ------------------------------------------------------
-    listEvents: (owner: string, filter: { paneId?: string; types?: string[]; limit?: number }) => repository.listEvents(owner, filter),
+    listEvents: (owner: string, filter: { paneId?: string; types?: string[]; limit?: number; before?: string }) => repository.listEvents(owner, filter),
     async pendingItems(owner: string, paneId: string | null): Promise<FreelancePendingItem[]> {
       const [ready, reviews, questions, rules, accounts] = await Promise.all([
         repository.listLeads(owner, { status: ["CLIENT_READY"] }),
@@ -619,7 +689,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
         ...ready.map((lead) => ({ kind: "CLIENT_READY" as const, id: lead.id, message: `Client ready: ${lead.title}`, payload: { lead }, createdAt: lead.updatedAt })),
         ...reviews.map((message) => {
           const lead = leads.get(message.leadId);
-          return { kind: "REVIEW" as const, id: message.id, message: `Review the ${describe(message)}${lead ? ` for "${lead.title}"` : ""}`, payload: { message, lead: lead ?? null, wordingIssues: lead ? issuesOf(null, lead, message) : [] }, createdAt: message.updatedAt };
+          return { kind: "REVIEW" as const, id: message.id, message: `Review the ${describe(message)}${lead ? ` for "${lead.title}"` : ""}`, payload: { message, lead: lead ?? null, wordingIssues: lead ? keptIssues(null, lead, message) : [] }, createdAt: message.updatedAt };
         }),
         ...questions.map((event) => ({ kind: "QUESTION" as const, id: String(event.payload.questionId), message: event.message, payload: event.payload, createdAt: event.createdAt })),
         ...rules.map((rule) => ({ kind: "RULE" as const, id: rule.id, message: `Rule proposed: ${rule.name}`, payload: { rule }, createdAt: rule.createdAt })),
@@ -634,13 +704,15 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       const own = items.filter((item) => item.type !== "BRIEF" || !item.paneId || item.paneId === pane.id);
       return own.length + (await approvedDue(owner, pane)).length + (await followUpsDue(owner, pane)).length;
     },
-    async runView(owner: string, pane: Pane): Promise<FreelanceRunView> {
+    /** `withNext`: the header's next start; the scheduler and Nous read the view without its queries. */
+    async runView(owner: string, pane: Pane, withNext = false): Promise<FreelanceRunView> {
       const run = await repository.getActiveRun(pane.id);
       const mine = run && run.ownerUserId === owner ? run : null;
       // Audit 6/12: a run held at the CLI usage limit read RUNNING with 0 counters for hours; the kick's wait note says why until the run moves.
       const [note] = mine?.status === "RUNNING" ? await repository.listEvents(owner, { paneId: pane.id, types: ["NOTE"], limit: 1 }) : [];
       const waiting = note && note.runId === mine!.id && typeof note.payload.waiting === "string" && note.createdAt >= mine!.lastActivityAt ? note.payload.waiting : null;
-      return { run: mine, status: mine?.status ?? "IDLE", waiting, pending: await service.pendingItems(owner, pane.id), backlog: await service.backlog(owner, pane),
+      const backlog = await service.backlog(owner, pane);
+      return { run: mine, status: mine?.status ?? "IDLE", waiting, pending: await service.pendingItems(owner, pane.id), backlog, next: !withNext || mine || backlog ? null : await nextStart(owner, pane),
         last24h: sumRunCounters(freelanceRunCountersSchema.shape, (await repository.listRunsSince(pane.id, runTotalsSince())).filter((entry) => entry.ownerUserId === owner)),
         started: await latestRunStart(mine?.id, () => repository.listEvents(owner, { paneId: pane.id, types: ["RUN_STARTED", "RUN_RESUMED"], limit: 1 })) };
     },
@@ -712,9 +784,14 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
           if (approved) return { done: false as const, kind: "SEND" as const, message: approved, lead: await repository.getLead(owner, approved.leadId) };
           const [followUp] = await followUpsDue(owner, pane);
           if (followUp) {
-            // Off the due list while the agent writes it; finishSend sets the next one. A take that writes nothing comes back after
-            // TAKEN_STALE_MS (12/11: 7 Upwork follow-ups taken while the Browser Host was down were never sent and never came back).
-            await repository.updateLead(owner, followUp.id, { nextActionAt: later(TAKEN_STALE_MS), payload: { ...followUp.payload, followUpTakenAt: now() } });
+            // Off the due list while the agent writes it; finishSend sets the next one. A take that writes nothing comes back
+            // (12/11: 7 Upwork follow-ups taken while the Browser Host was down were never sent), but not for ever.
+            const takes = Number(followUp.payload.followUpTakes ?? 0);
+            const retryMs = FOLLOW_UP_RETRY_MS[takes];
+            const retryAt = retryMs ? later(retryMs) : null;
+            await repository.updateLead(owner, followUp.id, { nextActionAt: retryAt, payload: { ...followUp.payload, followUpTakenAt: now(), followUpTakes: takes + 1, followUpRetryAt: retryAt } });
+            if (!retryAt) await record(owner, { paneId: pane.id, runId: run.id, leadId: followUp.id, type: "NOTE", message: `Last try of the follow-up for "${followUp.title}": ${takes} earlier tries wrote nothing` });
+            await bumpRun(owner, pane.id, "taken");
             return { done: false as const, kind: "FOLLOW_UP" as const, lead: followUp, messages: (await repository.listMessages(owner, { leadId: followUp.id })).reverse(),
               memories: await service.recallMemory(owner, { kinds: ["TEMPLATE", "CHANNEL_RULE", "LESSON"], channel: followUp.channel }) };
           }

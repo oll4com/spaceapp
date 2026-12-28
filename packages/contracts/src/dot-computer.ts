@@ -57,9 +57,9 @@ export const dotComputerSchema = z.object({
     /** False when the folder was too large to sort completely. */
     sortedAll: z.boolean()
   }).strict(),
-  runs: z.array(dotComputerRunSchema).max(20),
-  goals: z.array(z.object({ goalId: z.string(), objective: z.string(), status: z.string(), steps: z.number().int(), maxSteps: z.number().int() }).strict()).max(20),
-  browsers: z.array(dotComputerBrowserSchema).max(20),
+  runs: z.array(dotComputerRunSchema),
+  goals: z.array(z.object({ goalId: z.string(), objective: z.string(), status: z.string(), steps: z.number().int(), maxSteps: z.number().int() }).strict()),
+  browsers: z.array(dotComputerBrowserSchema),
   limits: z.object({ maxConcurrentTasks: z.number().int().min(1).max(6), activeTasks: z.number().int().min(0) }).strict()
 }).strict();
 export const dotComputerStopInputSchema = z.object({ sessionId: z.string().trim().min(1).max(200).optional() }).strict();

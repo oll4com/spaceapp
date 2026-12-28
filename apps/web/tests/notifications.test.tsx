@@ -4,7 +4,7 @@ import { NOTIFICATION_SOURCES, needsYouCardTexts, type Pane, type SpaceNotificat
 import { notificationRow } from "../src/features/notifications/NotificationRow.js";
 import { NotificationCenterDock } from "../src/features/notifications/NotificationCenterDock.js";
 import { NotificationSettingsCard } from "../src/features/notifications/NotificationSettingsCard.js";
-import { NotificationToastHost } from "../src/features/notifications/NotificationToastHost.js";
+import { NotificationToastHost, TOAST_CLOSE_MS, TOASTS_KEEP_OPEN_KEY } from "../src/features/notifications/NotificationToastHost.js";
 import { deliverNotifications } from "../src/features/notifications/notification-delivery.js";
 import { desktopNotificationPermission, setDesktopNotifications, showDesktopNotification, subscribeNativeNotificationOpen, subscribePushTokenRegistration } from "../src/features/notifications/desktop-notifications.js";
 import {
@@ -66,6 +66,15 @@ describe("Space notifications (web)", () => {
     apiMock.userSettings.mockResolvedValue({ notifications: null });
   });
   afterEach(() => { cleanup(); setNotificationNavigator(null); setNotificationDeliveryHandler(null); });
+
+  it("offers a retry when the first read fails instead of loading forever", async () => {
+    apiMock.notificationsPending.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(pending([]));
+    apiMock.notifications.mockResolvedValue({ notifications: [] });
+    render(<NotificationCenterDock />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("All caught up")).toBeTruthy();
+    expect(screen.queryByText("Notifications could not be loaded")).toBeNull();
+  });
 
   it("loads what waits, delivers only records that are new after the first load, and ignores other users' stream events", async () => {
     const first = [notification("a")];
@@ -189,8 +198,8 @@ describe("Space notifications (web)", () => {
     render(<NotificationToastHost />);
     act(() => { deliverNotifications([notification("a"), notification("b", { severity: "INFO", title: "Newsletter", paneId: "pane:news" })], null); });
     expect(await screen.findByText("Anna Papadopoulou")).toBeTruthy();
-    expect(screen.getByText("Newsletter")).toBeTruthy();
-    expect(screen.getAllByText("Mail Copilot")).toHaveLength(2);
+    expect(screen.queryByText("Newsletter")).toBeNull();
+    expect(screen.getByRole("button", { name: "+1 more" })).toBeTruthy();
     expect(chimeMock.playChime).toHaveBeenCalledTimes(1);
     expect(chimeMock.playChime).toHaveBeenCalledWith("notification");
     // A mail's toast shows that mail where the operator is, not the Mail pane (operator 19/11 nous_msg:8c3a737937b14ac089e5a7e6).
@@ -223,9 +232,10 @@ describe("Space notifications (web)", () => {
     expect(chimeMock.playChime).toHaveBeenCalledTimes(1);
   });
 
-  it("shows one toast per pane (the newest replaces the rest) and keeps it until its X (operator 19/11 nous_msg:8c3a737937b14ac089e5a7e6)", async () => {
+  it("shows one toast per pane (the newest replaces the rest) and with the pin on keeps it until its X (operator 22/12)", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     vi.useFakeTimers();
+    window.localStorage.setItem(TOASTS_KEEP_OPEN_KEY, "1");
     try {
       render(<NotificationToastHost />);
       // One Job Copilot moment: its question and the browser handoff arrive together with an older question, newest first.
@@ -236,7 +246,7 @@ describe("Space notifications (web)", () => {
         notification("q1", { ...pane, source: "JOB_COPILOT", title: "Older question" }),
         notification("mail")
       ], null); });
-      expect(peekNotificationStore().toasts.map((toast) => toast.id)).toEqual(["notification:q2", "notification:mail"]);
+      expect(peekNotificationStore().toasts.map((toast) => toast.id)).toEqual(["notification:mail", "notification:q2"]);
       expect(screen.getByText("Job Copilot 16 needs you")).toBeTruthy();
       expect(screen.queryByText("The browser needs you")).toBeNull();
       // A later notification of the same pane replaces its toast instead of stacking.
@@ -246,9 +256,73 @@ describe("Space notifications (web)", () => {
       expect(peekNotificationStore().toasts.map((toast) => toast.id)).toEqual(["notification:mail", "notification:q3"]);
       fireEvent.click(within(screen.getByText("Next question").closest("aside")!).getByRole("button", { name: "Dismiss notification" }));
       expect(screen.queryByText("Next question")).toBeNull();
+      expect(screen.getByText("Anna Papadopoulou")).toBeTruthy();
     } finally {
+      window.localStorage.removeItem(TOASTS_KEEP_OPEN_KEY);
       vi.useRealTimers();
     }
+  });
+
+  it("a toast closes by itself, waits under the pointer and in a hidden tab, and the pin keeps this and later ones open (operator 22/12)", () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+    const push = (id: string) => act(() => { pushNotificationToast(notification(id, { title: id })); });
+    const card = (id: string) => screen.getByText(id).closest("aside")!;
+    try {
+      render(<NotificationToastHost />);
+      push("plain");
+      pass(TOAST_CLOSE_MS - 1);
+      expect(screen.getByText("plain")).toBeTruthy();
+      pass(1);
+      expect(screen.queryByText("plain")).toBeNull();
+      push("hovered");
+      fireEvent.pointerEnter(card("hovered"));
+      pass(60_000);
+      fireEvent.pointerLeave(card("hovered"));
+      pass(TOAST_CLOSE_MS - 1);
+      expect(screen.getByText("hovered")).toBeTruthy();
+      pass(1);
+      expect(screen.queryByText("hovered")).toBeNull();
+      hidden.mockReturnValue(true);
+      push("away");
+      pass(60_000);
+      expect(screen.getByText("away")).toBeTruthy();
+      hidden.mockReturnValue(false);
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      const pin = screen.getByRole("button", { name: "Keep notifications open" });
+      expect(pin.getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(pin);
+      pass(60_000);
+      expect(screen.getByText("away")).toBeTruthy();
+      push("later");
+      pass(60_000);
+      fireEvent.click(within(card("later")).getByRole("button", { name: "Keep notifications open", pressed: true }));
+      pass(TOAST_CLOSE_MS);
+      expect(screen.queryByText("later")).toBeNull();
+    } finally {
+      window.localStorage.removeItem(TOASTS_KEEP_OPEN_KEY);
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows one toast at a time, the newest, and +N more opens the Center and clears them (operator 22/12)", () => {
+    const navigate = vi.fn();
+    setNotificationNavigator(navigate);
+    render(<NotificationToastHost />);
+    act(() => {
+      pushNotificationToast(notification("oldest", { paneId: "pane:1", title: "Oldest one" }));
+      pushNotificationToast(notification("old", { paneId: "pane:2", title: "Old one" }));
+      pushNotificationToast(notification("new", { paneId: "pane:3", title: "New one" }));
+    });
+    expect(screen.getByText("New one")).toBeTruthy();
+    expect(screen.queryByText("Old one")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(screen.getByText("Old one")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "+1 more" }));
+    expect(navigate).toHaveBeenCalledWith({ surface: "notifications" }, expect.anything());
+    expect(peekNotificationStore().toasts).toEqual([]);
   });
 
   it("a needs-you pop-up of a hidden tab waits for the card's translation into the operator's language (operator 1/11 23:08 BKK)", async () => {
@@ -280,7 +354,7 @@ describe("Space notifications (web)", () => {
   });
 
 
-  it("a needs-you toast shows its translation when it lands and, like every toast, stays until its X", async () => {
+  it("a needs-you toast shows its translation when it lands and stays until its X", async () => {
     vi.useFakeTimers();
     announceUiLanguage("el"); announceAgentLanguage("el");
     try {
@@ -404,8 +478,8 @@ describe("Space notifications (web)", () => {
     render(<ul>{[card, review, plain].map((item) => <li key={item.id}>{notificationRow(item)}</li>)}</ul>);
     const [cardRow, reviewRow, plainRow] = screen.getAllByRole("listitem");
     fireEvent.click(within(cardRow!).getByRole("button", { name: "Completed" }));
-    // Listed by the ask, so it goes as its option.
-    await waitFor(() => expect(apiMock.answerNotification).toHaveBeenCalledWith("notification:card", { option: "Done, all good" }));
+    // Φ1.3 (5): Completed goes as the option's id, never its words.
+    await waitFor(() => expect(apiMock.answerNotification).toHaveBeenCalledWith("notification:card", { optionId: "o2" }));
     expect(within(reviewRow!).queryByRole("button", { name: "Completed" })).toBeNull();
     expect(within(plainRow!).queryByRole("button", { name: "Completed" })).toBeNull();
     cleanup();

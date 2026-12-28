@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryNousPaneWatchRepository } from "@space/db";
 import { renderDailyReview } from "../src/nous/daily-review.js";
-import { paneTimeline, paneTimelineLines, paneWatchChanges, paneWatchReviewLines, parkedByNous, parkedPastDate, parkedPastDateLine } from "../src/nous/pane-timeline.js";
+import { paneTimeline, paneTimelineLines, paneWatchChanges, paneWatchReviewLines, parkedByNous, parkedPastDate, parkedPastDateLine, parkedUnfinished } from "../src/nous/pane-timeline.js";
 
 describe("Pane Watch step 4: a pane's timeline and every pane's change beside Nous's check", () => {
   it("reads the pane's own audit rows without the per-click browser ones, and says which panes changed since Nous's check", async () => {
@@ -53,6 +53,14 @@ describe("Pane Watch steps 9 and 11: parked panes past their date, and the daily
     expect((await parkedByNous(store as never, checks.slice(0, 1), cache)).map((each) => each.paneId)).toEqual(["pane:nous"]);
     expect(lookups).toBe(4);
     expect(cache.size).toBe(1);
+  });
+
+  it("leaves out a pane whose newest report is a done with nothing left; work left, no left named, no report or a failed read keep it", async () => {
+    const reports: Record<string, { status: string; at: string; left?: string[] | null }> = {
+      "pane:finished": { status: "DONE", at: iso(at), left: [] }, "pane:left": { status: "DONE", at: iso(at), left: ["measure"] }, "pane:unnamed": { status: "DONE", at: iso(at), left: null }, "pane:waiting": { status: "WAITING", at: iso(at) } };
+    const checks = [...Object.keys(reports), "pane:silent", "pane:unread"].map((id) => check(id, "room:a", iso(at - 2 * H)));
+    const kept = await parkedUnfinished(checks, async (paneId) => { if (paneId === "pane:unread") throw new Error("db"); return reports[paneId] ?? null; });
+    expect(kept.map((each) => each.paneId)).toEqual(["pane:left", "pane:unnamed", "pane:waiting", "pane:silent", "pane:unread"]);
   });
 
   it("counts the owner's changes (not first sightings), closes by actor, ends and resumes, and renders them under the review's Pane Watch heading", () => {

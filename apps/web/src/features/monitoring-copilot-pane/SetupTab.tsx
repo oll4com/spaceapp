@@ -3,6 +3,7 @@ import { monitoringCollectorUrlAllowed, type CopilotLaunchSettings, type Monitor
 import { api } from "../../api.js";
 import { AgentAccountField, useCopilotAccounts } from "../copilot-kit/AgentAccountField.js";
 import { copilotAgentLabel, loadPaneAccountProfileId, type CopilotRuntimeOption } from "../copilot-kit/copilot-runtimes.js";
+import { CopilotStarters } from "../copilot-kit/CopilotCommandBar.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -98,6 +99,7 @@ export function SetupTab({ pane, settings, collectorConfig, runtimeOptions, swit
             {defaults ? <button type="button" className="jc-button" disabled={busy} onClick={() => setUrls({ ...defaults })}>{t("Use this server's defaults")}</button> : null}
           </div>
           <SpaceToggle label={t("Paused")} detail={t("The watch officer takes no new briefs while paused; Space keeps reading the alerts.")} checked={current.paused} disabled={busy} onChange={(checked) => void patch(t("Paused"), { paused: checked })} />
+          <CopilotStarters copilot="MONITORING" />
         </form>
       ) : null}
 
@@ -139,7 +141,7 @@ export function SetupTab({ pane, settings, collectorConfig, runtimeOptions, swit
             <p className="jc-muted" role="status">
               {launch && !launch.askOnLaunch
                 ? t("New Monitoring Copilot panes open with {agent} without asking.", { agent: `${copilotAgentLabel(launch.runtimeId, runtimeOptions.find((option) => option.runtime.id === launch.runtimeId)?.runtime)}${launch.accountProfileId ? ` (${t("{account} account", { account: launch.accountProfileId })})` : ""}` })
-                : t("New Monitoring Copilot panes ask which watch officer to use.")} {t("Change it in Settings → Monitoring Copilot.")}
+                : t("New Monitoring Copilot panes ask which watch officer to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

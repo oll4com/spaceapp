@@ -282,7 +282,7 @@ async function loadCliProvider(
       contestants,
     };
   } catch (error) {
-    const note = error instanceof Error ? error.message.replace(/[^\x20-\x7E]/g, " ").slice(0, 120) : "Model catalog unavailable";
+    const note = error instanceof Error ? error.message.slice(0, 120) : "Model catalog unavailable";
     return { summary: { ...base, available: false, count: 0, note }, contestants: [] };
   }
 }
@@ -457,16 +457,27 @@ export interface ChessMoveRequesterOptions {
   runCliMove?: CliMoveRunner;
 }
 
-/** Signed-in Claude account with the most quota left (min of 5 h and weekly), as T3 Code chooses. */
+type ClaudeQuota = { fiveHourRemainingPercent: number | null; weeklyRemainingPercent: number | null };
+const quotaLeft = (quota: ClaudeQuota) => Math.min(quota.fiveHourRemainingPercent ?? 0, quota.weeklyRemainingPercent ?? 0);
+/** The Claude Code profile that runs on the Space Gateway's pooled Claude Max accounts. */
+export const CLAUDE_GATEWAY_PROFILE = "space-gateway";
+
+/**
+ * Signed-in Claude account with the most quota left (min of 5 h and weekly), as T3 Code chooses.
+ * With `gateway`, when no signed-in account has quota left, the Space Gateway profile if a pooled account still has some.
+ */
 export function pickClaudeProfile(
-  accounts: Array<{ id: string; status: string; fiveHourRemainingPercent: number | null; weeklyRemainingPercent: number | null }>
+  accounts: Array<{ id: string; status: string; pool?: Array<ClaudeQuota & { signInRequired?: boolean }> } & ClaudeQuota>,
+  options: { gateway?: boolean } = {}
 ): string | null {
   const best = accounts
     .filter((account) => account.status === "CONNECTED")
-    .map((account) => ({ id: account.id, left: Math.min(account.fiveHourRemainingPercent ?? 0, account.weeklyRemainingPercent ?? 0) }))
+    .map((account) => ({ id: account.id, left: quotaLeft(account) }))
     .filter((account) => account.left > 0)
     .sort((left, right) => right.left - left.left)[0];
-  return best && best.id !== "main" ? best.id : null;
+  if (best) return best.id !== "main" ? best.id : null;
+  const pooled = options.gateway && accounts.find((account) => account.id === CLAUDE_GATEWAY_PROFILE)?.pool?.some((member) => !member.signInRequired && quotaLeft(member) > 0);
+  return pooled ? CLAUDE_GATEWAY_PROFILE : null;
 }
 
 export function createChessMoveRequester(options: ChessMoveRequesterOptions = {}): ChessMoveRequester {

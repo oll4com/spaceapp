@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentPaneSessionSchema, type AgentPaneSession, type DotFeed as DotFeedPage, type CodexThreadItem, type DotFeedItem, type DotProfile, type Pane } from "@space/contracts";
+import { dotDoingNow } from "../src/features/agent-pane/dot-doing-now.js";
 import { DotFeed, dotFeedSeparatorLabel, needsDotFeedSeparator } from "../src/features/agent-pane/DotFeed.js";
 import { codexStepsByReply } from "../src/features/agent-pane/CodexTranscript.js";
 import { mergeLatestDotFeed } from "../src/features/agent-pane/useDotFeed.js";
@@ -95,6 +96,12 @@ describe("the feed", () => {
   it("welcomes an empty conversation, offers earlier messages and shows the running task", () => {
     const { rerender } = render(<DotFeed {...props} items={[]} />);
     expect(screen.getByRole("heading", { name: "Hi, I'm Orbit" })).toBeTruthy();
+    // A starter waits while nothing can be sent, then sends its question.
+    expect((screen.getByRole("button", { name: "What needs me now?" }) as HTMLButtonElement).disabled).toBe(true);
+    const onStarter = vi.fn();
+    rerender(<DotFeed {...props} items={[]} onStarter={onStarter} />);
+    fireEvent.click(screen.getByRole("button", { name: "What needs me now?" }));
+    expect(onStarter).toHaveBeenCalledExactlyOnceWith("What needs me now?");
     const onLoadOlder = vi.fn();
     rerender(<DotFeed {...props} items={[item({})]} hasOlder onLoadOlder={onLoadOlder}
       running={{ status: "RUNNING", elapsedSeconds: 42, progress: "Checking your calendar" }} />);
@@ -117,15 +124,15 @@ describe("the feed", () => {
   });
   it("shows the commands, outputs and reasoning behind each Codex reply, and the current turn's steps while it runs", () => {
     let n = 0;
-    const t = (kind: CodexThreadItem["kind"], role: CodexThreadItem["role"], content: string, toolName: string | null = null): CodexThreadItem =>
-      ({ id: `i${n += 1}`, kind, role, content, toolName, rawType: null, createdAt: null });
+    const t = (kind: CodexThreadItem["kind"], role: CodexThreadItem["role"], content: string, toolName: string | null = null, extra: Partial<CodexThreadItem> = {}): CodexThreadItem =>
+      ({ id: `i${n += 1}`, kind, role, content, toolName, rawType: null, createdAt: null, ...extra });
     const thread = [
       t("message", "user", "Count the files"), t("reasoning", "assistant", "Reasoning"),
-      t("tool_call", "tool", "ls | wc -l", "exec_command"), t("tool_result", "tool", "Process exited with code 0\nOutput:\n12"),
+      t("tool_call", "tool", "ls | wc -l", "exec_command"), t("tool_result", "tool", "Process exited with code 0\nOutput:\n12", null, { exitCode: 0 }),
       t("message", "assistant", "Done."),
       t("message", "user", "Delete the temp file"), t("reasoning", "assistant", "**Checking** the path first"),
       t("message", "assistant", "Looking for it."), t("tool_call", "tool", "rm /tmp/x", "exec_command"),
-      t("tool_result", "tool", "Exit code: 1\nrm: cannot remove '/tmp/x'"), t("message", "assistant", "Done."),
+      t("tool_result", "tool", "Exit code: 1\nrm: cannot remove '/tmp/x'", null, { exitCode: 1 }), t("message", "assistant", "Done."),
       t("message", "user", "And now?"), t("tool_call", "tool", "ls /tmp", "exec_command")
     ];
     const replies = [item({ id: "r1", content: "Done." }), item({ id: "r2", content: "Done.", createdAt: "2026-10-12T08:01:00.000Z" })];
@@ -142,6 +149,17 @@ describe("the feed", () => {
     expect(screen.getByText("Output · Exit code 0").closest("li")!.hasAttribute("data-failed")).toBe(false);
     expect(within(screen.getByRole("status", { name: "Orbit is working" })).getByText("ls /tmp")).toBeTruthy();
   });
+});
+
+it("says in plain words what the Dot does now, from its last tool call", () => {
+  const call = (toolName: string, content = "{}") => [{ id: "i1", kind: "tool_call", role: "tool", content, toolName, rawType: null, createdAt: null } as CodexThreadItem];
+  const space = (toolId: string) => dotDoingNow(call("space_call_tool", JSON.stringify({ toolId, arguments: {} })));
+  expect([space("nous.space_mail_search"), space("computer.browser"), space("space.inspect")]).toEqual(["Working on your mail", "Using the browser", "Using SpaceApp"]);
+  expect([dotDoingNow(call("exec_command")), dotDoingNow(call("space_call_tool", "{\"toolId")), dotDoingNow(call("other_tool")), dotDoingNow([])])
+    .toEqual(["Running a command", "Using SpaceApp", null, null]);
+  render(<DotFeed dot={{ name: "Orbit", character: "astronaut" }} items={[]} status="ready" hasOlder={false} loadingOlder={false} onLoadOlder={vi.fn()} onRetry={vi.fn()}
+    latestRun={null} running={{ status: "RUNNING", elapsedSeconds: 3, progress: null }} steps={{ byReply: new Map(), pending: call("exec_command") }} />);
+  expect(within(screen.getByRole("status", { name: "Orbit is working" })).getByText(/^Running a command/)).toBeTruthy();
 });
 
 describe("the Dot's card", () => {

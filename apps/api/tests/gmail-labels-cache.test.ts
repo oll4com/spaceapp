@@ -54,3 +54,16 @@ describe("Gmail label list cache", () => {
     expect(await flaky.labels()).toEqual([{ id: "L", name: "Kept", type: "user" }]);
   });
 });
+
+it("shares a label count asked for at once, and counts again after a write", async () => {
+  const calls: string[] = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => { calls.push(`${init?.method ?? "GET"} ${String(url).split("/me")[1]}`); return ok({ threadsUnread: 2, threadsTotal: 5 }); }) as typeof fetch;
+  const client = () => createGmailClient({ accessToken: "a", account: "counts@example.invalid", fetchImpl });
+  const reads = () => calls.filter((call) => call === "GET /labels/INBOX").length;
+  expect(await Promise.all([client().labelCounts("INBOX"), client().labelCounts("INBOX")])).toEqual([{ unread: 2, total: 5 }, { unread: 2, total: 5 }]);
+  expect(reads()).toBe(1);
+  const before = client().labelCounts("INBOX");
+  await client().modifyThread("t1", { addLabelIds: [], removeLabelIds: ["UNREAD"] });
+  await Promise.all([before, client().labelCounts("INBOX")]);
+  expect(reads()).toBe(3);
+});

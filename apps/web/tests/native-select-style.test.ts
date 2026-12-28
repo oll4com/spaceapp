@@ -17,7 +17,7 @@ describe("native select styling", () => {
   it("is set once for every select in the base stylesheet", () => {
     const base = readFileSync(join(src, "styles.css"), "utf8");
     expect(base).toMatch(/select \{ color-scheme: dark; \}/);
-    expect(base).toMatch(/select option,\s*select optgroup \{\s*background-color: var\(--modern-surface-raised, #1b1d1e\);\s*color: var\(--modern-text, #f4efe5\);/);
+    expect(base).toMatch(/select option,\s*select optgroup \{\s*background-color: var\(--modern-surface-raised, #1b1d1e\);\s*color: var\(--modern-text, #eceef2\);/);
     expect(base).toMatch(/\[data-color-mode="light"\] select \{ color-scheme: light; \}/);
   });
 

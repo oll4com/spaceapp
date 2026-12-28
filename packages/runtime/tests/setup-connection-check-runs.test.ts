@@ -52,7 +52,7 @@ describe("durable setup connection check runs", () => {
       finishedAt: "2026-07-29T10:00:00.000Z"
     });
     expect(store.getSetupConnectionCheckRun(run.id)).toEqual(finished);
-    expect(store.listSetupConnectionCheckRuns(10)).toContainEqual(finished);
+    expect(store.listSetupConnectionCheckRuns()).toContainEqual(finished);
   });
 
   it("rejects secret-shaped event fields and invalid progress", () => {

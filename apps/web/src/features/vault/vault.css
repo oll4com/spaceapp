@@ -17,25 +17,69 @@
   gap: 0.5rem;
   padding: 0.75rem;
   border: 1px solid var(--dock-border);
-  border-radius: var(--dock-radius, 10px);
+  border-radius: var(--space-radius-md);
   background: var(--dock-surface);
 }
-.vault-card h3 { margin: 0; font-size: 1rem; color: var(--dock-text); }
-.vault-card p { margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
-.vault-card > summary { cursor: pointer; font-weight: 600; color: var(--dock-text); }
+.vault-card h3, .vault-card > summary { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: var(--space-font-size-md); font-weight: 650; color: var(--dock-text); }
+.vault-card h3 svg, .vault-card > summary svg { flex: none; width: 1.1rem; height: 1.1rem; color: var(--dock-success); }
+.vault-card p { margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); line-height: 1.45; }
+.vault-card > summary { cursor: pointer; list-style: none; }
+.vault-card > summary::-webkit-details-marker { display: none; }
+.vault-card > summary::after { content: ""; flex: none; width: 0.4rem; height: 0.4rem; margin: 0 0.25rem 0 auto; border: solid var(--dock-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform 150ms ease; }
+.vault-card[open] > summary::after { transform: rotate(225deg); }
+/* The browser wraps an open card's content in one box, so the card's gap does not reach it. */
+details.vault-card { gap: 0; }
+.vault-card[open] > :not(summary) { margin-top: 0.75rem; }
+details.vault-card > .dock-kit-button { width: 100%; }
+
+/* The dial says at a glance whether the Vault is closed: large and centered while locked, a compact row once open. */
+.vault-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1.5rem 0.9rem 0.9rem;
+  text-align: center;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--space-radius-md);
+  background: radial-gradient(circle at 50% 0, var(--dock-success-soft), transparent 70%), var(--dock-surface);
+}
+.vault-dial { position: relative; flex: none; width: 5.5rem; height: 5.5rem; display: grid; place-items: center; border-radius: var(--space-radius-full); color: var(--dock-success); background: radial-gradient(circle, var(--dock-success-soft) 45%, transparent 46%); }
+.vault-dial::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: repeating-conic-gradient(currentColor 0 2deg, transparent 2deg 15deg); mask: radial-gradient(closest-side, transparent 84%, #000 85%); opacity: 0.7; transition: transform 500ms ease; }
+.vault-dial::after { content: ""; position: absolute; inset: 14%; border: 1px solid currentColor; border-radius: inherit; opacity: 0.35; }
+.vault-dial svg { width: 36%; height: 36%; }
+.vault-hero-text { min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
+.vault-hero-text strong { font-size: var(--space-font-size-lg); color: var(--dock-text); }
+.vault-hero-text span { font-size: var(--dock-font-sm); color: var(--dock-muted); }
+.vault-hero[data-unlocked] { flex-flow: row wrap; padding: 0.75rem; text-align: start; background: radial-gradient(circle at 2.2rem 50%, var(--dock-success-soft), transparent 60%), var(--dock-surface); }
+.vault-hero[data-unlocked] .vault-dial { width: 3.25rem; height: 3.25rem; }
+.vault-hero[data-unlocked] .vault-dial::before { transform: rotate(90deg); }
+.vault-hero[data-unlocked] .vault-hero-text { flex: 1 1 0; }
+.vault-hero[data-unlocked] .vault-revoke { flex: 1 0 100%; }
+.vault-revoke:hover:not(:disabled) { color: var(--dock-danger); }
+@media (prefers-reduced-motion: reduce) { .vault-dial::before, .vault-card > summary::after { transition: none; } }
+
+/* One segmented control for the views and the PIN mode. */
+.vault-segments { flex-wrap: nowrap; gap: 0.2rem; padding: 0.2rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-surface); }
+.vault-segments .dock-kit-chip { flex: 1 1 auto; justify-content: center; border-color: transparent; border-radius: var(--space-radius-sm); background: transparent; }
+.vault-tabs .dock-kit-chip { flex-direction: column; gap: 0.2rem; padding: 0.4rem 0.2rem; white-space: normal; overflow-wrap: normal; line-height: 1.2; }
 
 
 /* Not the toggles: SpaceToggle is a <label> too, and a column turns it into a centered stack. */
 .vault-form label:not(.space-toggle) { display: flex; flex-direction: column; gap: 0.2rem; font-size: var(--dock-font-sm); color: var(--dock-muted); }
-.vault-form input, .vault-form textarea, .vault-form select {
+/* The :not() chain outranks the dark global "label input" rule (black fields in the light theme). */
+.vault-form input:not([type="checkbox"]):not([type="radio"]):not([role="switch"]), .vault-form select {
   font: inherit;
   color: var(--dock-text);
-  background: var(--dock-input-bg, transparent);
+  background: var(--dock-raised);
   border: 1px solid var(--dock-border);
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   padding: 0.35rem 0.5rem;
 }
 .vault-form input[type="number"] { width: 6rem; }
+.vault-dock form { display: flex; flex-direction: column; gap: 0.65rem; }
+.vault-dock .vault-form :is(input:not([type="checkbox"], [type="file"]), select) { min-height: 2.25rem; box-sizing: border-box; }
+.vault-dock .vault-form :is(input, select):focus-visible { border-color: var(--dock-accent); outline: 2px solid var(--dock-accent-soft); }
 .vault-form-actions, .vault-items-bar, .vault-row-actions, .vault-row-review { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
 .vault-row-actions { flex-wrap: nowrap; }
 /* The search takes its own line; the buttons wrap under it instead of running out of a narrow dock. */
@@ -54,26 +98,33 @@
 
 .vault-hint { margin: 0; font-size: var(--dock-font-sm); color: var(--dock-muted); }
 .vault-hint.is-error { color: var(--dock-danger); }
-.vault-recovery { display: block; padding: 0.5rem; word-break: break-all; user-select: all; border-radius: 6px; background: var(--dock-surface-strong, var(--dock-surface)); }
-.vault-risk { margin: 0.25rem 0 0; font-size: var(--dock-font-xs, 0.75rem); color: var(--dock-muted); }
+.vault-recovery { display: block; padding: 0.5rem; word-break: break-all; user-select: all; border-radius: var(--space-radius-sm); background: var(--dock-surface-strong, var(--dock-surface)); }
+.vault-risk { margin: 0.25rem 0 0; font-size: var(--space-font-size-xs); color: var(--dock-muted); }
 
+.vault-items, .vault-audit { display: flex; flex-direction: column; gap: var(--dock-gap, 0.6rem); }
 .vault-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
-.vault-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-start; padding: 0.5rem 0.6rem; border: 1px solid var(--dock-border); border-radius: 8px; }
+.vault-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-start; padding: 0.6rem; border: 1px solid var(--dock-border); border-radius: var(--space-radius-md); background: var(--dock-surface); }
+.vault-mark { flex: none; width: 2.1rem; height: 2.1rem; display: grid; place-items: center; border-radius: var(--space-radius-sm); background: var(--dock-success-soft); color: var(--dock-success); font-weight: 650; }
+.vault-mark svg { width: 1.1rem; height: 1.1rem; }
 .vault-row[data-status="PENDING"] { border-color: var(--dock-warning); }
 .vault-row-main { flex: 1 1 0; display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+.vault-row-main strong { font-size: var(--space-font-size-md); color: var(--dock-text); }
+.vault-origins a { color: inherit; text-decoration: none; }
+.vault-origins a:is(:hover, :focus-visible) { color: var(--dock-text); text-decoration: underline; }
 .vault-row-actions { flex: none; }
 .vault-row-review { flex-basis: 100%; }
-.vault-meta { font-size: var(--dock-font-xs, 0.75rem); color: var(--dock-muted); }
+.vault-meta { font-size: var(--space-font-size-xs); color: var(--dock-muted); }
 .vault-origins { font-size: var(--dock-font-sm); color: var(--dock-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vault-tags { display: flex; gap: 0.3rem; flex-wrap: wrap; }
-.vault-tag { font-size: var(--dock-font-xs, 0.75rem); padding: 0 0.4rem; border-radius: 999px; border: 1px solid var(--dock-border); color: var(--dock-muted); }
+.vault-tag { font-size: var(--space-font-size-xs); padding: 0 0.4rem; border-radius: var(--space-radius-full); border: 1px solid var(--dock-border); color: var(--dock-muted); }
 .vault-tag.is-pending { border-color: var(--dock-warning); color: var(--dock-warning); }
 .vault-audit-row { flex-direction: column; gap: 0.1rem; padding: 0.4rem 0.6rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
-.vault-audit-time { font-size: var(--dock-font-xs, 0.75rem); color: var(--dock-muted); white-space: nowrap; }
+.vault-audit-time { font-size: var(--space-font-size-xs); color: var(--dock-muted); white-space: nowrap; }
 .vault-filter { display: flex; align-items: center; gap: 0.4rem; font-size: var(--dock-font-sm); color: var(--dock-muted); }
-.vault-filter select { font: inherit; color: var(--dock-text); background: var(--dock-input-bg, transparent); border: 1px solid var(--dock-border); border-radius: 6px; padding: 0.2rem 0.4rem; min-width: 0; }
+.vault-filter select { font: inherit; color: var(--dock-text); background: var(--dock-raised); border: 1px solid var(--dock-border); border-radius: var(--space-radius-sm); padding: 0.2rem 0.4rem; min-width: 0; }
 .vault-import-summary { display: flex; flex-direction: column; gap: 0.2rem; }
 .vault-settings { display: flex; flex-direction: column; gap: 0.6rem; }
+.vault-more ol { margin-bottom: 0; padding-left: 1.1rem; display: grid; gap: 0.4rem; font-size: var(--dock-font-sm); color: var(--dock-muted); }
 .vault-more { display: flex; flex-direction: column; gap: 0.5rem; }
 .vault-more > summary { cursor: pointer; font-size: var(--dock-font-sm); color: var(--dock-muted); }
 .vault-more[open] { gap: 0.5rem; }
@@ -82,10 +133,14 @@
 /* Authenticator (plan clipboard:3aH7Gpr9F-yJ): the live code, a ring for the seconds left; a click copies it. */
 .vault-totp { display: inline-flex; align-items: center; gap: 0.45rem; align-self: flex-start; padding: 0.15rem 0.5rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius-sm); background: var(--dock-soft); color: var(--dock-text); font: inherit; cursor: pointer; }
 .vault-totp:hover, .vault-totp:focus-visible { border-color: var(--dock-accent); }
-.vault-totp-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1rem; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+.vault-totp-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--space-font-size-lg); letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
 .vault-totp-ring { width: 1rem; height: 1rem; transform: rotate(-90deg); }
 .vault-totp-ring circle { fill: none; stroke-width: 2.5; stroke: var(--dock-border); }
 .vault-totp-ring circle + circle { stroke: var(--dock-accent); transition: stroke-dashoffset 1s linear; }
 .vault-totp[data-ending] .vault-totp-ring circle + circle, .vault-totp[data-ending] .vault-totp-code { stroke: var(--dock-warning); color: var(--dock-warning); }
-.vault-totp-left { min-width: 3.2em; font-size: var(--dock-font-xs, 0.75rem); color: var(--dock-muted); }
+.vault-totp-left { min-width: 3.2em; font-size: var(--space-font-size-xs); color: var(--dock-muted); }
 @media (prefers-reduced-motion: reduce) { .vault-totp-ring circle + circle { transition: none; } }
+
+/* Protection PIN: what a request names (SQL, a path, a command) scrolls instead of filling the dialog. */
+.vault-pin-target { max-height: 10rem; overflow: auto; margin: 0 0 0.4rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dock-text); }
+.vault-form input.vault-pin { width: 9rem; letter-spacing: 0.3em; }

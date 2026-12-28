@@ -1,13 +1,12 @@
 import { councilEvidenceSchema, type CouncilEvidence } from "@space/contracts";
 import { CODEX_LB_BASE_URL, getCodexApiKey, ProviderFailure, runWithProviderSlot } from "../asteroids-arena/providers.js";
 import { extractJsonObject } from "../asteroids-arena/protocol.js";
+import { loadCodexModels } from "../benchmark-routes.js";
 import { gatewayRequestIdHeader } from "../gateway-request-id.js";
 import type { GatewayMessage } from "../gateway-fallback.js";
 import { buildSearchPrompt } from "./prompts.js";
 import { clip } from "./ranking.js";
 
-/** The gateway model that runs the searches with the Codex backend's built-in web_search tool (no extra cost). */
-export const COUNCIL_SEARCH_MODEL = "gpt-6-astra";
 const SEARCH_TIMEOUT_MS = 150_000;
 
 /** The final message of a streamed Responses reply and its url citations (the gateway streams items; response.completed carries no output). */
@@ -76,13 +75,14 @@ export function parseSearchFindings(text: string, citations: ReadonlyArray<{ tit
   }).slice(0, 3);
 }
 
-/** One web search through Space Gateway's /v1/responses with the web_search tool; an empty result is tried once more. */
+/** One web search through Space Gateway's /v1/responses with the Codex backend's web_search tool (no extra cost), on the catalog's strongest GPT; an empty result is tried once more. */
 export async function searchWebThroughGateway(query: string, question: string, signal: AbortSignal, traceId?: string): Promise<CouncilEvidence[]> {
-  const found = await searchOnce(query, question, signal, traceId);
-  return found.length ? found : searchOnce(query, question, signal, traceId);
+  const model = (await loadCodexModels(traceId))[0]!.id.slice("codex/".length);
+  const found = await searchOnce(model, query, question, signal, traceId);
+  return found.length ? found : searchOnce(model, query, question, signal, traceId);
 }
 
-function searchOnce(query: string, question: string, signal: AbortSignal, traceId: string | undefined): Promise<CouncilEvidence[]> {
+function searchOnce(model: string, query: string, question: string, signal: AbortSignal, traceId: string | undefined): Promise<CouncilEvidence[]> {
   return runWithProviderSlot("codex", async () => {
     const key = await getCodexApiKey();
     if (!key) throw new ProviderFailure("error", "The Space Gateway key is unavailable.");
@@ -91,7 +91,7 @@ function searchOnce(query: string, question: string, signal: AbortSignal, traceI
       signal: AbortSignal.any([signal, AbortSignal.timeout(SEARCH_TIMEOUT_MS)]),
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...gatewayRequestIdHeader(traceId) },
       body: JSON.stringify({
-        model: COUNCIL_SEARCH_MODEL,
+        model,
         input: [{ role: "user", content: buildSearchPrompt(query, question) }],
         tools: [{ type: "web_search" }],
         reasoning: { effort: "low" },
@@ -101,7 +101,7 @@ function searchOnce(query: string, question: string, signal: AbortSignal, traceI
     });
     if (!response.ok) {
       // R74: Space Gateway's own words say when a search can run again ("Rate limit exceeded. Try again in 300s").
-      const said = /"message"\s*:\s*"([^"]{1,200})"/.exec(await response.text().catch(() => ""))?.[1];
+      const said = (await response.json().catch(() => null) as { error?: { message?: string } } | null)?.error?.message?.slice(0, 200);
       throw new ProviderFailure(response.status === 429 ? "quota" : "error", `Web search HTTP ${response.status}${said ? `: ${said}` : ""}`);
     }
     const message = finalMessageFromResponsesStream(await response.text());

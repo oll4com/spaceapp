@@ -1,3 +1,4 @@
+import type { TextClassify } from "../text-classifier.js";
 import { hkdfSync } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { SpaceStore } from "@space/runtime";
@@ -43,6 +44,8 @@ export interface MailCampaignsWiring extends MailCampaignsRouteDependencies {
   mailTracker?: { current?: MailTracker; relay: string | null; relays?: Record<string, string> };
   /** Tests replace the reverse DNS and ipinfo.io lookup of a hit's IP. */
   lookup?: typeof lookupIp;
+  /** The kind of a hit's ISP and user agent (mail-hit-verdict.ts); absent: hits are judged without them. */
+  classify?: TextClassify;
   /** Instance job mail-campaign-sender (stable only): mails approved campaigns every 15 s. */
   senderJob: boolean;
   /** Instance job mail-campaign-health (stable only): address health and Gmail senders' bounces and replies every 10 minutes. */
@@ -89,6 +92,21 @@ export async function gmailMessageById(gmail: GmailClient, messageId: string) {
   return message ? { labels: message.labelIds ?? [], headers: message.payload?.headers ?? [] } : null;
 }
 
+const STOP_WAIT_MS = 5_000;
+/** SIGTERM (a deploy, a restart) lets the mail being sent finish, so its row is not left SENDING; then the process ends by the same signal. */
+export function finishSendOnSigterm(stopSending: () => Promise<void> | null): () => void {
+  const onSigterm = () => {
+    // `once` has removed this listener, so the signal has its default effect again.
+    const end = () => { process.kill(process.pid, "SIGTERM"); };
+    const current = stopSending();
+    if (!current) { end(); return; }
+    setTimeout(end, STOP_WAIT_MS);
+    void current.then(end);
+  };
+  process.once("SIGTERM", onSigterm);
+  return () => { process.off("SIGTERM", onSigterm); };
+}
+
 export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsWiring): MailCampaignsService {
   const repository = deps.repository ?? (deps.databaseUrl ? PostgresMailCampaignsRepository.fromConnectionString(deps.databaseUrl) : new InMemoryMailCampaignsRepository());
   app.addHook("onClose", () => repository.dispose());
@@ -127,7 +145,7 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
     }
     return [...people.values()];
   };
-  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, log: deps.log, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
+  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, log: deps.log, classify: deps.classify, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
     notify: deps.notifications, mailPane, coversApproval: deps.coversApproval,
     ownMailboxes: async (owner) => (await deps.google()?.googleAccounts(owner).catch(() => []) ?? []).map((account) => account.email),
     seedMessage: async (owner, account, messageId) => {
@@ -159,7 +177,8 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
       void service.tick().catch((error) => deps.log.warn({ err: error }, "Mail campaign sender pass failed.")).finally(() => { running = false; });
     }, SENDER_TICK_MS);
     timer.unref?.();
-    app.addHook("onClose", async () => clearInterval(timer));
+    const offSigterm = finishSendOnSigterm(() => service.stopSending());
+    app.addHook("onClose", async () => { clearInterval(timer); offSigterm(); });
   }
   if (deps.healthJob) {
     let running = false;

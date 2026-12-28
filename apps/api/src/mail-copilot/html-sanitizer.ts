@@ -15,10 +15,10 @@ export function sanitizeMailHtml(unsafeHtml: string, options: { loadImages: bool
     allowedSchemesByTag: { img: ["https", "http", "data"] },
     allowedStyles: {
       "*": {
-        color: [/^[a-z]+$/i, /^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s,.%]+\)$/i],
-        "background-color": [/^[a-z]+$/i, /^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s,.%]+\)$/i],
-        "font-size": [/^\d+(?:\.\d+)?(?:px|pt|em|rem|%)$/], "font-weight": [/^(?:bold|normal|\d{3})$/], "font-style": [/^(?:italic|normal)$/],
-        "text-align": [/^(?:left|right|center|justify)$/], "text-decoration": [/^(?:underline|line-through|none)$/],
+        color: [/^[a-z]+$/i, /^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s,.%]+\)$/i], // format: css
+        "background-color": [/^[a-z]+$/i, /^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s,.%]+\)$/i], // format: css
+        "font-size": [/^\d+(?:\.\d+)?(?:px|pt|em|rem|%)$/], "font-weight": [/^(?:bold|normal|\d{3})$/], "font-style": [/^(?:italic|normal)$/], // format: css
+        "text-align": [/^(?:left|right|center|justify)$/], "text-decoration": [/^(?:underline|line-through|none)$/], // format: css
         margin: [/^[\d\s.px%auto-]+$/], padding: [/^[\d\s.px%-]+$/], width: [/^\d+(?:px|%)$/], "max-width": [/^\d+(?:px|%)$/], "line-height": [/^[\d.]+(?:px|em|%)?$/]
       }
     },

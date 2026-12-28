@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemorySpaceStore } from "@space/runtime";
-import type { AuthUser } from "@space/contracts";
+import type { AuthUser, GatewayFreeKeyProvider } from "@space/contracts";
 import { createApp } from "../../src/app.js";
 import { cookieName, csrfHeaderName, signSession } from "../../src/auth.js";
 import { getApiConfig } from "../../src/config.js";
@@ -24,7 +24,7 @@ type Delegation = { owner: string; certificate: { claims: VaultDelegationClaims 
 type Inbox = NonNullable<Awaited<ReturnType<VaultStore["getInbox"]>>>;
 type PendingInput = Parameters<VaultStore["addPending"]>[1];
 type HandoffKey = Omit<Parameters<VaultStore["addHandoffKey"]>[1], "valueSealed"> & {
-  owner: string; valueSealed: string | null; kept: boolean; savedBy: string | null; createdAt: string; takenAt: string | null; takenByPaneId: string | null; usedAt: string | null; usedByPaneId: string | null;
+  owner: string; valueSealed: string | null; kept: boolean; savedBy: string | null; gatewayProvider: GatewayFreeKeyProvider | null; createdAt: string; takenAt: string | null; takenByPaneId: string | null; usedAt: string | null; usedByPaneId: string | null;
 };
 
 export function fakeRepository(): VaultStore & { delegations: unknown[] } {
@@ -107,7 +107,7 @@ export function fakeRepository(): VaultStore & { delegations: unknown[] } {
       .map(({ certificate }) => ({ id: certificate.claims.grantId, sites: certificate.claims.sites, dailyCap: certificate.claims.dailyCap, createdAt: certificate.claims.issuedAt, expiresAt: certificate.claims.expiresAt, revokedAt: null, certificate })),
     revokeSignupGrant: async (owner: string, id: string) => { const grant = grants.find((entry) => entry.owner === owner && entry.certificate.claims.grantId === id && !entry.revokedAt); if (!grant) return false; grant.revokedAt = new Date().toISOString(); return true; },
     // API keys handed to agents (plan clipboard:-qvpC_Q0rAVg): what the Postgres repository keeps, in memory.
-    addHandoffKey: async (owner: string, input: Parameters<VaultStore["addHandoffKey"]>[1]) => { handoffs.push({ owner, kept: false, savedBy: null, ...input, createdAt: new Date().toISOString(), takenAt: null, takenByPaneId: null, usedAt: null, usedByPaneId: null }); return true; },
+    addHandoffKey: async (owner: string, input: Parameters<VaultStore["addHandoffKey"]>[1]) => { handoffs.push({ owner, kept: false, savedBy: null, gatewayProvider: null, ...input, createdAt: new Date().toISOString(), takenAt: null, takenByPaneId: null, usedAt: null, usedByPaneId: null }); return true; },
     listHandoffKeys: async (owner: string) => handoffs.filter((key) => key.owner === owner).map(({ owner: _owner, valueSealed, ...key }) => ({ ...key, hasValue: valueSealed !== null && (key.expiresAt === null || Date.parse(key.expiresAt) > Date.now()) })).reverse(),
     takeHandoffKey: async (owner: string, id: string, paneId: string) => {
       const key = handoffs.find((entry) => entry.owner === owner && entry.id === id);
@@ -125,7 +125,7 @@ export function fakeRepository(): VaultStore & { delegations: unknown[] } {
       const key = handoffs.find((entry) => entry.owner === owner && entry.id === id);
       return key?.valueSealed && (key.expiresAt === null || Date.parse(key.expiresAt) > Date.now()) ? key.valueSealed as string : null;
     },
-    updateHandoffKey: async (owner: string, id: string, input: { label: string; valueSealed: string; kept: boolean }) => {
+    updateHandoffKey: async (owner: string, id: string, input: { label: string; valueSealed: string; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null }) => {
       const key = handoffs.find((entry) => entry.owner === owner && entry.id === id);
       if (!key?.valueSealed || (key.expiresAt !== null && Date.parse(key.expiresAt) <= Date.now())) return false;
       Object.assign(key, input); return true;

@@ -3,7 +3,7 @@ import { nousDecisionSchema } from "@space/contracts";
 import { NEVER_BUY_ANSWER } from "../src/nous/allowances.js";
 import { nousScoreErrors } from "../src/nous/score.js";
 
-// 20/11 (363fd74a, "send the Olla CSV lists to the buyer" declined by the old Never-buy check, −5): a misfire of the rule is not Nous's decline.
+// 20/11 (363fd74a, "send the Olla CSV lists to the buyer" declined by the old Never-buy check, −5): a misfire of the rule is not Nous's decline (NOT_DECLINES).
 describe("a decision declined by the Never-buy rule", () => {
   const NOW = Date.parse("2026-11-19T12:00:00.000Z");
   const ask = (id: string, title: string, recommendation: string, answer = NEVER_BUY_ANSWER) => nousDecisionSchema.parse({ id, ownerUserId: "user:operator",
@@ -14,7 +14,7 @@ describe("a decision declined by the Never-buy rule", () => {
 
   it("is charged while the ask still reads as a purchase, not when the check no longer matches it", () => {
     expect(declined(ask("nous_decision:72cbbc60", "NordVPN: ανανέωση 3 μηνών;", "Ναι, ανανέωση 3 μηνών ($37.47)"))).toBe(1);
-    expect(declined(ask("nous_decision:363fd74a", "Olla: να στείλω τις λίστες CSV στον αγοραστή;", "Ναι: στέλνω τα CSV των αγοραστών"))).toBe(0);
+    expect(declined(ask("nous_decision:363fd74a0d274a73aed0cf59", "Olla: να στείλω τις λίστες CSV στον αγοραστή;", "Ναι: στέλνω τα CSV των αγοραστών"))).toBe(0);
     expect(declined(ask("nous_decision:op000001", "Olla: να στείλω τις λίστες CSV στον αγοραστή;", "Ναι", "Όχι"))).toBe(1);
   });
 });

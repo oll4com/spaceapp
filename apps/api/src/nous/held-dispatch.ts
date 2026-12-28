@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
-import { controlTargetSchema, holdCodeOf, type NousHoldCode } from "@space/contracts";
+import { controlTargetSchema, holdCodeOf, type NousDecisionOutcomeCode, type NousHoldCode } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { makeSpaceId } from "@space/runtime";
 import { PAID_OPEN_MODEL } from "./glm-helper.js";
@@ -62,7 +62,7 @@ export interface HeldDispatchDeps {
   deliver(item: HeldDelivery): Promise<{ ok: boolean; result: string; dropped?: boolean; holdCode?: NousHoldCode }>;
   notice(owner: string, key: string, line: string): Promise<void>;
   /** Writes an approved item's decision outcome once it arrived or went back. */
-  settled?(owner: string, decisionId: string, outcome: string): Promise<void>;
+  settled?(owner: string, decisionId: string, outcome: string, code: NousDecisionOutcomeCode): Promise<void>;
   now?(): string;
 }
 
@@ -203,7 +203,7 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         }
         if (error === null) {
           await change(owner, target, (items) => items.filter((entry) => entry.id !== item.id));
-          if (item.approved) await deps.settled?.(owner, item.approved, `Delivered to ${queue.roomName}/${queue.paneName} at its next empty prompt (held since ${item.heldAt.slice(11, 16)} UTC).`).catch(() => undefined);
+          if (item.approved) await deps.settled?.(owner, item.approved, `Delivered to ${queue.roomName}/${queue.paneName} at its next empty prompt (held since ${item.heldAt.slice(11, 16)} UTC).`, "OK").catch(() => undefined);
           delivered.set(owner, [...(delivered.get(owner) ?? []), `${queue.roomName}/${queue.paneName}`]);
           continue;
         }
@@ -241,7 +241,7 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         if (attempts >= HELD_MAX_ATTEMPTS && item.approved) {
           // A text left in the composer arrived as a draft: Failed would let a re-run type it a second time.
           await deps.settled?.(owner, item.approved, drafted ? `Left as an unsent draft in ${queue.roomName}/${queue.paneName}'s composer (held since ${item.heldAt.slice(11, 16)} UTC): ${error.slice(0, 600)}`
-            : `Failed: held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC and not delivered (${HELD_MAX_ATTEMPTS} tries: ${error.slice(0, 600)}).`).catch(() => undefined);
+            : `Failed: held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC and not delivered (${HELD_MAX_ATTEMPTS} tries: ${error.slice(0, 600)}).`, drafted ? "UNCONFIRMED" : "FAILED").catch(() => undefined);
         }
         if (attempts >= HELD_MAX_ATTEMPTS && !drafted) {
           await deps.notice(owner, `held-failed:${item.id}`, `A ${what} held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC could not be delivered `

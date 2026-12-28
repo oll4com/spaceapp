@@ -1,10 +1,10 @@
 // Council runs on a real, disposable PostgreSQL: migration 0195 applies on top of the full chain, a run round-trips,
-// the owner keeps one active run, a restart closes runs left working, and reads are owner-scoped.
+// an owner has several open runs (migration 0511), a restart closes runs left working, and reads are owner-scoped.
 // Skips with a reason when Docker or the image is missing.
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CouncilRun } from "@space/contracts";
-import { CouncilActiveRunError, PostgresCouncilRepository, newCouncilRunId } from "../src/council-repository.js";
+import { PostgresCouncilRepository, newCouncilRunId } from "../src/council-repository.js";
 import { applyPendingMigrations } from "../src/migration-runner.js";
 import { loadMigrations } from "../src/migrations.js";
 import { disposablePostgresUnavailableReason, startDisposablePostgres, type DisposablePostgres } from "./support/disposable-postgres.js";
@@ -42,9 +42,10 @@ describe.skipIf(unavailable !== null)(`council repository on PostgreSQL${unavail
     await server?.stop();
   });
 
-  it("round-trips a run, keeps one active run per owner and closes runs a restart left working", async () => {
+  it("round-trips a run, keeps several open runs per owner and closes runs a restart left working", async () => {
     const first = await repository.create(run());
-    await expect(repository.create(run())).rejects.toBeInstanceOf(CouncilActiveRunError);
+    const parallel = await repository.create(run());
+    expect(await repository.delete(owner, parallel.id)).toBe(true);
     const answered = await repository.save({ ...first, status: "RUNNING", stage: "ANSWERS",
       answers: [{ modelId: "codex/gpt-6-astra", status: "DONE", text: "Deliver food.", claims: ["Couriers earn daily."], error: null, ms: 900 }], updatedAt: "2026-10-14T12:01:00.000Z" });
     expect(answered.answers[0]?.claims).toEqual(["Couriers earn daily."]);
@@ -53,7 +54,7 @@ describe.skipIf(unavailable !== null)(`council repository on PostgreSQL${unavail
     expect((await repository.get(owner, first.id))?.status).toBe("INTERRUPTED");
     const second = await repository.create(run({ createdAt: "2026-10-14T13:00:00.000Z" }));
     expect((await repository.list(owner, 10)).map((item) => item.id)).toEqual([second.id, first.id]);
-    await expect(repository.save({ ...first, status: "RUNNING" })).rejects.toBeInstanceOf(CouncilActiveRunError);
+    expect((await repository.save({ ...first, status: "RUNNING" })).status).toBe("RUNNING");
     expect(await repository.delete(owner, first.id)).toBe(true);
     expect(await repository.get(owner, first.id)).toBeNull();
   }, 60_000);
