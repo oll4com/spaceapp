@@ -4,6 +4,9 @@
  * (requests-waiting.ts) read these. Cases and evidence: ~/agent-workspace/reports/20261205-nous-duplicate-work/.
  */
 
+import { requestMessageIds, type NousOpenRequest } from "./request-done.js";
+import { ownWords } from "../space-lines.js";
+
 /** A pane report that is not done or failed: its work is still on (busy-pane-guard.ts and the request mover). */
 export const OPEN_REPORTS = new Set(["STARTED", "PROGRESS", "HEARTBEAT", "BLOCKED", "NEEDS_DECISION", "NEEDS_YOU", "WAITING", "QUESTION"]);
 
@@ -28,7 +31,6 @@ export const QUOTE_RECENT_MS = 2 * 3_600_000;
  * ignored) of the last 2 hours is keyed by that message too.
  */
 /** 7/12 (Finn held for Iris): a card answer's quoted card text ("… (the whole ask is under Details)") and Space's own note are not the operator's words. */
-const ownWords = (content: string) => content.replace(/^\[[^\]]*\]\s*My answer to\b[^"]*"[\s\S]*?":\s*/, "").replace(/\n\((?:Space did not type it|From the operator's phone|Card stays open)[\s\S]*$/, "");
 
 export function quotedOperatorKeys(text: string, messages: ReadonlyArray<{ id: string; kind: string; content: string; createdAt: string }>, now = Date.now()): string[] {
   const sent = plain(text);
@@ -46,4 +48,20 @@ export function claimLock() {
     void tail.then(() => { if (tails.get(owner) === tail) tails.delete(owner); });
     return next;
   };
+}
+
+/**
+ * 14/12 (DestockPlus, nous_msg:eea57484): Max reported both listings done at 06:27, Space closed it after its save, and a turn at 06:31 sent the
+ * request to a new pane on an older pane's stale "not uploaded" words. A send naming an open request whose own pane reported DONE since the request
+ * was last sent to it is held: that report is the newest word on the work. Returns the request id and that report, or null.
+ */
+export async function requestDoneElsewhere(targets: ReadonlyArray<{ pane: { id: string }; keys: readonly string[] }>,
+  requests: ReadonlyArray<Pick<NousOpenRequest, "messageId" | "messageIds" | "pane" | "sentAt" | "openedAt">>, paneDone: (paneId: string, since: string) => Promise<string | null>): Promise<string | null> {
+  for (const { pane, keys } of targets) for (const request of requests) {
+    const id = requestMessageIds(request).find((message) => keys.some((key) => key.startsWith("nous_msg:") && namesRequest(key, message)));
+    if (!id || !request.pane || request.pane === pane.id) continue;
+    const done = await paneDone(request.pane, request.sentAt ?? request.openedAt).catch(() => null);
+    if (done) return `${id}: ${done}`;
+  }
+  return null;
 }

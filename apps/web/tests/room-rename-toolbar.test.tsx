@@ -22,14 +22,9 @@ describe("Room rename toolbar controls styling and contrast", () => {
     expect(modernCss).toMatch(/\.space-shell\[data-ui-theme="modern"\] \.room-title-form button:hover:not\(:disabled\)/);
   });
 
-  it("defines accessible unhovered and high-contrast hover styles for motion theme toolbar buttons", () => {
-    expect(motionCss).toContain(':root[data-interface-theme="motion"] .space-shell .board-toolbar .room-title-form button');
-    expect(motionCss).toMatch(
-      /:root\[data-interface-theme="motion"\] \.space-shell \.board-toolbar :is\([\s\S]*?\.room-title-form button[\s\S]*?\):is\(:hover/
-    );
-    expect(motionCss).toMatch(
-      /:root\[data-interface-theme="motion"\] \.space-shell \.board-toolbar :is\([\s\S]*?\.room-title-form button[\s\S]*?\):is\(:hover[^{]*\{[^}]*color:\s*#ffe600 !important;/
-    );
+  it("leaves the Motion toolbar to the shared rules, so no button hides on a yellow bar", () => {
+    expect(motionCss).not.toContain("!important");
+    expect(motionCss).not.toMatch(/\.(?:topbar|board-toolbar)\b/);
   });
 
   it("renders Save and Cancel room rename buttons with explicit classes and accessible labels", () => {
@@ -41,16 +36,12 @@ describe("Room rename toolbar controls styling and contrast", () => {
     expect(appTsx).toContain('aria-label="Cancel room rename"');
   });
 
-  it("keeps room-title-edit rename icon visible across screen widths, styles it compactly with spacing from room title, and high contrast in motion theme", () => {
+  it("keeps room-title-edit rename icon visible across screen widths, styles it compactly with spacing from room title", () => {
     const chromeCss = readFileSync(resolve(testDir, "../src/features/ui-theme/workspace-chrome.css"), "utf8");
     expect(chromeCss).not.toMatch(/@media\s*\(max-width:\s*1100px\)[\s\S]*?\.room-title-edit\s*\{[^}]*display:\s*none/);
     expect(chromeCss).toMatch(/\.space-shell \.board-title-heading\s*\{[^}]*gap:\s*0\.625rem;/);
     expect(stylesCss).toMatch(/\.board-title-heading\s*\{[^}]*gap:\s*0\.625rem;/);
     expect(stylesCss).toMatch(/\.room-title-edit\s*\{[^}]*width:\s*22px;[^}]*height:\s*22px;[^}]*min-width:\s*22px;[^}]*flex:\s*0 0 22px;/);
     expect(stylesCss).toMatch(/\.room-title-edit svg\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/);
-    expect(motionCss).toMatch(/:root\[data-interface-theme="motion"\] \.space-shell \.board-title-heading\s*\{[^}]*gap:\s*0\.625rem;/);
-    expect(motionCss).toMatch(/:root\[data-interface-theme="motion"\] \.space-shell \.room-title-edit\s*\{[^}]*width:\s*22px;[^}]*height:\s*22px;[^}]*flex:\s*0 0 22px;/);
-    expect(motionCss).toMatch(/:root\[data-interface-theme="motion"\] \.space-shell \.room-title-edit svg\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/);
-    expect(motionCss).toMatch(/:root\[data-interface-theme="motion"\] \.space-shell \.room-title-edit\s*\{[^}]*background:\s*rgba\(0,\s*0,\s*0,\s*0\.08\);/);
   });
 });

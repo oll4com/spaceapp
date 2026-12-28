@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { hibernatedReason } from "@space/contracts";
+import { engineerCopilotPaneMetadataSchema, hibernatedReason } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { geminiTurnRunning } from "../src/gemini-native-turns.js";
-import { roomTerminalState } from "../src/room-terminal-screen.js";
-import { claudeDashboardActivity, cliUsageLimited, createCliDashboardActivityReader, createDashboardAgentsReader, gatewayQuotaStop, DASHBOARD_SCREEN_SETTLE_MS, dashboardScreenState, openCodeDashboardActivity, readDashboardActivity, waitsForQuota, ACCOUNT_VERIFICATION_RULE, needsAccountVerification, type CliDashboardActivityReaders } from "../src/agents-dashboard.js";
+import { roomTerminalState } from "../src/cli-adapters/screen.js";
+import { claudeDashboardActivity, cliUsageLimited, createCliDashboardActivityReader, createDashboardAgentsReader, gatewayQuotaStop, DASHBOARD_SCREEN_SETTLE_MS, openCodeDashboardActivity, readDashboardActivity, waitsForQuota, needsAccountVerification, type CliDashboardActivityReaders } from "../src/agents-dashboard.js";
+import { dashboardScreenState, ACCOUNT_VERIFICATION_RULE } from "../src/cli-adapters/activity.js";
 
 describe("dashboard native activity", () => {
   it("shares one read per room among its callers, keeps it 2.5 s, and keeps no answer an invalidation overtook (API audit 4/11 F2)", async () => {
@@ -42,6 +43,14 @@ describe("dashboard native activity", () => {
     busy.delete(sessions[0]!.sessionId);
     expect((await readDashboardActivity(panes, store, read)).activity[panes[0]!.id]).toBe("done");
     expect(read).toHaveBeenCalledTimes(10);
+  });
+  it("23/12: reads an Engineer Copilot CLI tab for the sleep sweep, never into the room's own activity", async () => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Dashboard", initialPaneCount: 0 });
+    const tab = store.createPane({ roomId: room.id, title: "Tab", mode: "TERMINAL", terminalRuntimeId: "cli:claude", engineerCopilotMetadata: engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: "engproj:abcdef12" }) });
+    const result = await readDashboardActivity([tab], store, vi.fn());
+    expect(result.activity).toEqual({});
+    expect(result.details[tab.id]).toMatchObject({ status: "idle", reason: "Not running" });
   });
   it("does not launch missing sessions or inspect root and login terminals", async () => {
     const store = new InMemorySpaceStore();
@@ -176,6 +185,30 @@ describe("dashboard native activity", () => {
     expect(details[panes[1]!.id]).toMatchObject({ modelId: "gpt-6-astra" });
     expect(details[panes[1]!.id]).not.toHaveProperty("requestedModelId");
   });
+  it("recognizes a current OpenCode Gateway refusal from native data or the error above its composer", async () => {
+    const session = { sessionId: "cli_session:dana", runtimeId: "cli:opencode" } as never;
+    const error = "Error: No accounts are available in Space Gateway.";
+    let screen = `${error}\nBuild · Claude Sonnet 4.6 (Amazon Bedrock) · 1m 23s\n┃ Build · Claude Sonnet 4.6 (Amazon Bedrock) low`;
+    let messages: unknown[] = [];
+    const read = createCliDashboardActivityReader({ screenText: async () => screen, openCode: async () => ({ busy: false, messages: async () => messages }),
+      codexTurn: async () => ({ status: "PENDING" }), geminiTurns: async () => null, claude: async () => null });
+    expect(await read(session)).toMatchObject({ reason: "Run failed", source: "screen", error: error.slice(7) });
+    messages = [{ info: { role: "assistant", finish: "stop", time: { created: 1, completed: 2 } } }];
+    expect(await read(session)).toMatchObject({ status: "done", source: "native" });
+    messages = [];
+    screen = `${error}\nThat was the previous error. The task is complete.\nBuild · Claude`;
+    expect(await read(session)).toMatchObject({ status: "idle" });
+    messages = [{ info: { role: "assistant", providerID: "space-gateway-azure", modelID: "gpt-test", time: { created: 3 },
+      error: { name: "APIError", data: { code: "no_accounts", message: "Service unavailable" } } } }];
+    expect(await read(session)).toMatchObject({ reason: "Run failed", source: "native", modelId: "space-gateway-azure/gpt-test", error: error.slice(7), quota: true });
+    // The error's type says quota, never its words.
+    const failedWith = (name: string) => [{ info: { role: "assistant", time: { created: 4 }, error: { name, data: { message: "The credit limit field is not valid." } } } }];
+    messages = failedWith("provider.quota");
+    expect(await read(session)).toMatchObject({ reason: "Run failed", quota: true });
+    messages = failedWith("provider.invalid-request");
+    expect(await read(session)).not.toHaveProperty("quota");
+  });
+
   it("resolves Codex, Gemini, OpenCode and screen-only CLIs with native state first", async () => {
     const session = (runtimeId: string) => ({ sessionId: `cli_session:${runtimeId.slice(4)}`, runtimeId, paneId: "pane:x" }) as never;
     const screens = { RUNNING: "⠋ Working (3s · esc to interrupt)", IDLE: "› Ask anything", WAITING_FOR_INPUT: "Allow once?  Allow always?", UNKNOWN: "" };
@@ -470,6 +503,18 @@ describe("dashboard native activity", () => {
     const detail = await read({ sessionId: "cli_session:gemini", runtimeId: "cli:gemini", paneId: "pane:emma" } as never);
     expect(detail).toMatchObject({ status: "waiting", reason: "Usage limit", resetsAt: new Date(now + (153 * 60 + 22) * 60_000).toISOString() });
     expect(waitsForQuota(detail)).toBe(true);
+  });
+  it("reads Codex's wrapped \"Try again at <UTC>\" 429 as the usage limit's reset (Alex/Andy 16/12: no reset, so resume() never told it to continue)", async () => {
+    const read = createCliDashboardActivityReader({
+      screenText: async () => "■ exceeded retry limit, last status: 429 Too Many\nRequests, request id: req_x. Try again at\n2026-12-16 15:29:46 UTC.\n\n› Ask Codex to do anything",
+      codexTurn: async () => ({ status: "COMPLETED", usageLimit: true, lastActivityAtMs: Date.parse("2026-12-16T15:29:00.000Z") }), openCode: vi.fn(), claude: vi.fn(), geminiTurns: vi.fn()
+    }, () => Date.parse("2026-12-16T15:29:10.000Z"));
+    const detail = await read({ sessionId: "cli_session:andy", runtimeId: "cli:codex", paneId: "pane:andy" } as never);
+    expect(detail).toMatchObject({ status: "waiting", reason: "Usage limit", resetsAt: "2026-12-16T15:29:46.000Z" });
+    // 17/12: the same 429 on the Azure profile is Azure's TPM throttle, continued as an API error, never a wait on the Codex accounts' quota.
+    const azure = await read({ sessionId: "cli_session:hugo", runtimeId: "cli:codex", paneId: "pane:hugo", accountProfileId: "space-gateway-azure" } as never);
+    expect(azure).toMatchObject({ status: "waiting", reason: "API error" });
+    expect(waitsForQuota(azure)).toBe(false);
   });
   it("shows Done for screen-only CLIs once a watched turn goes quiet, and when each state began", async () => {
     let clock = Date.parse("2026-10-12T08:00:00.000Z");

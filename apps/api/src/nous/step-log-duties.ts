@@ -1,7 +1,8 @@
+import type { NousCopilot, NousDecision, Pane } from "@space/contracts";
 import { lastSpacePromptAt } from "../space-prompts.js";
-import { nousMovesItem } from "./copilot-round.js";
+import { nousMovesItem, nousOpenItems } from "./copilot-round.js";
 import { activeStepLog } from "./step-log.js";
-import type { NousToolContext, NousToolOutcome } from "./tool-deps.js";
+import type { NousCopilotItem, NousToolContext, NousToolOutcome } from "./tool-deps.js";
 import { markTurnOpened, noteTurnPanes, openWhileBriefHeld } from "./turn-opened-panes.js";
 
 /**
@@ -10,10 +11,28 @@ import { markTurnOpened, noteTurnPanes, openWhileBriefHeld } from "./turn-opened
  * by their turn id). Refs, ids, states and dates only: never a prompt, brief or answer text. Read by `space-nous-step-log.mjs --coverage`.
  */
 type Step = [string, Record<string, unknown>];
-const COPILOT_LINE = /^(MAIL|MARKETING|FREELANCE|JOB|DESIGN|APP_STUDIO|VIDEO|SECURITY|MONITORING) (\S+) \[[^\]]*\](?: pane (pane:\S+?))?:/gm;
+// format: id-prefix
+const COPILOT_LINE = /^(MAIL|MARKETING|FREELANCE|JOB|DESIGN|APP_STUDIO|VIDEO|SECURITY|MONITORING|ENGINEER) (\S+) \[[^\]]*\](?: pane (pane:\S+?))?:/gm;
+const COPILOT_KIND_BY_MODE: Partial<Record<Pane["mode"], NousCopilot>> = {
+  MAIL_COPILOT: "MAIL", MARKETING_COPILOT: "MARKETING", FREELANCE_COPILOT: "FREELANCE", JOB_APPLY: "JOB", DESIGN: "DESIGN",
+  APP_STUDIO: "APP_STUDIO", VIDEO: "VIDEO", SECURITY_COPILOT: "SECURITY", MONITORING_COPILOT: "MONITORING", ENGINEER_COPILOT: "ENGINEER"
+};
+const DUTY_ONLY_META = new WeakSet<Record<string, unknown>>();
+const dutyMeta = (meta: Record<string, unknown>) => { DUTY_ONLY_META.add(meta); return meta; };
+/** Step log 20/12 (RED copilot MAIL/MONITORING): state/brief/control by pane label logged copilot:null, invisible to A4; attach the resolved pane's typed kind and id. */
+export const copilotPaneMeta = (pane: Pick<Pane, "id" | "mode">): Record<string, unknown> => dutyMeta({
+  ...(COPILOT_KIND_BY_MODE[pane.mode] ? { copilot: COPILOT_KIND_BY_MODE[pane.mode] } : {}), paneId: pane.id
+});
+/** Step log 20/12: cached sinceLastRead ("Unchanged") space_copilot_items wiped open to {}; keep the typed open counts and pane map in meta. */
+export const copilotItemsMeta = (items: readonly Pick<NousCopilotItem, "copilot" | "kind" | "id" | "paneId">[], openDecisions: readonly Pick<NousDecision, "action">[]): Record<string, unknown> => dutyMeta({
+  copilotOpen: nousOpenItems(items, openDecisions).reduce<Record<string, number>>((by, item) => ({ ...by, [item.copilot]: (by[item.copilot] ?? 0) + 1 }), {}),
+  copilotPanes: Object.fromEntries(items.filter((item) => item.paneId).map((item) => [item.paneId!, item.copilot]))
+});
 // The pool a pane model id draws on (quota-handover.ts quotaPool's names); 1/12 "claude:opus" and "space-gateway-claude/…" read as codex (false RED).
 // shortcut: by model id only (the step has no pane runtime), so a Claude model on an Antigravity pane reads claude; pass the runtime if that case shows up.
+// format: id-prefix
 const modelPool = (id: string) => /^space-gateway-claude[/:]/i.test(id) ? "anthropic" : /^claude[-:]/i.test(id) ? "claude"
+  // format: id-prefix
   : /^gemini[-:]/i.test(id) ? "gemini" : /^(gpt-|o[1-9]|codex)/i.test(id) ? "codex" : null;
 const cut = (value: unknown) => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 160) : undefined;
 
@@ -37,22 +56,34 @@ export function dutySteps(name: string, args: Record<string, unknown>, ctx: Pick
     case "space_send_to_pane": return [["pane.prompted", { ...base, room: args.room, panes: args.panes ?? (args.pane === undefined ? undefined : [args.pane]),
       ...(ctx.piece ? { piece: ctx.piece } : {}), ...(outcome.ok ? {} : { reason: result }) }]];
     case "space_goal_update": return [["goal", { ...base, goal: args.goal, progress: args.progress ?? null }]];
-    case "space_programs": return args.action === "list" || args.action === "read" ? [] : [["program", { ...base, action: args.action, ...programFields(args) }]];
+    case "space_programs": return args.action === "list" || args.action === "read" || args.action === "runway" ? [] : [["program", { ...base, action: args.action, ...programFields(args) }]];
+    // Step log 20/12 (RED copilot MAIL): copilot reviews/rules/campaigns only move through space_ask_operator COPILOT, so count it as an A4 exchange.
+    case "space_ask_operator": {
+      const action = args.action && typeof args.action === "object" ? args.action as Record<string, unknown> : null;
+      return action?.type === "COPILOT" && typeof action.copilot === "string"
+        ? [["copilot", { ...base, action: "decide", copilot: action.copilot, room: null, pane: typeof action.paneId === "string" ? action.paneId : null }]] : [];
+    }
     default: break;
   }
   if (name.startsWith("space_copilot_")) {
-    const items = name === "space_copilot_items" && outcome.ok ? [...result.matchAll(COPILOT_LINE)] : [];
-    return [["copilot", { ...base, action: name.slice("space_copilot_".length), copilot: args.copilot ?? null, room: args.room ?? null, pane: args.pane ?? null,
+    const meta = outcome.meta;
+    const typedOpen = name === "space_copilot_items" && outcome.ok && meta?.copilotOpen && typeof meta.copilotOpen === "object"
+      ? { open: meta.copilotOpen as Record<string, number>, panes: (meta.copilotPanes && typeof meta.copilotPanes === "object" ? meta.copilotPanes : {}) as Record<string, string> } : null;
+    const items = name === "space_copilot_items" && outcome.ok && !typedOpen ? [...result.matchAll(COPILOT_LINE)] : [];
+    return [["copilot", { ...base, action: name.slice("space_copilot_".length),
+      copilot: args.copilot ?? (typeof meta?.copilot === "string" ? meta.copilot : null), room: args.room ?? null,
+      pane: (typeof meta?.paneId === "string" ? meta.paneId : null) ?? args.pane ?? null,
       // The A4 check's open items: the ones only the operator moves are not Nous's to answer (copilot-round.ts).
-      ...(name === "space_copilot_items" ? { open: items.filter(([, copilot, kind]) => nousMovesItem(copilot!, kind!)).reduce<Record<string, number>>((by, [, copilot]) => ({ ...by, [copilot!]: (by[copilot!] ?? 0) + 1 }), {}),
+      ...(name === "space_copilot_items" ? typedOpen ?? { open: items.filter(([, copilot, kind]) => nousMovesItem(copilot!, kind!)).reduce<Record<string, number>>((by, [, copilot]) => ({ ...by, [copilot!]: (by[copilot!] ?? 0) + 1 }), {}),
         panes: Object.fromEntries(items.filter(([, , , pane]) => pane).map(([, copilot, , pane]) => [pane, copilot])) } : {}) }]];
   }
   // Mail campaigns are the marketing program's pipeline: each draft, check, submit, approve or resume is its act.
-  if (/^space_mail_campaign_(draft|lab|submit|approve|resume)$/.test(name)) return [["program", { ...base, action: name.slice("space_mail_campaign_".length),
+  if (CAMPAIGN_ACTS.has(name)) return [["program", { ...base, action: name.slice("space_mail_campaign_".length),
     page: "marketing", program: args.campaign ?? "new campaign" }]];
   return [];
 }
 
+const CAMPAIGN_ACTS = new Set(["draft", "lab", "submit", "approve", "resume"].map((act) => `space_mail_campaign_${act}`));
 function programFields(args: Record<string, unknown>) {
   const entry = (args.entry && typeof args.entry === "object" ? args.entry : {}) as Record<string, unknown>;
   const reapply = (entry.reapply && typeof entry.reapply === "object" ? entry.reapply : {}) as Record<string, unknown>;
@@ -74,5 +105,6 @@ export const withDutySteps = (execute: (name: string, args: unknown, ctx: NousTo
     try {
       for (const [step, details] of dutySteps(name, args, ctx, outcome)) activeStepLog(ctx.owner, step, details);
     } catch { /* the step log never fails a call */ }
+    if (outcome.meta && DUTY_ONLY_META.has(outcome.meta)) { const { meta: _dutyMeta, ...clean } = outcome; return clean; }
     return outcome;
   };

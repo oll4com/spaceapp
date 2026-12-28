@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { clearIdleClaudeSession, cliPromptNotReady, noteSpaceWorkPrompt, rememberSpaceTyped, spaceTypedDraft, spaceTypedTexts, submitCliPrompt } from "../src/cli-prompt-submit.js";
 import { NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT } from "../src/nous/save-request.js";
-import { roomComposerNotReady, roomComposerShowsOnly } from "../src/room-terminal-screen.js";
+import { roomComposerNotReady, roomComposerShowsOnly } from "../src/cli-adapters/screen.js";
 import { lastSpacePromptAt } from "../src/space-prompts.js";
 
 const rule = "─".repeat(60);
@@ -73,7 +73,7 @@ describe("typing a prompt into a CLI pane", () => {
   it("fails instead of reporting a prompt sent that stays a draft", async () => {
     const cli = terminal(empty, draft(kickoff));
     await expect(submitCliPrompt(cli, "cli_session:1", kickoff, "trace:1", "trace:1:kickoff", { delayMs: 0 }))
-      .rejects.toThrow(/unsent draft/);
+      .rejects.toMatchObject({ holdCode: "DRAFT_LEFT" });
     expect(cli.typed.filter((data) => data === "\r")).toHaveLength(4);
   });
 
@@ -190,21 +190,40 @@ describe("typing a prompt into a CLI pane", () => {
     await submitCliPrompt(cli, "cli_session:1", kickoff, "trace:1", "trace:1:kickoff", { delayMs: 0 });
     expect(cli.typed.filter((data) => data === "\r")).toHaveLength(1);
   });
+
+  it("drops a session whose texts are all past 24 hours when Space types into another", () => {
+    rememberSpaceTyped("cli_session:ended", "old task", 1_000);
+    rememberSpaceTyped("cli_session:live", "new task", 1_000 + 86_400_000);
+    // Read back at the old time: kept, it would still show "old task".
+    expect(spaceTypedTexts("cli_session:ended", 1_000)).toEqual([]);
+    expect(spaceTypedTexts("cli_session:live", 1_000 + 86_400_000).map(({ text }) => text)).toEqual(["new task"]);
+  });
 });
 
 // Plan clipboard:qH5emwVaV6yO step 4: new copilot work starts a fresh Claude session, never over a draft, a working CLI or another CLI.
 describe("a fresh Claude session before new copilot work", () => {
   const claude = { runtimeId: "cli:claude", sessionId: "cli_session:fresh" };
-  it("types /clear at an idle empty Claude prompt and waits for the empty prompt again", async () => {
-    const cli = terminal(empty, empty, empty, "Clearing conversation…", empty);
+  // Operator 19/12: a new run keeps a summary of the conversation (/compact) and its kickoff waits out the compaction.
+  it("types /compact at an idle empty Claude prompt and waits until the compaction is done", async () => {
+    const working = ["✻ Compacting conversation… (esc to interrupt)", empty].join("\n");
+    const cli = terminal(empty, empty, empty, working, working, empty);
     expect(await clearIdleClaudeSession(cli, claude, "trace:f", "k:f", { delayMs: 0 })).toBe(true);
-    expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
-    expect(cli.observeRoomScreenUndimmed).toHaveBeenCalledTimes(5);
+    expect(cli.typed).toEqual(["\u001b[200~/compact\u001b[201~", "\r"]);
+    expect(cli.observeRoomScreenUndimmed).toHaveBeenCalledTimes(6);
   });
-  it("clears an idle Codex prompt the same way", async () => {
+  it("compacts an idle Codex prompt the same way; forget types /clear", async () => {
     const cli = terminal(empty, empty, empty);
     expect(await clearIdleClaudeSession(cli, { ...claude, runtimeId: "cli:codex" }, "trace:f", "k:f", { delayMs: 0 })).toBe(true);
-    expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
+    expect(cli.typed).toEqual(["\u001b[200~/compact\u001b[201~", "\r"]);
+    const job = terminal(empty, empty, empty);
+    expect(await clearIdleClaudeSession(job, claude, "trace:f", "k:f", { delayMs: 0, forget: true })).toBe(true);
+    expect(job.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
+  });
+  it("clears an idle Antigravity prompt, the second Enter picking /clear from its menu", async () => {
+    const agy = "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)";
+    const cli = terminal(agy, agy, "> /clear", agy, agy);
+    expect(await clearIdleClaudeSession(cli, { ...claude, runtimeId: "cli:gemini" }, "trace:f", "k:f", { delayMs: 0 })).toBe(true);
+    expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r", "\r"]);
   });
   it("leaves a draft, a working CLI and other CLIs alone", async () => {
     for (const [session, screen] of [[claude, draft("operator words")], [claude, ["✻ Working… (esc to interrupt)", empty].join("\n")],
@@ -213,5 +232,10 @@ describe("a fresh Claude session before new copilot work", () => {
       expect(await clearIdleClaudeSession(cli, session, "trace:f", "k:f", { delayMs: 0 })).toBe(false);
       expect(cli.typed).toEqual([]);
     }
+  });
+  it("fails a required clear instead of typing the kickoff onto the old conversation (20/12 Job Copilot resume)", async () => {
+    const cli = terminal(draft("operator words"));
+    await expect(clearIdleClaudeSession(cli, claude, "trace:f", "k:f", { delayMs: 0, forget: true, required: true })).rejects.toThrow("could not be cleared");
+    expect(cli.typed).toEqual([]);
   });
 });

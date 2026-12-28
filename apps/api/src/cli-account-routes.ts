@@ -38,7 +38,7 @@ export function registerCliAccountRoutes(app: FastifyInstance, options: {
   store: SpaceStore;
   cliRuntimeVisibility: CliRuntimeVisibilityPolicy;
   routeOptions: Pick<RouteShorthandOptions, "config">;
-  openCliLogin: (request: FastifyRequest, roomId: string, runtimeId: string) => Promise<CliLoginResponse>;
+  openCliLogin: (request: FastifyRequest, roomId: string, runtimeId: string, paneId?: string) => Promise<CliLoginResponse>;
   gatewayCliAccounts?: Pick<GatewayCliAccounts, "gatewayProfile">;
   cliAccountBalancer?: Pick<CliAccountBalancer, "balance">;
 }) {
@@ -243,6 +243,6 @@ export function registerCliAccountRoutes(app: FastifyInstance, options: {
   app.post("/api/rooms/:id/cli-login", defaultRouteRateLimitOptions, async (request) => {
     const params = parseQuery(idParamSchema, request.params);
     const input = parseBody(cliLoginRequestSchema, request.body ?? {});
-    return openCliLogin(request, params.id, input.runtimeId);
+    return openCliLogin(request, params.id, input.runtimeId, input.paneId);
   });
 }

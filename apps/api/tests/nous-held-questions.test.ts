@@ -3,8 +3,10 @@ import type { SpaceNotification } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
 import { createNousService, toolSubjects, type NousRunner, type NousServiceDeps } from "../src/nous/service.js";
 import { heldCardLine, heldQuestionItem, heldQuestionRecall, renderHeldQuestions } from "../src/nous/copilot-questions.js";
+import { memoryEntries } from "../src/nous/operator-facts.js";
 import { itemActed, type NousTurnAct, type NousTurnItem } from "../src/nous/turn-items.js";
 import { askLines } from "../src/nous/daily-review.js";
+import { NOUS_RETRIEVED_SECTION_CHARS } from "../src/nous/retrieval.js";
 
 // Plan clipboard:7L5KyWp3kQsP step 1 (goal ee5a573e): no copilot question held for Nous is lost by a Nous turn.
 const owner = "user:operator";
@@ -95,9 +97,12 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
 
   it("folds the Woken-again line into the inbox batch while the refusal line still runs in seconds (operator yes 28/11, needs-decision 62392)", async () => {
     const f = fixture([async () => ({ text: "Here is your answer.", isError: false }),
-      async () => ({ text: "Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", isError: false }),
+      async (input, service) => {
+        await service.callTool(owner, input.turnId, "space_reply_now", { text: "Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", claims: [{ kind: "operator-refusal", what: "τα τεστ της NVIDIA" }] }, "toolu_reply");
+        return { text: "Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", isError: false };
+      },
       async (input, service) => { await service.callTool(owner, input.turnId, "space_copilot_answer", answer, "toolu_answer"); return { text: "NOTHING_NEW", isError: false }; }],
-    { limits: { inboxDebounceMs: 60_000 } });
+    { limits: { inboxDebounceMs: 60_000, urgentAfterTurnMs: 0 } });
     const reasons = () => f.requests.map((request) => request.reason);
     await f.service.send(owner, "πώς πάμε;");
     await vi.waitFor(() => expect(reasons()).toEqual(["OPERATOR"]), { timeout: 8_000 });
@@ -176,7 +181,7 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
       { source: "Job Copilot memory", id: "jobmem:S60Ur8lh8uZK", key: "grades", text: "Never ask for GPA or grades: skip the field.", updatedAt: "2026-10-20T00:00:00.000Z" },
       { source: "Freelance Copilot memory", id: "flmem:other0001", key: "gpa", text: "Another copilot's memory.", updatedAt: "2026-10-20T00:00:00.000Z" }
     ]);
-    const memory = await heldQuestionRecall(card, { copilot, space: async () => space });
+    const memory = await heldQuestionRecall(card, { copilot, space: async () => memoryEntries(space) });
     expect(copilot).toHaveBeenCalledWith(expect.stringContaining("gpa"));
     expect(memory).toEqual(['jobmem:S60Ur8lh8uZK "grades" → Never ask for GPA or grades: skip the field.',
       'space_memory:grades0001 "Job applications never give grades" → Never give a GPA or any grade on an application: skip the field or write N/A.']);
@@ -194,6 +199,16 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
     const text = renderHeldQuestions([{ card: first }, { card: second }], at);
     expect(text.split("Never give a GPA").length).toBe(2);
     expect(text).toContain("memory holds: space_memory:grades0001 (whole above); 1 more match");
+  });
+
+  it("shows every held card but prints their memory whole only within the section's budget, naming the rest by id (live 14/12)", () => {
+    const entry = (n: number) => `space_memory:big${n} "Rule ${n}" → ${"x".repeat(5_000)}`;
+    const cards = Array.from({ length: 10 }, (_, i) => ({ card: { ...card, id: `notification:many${i}`, payload: { ...card.payload, recall: [entry(i * 2), entry(i * 2 + 1)] } } as SpaceNotification }));
+    const text = renderHeldQuestions(cards, at);
+    expect(cards.every(({ card: held }) => text.includes(held.id))).toBe(true);
+    expect(text.split("x".repeat(5_000)).length - 1).toBe(3);
+    expect(text).toContain("space_memory:big19 (space_memory_recall reads it)");
+    expect(text.length).toBeLessThan(NOUS_RETRIEVED_SECTION_CHARS + 10_000);
   });
 
   it("counts in the daily REVIEW the held questions answered within their hour against those escalated, and agents' cards without checked (step 5)", () => {
@@ -221,5 +236,31 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
       "- Copilot questions held for you: 4; answered within their hour: 1; escalated to the operator: 2 (after the hold 1, on your cards 1); later or still waiting: 1",
       "- Agents' and copilots' needs-you cards: 4; without \"Checked first\": 2 (Dana needs you; Mail Copilot needs you)"
     ]);
+  });
+});
+
+describe("held copilot questions and the Nous lanes (plan clipboard:CHtRG1NBudx_ 3.1)", () => {
+  const lanes = (on: string[]) => ({ lanes: { on: async () => new Set(on), load: async () => "CALM" } }) as unknown as Partial<NousServiceDeps>;
+  it("go to the Copilot Desk while it is on: its turn shows them, Nous's turns neither show nor count them", async () => {
+    const f = fixture([async (input, service) => { await service.callTool(owner, input.turnId, "space_copilot_answer", answer, "toolu_desk"); return { text: "NOTHING_NEW", isError: false }; }], lanes(["copilot-desk"]));
+    await f.arrive();
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]), { timeout: 15_000 });
+    await f.service.idle(owner);
+    expect(f.requests[0]!.prompt).toContain("## Copilot questions held for you (answer now)");
+    expect(f.service.questionShown(owner, card.id)).toBe(1);
+    await f.service.notice(owner, "request-waits:r1", "A request waits 3 min", undefined, { soonMs: 0 });
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE", "INBOX"]), { timeout: 15_000 });
+    await f.service.idle(owner);
+    expect(f.requests[1]!.prompt).not.toContain("Copilot questions held for you");
+    expect(f.service.questionShown(owner, card.id)).toBe(1);
+  });
+
+  it("stay Nous's while only the Pane Steward is on: the Steward's turn neither shows nor counts them", async () => {
+    const f = fixture([], lanes(["pane-steward"]));
+    await f.service.notice(owner, "finished:pane:a1", "Finished pane Andy (pane:a1) · DONE: tests green", undefined, { soonMs: 0 });
+    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["LANE"]), { timeout: 15_000 });
+    await f.service.idle(owner);
+    expect(f.requests[0]!.prompt).not.toContain("Copilot questions held for you");
+    expect(f.service.questionShown(owner, card.id)).toBe(0);
   });
 });

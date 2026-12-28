@@ -1,4 +1,4 @@
-import { Cpu, Grid2X2, Keyboard, PanelTopOpen, PanelsTopLeft, Plus, SlidersHorizontal, Sparkles } from "./app-icons.js";
+import { Bot, Cpu, Film, Grid2X2, Keyboard, PanelTopOpen, PanelsTopLeft, Plus, SlidersHorizontal, Sparkles, Star, Wrench } from "./app-icons.js";
 import type { IconToolbarAction } from "../../icon-toolbar.js";
 
 export const workspaceCategories = [
@@ -36,6 +36,17 @@ const railActionColors: Record<string, string> = {
   docks: "var(--rail-docks-color, #f59e0b)"
 };
 
+// The Create menu; the CLI list follows "Most used". An action no other section names is a tool.
+export const createSections = [
+  { id: "frequent", label: "Most used", icon: Star, actionIds: ["add-chat", "add-browser", "add-files"] },
+  { id: "copilots", label: "Copilots", icon: Bot, actionIds: ["add-jobs", "add-mail", "add-marketing", "add-freelance", "add-security", "add-monitoring", "add-engineer", "add-custom-agent"] },
+  { id: "tools", label: "Tools", icon: Wrench, actionIds: [] as string[] },
+  { id: "media", label: "Media", icon: Film, actionIds: ["add-design", "add-video", "add-youtube", "add-live"] }
+];
+export function createSectionId(id: string): string {
+  return createSections.find(section => section.actionIds.includes(id))?.id ?? "tools";
+}
+
 export function workspaceActionCategory(id: string): WorkspaceCategory {
   if (id.startsWith("add-") || id === "create") return "create";
   if (["pane-layout", "pane-span-all", "font-down"].includes(id)) return "layout";
@@ -61,7 +72,6 @@ export function workspaceActionCategory(id: string): WorkspaceCategory {
       "benchmark",
       "token-usage",
       "server-restart",
-      "system-analytics",
       "system-services",
       "setup-connections",
       "help",
@@ -90,7 +100,7 @@ const labels: Record<string, string> = {
   "surface-source-control": "Source Control",
   "surface-health": "Health", "surface-streaming": "Streaming", "memory-workspace": "Memory", "space-gateway": "Space Gateway",
   "add-files": "File Manager", "add-demos": "Demo Projects", "add-jobs": "Job Copilot", "add-mail": "Mail Copilot", "add-marketing": "Marketing Copilot", "add-freelance": "Freelance Copilot", "add-design": "Design", "add-app-studio": "App Studio", "add-video": "Video", "add-security": "Security Copilot", "add-monitoring": "Monitoring Copilot", "add-engineer": "Engineer Copilot", "add-empty-slots": "Empty slots",
-  "system-analytics": "System analytics", "system-services": "System services", "system-resources": "System resources",
+  "system-services": "System services", "system-resources": "System resources",
   "pane-layout": "Pane layout", "font-down": "Text size", "resources": "Resources", "workspace-room": "Room",
   "desktop-displays": "Displays", "room-toolbar": "Room toolbar",
   "resource-indicators": "Resource indicators", "cli-floats": "CLI controls", "sensitive-data": "Hide sensitive data",

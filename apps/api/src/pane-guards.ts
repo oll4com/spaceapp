@@ -1,5 +1,5 @@
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
-import type { Event, Pane, PaneBrowserSession, PaneCliSession } from "@space/contracts";
+import { withHoldCode, type Event, type Pane, type PaneBrowserSession, type PaneCliSession } from "@space/contracts";
 import type { FastifyRequest } from "fastify";
 import { spaceControlInvokeHeader } from "./space-control-token.js";
 
@@ -34,6 +34,12 @@ export class PaneClosedConflictError extends SpaceConflictError {}
 export class PaneCloseRefusedError extends SpaceConflictError {
   constructor(message: string, readonly details: Record<string, unknown>, readonly code: "PANE_HAS_SCHEDULED_POSTS" | "PANE_WAITS_FOR_OPERATOR" = "PANE_HAS_SCHEDULED_POSTS") { super(message); }
 }
+/** The operator's own hands: neither an agent's broker session nor Space Control's in-process call (Nous, the Room Agent, Dots). */
+export const operatorHands = (request: FastifyRequest) => !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;
+/** Operator 23/12: a reopened pane is yellow only when the operator reopened it; Nous's and agents' panes keep their color among themselves. */
+export const reopenedColor = (color: Pane["categoryColor"], requestId: string, byOperator = false): Pane["categoryColor"] =>
+  byOperator ? (color === "blue" || color === "purple" ? "yellow" : color)
+    : color !== "yellow" ? color : requestId.startsWith("nous:") ? "blue" : "purple";
 /** `?force=true` counts only from the operator's own hands: never an agent's broker or proof session, never Space Control's in-process call. */
 export const operatorForce = (request: FastifyRequest) => (request.query as { force?: unknown } | undefined)?.force === "true"
   && Boolean(request.user) && !request.user?.brokerScope && !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;
@@ -93,7 +99,7 @@ export function assertNormalCliSession(session: PaneCliSession): void {
 export async function getActiveBrowserSessionForPane(store: SpaceStore, pane: Pane): Promise<PaneBrowserSession> {
   const session = await store.getActivePaneBrowserSession(pane.id);
   if (!session || !session.isActive || session.status === "CLOSED") {
-    throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+    throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
   }
   return session;
 }

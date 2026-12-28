@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InMemorySpaceStore } from "@space/runtime";
-import { defaultUserSettings } from "@space/contracts";
+import { defaultUserSettings, ownerChosenTimeZone } from "@space/contracts";
 import { PostgresSpaceStore, type PgClientLike } from "../src/index.js";
 import { parseStoredUserSettings } from "../src/space-store.js";
 
@@ -54,7 +54,7 @@ describe("User settings store", () => {
     const store = new InMemorySpaceStore();
     const settings = store.getUserSettings("user:alice");
     expect(settings.uiTheme).toBe(defaultUserSettings.uiTheme);
-    expect(settings.dateTime.timeZone).toBe("Asia/Bangkok");
+    expect(settings.dateTime.timeZone).toBe("UTC"); // 6561e1f015: a new user's default zone is UTC
     expect(settings.suppressNotifications).toBe(false);
   });
 
@@ -70,13 +70,27 @@ describe("User settings store", () => {
     expect(aliceSettings.uiTheme).toBe("classic");
     expect(aliceSettings.suppressNotifications).toBe(true);
     expect(aliceSettings.dateTime.timeFormat).toBe("12h");
-    expect(aliceSettings.dateTime.timeZone).toBe("Asia/Bangkok");
+    expect(aliceSettings.dateTime.timeZone).toBe("UTC");
 
     // Bob has defaults
     const bobSettings = store.getUserSettings("user:bob");
     expect(bobSettings.uiTheme).toBe("modern");
     expect(bobSettings.suppressNotifications).toBe(false);
     expect(bobSettings.dateTime.timeFormat).toBe("24h");
+  });
+
+  it("marks the zone chosen only when an update changes it, so a chosen UTC differs from the default (both stores)", async () => {
+    for (const store of [new InMemorySpaceStore(), new PostgresSpaceStore(new FakeUserSettingsPgClient())]) {
+      const owner = "user:operator";
+      // The web sends the whole dateTime group on any date setting: an unchanged default zone is no choice.
+      await store.updateUserSettings(owner, { dateTime: { timeZone: "UTC", timeFormat: "12h" } });
+      expect(ownerChosenTimeZone(await store.getUserSettings(owner))).toBeNull();
+      await store.updateUserSettings(owner, { dateTime: { timeZone: "Europe/Athens" } });
+      await store.updateUserSettings(owner, { dateTime: { timeZone: "UTC" } });
+      await store.updateUserSettings(owner, { dateTime: { timeFormat: "24h" } });
+      expect((await store.getUserSettings(owner)).dateTime).toMatchObject({ timeZone: "UTC", timeZoneChosen: true, timeFormat: "24h" });
+      expect(ownerChosenTimeZone(await store.getUserSettings(owner))).toBe("UTC");
+    }
   });
 
   it("persists and reads user settings via PostgresSpaceStore", async () => {

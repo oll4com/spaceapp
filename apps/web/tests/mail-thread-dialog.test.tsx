@@ -33,6 +33,16 @@ describe("MailThreadDialog actions", () => {
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+  it("marks an unread mail read when it opens here, and leaves a read one alone (17/12)", async () => {
+    const { unmount } = render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    await screen.findByText("Please find the invoice.");
+    expect(apiMock.modifyMailThread).not.toHaveBeenCalled();
+    unmount();
+    apiMock.mailThread.mockResolvedValue({ thread: { account: "me@gmail.com", threadId: "t1", subject: "Invoice", messages: [{ ...message, unread: true }] } });
+    render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    await waitFor(() => expect(apiMock.modifyMailThread).toHaveBeenCalledWith("pane:mail00001", "t1", { account: "me@gmail.com", action: "read" }));
+  });
+
   it("maximizes, restores and remembers the choice", async () => {
     const { unmount } = render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
     await screen.findByText("Please find the invoice.");
@@ -222,16 +232,23 @@ describe("MailThreadDialog actions", () => {
 
   it("waits quietly through a Gmail rate limit and loads the mail on a retry", async () => {
     vi.useFakeTimers();
-    apiMock.mailThread.mockRejectedValueOnce(Object.assign(new Error("CONFLICT: me@gmail.com: Gmail rate limit reached (rateLimitExceeded: Quota exceeded); try again in a minute."), { status: 409 }));
+    apiMock.mailThread.mockRejectedValueOnce(Object.assign(new Error("GMAIL_RATE_LIMITED: me@gmail.com: Gmail rate limit reached (rateLimitExceeded: Quota exceeded); try again in a minute."), { code: "GMAIL_RATE_LIMITED", status: 429 }));
     render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(screen.getByRole("status", { hidden: true }).textContent).toBe("Loading… (Gmail asks for a short wait)");
-    expect(screen.queryByText(/rateLimitExceeded|CONFLICT/)).toBeNull();
+    expect(screen.queryByText(/rateLimitExceeded|GMAIL_RATE_LIMITED/)).toBeNull();
     expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
     expect(apiMock.mailThread).toHaveBeenCalledTimes(1);
     await act(async () => { vi.advanceTimersByTime(2_000); await Promise.resolve(); await Promise.resolve(); });
     expect(apiMock.mailThread).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Please find the invoice.")).toBeTruthy();
+  });
+
+  it("waits only for a rate limit, never for a refusal that merely says so", async () => {
+    apiMock.mailThread.mockRejectedValueOnce(Object.assign(new Error("CONFLICT: Subject \"rate limit\" was changed"), { code: "CONFLICT", status: 409 }));
+    render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    expect((await screen.findByRole("alert", { hidden: true })).textContent).toContain("The mail could not be loaded.");
+    expect(apiMock.mailThread).toHaveBeenCalledTimes(1);
   });
 
   it("honors the server's Retry-After, then after the retries says so in words with Retry and Open in Gmail", async () => {

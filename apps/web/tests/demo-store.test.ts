@@ -44,7 +44,6 @@ import {
   storageReadinessSchema,
   systemAnalyticsCliSessionsResponseSchema,
   systemAnalyticsModelsResponseSchema,
-  systemAnalyticsOverviewResponseSchema,
   systemAnalyticsProcessesResponseSchema,
   systemAnalyticsResourcesResponseSchema,
   telegramIntegrationStatusSchema,
@@ -197,6 +196,9 @@ describe("Space deterministic demo store", () => {
 
     const session = await store.api.sendAgentMessage(chat.id, "Run production deploy");
     expect(session.messages.at(-1)?.content).toBe(DEMO_LOCAL_REPLY);
+    // The feed sorts by createdAt then id: the new messages must sort after every older one.
+    const sorted = [...session.messages].sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || a.id.localeCompare(b.id));
+    expect(sorted.map((m) => m.id)).toEqual(session.messages.map((m) => m.id));
   });
 
   it("returns contract-valid deterministic toolbar metrics", async () => {
@@ -210,13 +212,11 @@ describe("Space deterministic demo store", () => {
 
   it("returns contract-valid global system analytics fixtures", async () => {
     const store = new DemoStore();
-    const overview = await store.api.systemAnalyticsOverview("1h");
     const models = await store.api.systemAnalyticsModels("7d");
     const resources = await store.api.systemAnalyticsResources("30d");
     const processes = await store.api.systemAnalyticsProcesses({ sort: "cpu" });
     const sessions = await store.api.systemAnalyticsCliSessions("10m");
 
-    expect(systemAnalyticsOverviewResponseSchema.parse(overview)).toEqual(overview);
     expect(systemAnalyticsModelsResponseSchema.parse(models)).toEqual(models);
     expect(systemAnalyticsResourcesResponseSchema.parse(resources)).toEqual(resources);
     expect(systemAnalyticsProcessesResponseSchema.parse(processes)).toEqual(processes);
@@ -636,4 +636,21 @@ it("moves a restored Dot session without sharing messages with its previous pane
   const legacyReload = new DemoStore(); legacyReload.restoreSnapshot(JSON.stringify(legacy));
   expect((await legacyReload.api.agentSession(source.id)).binding.sessionId).not.toBe(moved.binding.sessionId);
   expect((await legacyReload.api.agentSession(destination.id)).messages).toEqual(moved.messages);
+});
+
+// Operator 19/12: the Nous, Council and Agent Files docks crashed in /demo-workspace on generic fallback answers.
+it("the demo workspace answers the Nous, Council, signature and public-site reads in their real shapes", async () => {
+  const store = new DemoStore();
+  expect(Array.isArray((await store.api.nousMessages()).messages)).toBe(true);
+  expect(Array.isArray((await store.api.councilRuns()).runs)).toBe(true);
+  expect((await store.api.signatureRequests("PENDING")).requests).toEqual([]);
+  expect((await store.api.signatures()).signatures).toEqual([]);
+  expect((await store.api.signatureDetails()).details.phone).toBeNull();
+  expect((await store.api.publicSites()).sites).toEqual([]);
+  expect((await store.api.inbox()).threads).toEqual([]);
+  expect((await store.api.nousRules()).rules).toEqual([]);
+  expect((await store.api.nousContacts()).companies).toEqual([]);
+  expect((await store.api.taskRuns()).runs).toEqual([]);
+  expect((await store.api.nousTurns()).turns).toEqual([]);
+  await expect(store.api.nousLoad("24h")).rejects.toMatchObject({ status: 404 });
 });

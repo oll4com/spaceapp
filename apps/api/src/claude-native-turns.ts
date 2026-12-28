@@ -7,7 +7,8 @@ import type { SpaceStore } from "@space/runtime";
 import type { NativeTaskExecution } from "./room-task-telemetry.js";
 import { createNativeReadCache } from "./native-read-cache.js";
 import { createNativeReadServer, serveNativeReads } from "./native-read-server.js";
-import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { claudeModelFamily, SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { claudeInterruptRecord, claudeModelPickRecord, claudePaceResumesAt, claudePoolLimited, claudePoolWaitMs } from "./cli-adapters/claude/transcript.js";
 
 // Claude Code 2.1 transcript JSONL: a turn starts at a non-meta user prompt
 // (typed or a background task notification) and ends at system/turn_duration.
@@ -16,9 +17,10 @@ export const CLAUDE_SPACE_CONFIG_DIR = `${SPACE_AGENT_HOME}/.codex/space-claude`
 const CLAUDE_TRANSCRIPT_TAIL_BYTES = 16 * 1024 * 1024;
 /**
  * Claude's last answer and each turn's final answer are whole (until 31/10 the newest 6,000 and 24,000 characters: Nous read a cut
- * report); the reader's 8 MB output buffer is the technical bound. The newest turns whose end and answer a read returns:
+ * report); the reader's 8 MB output buffer is the technical bound. A read returns the ends and answers of the newest turns, as many as
+ * fit these characters together (technical: that buffer and the 10-minute cache per transcript), the newest turn always:
  */
-export const CLAUDE_TURN_RESULTS = 8;
+const CLAUDE_TURN_ANSWERS_MAX_CHARS = 1_000_000;
 export const claudeNativeSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Claude Code's live per-process session status; `shell` is idle with background shells still running (2.1.303: `idle && shells ? "shell"`). */
@@ -42,6 +44,7 @@ export interface ClaudeNativeTurns {
   apiError: boolean;
   /** The latest answer is the account's usage limit (429 rate_limit) and when it resets; absent from readers older than 2026-10-20. */
   rateLimit?: { at: string | null; resetsAt: string | null; paceHold?: boolean } | null;
+  poolHold?: { taskId: string; startedAt: string; stoppedAt: string; resetsAt: string | null } | null;
   /** The latest turn ended on Space Gateway's pace hold (429 PACE_CAP): it did not run, and waits for the pace day's opening (plan clipboard:DotwYXVD2N3n). */
   paceHold?: { taskId: string; at: string | null; resumesAt: string } | null;
   /** Claude's last answer text from the transcript (its newest characters), null before the first one. */
@@ -55,9 +58,6 @@ export interface ClaudeNativeTurns {
   /** The newest answer's whole request input (fresh + cache read + cache write), null after a compaction; absent from readers older than 2026-11-30. */
   contextTokens?: number | null;
 }
-
-/** Space Gateway's pace hold answer (429 PACE_CAP) and the pace day's opening it names. */
-export const CLAUDE_PACE_HOLD = /Space Gateway is holding background work[\s\S]*?resumes at (\d{4}-\d\d-\d\d) (\d\d:\d\d) UTC/;
 
 export interface ClaudeModelPick { model: string | null; effort: string | null }
 
@@ -104,6 +104,7 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
   let apiError = false;
   let rateLimit: ClaudeNativeTurns["rateLimit"] = null;
   // The open turn's latest answer is the gateway's pace hold; a turn it ends did not run, so it is not COMPLETED (operator 6/11, Cleo/Finn).
+  let poolHold: ClaudeNativeTurns["poolHold"] = null;
   let openPaceHold: string | null = null;
   let paceHold: ClaudeNativeTurns["paceHold"] = null;
   let lastAnswer: string | null = null;
@@ -155,13 +156,13 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
       const content = message.content;
       const said = typeof content === "string" ? content : Array.isArray(content)
         ? content.map((block) => record(block)).filter((block) => block.type === "text").map((block) => text(block.text) ?? "").join("\n") : "";
-      // Space Gateway's pool 429 names its wait only in words: "… The first one is back in 2h 5m (at 11:10)."
-      const wait = rateLimit && !rateLimit.resetsAt && at ? /\bback in (?:(\d+)h)? ?(?:(\d+)m)?/.exec(said) : null;
-      if (rateLimit && wait && (wait[1] || wait[2])) rateLimit.resetsAt = new Date(Date.parse(at!) + (Number(wait[1] ?? 0) * 60 + Number(wait[2] ?? 0)) * 60_000).toISOString();
-      // Its pace hold names the pace day's opening: "Space Gateway is holding background work … background work resumes at 2026-11-06 21:00 UTC."
-      const pace = rateLimit ? CLAUDE_PACE_HOLD.exec(said) : null;
-      if (rateLimit && pace) Object.assign(rateLimit, { resetsAt: `${pace[1]}T${pace[2]}:00.000Z`, paceHold: true });
-      if (open) openPaceHold = pace ? `${pace[1]}T${pace[2]}:00.000Z` : said.trim() || entry.isApiErrorMessage === true ? null : openPaceHold;
+      const waitMs = rateLimit && !rateLimit.resetsAt && at ? claudePoolWaitMs(said) : null;
+      if (rateLimit && waitMs !== null) rateLimit.resetsAt = new Date(Date.parse(at!) + waitMs).toISOString();
+      poolHold = rateLimit && at && open?.timing.startedAt && claudePoolLimited(said)
+        ? { taskId: open.taskId, startedAt: open.timing.startedAt, stoppedAt: at, resetsAt: rateLimit.resetsAt } : null;
+      const pace = rateLimit ? claudePaceResumesAt(said) : null;
+      if (rateLimit && pace) Object.assign(rateLimit, { resetsAt: pace, paceHold: true });
+      if (open) openPaceHold = pace ?? (said.trim() || entry.isApiErrorMessage === true ? null : openPaceHold);
       if (said.trim() && entry.isApiErrorMessage !== true) {
         const id = text(message.id);
         lastAnswer = id && id === lastAnswerId && lastAnswer ? `${lastAnswer}\n${said}` : said;
@@ -203,17 +204,17 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
       continue;
     }
     const trimmed = prompt.trimStart();
-    if (trimmed.startsWith("[Request interrupted by user")) {
+    if (claudeInterruptRecord(trimmed)) {
+      poolHold = null;
       close("INTERRUPTED", at ?? lastActivityAt);
       continue;
     }
     if (/^<(?:command-|local-command-|bash-)/.test(trimmed)) {
-      // "Set model to `Haiku 5.5` for this session only with `low` effort"; picking the current model and effort again names no effort.
-      if (trimmed.startsWith("<local-command-stdout>Set model to ")) {
-        const family = (value: string | null | undefined) => value?.toLowerCase().match(/\b(opus|sonnet|haiku|fable)\b/)?.[1] ?? null;
-        const before: ClaudeModelPick = modelPick ?? { model: family(modelId), effort: reasoningEffort };
-        const model = family(trimmed.split("</local-command-stdout>")[0]);
-        const effort = trimmed.match(/\bwith `?(low|medium|high|xhigh|max)`? effort\b/)?.[1] ?? null;
+      poolHold = null;
+      const pick = claudeModelPickRecord(trimmed);
+      if (pick) {
+        const before: ClaudeModelPick = modelPick ?? { model: claudeModelFamily(modelId), effort: reasoningEffort };
+        const { model, effort } = pick;
         modelPick = { model, effort: effort ?? (model !== null && model === before.model ? before.effort : null) };
       }
       continue;
@@ -223,6 +224,7 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
     close("INTERRUPTED", lastActivityAt ?? at);
     apiError = false;
     rateLimit = null;
+    poolHold = null;
     paceHold = null;
     open = {
       taskId: text(entry.promptId) ?? text(entry.uuid) ?? `claude-turn-${tasks.length + 1}`,
@@ -237,8 +239,10 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
   }
   if (open && !busy) close("INTERRUPTED", lastActivityAt, undefined, false);
   for (const task of tasks) task.timing.observedAt = observedAt;
-  const turnResults = results.slice(-CLAUDE_TURN_RESULTS).map(turn => { const result: ClaudeTurnResult & { answerId?: string | null } = { ...turn }; delete result.answerId; return result; });
-  return { tasks: tasks.slice(-256), modelId, reasoningEffort, title: customTitle ?? aiTitle, titleManual: customTitle !== null, apiError, rateLimit, paceHold, lastAnswer, turnResults, modelPick, contextTokens };
+  let room = CLAUDE_TURN_ANSWERS_MAX_CHARS;
+  const left = results.findLastIndex(turn => (room -= turn.answer?.length ?? 0) < 0);
+  const turnResults = results.slice(Math.min(left + 1, results.length - 1)).map(turn => { const result: ClaudeTurnResult & { answerId?: string | null } = { ...turn }; delete result.answerId; return result; });
+  return { tasks: tasks.slice(-256), modelId, reasoningEffort, title: customTitle ?? aiTitle, titleManual: customTitle !== null, apiError, rateLimit, poolHold, paceHold, lastAnswer, turnResults, modelPick, contextTokens };
 }
 
 /**
@@ -301,7 +305,7 @@ export async function readClaudeNativeTurns(
   const procRoot = options.procRoot ?? "/proc";
   const configDir = options.configDir ?? CLAUDE_SPACE_CONFIG_DIR;
   const names = (await readdir(join(configDir, "sessions")).catch(() => [] as string[]))
-    .filter((name) => /^[1-9][0-9]{0,9}\.json$/.test(name)).slice(0, 512);
+    .filter((name) => /^[1-9][0-9]{0,9}\.json$/.test(name));
   for (const name of names) {
     const pid = Number(name.slice(0, -5));
     const session = record(JSON.parse(await readFile(join(configDir, "sessions", name), "utf8").catch(() => "null")));
@@ -323,7 +327,7 @@ export async function readClaudeNativeTurns(
     const projects = join(configDir, "projects");
     let timeline = await readTimeline(join(projects, claudeProjectDirName(cwd), `${nativeSessionId}.jsonl`), busy, now).catch(() => null);
     if (!timeline) {
-      for (const dir of (await readdir(projects).catch(() => [] as string[])).slice(0, 2048)) {
+      for (const dir of await readdir(projects).catch(() => [] as string[])) {
         timeline = await readTimeline(join(projects, dir, `${nativeSessionId}.jsonl`), busy, now).catch(() => null);
         if (timeline) break;
       }

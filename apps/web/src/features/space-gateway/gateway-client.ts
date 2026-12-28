@@ -3,10 +3,14 @@ import type {
   GatewayApiKeyDetail, GatewayApiKeyUpdateRequest, GatewayCompressionStats, GatewayDashboard, GatewayDashboardRange, GatewayHealth, GatewayReport,
   GatewayRequestLog, GatewayRequestLogFacets, GatewayRequestLogFilter, GatewayRequestLogList, GatewaySettings, GatewaySettingsUpdateRequest, GatewayStatus,
   GatewayHeadroomHistory, GatewayHeadroomLifetime, GatewayHeadroomSession, GatewayAnthropicAdminStatus, GatewayAnthropicBillingReport, GatewayApiKeyProvider,
-  GatewayPoolModels, GatewayFreeLedger
+  GatewayPoolModels, GatewayAzureLimits, GatewayFreeLedger
 } from "@space/contracts";
-import { api } from "../../api.js";
+import { api, SpaceApiError } from "../../api.js";
 import { announceGatewaySettings } from "./gateway-settings-events.js";
+import { fetchSharedQuotaMetrics } from "../desktop-widgets/shared-quota-cache.js";
+
+// Operator 17/12: switching a provider account on or off refreshes Resources and the Codex provider menu at once.
+const requote = <T>(result: T): T => { void fetchSharedQuotaMetrics(true).catch(() => undefined); return result; };
 
 type Connected = { status: "CONNECTED"; account: { id: string; label: string } };
 
@@ -60,8 +64,32 @@ export interface SpaceGatewayClient {
   anthropicBilling?(days: number): Promise<GatewayAnthropicBillingReport>;
   /** Every key pool's supported models (the API caches the gateway's live lists). */
   poolModels?(): Promise<GatewayPoolModels>;
+  /** Each Azure account's model limits as the gateway last saw them. */
+  azureLimits?(): Promise<GatewayAzureLimits>;
   /** The free-token ledger: per free or granted pool what was granted, spent and is left (nous_msg:d9b67550). */
   freeLedger?(): Promise<GatewayFreeLedger>;
+  /** Starts an interactive verification browser session for an Antigravity account needing verification. */
+  startAccountVerify?(accountId: string): Promise<{
+    status: "STARTED" | "ALREADY_VERIFIED" | "NO_VALIDATION_URL" | "BROWSER_UNAVAILABLE";
+    verifyId?: string;
+    sessionId?: string;
+    token?: string;
+    viewport?: { width: number; height: number };
+    currentUrl?: string;
+    validationUrl?: string | null;
+    message?: string | null;
+  }>;
+  accountVerifyStatus?(verifyId: string): Promise<{
+    verifyId: string;
+    accountId: string;
+    active: boolean;
+    currentUrl: string | null;
+    completed: boolean;
+    refreshed: boolean;
+  }>;
+  stopAccountVerify?(verifyId: string, refresh?: boolean): Promise<{ stopped: boolean }>;
+  accountVerifyStreamUrl?(verifyId: string, token: string): string | null;
+  sendAccountVerifyInput?(verifyId: string, input: Record<string, unknown>): Promise<{ ok: boolean }>;
 }
 
 export const defaultGatewayClient: SpaceGatewayClient = {
@@ -70,8 +98,8 @@ export const defaultGatewayClient: SpaceGatewayClient = {
   health: () => api.gatewayHealth(),
   accounts: () => api.gatewayAccounts(),
   accountDetail: (accountId) => api.gatewayAccountDetail(accountId),
-  setAccountPaused: (accountId, paused) => api.setGatewayAccountPaused(accountId, paused),
-  updateAccount: (accountId, patch) => api.updateGatewayAccount(accountId, patch),
+  setAccountPaused: (accountId, paused) => api.setGatewayAccountPaused(accountId, paused).then(requote),
+  updateAccount: (accountId, patch) => api.updateGatewayAccount(accountId, patch).then((account) => (patch.paused === undefined ? account : requote(account))),
   exportAccount: (accountId) => api.exportGatewayAccount(accountId),
   keys: () => api.gatewayApiKeys(),
   keyDetail: (keyId) => api.gatewayApiKeyDetail(keyId),
@@ -96,7 +124,7 @@ export const defaultGatewayClient: SpaceGatewayClient = {
   completeClaudeSignIn: (flowId, code) => api.completeGatewayClaudeSignIn(flowId, code),
   refreshUsage: (accountId) => api.refreshGatewayAccountUsage(accountId),
   testAccount: (accountId) => api.testGatewayAccount(accountId),
-  deleteAccount: (accountId) => api.deleteGatewayAccount(accountId),
+  deleteAccount: (accountId) => api.deleteGatewayAccount(accountId).then(requote),
   useResetCredit: (accountId, idempotencyKey) => api.useGatewayResetCredit(accountId, idempotencyKey),
   report: (from, to) => api.gatewayReport(from, to),
   compressionStats: (hours) => api.gatewayCompressionStats(hours),
@@ -109,9 +137,16 @@ export const defaultGatewayClient: SpaceGatewayClient = {
   syncAnthropicBilling: () => api.syncGatewayAnthropicBilling(),
   anthropicBilling: (days) => api.gatewayAnthropicBilling(days),
   poolModels: () => api.gatewayPoolModels(),
-  freeLedger: () => api.gatewayFreeLedger()
+  azureLimits: () => api.gatewayAzureLimits(),
+  freeLedger: () => api.gatewayFreeLedger(),
+  startAccountVerify: (accountId) => api.startGatewayAccountVerify(accountId),
+  accountVerifyStatus: (verifyId) => api.gatewayAccountVerifyStatus(verifyId),
+  stopAccountVerify: (verifyId, refresh) => api.stopGatewayAccountVerify(verifyId, refresh),
+  accountVerifyStreamUrl: (verifyId, token) => api.gatewayAccountVerifyStreamUrl(verifyId, token),
+  sendAccountVerifyInput: (verifyId, input) => api.gatewayAccountVerifyInput(verifyId, input)
 };
 
 export function errorText(reason: unknown, fallback: string) {
+  if (reason instanceof SpaceApiError && reason.plainMessage) return reason.plainMessage;
   return reason instanceof Error && reason.message ? reason.message : fallback;
 }

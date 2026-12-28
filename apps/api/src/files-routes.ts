@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import path from "node:path";
+import { z } from "zod";
 import {
   fileListQuerySchema,
   fileReadQuerySchema,
@@ -49,6 +50,12 @@ function handleFileError(error: unknown, reply: FastifyReply) {
       }
     });
   }
+  if (error instanceof z.ZodError) {
+    return reply.status(400).send({
+      ok: false,
+      error: { code: "VALIDATION_ERROR", message: "File request is invalid.", category: categorizeFailureCode("VALIDATION_ERROR"), requestId }
+    });
+  }
   // Unexpected errors can carry host paths or file content in their message:
   // log them server-side under the request id and return a fixed message.
   reply.request?.log?.error({ err: error, requestId }, "filesystem request failed");
@@ -71,7 +78,8 @@ export function registerFilesRoutes(app: FastifyInstance, options: {
   // Every Admin Mode change is audited: it can reach any host path the API user can write.
   const auditAdminChange = async (request: FastifyRequest, mode: string | undefined, action: string, target: string) => {
     if (mode === "admin" && options.store) {
-      await recordAudit(options.store, request, { action: `files.${action}`, targetType: "path", targetId: target });
+      // An audit targetId holds 160 characters: a longer path keeps its end there and is whole in the metadata.
+      await recordAudit(options.store, request, { action: `files.${action}`, targetType: "path", targetId: target.slice(-160), metadata: { target } });
     }
   };
   // EXT-G-2: a refused host-mode change (credential directory, outside the roots) is audited too.

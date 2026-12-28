@@ -51,7 +51,10 @@ campaigns), `channels` (Slack and Teams), `telegram`, `waitlist` and
 `optionalModuleIds` in `apps/api/src/config.ts`. Use `all`, `none`
 or a comma-separated list. Without it, a public install
 (`SPACE_PUBLIC_DISTRIBUTION=true`) starts with none of them and any other
-install with all of them. A module that is off registers no routes, starts no
+install with all of them. While a public install leaves it unset or `none`, an
+administrator turns modules on and off in Settings → Maintenance → Modules: the
+choice is saved with the owner's settings and Space restarts itself. Any other
+value wins over that choice and locks the switches. A module that is off registers no routes, starts no
 background work, and is hidden in the web app. Public installs upgraded from
 1.1.x that used Job Copilot, the games, channels, Telegram or the desktop
 routes set the modules they keep, for example

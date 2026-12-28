@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -66,33 +66,35 @@ describe("room-agent-model-resolver", () => {
     await fs.rm(stateDir, { recursive: true, force: true });
   });
 
-  it("runs OpenCode 2 standalone so `run` never starts its background service", async () => {
+  it("runs OpenCode 2 standalone, its tools refused, in a throwaway home with none of the API's environment", async () => {
     const bin = await fs.mkdtemp(path.join(os.tmpdir(), "space-opencode-mode-"));
-    const savedPath = process.env.PATH;
     const record = path.join(bin, "args");
+    vi.stubEnv("SPACE_SESSION_SECRET", "test-only");
     try {
-      await fs.writeFile(path.join(bin, "opencode"), `#!/bin/sh\nprintf '%s\\n' "$@" > '${record}'\nprintf '%s\\n' '{"type":"text","part":{"text":"ok"}}'\n`, { mode: 0o755 });
-      process.env.PATH = `${bin}${path.delimiter}${savedPath ?? ""}`;
-      expect(await runOpenCodeText("opencode/big-pickle", "hi", 5_000)).toBe("ok");
+      await fs.writeFile(path.join(bin, "opencode"), `#!/bin/sh\nprintf '%s\\n' "$@" > '${record}'\n{ pwd; echo "$HOME"; env; cat; } > '${record}.run'\nprintf '%s\\n' '{"type":"text","part":{"text":"ok"}}'\n`, { mode: 0o755 });
+      expect(await runOpenCodeText("opencode/big-pickle", "hi", 5_000, undefined, path.join(bin, "opencode"))).toBe("ok");
       expect((await fs.readFile(record, "utf8")).split("\n").slice(0, 2)).toEqual(["run", "--standalone"]);
+      const [cwd, home, ...rest] = (await fs.readFile(`${record}.run`, "utf8")).split("\n");
+      expect(home).toBe(cwd);
+      expect(rest.at(-1)).toBe("hi");
+      expect(rest.join("\n")).not.toContain("SPACE_SESSION_SECRET");
+      expect(JSON.parse(rest.find((line) => line.startsWith("OPENCODE_CONFIG_CONTENT="))!.slice(24))).toMatchObject({ permission: { "*": "ask" }, agent: { "space-text": { permission: { "*": "ask" } } } });
+      await expect(fs.stat(home!)).rejects.toThrow();
     } finally {
-      process.env.PATH = savedPath;
+      vi.unstubAllEnvs();
       await fs.rm(bin, { recursive: true, force: true });
     }
   });
 
   it("answers only with OpenCode's text events, never with its raw error event", async () => {
     const bin = await fs.mkdtemp(path.join(os.tmpdir(), "space-fake-opencode-"));
-    const savedPath = process.env.PATH;
     const fake = (lines: string[]) => fs.writeFile(path.join(bin, "opencode"), `#!/bin/sh\nprintf '%s\\n' ${lines.map((line) => `'${line}'`).join(" ")}\n`, { mode: 0o755 });
     try {
-      process.env.PATH = `${bin}${path.delimiter}${savedPath ?? ""}`;
       await fake(['{"type":"error","sessionID":"ses_x","error":{"name":"UnknownError","data":{"message":"Unexpected server error."}}}']);
-      expect(await runOpenCodeText("opencode/big-pickle", "hi", 5_000)).toBeNull();
+      expect(await runOpenCodeText("opencode/big-pickle", "hi", 5_000, undefined, path.join(bin, "opencode"))).toBeNull();
       await fake(['{"type":"text","part":{"text":"Hugo is closed."}}']);
-      expect(await runOpenCodeText("opencode/big-pickle", "hi", 5_000)).toBe("Hugo is closed.");
+      expect(await runOpenCodeText("opencode/big-pickle", "hi", 5_000, undefined, path.join(bin, "opencode"))).toBe("Hugo is closed.");
     } finally {
-      process.env.PATH = savedPath;
       await fs.rm(bin, { recursive: true, force: true });
     }
   });

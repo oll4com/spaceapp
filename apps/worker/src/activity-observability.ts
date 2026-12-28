@@ -116,16 +116,18 @@ export function activityCorrelation(args: readonly unknown[]): Record<string, st
   return correlation;
 }
 
+/** Error class names without a code of their own. */
+const ERROR_CLASS_CODES = new Map([
+  ["CancelledFailure", "ACTIVITY_CANCELLED"], ["TimeoutFailure", "ACTIVITY_TIMEOUT"], ["TimeoutError", "ACTIVITY_TIMEOUT"],
+  ["SpaceNotFoundError", "STATE_NOT_FOUND"], ["RetryableRoomActionBridgeError", "UPSTREAM_RETRYABLE_UNAVAILABLE"]
+]);
+
 function errorCodeOf(error: unknown): string {
   const record = error as { code?: unknown; type?: unknown; name?: unknown } | null;
   if (isSafeErrorCode(record?.code)) return record!.code as string;
   if (isSafeErrorCode(record?.type)) return record!.type as string;
   const name = typeof record?.name === "string" ? record.name : "";
-  if (/Cancel/i.test(name)) return "ACTIVITY_CANCELLED";
-  if (/Timeout/i.test(name)) return "ACTIVITY_TIMEOUT";
-  if (/NotFound/i.test(name)) return "STATE_NOT_FOUND";
-  if (/Retryable/i.test(name)) return "UPSTREAM_RETRYABLE_UNAVAILABLE";
-  return "ACTIVITY_ERROR";
+  return ERROR_CLASS_CODES.get(name) ?? "ACTIVITY_ERROR";
 }
 
 function isFailedResult(value: unknown): boolean {
@@ -218,7 +220,7 @@ export async function observeActivityExecution<T>(
     else finish("COMPLETED", null, null);
     return result;
   } catch (error) {
-    const cancelled = dependencies.cancelled?.() === true || /Cancel/i.test((error as { name?: string } | null)?.name ?? "");
+    const cancelled = dependencies.cancelled?.() === true || errorCodeOf(error) === "ACTIVITY_CANCELLED";
     if (!cancelled && dependencies.reportError) {
       const parent = activityTraceparent(args);
       try { dependencies.reportError(error, createSentryTrace(parent ? formatTraceparent(parent.traceId, parent.parentId, parent.flags) : undefined)); }

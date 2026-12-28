@@ -84,6 +84,19 @@ describe.skipIf(unavailable !== null)(`Task runs on PostgreSQL${unavailable ? ` 
     expect((await store.listTaskRuns(owner, { limit: 1, taskId: typedTask.id })).runs[0]).toMatchObject({ status: "SUCCEEDED", report: "Nothing released." });
   });
 
+  it("links a task to a clipboard plan, keeps it on an upsert without planId, unlinks it, and a deleted plan unlinks it (operator 20/12, migration 0486)", async () => {
+    const store = new PostgresSpaceStore(pool);
+    const plan = await store.upsertClipboardItem({ ownerUserId: owner, source: "PLAN", text: "Ship it.", title: "Ship", minimumModel: "claude-opus-5-5" });
+    const input = { ownerUserId: owner, title: "Ship daily", objective: "Run the ship plan.", status: "OPEN" as const, source: "MANUAL" as const };
+    const task = await store.upsertTaskItem({ ...input, planId: plan.id });
+    expect(task.planId).toBe(plan.id);
+    expect((await store.upsertTaskItem(input)).planId).toBe(plan.id);
+    expect((await store.updateTaskItem(owner, task.id, { planId: null })).planId).toBeNull();
+    await store.updateTaskItem(owner, task.id, { planId: plan.id });
+    await store.deleteClipboardItem(owner, plan.id);
+    expect((await store.getTaskItem(owner, task.id))!.planId).toBeNull();
+  });
+
   it("queue item 267: an agent's ONCE task closes when its pane reports it done; failed, recurring and the operator's own stay open", async () => {
     const store = new PostgresSpaceStore(pool);
     await pool.query(`INSERT INTO panes(id,room_id,title,pane_name,mode,status,pane_order) VALUES
@@ -198,7 +211,7 @@ describe.skipIf(unavailable !== null)(`Task runs on PostgreSQL${unavailable ? ` 
     const moved = await store.upsertTaskItem({ ownerUserId: owner, title: "Temu watch", objective: "Temu v2", status: "OPEN", source: "AGENT", roomId: "room:taskruns01", paneId: null });
     expect(moved).toMatchObject({ id: task.id, paneId: null, schedule: { recurrence: { kind: "DAILY", time: "02:00" } } });
     const other = await store.upsertTaskItem({ ...fields, title: "Other", objective: "Other" });
-    await expect(store.updateTaskItem(owner, other.id, { objective: "Temu v2" })).rejects.toThrow("Another task already has this exact objective.");
+    await expect(store.updateTaskItem(owner, other.id, { objective: "Temu v2" })).rejects.toMatchObject({ holdCode: "OBJECTIVE_TAKEN" });
 
     const [stale, dupOld, dupScheduled, held, shadow] = await Promise.all(["Stale", "Dup old", "Dup scheduled", "Held", "Shadow"]
       .map((title) => store.upsertTaskItem({ ...fields, title, objective: title, ...(title === "Dup old" ? { schedule: null } : {}) })));

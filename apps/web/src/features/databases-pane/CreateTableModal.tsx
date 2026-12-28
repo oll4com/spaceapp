@@ -86,7 +86,7 @@ export function CreateTableModal({
   };
 
   return (
-    <div className="db-modal-overlay">
+    <div className="db-modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: 640 }}>
         <div className="db-modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>

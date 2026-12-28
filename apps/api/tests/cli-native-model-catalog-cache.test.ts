@@ -2,11 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  createNativeCliModelCatalog,
-  NATIVE_CLI_MODEL_CATALOG_FRESH_MS,
-  type NativeCliModelCatalogRunner
-} from "../src/cli-native-model-picker.js";
+import { createNativeCliModelCatalog, NATIVE_CLI_MODEL_CATALOG_FRESH_MS, type NativeCliModelCatalogRunner } from "../src/cli-adapters/model-picker.js";
 
 const gemini = "/opt/spaceapp/bin/gemini-vscode-parity";
 const tsv = "gemini-3.8-flash-low\tGemini Flash (Low)\ngemini-3.8-flash-high\tGemini Flash (High)\n";

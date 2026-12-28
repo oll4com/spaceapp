@@ -53,10 +53,15 @@ const ORDER_ID = /\b\d{6}-\d{6,8}\b|#\s?\d{5,7}\b/g;
 /** The order numbers a card names (Skroutz 261205-1600004, example.invalid #160003): two shop cards naming one are one card. */
 export const shopOrderIds = (text: string) => new Set((text.match(ORDER_ID) ?? []).map((id) => id.replace(/\s/g, "")));
 
+const OFFER = /προσφορ|\boffer|\bquot(?:e|ation)|χονδρικ|\bwholesale|\bb2b\b/iu;
+const CUSTOMER_ORDER = /\byour order\b|παραγγελ\p{L}*\s+σας/iu;
+const REFUND = /\brefund|επιστροφ\p{L}*\s+(?:των\s+)?χρημ[αά]των/iu;
 /** A reply to a shop customer about an order's payment, deposit, delivery or refund: it needs a paymentCheck before approval. */
 export function needsPaymentCheck(draft: Draft | undefined): boolean {
   if (!draft) return false;
   const text = `${draft.subject}\n${draft.text}`;
+  // engproj:7CWIHnBqBgN_: a wholesale/stock offer quoting shipping or payment terms is a sale, not a reply about a customer's own order or money.
+  if (OFFER.test(text) && !shopOrderIds(text).size && !CUSTOMER_ORDER.test(text) && !REFUND.test(text) && !PAID_CLAIM.test(text)) return false;
   return ((fromShop(draft.account) && external(draft.to)) || SHOP.test(text)) && (PAYMENT_TOPIC.test(text) || ORDER_TOPIC.test(text) || PAY_REFUND.test(text));
 }
 
@@ -74,3 +79,9 @@ export type PaymentCheck = { status: "FOUND" | "NOT_FOUND"; bank?: string; date?
 /** The line the review card shows, so the operator reads the bank check with the reply. */
 export const paymentLine = (check: PaymentCheck | undefined) => !check ? null
   : `Payment check: ${check.status === "FOUND" ? `found ${check.amount} on ${check.date} at ${check.bank}` : "NOT FOUND"} (source: ${check.source})`;
+
+// Operator 19/12 (SK1621101 «ετοιμοπαράδοτο;» answered with no stock look): a reply about a product may carry its live example.invalid stock, shown on the card.
+export type StockCheck = { products: Array<{ productCode: string; amount: number }>; source: string };
+/** The line the review card shows, so Nous and the operator read the stock with the reply. */
+export const stockLine = (check: StockCheck | undefined) => !check?.products.length ? null : `Stock check (example.invalid): ${check.products
+  .map((item) => `${item.productCode} ${item.amount > 0 ? `${item.amount} in stock` : "OUT OF STOCK"}`).join(", ")} (source: ${check.source})`;

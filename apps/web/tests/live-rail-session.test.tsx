@@ -9,7 +9,7 @@ import { openLiveConversationSession, type LiveSessionCallbacks, type LiveSessio
 vi.mock("../src/api.js", () => ({ api: {
   getLiveHistory: vi.fn(async () => ({ items: [], epochs: {} })), saveLiveHistory: vi.fn(async () => ({ receipts: [] })),
   getLivePersonalMemory: vi.fn(async () => ({ items: [] })), clearVoiceRealtimeLogs: vi.fn(async () => ({ ok: true })),
-  getLiveRoomContext: vi.fn(async (roomId: string) => ({ roomId, name: roomId, description: null, objective: null, panes: [], revision: roomId, checkedAt: "" }))
+  getLiveRoomContext: vi.fn(async (roomId: string) => ({ roomId, name: roomId, description: null, panes: [], revision: roomId, checkedAt: "" }))
 } }));
 vi.mock("../src/features/live-pane/live-session.js", () => ({ openLiveConversationSession: vi.fn() }));
 vi.mock("../src/features/live-pane/live-session-loader.js", () => ({ loadLiveConversationSession: vi.fn() }));

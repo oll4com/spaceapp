@@ -2,6 +2,7 @@ import { api } from "../../api.js";
 import { isRecord } from "../../app-shell-utils.js";
 import { dispatchArtifactsUpdated } from "../../artifact-events.js";
 import { cliRuntimeLabel, cliRuntimePresentation } from "../../cli-runtime-presentation.js";
+import { cliPaneTitle } from "../../cli-adapters/terminal-screen.js";
 import { cliModeShortcutAvailable } from "../osk-keyboard/cli-shortcuts.js";
 import { CLI_VPN_ROUTING_STATUS_EVENT, harnessPaneVpnRoutingPresentation, loadCliVpnRoutingStatus, paneVpnRoutingPresentation } from "../../cli-vpn-routing.js";
 import { type IconToolbarAction, useDismissibleToolbarLayer, usePersistentIconToolbar } from "../../icon-toolbar.js";
@@ -30,6 +31,7 @@ import { PaneWorkingTimeBadge } from "../pane-working-time/index.js";
 import { useRailMenuDodge } from "../rail-popover.js";
 import { statusTone } from "../status-tone.js";
 import { TaskTitleDetails } from "../task-titles/TaskTitleDetails.js";
+import { PaneOpenerIcon } from "./PaneOpenerIcon.js";
 import { TerminalPane, type TerminalBootstrapBarrier, type TerminalSessionMetadata } from "../terminal-pane/index.js";
 import {
   terminalActionAvailabilityEqual,
@@ -150,7 +152,8 @@ function BrowserCopilotPane(props: ComponentProps<typeof LazyMarketingCopilotPan
 
 export const agentPaneLoadingFallback = <div className="pane-copy" role="status">Loading chat pane…</div>;
 
-export const browserPaneLoadingFallback = <div className="pane-copy" role="status">Loading browser pane…</div>;
+// One fallback serves Browser, Files, VNC, YouTube, Harness and Live panes; File Manager said "browser" (Mac fresh install 2026-12-15).
+export const browserPaneLoadingFallback = <div className="pane-copy" role="status">Loading pane…</div>;
 
 export const terminalPaneLoadingFallback = <div className="pane-copy" role="status">Loading CLI pane…</div>;
 
@@ -209,7 +212,7 @@ export type AgentPaneDetailAction =
 export function displayPaneTitle(pane: Pick<Pane, "mode" | "title"> & { paneName?: string | null }): string {
   if (pane.paneName) return pane.paneName;
   if (pane.mode !== "TERMINAL") return pane.title;
-  return pane.title.replace(/^Terminal\b/i, "CLI");
+  return cliPaneTitle(pane.title);
 }
 
 export function appendUniqueTaskHistoryItems(current: TaskHistoryDialogItem[], incoming: TaskHistoryDialogItem[]): TaskHistoryDialogItem[] {
@@ -264,17 +267,17 @@ export function dispatchTerminalPaneAction(paneId: string, action: TerminalPaneA
 
 export function terminalPlanModeAction(runtimeId: string): TerminalPaneAction {
   if (runtimeId === "cli:claude") return { action: "ensure_plan_mode" };
-  if (runtimeId === "cli:gemini" || runtimeId === "cli:qwen" || runtimeId === "cli:omp") {
+  if (runtimeId === "cli:qwen") {
     return { action: "enter_native_plan_mode", runtimeId };
   }
-  // The per-runtime Plan shortcut (Codex /plan, OpenCode Tab, Kimi /plan, ...) guards drafts and running turns.
+  // Antigravity's /plan is a prompt that starts a turn, and Oh My Pi's toggles Plan off when it is on.
+  // The per-runtime Plan shortcut (Codex /plan, OpenCode Shift+Tab, Kimi /plan, ...) guards drafts and running turns.
   return { action: "enable_plan_mode" };
 }
 
 /** Native key hint for the pane menu Plan action; slash-command runtimes show none. */
 export function terminalPlanModeShortcut(runtimeId: string): string | undefined {
-  if (runtimeId === "cli:claude" || runtimeId === "cli:copilot" || runtimeId === "cli:droid") return "Shift+Tab";
-  if (runtimeId === "cli:opencode") return "Tab";
+  if (runtimeId === "cli:claude" || runtimeId === "cli:copilot" || runtimeId === "cli:droid" || runtimeId === "cli:gemini" || runtimeId === "cli:deepseek" || runtimeId === "cli:opencode") return "Shift+Tab";
   return undefined;
 }
 
@@ -340,6 +343,7 @@ export const PaneCard = memo(function PaneCard({
   isMoveDialogOpen,
   isVisibleInShell,
   isPresentationInteractive = true,
+  fullscreenStaging = false,
   isFloatingYouTube = false,
   onToggleYouTubeFloating,
   isTerminalOutputVisible,
@@ -416,6 +420,7 @@ export const PaneCard = memo(function PaneCard({
   isVisibleInShell: boolean;
   /** The containing room layer is exposed to assistive technology. */
   isPresentationInteractive?: boolean;
+  fullscreenStaging?: boolean;
   isFloatingYouTube?: boolean;
   onToggleYouTubeFloating?: () => void;
   isTerminalOutputVisible: boolean;
@@ -446,7 +451,7 @@ export const PaneCard = memo(function PaneCard({
   onMove: (pane: Pane) => void;
   onPaneUpdated: (pane: Pane) => void;
   onOpenExistingPane: (pane: Pane) => Promise<void>;
-  onClose: (paneId: string) => void;
+  onClose: (paneId: string, isWorking?: boolean) => void;
   onMaximize: (pane: Pane) => void;
   onMinimize: (pane: Pane) => void;
   onGrowColumnSpan: (pane: Pane) => Promise<void>;
@@ -807,6 +812,8 @@ export const PaneCard = memo(function PaneCard({
   const titleTouchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const paneHeaderRef = useRef<HTMLElement | null>(null);
   const measuredHeaderInputsRef = useRef<string | null>(null);
+  // Gaps and paddings change only with theme, shell mode or zoom; read them once per inputs (PROBLEMS Π1 18/12).
+  const headerStyleMetricsRef = useRef<{ inputs: string; headerGap: number; actionsGap: number; fixedActionsGap: number; paddingLeft: number; paddingRight: number } | null>(null);
   const [observedHeaderBoxes] = useState(() => new WeakMap<Element, { width: number; height: number }>());
   const paneBadgeRef = useRef<HTMLDivElement | null>(null);
   const paneFixedActionsRef = useRef<HTMLDivElement | null>(null);
@@ -2000,14 +2007,20 @@ export const PaneCard = memo(function PaneCard({
       }
       measuredHeaderInputsRef.current = measurementInputs;
 
-      const headerStyles = window.getComputedStyle(headerElement);
-      const actionsStyles = window.getComputedStyle(actionsElement);
-      const fixedActionsStyles = window.getComputedStyle(fixedActionsElement);
-      const headerGap = Number.parseFloat(headerStyles.columnGap || headerStyles.gap || "") || remToPx(0.5);
-      const actionsGap = Number.parseFloat(actionsStyles.columnGap || actionsStyles.gap || "") || remToPx(0.25);
-      const fixedActionsGap = Number.parseFloat(fixedActionsStyles.columnGap || fixedActionsStyles.gap || "") || remToPx(0.25);
-      const paddingLeft = Number.parseFloat(headerStyles.paddingLeft || "") || remToPx(0.55);
-      const paddingRight = Number.parseFloat(headerStyles.paddingRight || "") || remToPx(0.55);
+      if (headerStyleMetricsRef.current?.inputs !== measurementInputs) {
+        const headerStyles = window.getComputedStyle(headerElement);
+        const actionsStyles = window.getComputedStyle(actionsElement);
+        const fixedActionsStyles = window.getComputedStyle(fixedActionsElement);
+        headerStyleMetricsRef.current = {
+          inputs: measurementInputs,
+          headerGap: Number.parseFloat(headerStyles.columnGap || headerStyles.gap || "") || remToPx(0.5),
+          actionsGap: Number.parseFloat(actionsStyles.columnGap || actionsStyles.gap || "") || remToPx(0.25),
+          fixedActionsGap: Number.parseFloat(fixedActionsStyles.columnGap || fixedActionsStyles.gap || "") || remToPx(0.25),
+          paddingLeft: Number.parseFloat(headerStyles.paddingLeft || "") || remToPx(0.55),
+          paddingRight: Number.parseFloat(headerStyles.paddingRight || "") || remToPx(0.55)
+        };
+      }
+      const { headerGap, actionsGap, fixedActionsGap, paddingLeft, paddingRight } = headerStyleMetricsRef.current;
       const actionButtons = Array.from(actionsElement.children).filter((node): node is HTMLButtonElement => node instanceof HTMLButtonElement);
       const actionButtonsWidth = actionButtons.reduce((sum, button) => sum + (button.offsetWidth || remToPx(2.25)), 0);
       const actionsInlineWidth = actionButtonsWidth + Math.max(0, actionButtons.length - 1) * actionsGap;
@@ -2110,10 +2123,15 @@ export const PaneCard = memo(function PaneCard({
     resizeObserver?.observe(actionsElement);
     resizeObserver?.observe(fixedActionsElement);
     if (titleTextRef.current) resizeObserver?.observe(titleTextRef.current);
-    window.addEventListener("resize", measureHeaderLayout);
+    // Zoom changes rem-based gaps; ResizeObserver then measures any header box that moved.
+    const onWindowResize = () => {
+      headerStyleMetricsRef.current = null;
+      if (!resizeObserver) measureHeaderLayout();
+    };
+    window.addEventListener("resize", onWindowResize);
     return () => {
       resizeObserver?.disconnect();
-      window.removeEventListener("resize", measureHeaderLayout);
+      window.removeEventListener("resize", onWindowResize);
     };
   }, [
     isTerminalPane,
@@ -2155,6 +2173,8 @@ export const PaneCard = memo(function PaneCard({
       data-drop-position={dragOverPaneId === pane.id && draggedPaneId !== pane.id ? (dragOverPosition ?? "before") : undefined}
       data-completion-state={completionState}
       data-minimized={pane.isMinimized ? "true" : "false"}
+      data-fullscreen-staging={fullscreenStaging || undefined}
+      inert={fullscreenStaging || undefined}
       data-shell-visible={isVisibleInShell ? "true" : "false"}
       aria-hidden={isPresentationInteractive && !isVisibleInShell ? true : undefined}
       aria-label={`${title} agent ${agentNumber}`}
@@ -2415,6 +2435,7 @@ export const PaneCard = memo(function PaneCard({
               </form>
             ) : (
               <>
+                <PaneOpenerIcon pane={pane} />
                 <TaskTitleDetails pane={pane} displayTitle={title} titleRef={titleTextRef} disabled={codexMutationBlocked} onRename={beginTitleEdit} onUpdated={onPaneUpdated} />
                 {pane.cwd && (pane.cwd.includes("/var/worktrees/") || pane.cwd.includes("/worktrees/") || pane.cwd.includes("/agent-workspace/")) ? (
                   <WorktreeBadge
@@ -2647,7 +2668,7 @@ export const PaneCard = memo(function PaneCard({
             className="pane-close-button"
             title="Close pane"
             aria-label="Close pane"
-            onClick={() => onClose(pane.id)}
+            onClick={() => onClose(pane.id, effectiveIsWorking)}
           >
             <X aria-hidden="true" />
           </button>
@@ -2980,6 +3001,20 @@ export const PaneCard = memo(function PaneCard({
             <LazyEngineerCopilotPane
               pane={pane}
               isVisible={isVisibleInShell}
+              renderTab={(tab) => (
+                <TerminalPane
+                  pane={tab}
+                  terminalFontSize={terminalFontSize}
+                  hideFloatingControls={hideCliFloats}
+                  isTarget={isTarget}
+                  isVisible={isTerminalOutputVisible}
+                  cliDebugModeEnabled={cliDebugModeEnabled}
+                  observerOnly={terminalObserverOnly}
+                  maxImagePreviews={cliImagePreviewLimit}
+                  oskOpen={oskOpen}
+                  mobile={shellMode === "mobile" || isCoarsePointer}
+                />
+              )}
               terminal={(
                 <TerminalPane
                   pane={pane}

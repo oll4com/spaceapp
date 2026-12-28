@@ -14,6 +14,7 @@ const idle = { sessionId: "cli_session:1", promptFingerprint: "f", state: "IDLE"
 function fixture() {
   let clock = NOON_BKK;
   const store = new InMemorySpaceStore();
+  store.updateUserSettings("user:owner", { dateTime: { timeZone: "Asia/Bangkok" } } as never); // the default zone is UTC since 6561e1f015
   const room = store.createRoom({ name: "Jobs", initialPaneCount: 0 }, "trace:t", "user:owner");
   const pane = store.createPane({ roomId: room.id, title: "Bob", mode: "JOB_APPLY", terminalRuntimeId: "cli:claude" });
   const service = createJobApplyService({

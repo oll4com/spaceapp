@@ -1,5 +1,6 @@
 // The Rooms dock's "Needs attention" on a real, disposable PostgreSQL: pending.byRoom counts what needs the user under
 // its pane's current room, and nothing for a closed pane. Skips with a reason when Docker or the image is missing.
+import { readFile } from "node:fs/promises";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NEEDS_YOU_BACK_REPLY_MS, type NotificationRaiseInput } from "@space/contracts";
@@ -68,6 +69,33 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
     }
   });
 
+  it("migration 0509 states who asks on a waiting card whose title only names them, from the producer's title", async () => {
+    const card = async (key: string, title: string, payload: Record<string, unknown> = {}) =>
+      (await repository.raise({ ...raise("pane:open", "room:a"), title, payload, dedupeKey: `asker:${key}` })).notification.id;
+    const ids = [await card("pane", "Mail Copilot needs you (Mail 1)"), await card("agent", "\"Invoice 4411\"", { raisedTitle: "Andy needs you" }), await card("own", "Pay the hosting invoice"),
+      await card("stated", "Bob needs you", { asker: null })];
+    const closed = await card("closed", "Cody needs you");
+    await repository.setStatus(owner, closed, "RESOLVED");
+    await pool.query(await readFile(new URL("../migrations/0509_event_sender_card_asker.sql", import.meta.url), "utf8"));
+    const payloads = await Promise.all([...ids, closed].map(async (id) => (await repository.get(owner, id))!.payload));
+    expect(payloads.map((payload) => payload.asker)).toEqual(["Mail 1", "Andy", undefined, null, undefined]);
+    expect(payloads[1]).toMatchObject({ raisedTitle: "Andy needs you" });
+    for (const id of ids) await repository.setStatus(owner, id, "RESOLVED"); // the later counts in this file stay their own
+  });
+
+  it("operator-approved 22/12: a waiting card moves to another key in place, never onto a waiting card's key nor once closed, in both stores", async () => {
+    for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
+      const { notification: card } = await store.raise({ ...raise("pane:open", "room:a"), dedupeKey: `move:${name}:a` });
+      const { notification: other } = await store.raise({ ...raise("pane:open", "room:a"), dedupeKey: `move:${name}:b` });
+      const change = { roomId: "room:b", paneId: null, source: "NOUS" as const, kind: "NEEDS_HANDS", title: "Moved", body: "b", link: { roomId: "room:b" }, dedupeKey: `move:${name}:c`, payload: { carried: [{ id: card.id }] } };
+      expect(await store.move(owner, card.id, { ...change, dedupeKey: other.dedupeKey })).toBeNull();
+      expect(await store.move("user:else", card.id, change)).toBeNull();
+      expect(await store.move(owner, card.id, change)).toMatchObject({ ...change, id: card.id, status: "OPEN", createdAt: card.createdAt });
+      for (const id of [card.id, other.id]) await store.setStatus(owner, id, "RESOLVED"); // the later counts in this file stay their own
+      expect(await store.move(owner, card.id, change)).toBeNull();
+    }
+  });
+
   it("12/12 (plan clipboard:wPbwNNNHg2q7 stage 7): a refresh keeps the translation, recall and history (a mail translation only on its link), and earlierCard finds a subject's closed card, in both stores", async () => {
     for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
       const key = `mail-copilot:s7-${name}`;
@@ -100,6 +128,21 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
       await store.setStatus(owner, notification.id, "RESOLVED");
       expect(await store.rewrite(owner, notification.id, { title: "x", body: "x", payload: {} })).toBeNull();
       expect(await store.get(owner, notification.id)).toMatchObject({ title: "New title", status: "RESOLVED" });
+    }
+  });
+
+  it("CHECK3 18/12: updatedSince lists only the records created or changed since then, in both stores", async () => {
+    for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
+      const before = await store.raise({ ...raise(null, "room:a"), dedupeKey: `since-old-${name}` });
+      const other = await store.raise({ ...raise(null, "room:a"), dedupeKey: `since-other-${name}` });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const since = new Date().toISOString();
+      await store.setStatus(owner, before.notification.id, "READ");
+      const ids = (await store.list(owner, { status: "ALL", limit: 200, updatedSince: since })).map((item) => item.id);
+      expect(ids).toContain(before.notification.id);
+      expect(ids).not.toContain(other.notification.id);
+      // Out of the way of the counting tests below.
+      for (const made of [before, other]) await store.setStatus(owner, made.notification.id, "RESOLVED");
     }
   });
 

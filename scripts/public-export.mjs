@@ -50,9 +50,12 @@ const rootFiles = new Set([
   "SUPPORT.md",
   // The one-command installer (public-owned); packages/run-spaceapp/tests/install-sh.test.mjs runs it.
   "install.sh",
+  "install.ps1",
   "THIRD_PARTY_NOTICES.md",
   // Configuration for the root `npm run lint` script.
   "eslint.config.mjs",
+  // eslint.config.mjs's bulk suppressions (space/no-text-heuristics); applyPublicOverlay drops the files the export leaves out.
+  "eslint-suppressions.json",
   "package-lock.json",
   "package.json",
   "tsconfig.base.json"
@@ -169,6 +172,7 @@ const publicScripts = new Set([
   "scripts/space-exec-helper.mjs",
   // Space 3a76955359 (2/12): apps/api/src/nous/rsi/step-log-review.ts loads the step-log reader, which imports its round checks.
   "scripts/space-nous-step-log.mjs",
+  "scripts/space-nous-step-log-metrics.mjs",
   "scripts/space-nous-step-log-rounds.mjs",
   // apps/api/tests/nous-rsi-prompt-modules.test.ts imports the merge queue's RSI separation rule (pure functions, no host path).
   "scripts/space-rsi-separation.mjs",
@@ -201,6 +205,7 @@ const publicScripts = new Set([
   "scripts/space-dots-home-check.mjs",
   "scripts/space-video-engine.mjs",
   "scripts/space-video-tools-setup.mjs",
+  "scripts/space-video-worker.py",
   "scripts/video-tools/manifest.json",
   "scripts/video-tools/requirements.txt",
   "scripts/video-tools/requirements-chatterbox.txt",
@@ -214,12 +219,16 @@ const publicScripts = new Set([
   "scripts/space-monitoring-copilot-mcp.mjs",
   "scripts/space-engineer-copilot-mcp.mjs",
   "scripts/space-site-signins-tools.mjs",
+  // apps/api/tests/user-mcp-servers.test.ts starts it; missing, the public API suite failed (1.3.2 candidate 7571ac5b).
+  "scripts/space-user-mcp.mjs",
   "scripts/space-security-inventory.mjs",
   "scripts/space-security-probe.sh",
   "scripts/space-security-scanner-setup.mjs",
   // Runs only on the maintainer's cloud host and holds no key; shipped because space-security-inventory.mjs loads it.
   "scripts/space-security-e2b.mjs",
   "scripts/lib/mcp-result.mjs",
+  "scripts/lib/space-settings-category.mjs",
+  "scripts/lib/stated-ask.mjs",
   // Pure helpers apps/api/tests/support/needs-you-fixed.ts imports (six API test files).
   "scripts/lib/space-needs-you-audit.mjs",
   // Public-owned: signs install.sh's launcher manifest; install-sh.test.mjs imports it.
@@ -264,6 +273,17 @@ const publicBinaryFiles = new Map([
   ["apps/web/public/design-templates/logo.webp", "5c4c9ae9e73cf4d5d2a7d5ed4d5a94d57f105ebeec665583c66edb385c01b323"],
   ["apps/web/public/design-templates/release-announcement.webp", "58192adaafa6d8bc23f9046b7343fa977abcbe2db7b427cbe69fd42f06f39714"],
   ["apps/web/public/design-templates/stat-card.webp", "01c980330440917fc861138eadc1b5ae4de819eacadbe52357c07513a1e5c585"],
+  // Theme backgrounds, all 10 (abstract landscapes, no text or people; reviewed 23/12).
+  ["apps/web/public/brand/bg-aira-dark.webp", "84a8470d62161c899efb8c52b3e8b5ffa1c886b8243660d4b657af88fe096923"],
+  ["apps/web/public/brand/bg-aira-light.webp", "5ece3f6b3a44dc7db569d4ccf05b1276f1813472a60cde6a16adda9c3628faca"],
+  ["apps/web/public/brand/bg-aurora-dark.webp", "b80351ea037d3f28d0bdde295fc8224a071953212e559a9751e9d072aa9fd28a"],
+  ["apps/web/public/brand/bg-aurora-light.webp", "f87b53d31c9c641b2aa1fcf8bb359be8bfb294b96d62e5f6b39ec96cee084d43"],
+  ["apps/web/public/brand/bg-jarvis-dark.webp", "805ea908801c2c6c9bd390af84cf56f742967704a93b2337c593121681bb163f"],
+  ["apps/web/public/brand/bg-jarvis-light.webp", "1f1f3c6b3c34933901608757356a4481a93cc152ef478809b4db79850eda426b"],
+  ["apps/web/public/brand/bg-liquid-glass-dark.webp", "2fd575190bacdc4dde563377ff16ceb9594ec57c125f2ef15ae4e23ce8cd63ff"],
+  ["apps/web/public/brand/bg-liquid-glass-light.webp", "7c324527d38dd091f7475d2c41300146248a4efcefe71750b5af5b5d5e5e7acd"],
+  ["apps/web/public/brand/bg-spaceapp-dark.webp", "ffd279bcbbc8e997ff31851e9726d94f9008027765f9431996fc3c7fae5aeaf7"],
+  ["apps/web/public/brand/bg-spaceapp-light.webp", "2dc53046c68274648f7e0979fb043bfde4c70728775eedf5825c1f8061cac083"],
   // The README's Nous demo GIF (public-owned in docs/images, like the other README images).
   ["docs/images/nous-orchestration-hero.gif", "94c13de48bd6366cd766b8b02d2a9f6944eeab70137e78aec711656aa6d74b06"],
   // Synthetic setup QRs for the vault OTP decoder tests (the public example key JBSWY3DPEHPK3PXP).
@@ -421,6 +441,16 @@ export function applyPublicOverlay(path, text) {
       (_, declaration, name, suffix) => `${declaration}process.env.${name} ?? ""${suffix}`);
   }
 
+  if (path === "eslint-suppressions.json") {
+    // An entry for a file the export leaves out (apps/desktop, licensing) would be an unused suppression, which fails lint.
+    // The public-owned launcher parses Docker, winget and npm output, today's cases (1.3.0 rc5); a fix prunes its count here.
+    const launcher = { "packages/run-spaceapp/src/index.mjs": 3, "packages/run-spaceapp/src/prerequisites.mjs": 6,
+      "packages/run-spaceapp/src/registry-https.mjs": 2, "packages/run-spaceapp/src/storage.mjs": 2 };
+    const kept = Object.entries(JSON.parse(text)).filter(([file]) => isPublicExportPath(file))
+      .concat(Object.entries(launcher).map(([file, count]) => [file, { "space/no-text-heuristics": { count } }]))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `${JSON.stringify(Object.fromEntries(kept), null, 2)}\n`;
+  }
   if (path === ".gitignore" && !text.includes("run-spaceapp-*.tgz")) return `${text}\nrun-spaceapp-*.tgz\n`;
   if (path === "apps/api/tests/optional-modules.test.ts") {
     // 1.1.6 cut from f8803d5d96: the Design pane added a tenth optional module; the source fixes the count in 3f302e9713.
@@ -483,6 +513,10 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACXBIWXM
     return text.replace('      await new PostgresSpaceStore(pool).createRoom({ name: "Before M2" }, undefined, "user:operator");',
       `      await client.query(\`INSERT INTO rooms (id, name, description, room_order, pane_cap, trace_id, created_at, updated_at, kind, owner_user_id)
         VALUES ('room:beforem2', 'Before M2', '', 0, 16, 'trace:tenants', now(), now(), 'WORKSPACE', 'user:operator')\`);`);
+  }
+  if (path === "apps/api/tests/vault-broker-pin.test.ts") {
+    // 1.3.2 rehearsal: deploy/space-guard is a private host script; its one case goes, the broker's own PIN cases stay.
+    return text.replace(/  it\("lets deploy\/space-guard run [\s\S]*?\n  \}\);\n\n?/, "").replace('import { spawnSync } from "node:child_process";\n', "");
   }
   if (path === "apps/api/tests/setup.test.ts") {
     return text.replace('expect(login.cookies[0]?.name).toBe("space_session")', 'expect(login.cookies.find(cookie => cookie.name === "space_session")?.value).toBeTruthy()');
@@ -665,7 +699,15 @@ const operatorHostSkills = new Set([
 // relative import. Packages are built into the image, so the walk stops at packages/. The export and the image guards both read this.
 export const maintainerOnlyScripts = new Map([
   // Its session comes from the maintainer's root auth broker (sudo), which a self-hosted install does not have.
-  ["scripts/space-admin-action.mjs", "maintainer auth broker"]
+  ["scripts/space-admin-action.mjs", "maintainer auth broker"],
+  // Space e08012027d (19/12): PLANS_IN_CLIPBOARD_RULE names it; it runs space-admin-action.mjs clipboard, so it needs the same broker.
+  ["scripts/space-clipboard-add.sh", "maintainer auth broker"],
+  // The desktop app's MCP dispatcher; apps/native is not public, and spaceDispatcher() returns null without the file.
+  ["deploy/space-mcp-dispatcher.mjs", "SpaceApp Native only"],
+  // Reads Claude transcripts as the maintainer's agent user through sudo; the API counts nothing when it cannot run it.
+  ["scripts/space-cli-token-usage.mjs", "maintainer sudo helper"],
+  // Its space-capability reads mail through Mail Copilot, which the public tree does not ship; a missing PATH folder changes nothing.
+  ["scripts/space-task-trigger-bin", "Mail Copilot only"]
 ]);
 // Folders those scripts read by path (templates, pinned tool manifests), not by import, each with a file it must hold.
 export const runtimeScriptData = new Map([
@@ -702,6 +744,8 @@ export function isPublicExportPath(path) {
   const normalized = path.replaceAll("\\", "/");
   // Client binary releases are distributed separately, never inside the server installer.
   if (/^apps\/(desktop|mobile)\//.test(normalized) || normalized.startsWith("apps/web/public/downloads/")) return false;
+  // SpaceApp Native and its licence service are private (nous_decision:1ba0b5821be749189a516a30).
+  if (normalized.startsWith("apps/native/") || normalized.startsWith("packages/gateway/src/licensing/")) return false;
   // HyperFrames' vendored fonts, sound effects and textures carry mixed licences (OFL for some fonts
   // only, Pixabay, none stated); they stay private until the operator clears them. The skill starts off.
   if (/^agent-skills\/space-hyperframes\/.+\.(?:woff2|mp3|png)$/.test(normalized)) return false;
@@ -725,6 +769,8 @@ export function isPublicExportPath(path) {
     normalized.startsWith("agent-skills/") ||
     // The root `npm run lint` toolchain (registry-only lock, no private import; EXT-C-F15).
     normalized.startsWith("scripts/lint-tools/") ||
+    // eslint.config.mjs's own rules (space/no-text-heuristics), self-contained.
+    normalized.startsWith("scripts/lint-rules/") ||
     // The quality evidence ships with the code it describes, so a review reads both at one commit.
     normalized.startsWith("docs/quality/") ||
     publicDocs.has(normalized) ||
@@ -1005,6 +1051,8 @@ function formatAuditFailure(findings) {
 function git(args, sourceRoot = repoRoot) {
   return execFileSync("git", ["-C", sourceRoot, ...args], {
     encoding: "utf8",
+    // The private tree's ls-tree passed Node's 1 MiB default (1.3 MB at dev 3ccdcae7ee: ENOBUFS).
+    maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"]
   }).trim();
 }
@@ -1012,6 +1060,8 @@ function git(args, sourceRoot = repoRoot) {
 function trackedTree(sourceCommit, sourceRoot = repoRoot) {
   const value = execFileSync("git", ["-C", sourceRoot, "ls-tree", "-r", "-z", sourceCommit], {
     encoding: "utf8",
+    // The private tree's ls-tree passed Node's 1 MiB default (1.3 MB at dev 3ccdcae7ee: ENOBUFS).
+    maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"]
   });
   const entries = value.split("\0").filter(Boolean).map((entry) => {
@@ -1082,6 +1132,11 @@ export async function runCli(argv) {
   }
   const sourceCommit = git(["rev-parse", "HEAD"], sourceRoot);
   const tree = trackedTree(sourceCommit, sourceRoot);
+  // Without this a fixed or renamed test leaves its entry behind and the list only grows (review 1.2.1: 60 entries, then 74).
+  const staleExclusions = resolve(sourceRoot) === repoRoot ? [] : [...privateOnlyTests.keys()].filter((path) => !tree.paths.includes(path));
+  if (staleExclusions.length) {
+    throw new Error(`scripts/public-test-exclusions.json names tests the source does not have: ${staleExclusions.join(", ")}`);
+  }
   let temporaryRoot = null;
   const outputRoot = options.verify
     ? join(temporaryRoot = await mkdtemp(join(tmpdir(), "spaceapp-public-export-")), "tree")

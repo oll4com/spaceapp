@@ -2,12 +2,14 @@ import { readFile } from "node:fs/promises";
 import { loadavg } from "node:os";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { NOUS_LOAD_TARGET, nousLoadRangeSchema, type Pane, type NousLoad, type NousLoadAverage, type NousLoadPart, type NousLoadPartKey, type NousLoadRange, type NousSpendMode, type NousGoal } from "@space/contracts";
+import { workUnitsWorldLine } from "./work-units.js";
+import { NOUS_LOAD_TARGET, nousLoadRangeSchema, type Pane, type NousLoad, type NousLoadAverage, type NousLoadPart, type NousLoadPartKey, type NousLoadRange, type NousSpendMode, type NousGoal, type NousWorkUnits } from "@space/contracts";
 import type { NousLoadBucket, NousRepository } from "@space/db";
 import type { HealthCollectorSample } from "../system-health-collector.js";
 import { classifyLoad, hostSwapText, type HostSwap, type HostSwapReader, type NousLoadLevel } from "./server-load.js";
 import { quotaLimitText } from "./model-routing.js";
 import { nousProviderAdvice, type NousPoolKey, type NousProviderRoom } from "./tokens.js";
+import { SWEEP_TEXT } from "./sweep-signals.js";
 
 /**
  * Nous's Load (operator 31/10 13:58 BKK, plan clipboard:f4SH36t3fJ6c): the share of the server's capacity and of the token pools that Nous
@@ -92,7 +94,7 @@ export function nousUtilization(input: NousUtilizationInput): NousUtilization {
 
 /** "some avg10=1.23 avg60=…" → 1.23; null for a missing or unreadable file. */
 export function parsePsi(text: string | null): number | null {
-  const match = text ? /^some avg10=([\d.]+)/m.exec(text) : null;
+  const match = text ? /avg10=([\d.]+)/.exec(text) : null;
   return match ? Number(match[1]) : null;
 }
 
@@ -110,10 +112,10 @@ const avgText = (value: number | null) => value === null ? "?" : `${Math.round(v
 
 /** The world's line right after the Server line (plan clipboard:f4SH36t3fJ6c step 3): the share in use, its averages, and what to do with the headroom. */
 /** B9 on the provider advice's own reasons (model-routing.ts quotaLimitText). */
-export const quotaLimit = (rooms: NousProviderRoom[]): string | null => quotaLimitText(rooms, nousProviderAdvice(rooms).avoid);
+export const quotaLimit = (rooms: NousProviderRoom[], turbo = false): string | null => quotaLimitText(rooms, nousProviderAdvice(rooms).avoid, turbo);
 
 /** `quotas` (quotaLimit): every code pool is spent or past its pace, so the headroom is not pushed (plan clipboard:ctLH0WLP19Wf B9). */
-export function renderNousUtilization(summary: NousLoadSummary, quotas: string | null = null): string {
+export function renderNousUtilization(summary: NousLoadSummary, quotas: string | null = null, work: string | null = null): string {
   const { overall, target, averages } = summary;
   const part = (key: NousLoadPartKey) => summary.parts.find((entry) => entry.key === key)?.percent ?? null;
   const head = `Utilization ${Math.round(overall)}% (target ${target}%; avg today ${avgText(averages.today.value)}, yesterday ${avgText(averages.today.previous)}, 7 days ${avgText(averages.week.value)})`;
@@ -126,7 +128,7 @@ export function renderNousUtilization(summary: NousLoadSummary, quotas: string |
     : overall >= target ? ": at the target; keep the work going, never past OVERLOADED or a pool's room."
       : quotas ? `: under the target, and ${quotas}; Space pushes no more work until a code pool has room (Provider advice).`
       : `: headroom ${Math.round(target - overall)}% → start more parallel work now: idle panes, helpers (space_subagents), stalled plans, waiting requests${advice.length ? `; ${advice.join("; ")}` : ""}.`;
-  return `${head}${what} Parts: ${partText(summary)}.${target ? " Raise the average: it is a standing objective." : ""}`;
+  return `${head}${what} Parts: ${partText(summary)}.${target ? " Raise the average: it is a standing objective." : ""}${work ? `\n${work}` : ""}`;
 }
 
 /**
@@ -135,10 +137,11 @@ export function renderNousUtilization(summary: NousLoadSummary, quotas: string |
  * 11/11 while Codex and Gemini had room; only CRITICAL or an OVERLOADED host (`limit`) stop it. Operator 13/11 20:05 BKK (nous_msg:5eab08b0): the
  * pace-based tokens part is no stop either, 12:00-12:51 UTC it read 100 (every account ahead of its week pace) while Claude Max had 5 h and week room.
  */
-export function utilizationPushOn(summary: NousLoadSummary, mode: NousSpendMode, freed = false): boolean {
+export function utilizationPushOn(summary: NousLoadSummary, mode: NousSpendMode, freed = false, turbo = false): boolean {
   const part = (key: NousLoadPartKey) => summary.parts.find((entry) => entry.key === key)?.percent ?? null;
   // Operator 13/11 23:03 BKK: a CLI pane that just finished (`freed`) is pushed at once while utilization is under the Load target, not after 10 min.
-  return (summary.underForMs >= 10 * 60_000 || (freed && summary.overall < summary.target)) && summary.level === "CALM" && !summary.limit && mode !== "CRITICAL" && (part("panes") ?? 0) < 90;
+  // Turbo (turbo.ts): no 10-minute wait and no 90 % panes stop; CALM, no OVERLOADED limit and a pool with room still hold.
+  return (turbo || summary.underForMs >= 10 * 60_000 || (freed && summary.overall < summary.target)) && summary.level === "CALM" && !summary.limit && mode !== "CRITICAL" && (turbo || (part("panes") ?? 0) < 90);
 }
 
 /**
@@ -168,13 +171,13 @@ export interface RegistryFinding { id: string; severity: string }
 /**
  * 22/11 (operator nous_msg:0e499daa «load 90%»: 3 of 12 CLI panes working at 02:51Z, every plan parked on a real date, third party or the
  * operator, the daily-improvement queue empty): the quality registry's confirmed findings not yet fixed (resolution open or partial, 10 on dev)
- * are code work the push never named. Warm-owned ones are left out (Warm changes need the operator's prior approval). Most severe first.
+ * are code work the push never named. Those with `protectedBy: "WARM"` are left out (Warm changes need the operator's prior approval). Most severe first.
  */
 export function registryOpen(text: string): RegistryFinding[] {
-  let findings: Array<{ id?: unknown; status?: unknown; resolution?: unknown; severity?: unknown; owner?: unknown; waitsOn?: unknown }> = [];
+  let findings: Array<{ id?: unknown; status?: unknown; resolution?: unknown; severity?: unknown; protectedBy?: unknown; waitsOn?: unknown }> = [];
   try { findings = (JSON.parse(text) as { findings?: typeof findings }).findings ?? []; } catch { return []; }
   // 22/11 (goal 5acd171d): a finding whose `waitsOn` names a release or decision has no code left (SEC-014 went to a pane 3 times in 30 min).
-  return findings.filter((f) => f.status === "confirmed" && (f.resolution === "open" || f.resolution === "partial") && typeof f.id === "string" && !/\bWarm\b/.test(String(f.owner ?? ""))
+  return findings.filter((f) => f.status === "confirmed" && (f.resolution === "open" || f.resolution === "partial") && typeof f.id === "string" && f.protectedBy !== "WARM"
     && !(typeof f.waitsOn === "string" && f.waitsOn.trim()))
     .map((f) => ({ id: f.id as string, severity: typeof f.severity === "string" ? f.severity : "P?" }))
     .sort((a, b) => a.severity.localeCompare(b.severity));
@@ -205,7 +208,7 @@ export function upgradeQueueOpenLines(text: string): string[] {
 export const goalPieces = (goals: NousGoal[]): Array<{ key: string; text: string; strong: boolean }> => goals.filter((goal) => goal.status === "ACTIVE")
   .sort((left, right) => left.priority - right.priority).map((goal) => ({
     // 28/11 (goal 401b115b waiting on PROMOTE went to five panes in 2 h, each closed after "no step"): a waiting goal is one piece per wait, back only when its wait changes
-    // (kind or until, as goalFingerprint: 7/12 00:00-00:08Z Nous reworded one 00:48Z DATE wait each turn and three panes got the same "no step" piece).
+    // (kind or until: 7/12 00:00-00:08Z Nous reworded one 00:48Z DATE wait each turn and three panes got the same "no step" piece).
     key: goal.waitsOn ? `goal-wait:${goal.id}:${goal.waitsOn.kind}:${goal.waitsOn.until ?? ""}` : `goal:${goal.id}`, strong: false,
     text: `Work on the operator's ACTIVE Nous goal ${goal.id}: «${goal.text}»${goal.planIds.length ? ` (its plans: ${goal.planIds.join(", ")})` : ""}`
       + `${goal.waitsOn ? `. It waits on ${goal.waitsOn.kind}: ${goal.waitsOn.what}; that wait stays with Nous` : ""}. First read what was already done for it `
@@ -238,15 +241,15 @@ export const FRESH_PANE_MS = 30 * 60_000;
 // standing-orders.ts takes the turn-opened hold through here (its line budget).
 export { heldForOpeningTurn } from "./turn-opened-panes.js";
 /** A sweep pane on that model takes sweeps as a strong pane does. */
-export const sweepModel = (model: string | null | undefined) => /astra/i.test(model ?? "");
+export const sweepModel = (model: string | null | undefined) => (model ?? "").toLowerCase().includes("astra");
 
 // Operator 30/11: sweeps only where a signal is (sweep-signals.ts), no longer one per code area as filler for idle capacity.
 export { readSweepSignals } from "./sweep-signals.js";
 export { pushIntake, withoutEngineerTickets } from "../engineer-copilot/intake.js";
 export { tickSnapshot } from "./step-snapshot.js";
 
-/** A hand-out text of a sweep (sweep-signals.ts; earlier area sweeps and the lint ceiling). */
-export const sweepHandout = (text: string) => /^(?:Hygiene sweep of |Lint ceiling \()/.test(text);
+/** A hand-out text of a sweep. */
+export const sweepHandout = (text: string) => text.startsWith(SWEEP_TEXT);
 
 /** Whether any git-changed file path falls in a `sweep:<area>` piece (goal 5acd171d: skip clean areas until dev touches them). */
 export function sweepAreaTouched(key: string, files: readonly string[]): boolean {
@@ -273,6 +276,8 @@ export interface NousLoadDeps {
   read?(path: string): Promise<string>;
   /** The physical host's swap, the Load tab's only server limit. */
   hostSwap?: HostSwapReader;
+  /** Work per token for the Load tab (work-units.ts, operator 19/12): the last read, null before the first. */
+  work?(owner: string): NousWorkUnits | null;
   loadavg?(): number[];
   now?(): number;
   warn?(error: unknown): void;
@@ -443,7 +448,9 @@ export function createNousLoad(deps: NousLoadDeps) {
       const value = bucketAvg(day)!, previous = bucketAvg(before);
       return `## Utilization\n${day.bucket}: average ${Math.round(value)}% of capacity in use (target ${targetOf(entry).percent}%, peak ${Math.round(day.peak)}%)`
         + `${previous === null ? "" : `, ${value >= previous ? "up" : "down"} ${Math.abs(Math.round(value - previous))} points from ${before!.bucket} (${Math.round(previous)}%)`}. `
-        + "Raising it is a standing objective: name what kept capacity idle and what you will start in parallel (queue it in nous/upgrades/queue.md when it needs code).";
+        + "Raising it is a standing objective: name what kept capacity idle and what you will start in parallel (queue it in nous/upgrades/queue.md when it needs code)."
+        // Plan clipboard:TSRt6U3FDZof step 17: load is judged with what its work cost.
+        + ((work) => work ? `\n${workUnitsWorldLine(work)}` : "")(deps.work?.(owner) ?? null);
     },
     /** GET /api/nous/load: from memory only (the stored history is read once per owner after a start). */
     async view(owner: string, range: NousLoadRange): Promise<NousLoad> {
@@ -453,7 +460,7 @@ export function createNousLoad(deps: NousLoadDeps) {
       const last = entry.last;
       const { percent: target, mode: targetMode } = targetOf(entry);
       return { at: last ? new Date(last.at).toISOString() : null, overall: last?.overall ?? null, target, targetMode, level: last?.level ?? null,
-        limit: last?.limit ?? null, host: last?.host ?? null, parts: last?.parts ?? [], range, series: series(entry, kept, range, at), averages: averages(entry, kept, at) };
+        limit: last?.limit ?? null, host: last?.host ?? null, parts: last?.parts ?? [], range, series: series(entry, kept, range, at), averages: averages(entry, kept, at), work: deps.work?.(owner) ?? null };
     }
   };
 }
@@ -468,4 +475,18 @@ export function registerNousLoadRoute(app: FastifyInstance, deps: {
     const owner = await deps.owner(request);
     return deps.load.view(owner, deps.parseQuery(query, request.query).range);
   });
+}
+
+/**
+ * 18/12 (112 urgent utilization pushes in 7 h started 63 of 158 INBOX turns): the push is urgent only when its item keys changed since the owner's
+ * last urgent push. A pane between steps of its plan has its own finished line, so the same set again rides the inbox batch window.
+ */
+export function utilizationUrgency(): (owner: string, items: ReadonlyArray<{ key: string }>, wanted: boolean) => boolean {
+  const last = new Map<string, string>();
+  return (owner, items, wanted) => {
+    const keys = items.map((item) => item.key).sort().join("\n");
+    if (!wanted || last.get(owner) === keys) return false;
+    last.set(owner, keys);
+    return true;
+  };
 }

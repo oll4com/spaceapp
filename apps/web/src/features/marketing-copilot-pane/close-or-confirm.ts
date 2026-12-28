@@ -38,3 +38,10 @@ export async function closeOrConfirm<T>(close: (force: boolean) => Promise<T>, c
     return close(true);
   }
 }
+
+/** The X on a terminal pane asks first while its CLI works (operator 23/12); `status` stays IDLE for CLI panes, so the pane card says it. A closed pane reopens from the Closed panes list. */
+export async function confirmCloseRunningCli(pane: { mode: string; title: string } | null | undefined, isWorking: boolean, confirm: CloseConfirm): Promise<boolean> {
+  if (pane?.mode !== "TERMINAL" || !isWorking) return true;
+  const language = uiLanguageNow();
+  return ask(confirm, uiText(language, "\"{title}\" is running. Closing it ends its session. You can reopen it later from the Closed panes list.", { title: pane.title }));
+}

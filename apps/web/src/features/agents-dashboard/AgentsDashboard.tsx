@@ -1,7 +1,7 @@
 import { useWorkspaceSurface } from "../ui-theme/WorkspaceSurface.js";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Pane, Room } from "@space/contracts";
-import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { cliRuntimePresentation } from "../../cli-runtime-presentation.js";
 import { formatPaneFullTitle } from "../pane-float/pane-mode-labels.js";
@@ -12,6 +12,7 @@ import {
   markAgentsSeen, resolveAgentStatus, type AgentActivityDetail, type AgentDashboardSummary, type AgentSeenState, type AgentStatus, type AgentsDashboardPreset,
   type DashboardAgentsSnapshot
 } from "./dashboard-model.js";
+import { forgetRoomAgents, readRoomAgents } from "./room-agents.js";
 import "./agents-dashboard.css";
 
 export const AGENTS_DASHBOARD_FILTER_KEY = "space.agentsDashboard.filter";
@@ -19,9 +20,9 @@ export const AGENTS_DASHBOARD_ROOM_FILTER_KEY = "space.agentsDashboard.roomFilte
 export const AGENTS_DASHBOARD_SEEN_KEY = "space.agentsDashboard.seen.v1";
 export const AGENTS_DASHBOARD_COLLAPSED_KEY = "space.agentsDashboard.collapsed.v1";
 export const AGENTS_DASHBOARD_GROUP_KEY = "space.agentsDashboard.groupBy.v1";
-/** Open and visible: near-live. Closed: the rail summary only needs a slower cadence. */
+/** Open and visible: near-live. Closed: the rail summary only needs a slower cadence (30 s, operator 18/12). */
 export const AGENTS_DASHBOARD_OPEN_POLL_MS = 5_000;
-export const AGENTS_DASHBOARD_CLOSED_POLL_MS = 10_000;
+export const AGENTS_DASHBOARD_CLOSED_POLL_MS = 30_000;
 
 export function storageKeyForUser(userId?: string): string {
   return userId ? `${AGENTS_DASHBOARD_FILTER_KEY}.${userId}` : AGENTS_DASHBOARD_FILTER_KEY;
@@ -154,7 +155,7 @@ function writeSeenState(state: AgentSeenState, userId?: string): void {
 function readCollapsedGroups(userId?: string): Set<string> {
   try {
     const parsed = JSON.parse(getStorage()?.getItem(userKey(AGENTS_DASHBOARD_COLLAPSED_KEY, userId)) ?? "[]") as unknown;
-    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string").slice(0, 100) : []);
+    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []);
   } catch {
     return new Set();
   }
@@ -230,8 +231,8 @@ export function AgentsDashboard({ open = true, userId, rooms, completions, activ
   }, [userId]);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
+    // Clear the search on close, not on open, so a reopen never paints one frame of the old filtered cards.
+    if (!open) { setQuery(""); return; }
     setFilter(readStoredFilter(userId));
     setRoomFilter(readStoredRoomFilter(userId, currentRoomId));
     // Cached cards render at once; refresh behind them when they are no longer fresh.
@@ -245,6 +246,7 @@ export function AgentsDashboard({ open = true, userId, rooms, completions, activ
     element?.addEventListener("keydown", escape);
     return () => { element?.removeEventListener("keydown", escape); element?.close(); opener?.focus(); };
   }, [open, userId, currentRoomId]);
+  useDismissibleToolbarLayer({ containerRef: dialog, active: open && !embedded, onDismiss: onClose });
   // After the open effect, so the tile's filter wins over the remembered one; saved like a choice made here.
   useEffect(() => {
     if (!preset) return;
@@ -292,7 +294,7 @@ export function AgentsDashboard({ open = true, userId, rooms, completions, activ
           if (disposed || !visible() || epoch !== visibilityEpoch) break;
           if (missingRooms.current.has(roomId)) continue;
           try {
-            const snapshot = await api.dashboardAgents(roomId) as DashboardAgentsSnapshot | undefined;
+            const snapshot = await readRoomAgents(roomId) as DashboardAgentsSnapshot | undefined;
             if (disposed || !visible() || epoch !== visibilityEpoch) break;
             if (!snapshot || !Array.isArray(snapshot.data)) throw new Error("Agent activity response was incomplete.");
             snapshots.current.set(roomId, { data: snapshot.data, activity: snapshot.activity ?? {}, details: snapshot.details ?? {} });
@@ -325,7 +327,7 @@ export function AgentsDashboard({ open = true, userId, rooms, completions, activ
       visibilityEpoch++;
       if (document.visibilityState !== "hidden") void load();
     };
-    refreshNow.current = () => { if (!inFlight.current) void load(); };
+    refreshNow.current = () => { if (inFlight.current) return; forgetRoomAgents(); void load(); };
     void load();
     document.addEventListener("visibilitychange", visibility);
     return () => { disposed = true; refreshNow.current = null; clearTimeout(timer); document.removeEventListener("visibilitychange", visibility); };

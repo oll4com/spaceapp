@@ -11,21 +11,22 @@ import {
 } from "../src/features/osk-keyboard/cli-shortcuts.js";
 import { VOICE_SETTINGS_STORAGE_KEY, defaultVoiceComposerSettings } from "../src/voice-settings.js";
 
+import { announceAgentLanguage, announceUiLanguage, ensureUiLanguagePack } from "../src/features/ui-language/ui-language.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 
 // Two-column menu, filled row by row: Continue top-left, Clear last, transcript after it.
 const FIXED_ORDER = [
   "continue", "plan_progress",
-  "plan", "build",
-  "permissions", "model",
-  "memory", "test",
-  "deploy", "promote",
-  "clean_worktree", "status",
-  "usage", "resume",
-  "help", "scroll_top",
-  "scroll_bottom", "clear",
-  "transcript"
+  "plan_goal", "plan",
+  "build", "permissions",
+  "model", "memory",
+  "test", "deploy",
+  "promote", "clean_worktree",
+  "status", "usage",
+  "resume", "help",
+  "scroll_top", "scroll_bottom",
+  "clear", "transcript"
 ];
 
 beforeEach(() => installSpaceRuntime(liveRuntime));
@@ -170,13 +171,35 @@ describe("CLI shortcut targeting", () => {
     }
   });
 
+  it("labels shortcuts in the interface language and sends prompts in the agent language (operator 19/12)", async () => {
+    await ensureUiLanguagePack("el");
+    announceUiLanguage("en");
+    announceAgentLanguage("el");
+    try {
+      const onCommand = vi.fn();
+      const { unmount } = render(<CliShortcutsMenu active disabled={false} onCommand={onCommand} />);
+      fireEvent.click(screen.getByRole("button", { name: "CLI shortcuts" }));
+      expect(screen.getByRole("button", { name: "continue" }).textContent).toContain("Continue");
+      fireEvent.click(screen.getByRole("button", { name: "Complete the plan" }));
+      expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({ id: "plan_goal", text: "/goal συνέχισε μέχρι να ολοκληρώσεις το πλάνο στο 100%", enter: true }));
+      unmount();
+      announceUiLanguage("el");
+      render(<CliShortcutsMenu active disabled={false} onCommand={onCommand} />);
+      fireEvent.click(screen.getByRole("button", { name: "CLI shortcuts" }));
+      expect(screen.getByRole("button", { name: "continue" }).textContent).toContain("Συνέχεια");
+    } finally {
+      announceUiLanguage("en");
+      announceAgentLanguage("en");
+    }
+  });
+
   it("says in the tooltip exactly what a shortcut sends", () => {
     render(<CliShortcutsMenu active disabled={false} onCommand={vi.fn()} showTranscript />);
     fireEvent.click(screen.getByRole("button", { name: "CLI shortcuts" }));
     expect(screen.getByRole("button", { name: "/help" }).getAttribute("title")).toBe('Help — sends "/help" and Enter');
     expect(screen.getByRole("button", { name: "Deploy" }).getAttribute("title")).toBe('Deploy — sends "Deploy the project to Gitea and GitHub." and Enter');
     expect(screen.getByRole("button", { name: "Clean worktree" }).getAttribute("title")).toMatch(/^Clean worktree — sends ".{87}…" and Enter$/);
-    expect(screen.getByRole("button", { name: "Ctrl+T · Full transcript" }).getAttribute("title")).toBe("Ctrl+T · Full transcript — sends Ctrl+T");
+    expect(screen.getByRole("button", { name: "Ctrl+T · Full transcript" }).getAttribute("title")).toBe("Transcript — sends Ctrl+T");
     expect(screen.getByRole("button", { name: "Plan mode" }).getAttribute("title")).toBe("Plan mode");
   });
 
@@ -189,9 +212,9 @@ describe("CLI shortcut targeting", () => {
     fireEvent.keyDown(dialog, { key: "ArrowRight" });
     expect(focused()).toBe("plan_progress");
     fireEvent.keyDown(dialog, { key: "ArrowDown" });
-    expect(focused()).toBe("build");
-    fireEvent.keyDown(dialog, { key: "ArrowLeft" });
     expect(focused()).toBe("plan");
+    fireEvent.keyDown(dialog, { key: "ArrowLeft" });
+    expect(focused()).toBe("plan_goal");
     fireEvent.keyDown(dialog, { key: "End" });
     expect(focused()).toBe("enter");
     fireEvent.keyDown(dialog, { key: "Home" });

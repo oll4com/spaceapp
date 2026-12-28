@@ -1,134 +1,113 @@
 import { useEffect, useRef } from "react";
 import { frameLoop } from "../../window-idle.js";
-import { projectMemoryPoint, type MemoryPoint3D } from "../memory-workspace/memory-3d.js";
+import { createBrainScene, type BrainLive, type BrainMessage, type NousBrainTone } from "./nous-brain-scene.js";
+
+export type { NousBrainTone } from "./nous-brain-scene.js";
 
 /**
- * Nous's emblem: a brain of memory nodes in 3D, drawn with the Space Memory 3D view's projection and turning slowly.
- * Two hemispheres of points on rippled half-ellipsoids, each node linked to its nearest neighbours. One static frame
- * when the dock is hidden or the user prefers reduced motion; faster while Nous thinks. With `firing` (the maximized view),
- * nodes light up and pass the spark to a neighbour while Nous thinks.
+ * Nous's emblem (the scene: nous-brain-scene.ts). One static frame when the dock is hidden, the window idle or the user prefers reduced
+ * motion. It lives with SpaceApp (operator 19/12): its colour and pace follow Nous's state and Turbo, a tool step runs a spark through it,
+ * a new Inbox line sends an amber wave, an answer flashes it, the answer being written keeps it sparking, every pane at work orbits it
+ * (amber while it waits), and it leans toward the pointer and fires on a click. It draws in a worker on an OffscreenCanvas, so the
+ * dock's React work never freezes it (operator 19/12: frame drops on every click); without one it draws here.
  */
-const NODE_COUNT = 110;
-const LINKS_PER_NODE = 2;
-
-function brainNodes(): { points: MemoryPoint3D[]; links: Array<[number, number]> } {
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  const points: MemoryPoint3D[] = [];
-  for (let index = 0; index < NODE_COUNT; index += 1) {
-    const y = 1 - (2 * (index + 0.5)) / NODE_COUNT;
-    const ring = Math.sqrt(1 - y * y);
-    const theta = index * golden;
-    const x = Math.cos(theta) * ring;
-    const z = Math.sin(theta) * ring;
-    // Gyri: a gentle ripple over the surface; the hemispheres part along the middle; the base is flatter.
-    const ripple = 1 + 0.07 * Math.sin(theta * 5) * Math.sin(y * 9);
-    const side = x >= 0 ? 1 : -1;
-    let height = y * 40 * ripple;
-    if (height < -22) height = -22 + (height + 22) * 0.45;
-    points.push({ x: x * 44 * ripple + side * 5, y: height, z: z * 58 * ripple });
-  }
-  const links: Array<[number, number]> = [];
-  const seen = new Set<string>();
-  points.forEach((point, index) => {
-    const nearest = points.map((other, at) => ({ at, distance: (other.x - point.x) ** 2 + (other.y - point.y) ** 2 + (other.z - point.z) ** 2 }))
-      .filter((entry) => entry.at !== index && Math.sign(points[entry.at]!.x) === Math.sign(point.x))
-      .sort((left, right) => left.distance - right.distance).slice(0, LINKS_PER_NODE);
-    for (const { at } of nearest) {
-      const key = index < at ? `${index}:${at}` : `${at}:${index}`;
-      if (!seen.has(key)) { seen.add(key); links.push([index, at]); }
-    }
-  });
-  return { points, links };
+/** What the emblem reacts to; each counter's rise sets off its reaction once. */
+export interface NousBrainSignals {
+  tone: NousBrainTone; turbo: boolean; inbox: number; writing: number; working: number; waiting: number;
+  /** When the newest tool step and answer were written: times, not counts, so loading earlier messages sets nothing off. */
+  steps: string; answers: string;
 }
 
-const brain = brainNodes();
+const colorsOf = (host: HTMLElement): BrainLive["colors"] => {
+  const style = getComputedStyle(host);
+  return { main: style.color || "rgb(125, 211, 252)", spark: style.getPropertyValue("--nous-spark").trim() || style.color, wait: style.getPropertyValue("--dock-warning").trim() || "#efc56c" };
+};
+const makeCanvas = (host: HTMLElement, size: number, ratio: number) => {
+  const canvas = document.createElement("canvas");
+  canvas.style.width = `${size}px`;
+  canvas.style.height = `${size}px`;
+  canvas.width = Math.round(size * ratio);
+  canvas.height = Math.round(size * ratio);
+  host.append(canvas);
+  return canvas;
+};
 
-export function NousBrain3D({ size = 88, animate, thinking = false, firing = false }: { size?: number; animate: boolean; thinking?: boolean; firing?: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const thinkingRef = useRef(thinking);
-  thinkingRef.current = thinking;
+export function NousBrain3D({ size = 88, animate, thinking = false, signals }: { size?: number; animate: boolean; thinking?: boolean; signals?: NousBrainSignals }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const tone: NousBrainTone = signals?.tone ?? (thinking ? "thinking" : "idle");
+  const turbo = signals?.turbo ?? false;
+  // The latest live state, for a scene made after it (a new size or canvas).
+  const live = useRef<BrainLive>({ tone, turbo, working: 0, waiting: 0, colors: { main: "#61d2c3", spark: "#61d2c3", wait: "#efc56c" }, aim: { yaw: 0, pitch: 0 } });
+  const send = useRef<(message: BrainMessage) => void>(() => undefined);
 
+  // The canvas is made here, not by React: a canvas handed to a worker can never be handed again (StrictMode runs this twice).
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context) return;
+    const host = hostRef.current;
+    if (!host) return;
+    Object.assign(live.current, { colors: colorsOf(host) });
     const ratio = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(size * ratio);
-    canvas.height = Math.round(size * ratio);
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    const color = getComputedStyle(canvas).color || "rgb(125, 211, 252)";
-    const scale = size / 150;
-    let yaw = 0.6;
-    let last = 0;
-    // Firing nodes and how much light each has left (1 → 0).
-    const sparks = new Map<number, number>();
-
-    const draw = () => {
-      context.clearRect(0, 0, size, size);
-      const camera = { yaw, pitch: -0.28, zoom: 1 };
-      const projected = brain.points.map((point) => projectMemoryPoint(point, camera, scale, size, size));
-      context.strokeStyle = color;
-      context.lineWidth = 0.6;
-      for (const [from, to] of brain.links) {
-        const a = projected[from]!;
-        const b = projected[to]!;
-        const lit = Math.max(sparks.get(from) ?? 0, sparks.get(to) ?? 0);
-        context.globalAlpha = Math.max(0.08, Math.min(0.5, 0.3 - (a.z + b.z) / 400)) + lit * 0.5;
-        context.lineWidth = 0.6 + lit;
-        context.beginPath();
-        context.moveTo(a.x, a.y);
-        context.lineTo(b.x, b.y);
-        context.stroke();
-      }
-      context.fillStyle = color;
-      for (const point of [...projected].sort((left, right) => right.z - left.z)) {
-        // Nearer nodes are larger and brighter: the depth reads without shading.
-        context.globalAlpha = Math.max(0.25, Math.min(1, 0.7 - point.z / 120));
-        context.beginPath();
-        context.arc(point.x, point.y, Math.max(0.6, 1.5 * point.perspective * (size / 88)), 0, Math.PI * 2);
-        context.fill();
-      }
-      for (const [index, light] of sparks) {
-        const point = projected[index]!;
-        const radius = Math.max(0.6, 1.5 * point.perspective * (size / 88));
-        context.globalAlpha = light * 0.25;
-        context.beginPath();
-        context.arc(point.x, point.y, radius * 4, 0, Math.PI * 2);
-        context.fill();
-        context.globalAlpha = Math.min(1, light + 0.2);
-        context.beginPath();
-        context.arc(point.x, point.y, radius * 1.8, 0, Math.PI * 2);
-        context.fill();
-      }
-      context.globalAlpha = 1;
-    };
-    const fire = () => {
-      for (const [index, light] of sparks) {
-        const next = light - 0.05;
-        // Halfway out a spark jumps once to a linked node, so thought runs along the network.
-        if (light > 0.5 && next <= 0.5) {
-          const link = brain.links.filter(([from, to]) => from === index || to === index)[Math.floor(Math.random() * LINKS_PER_NODE)];
-          if (link) sparks.set(link[0] === index ? link[1] : link[0], 1);
-        }
-        if (next <= 0) sparks.delete(index); else sparks.set(index, next);
-      }
-      if (thinkingRef.current && sparks.size < 12 && Math.random() < 0.35) sparks.set(Math.floor(Math.random() * NODE_COUNT), 1);
-    };
-
+    const canvas = makeCanvas(host, size, ratio);
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    draw();
-    if (!animate || reduced) return;
-    const tick = (now: number) => {
-      // About 30 frames a second is enough for a slow turn.
-      if (now - last >= 33) {
-        yaw += (thinkingRef.current ? 0.045 : 0.012) * Math.min(3, (now - (last || now)) / 33 || 1);
-        last = now;
-        if (firing) fire();
-        draw();
-      }
-    };
-    return frameLoop(tick);
-  }, [animate, size, firing]);
+    const root = document.documentElement;
+    const running = () => animate && !reduced && !root.hasAttribute("data-window-idle");
+    if (typeof Worker !== "undefined" && typeof canvas.transferControlToOffscreen === "function") {
+      // The worker takes a moment to start (0.6 s on 19/12, an empty emblem each time the dock opened): a still frame stands in till its first frame.
+      const still = makeCanvas(host, size, ratio);
+      const context = still.getContext("2d");
+      if (context) { context.setTransform(ratio, 0, 0, ratio, 0, 0); const scene = createBrainScene(context, size); scene.apply({ type: "live", live: live.current }); scene.draw(performance.now()); }
+      const worker = new Worker(new URL("./nous-brain.worker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = (event: MessageEvent<{ type: string }>) => { if (event.data.type === "ready") still.remove(); };
+      const offscreen = canvas.transferControlToOffscreen();
+      worker.postMessage({ type: "init", canvas: offscreen, size, ratio, live: live.current }, [offscreen]);
+      send.current = (message) => worker.postMessage(message);
+      const sync = () => worker.postMessage({ type: "run", on: running() });
+      const observer = new MutationObserver(sync);
+      observer.observe(root, { attributes: true, attributeFilter: ["data-window-idle"] });
+      sync();
+      return () => { observer.disconnect(); worker.terminate(); canvas.remove(); still.remove(); send.current = () => undefined; };
+    }
+    const context = canvas.getContext("2d");
+    if (!context) { canvas.remove(); return; }
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const scene = createBrainScene(context, size);
+    scene.apply({ type: "live", live: live.current });
+    scene.draw(performance.now());
+    const moving = running();
+    send.current = (message) => { scene.apply(message); if (!moving) scene.draw(performance.now()); };
+    const stop = moving ? frameLoop((now) => scene.frame(now), 0) : () => undefined;
+    return () => { stop(); canvas.remove(); send.current = () => undefined; };
+  }, [animate, size]);
 
-  return <canvas ref={canvasRef} className="nous-brain" style={{ width: size, height: size }} role="img" aria-label="Nous, the mind of SpaceApp" />;
+  const previous = useRef<NousBrainSignals | undefined>(undefined);
+  useEffect(() => {
+    const host = hostRef.current;
+    const next: Partial<BrainLive> = { tone, turbo, working: signals?.working ?? 0, waiting: signals?.waiting ?? 0 };
+    if (host) next.colors = colorsOf(host);
+    Object.assign(live.current, next);
+    send.current({ type: "live", live: next });
+    const before = previous.current;
+    previous.current = signals;
+    const ignite = (count: number) => send.current({ type: "ignite", count });
+    const ripple = (color: "main" | "spark" | "wait", strength = 1) => send.current({ type: "ripple", color, strength });
+    // The first reading only sets the scene: the history loading in is not news.
+    if (before && signals) {
+      if (signals.steps > before.steps) { ignite(3); ripple("spark", 0.5); }
+      if (signals.inbox > before.inbox) { ignite(5); ripple("wait"); }
+      if (signals.answers > before.answers) { ignite(14); ripple("main"); }
+      if (signals.writing > before.writing) ignite(2);
+      if (signals.turbo && !before.turbo) { ignite(18); ripple("spark"); ripple("spark", 0.6); }
+      if (signals.tone !== before.tone) ripple("main", 0.6);
+    }
+  }, [tone, turbo, signals?.steps, signals?.inbox, signals?.answers, signals?.writing, signals?.working, signals?.waiting]);
+
+  // It leans toward the pointer and fires where it is clicked: a living emblem, not a control (no keyboard role needed).
+  const aim = (event: { clientX: number; clientY: number; currentTarget: HTMLDivElement }) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    live.current.aim = { yaw: ((event.clientX - box.left) / box.width - 0.5) * 0.9, pitch: ((event.clientY - box.top) / box.height - 0.5) * 0.5 };
+    send.current({ type: "live", live: { aim: live.current.aim } });
+  };
+  return <div ref={hostRef} className={`nous-brain is-${tone}${turbo ? " is-turbo" : ""}`} style={{ width: size, height: size }} role="img"
+    aria-label="Nous, the mind of SpaceApp" onPointerMove={aim}
+    onPointerLeave={() => { live.current.aim = { yaw: 0, pitch: 0 }; send.current({ type: "live", live: { aim: live.current.aim } }); }}
+    onPointerDown={() => { send.current({ type: "ignite", count: 10 }); send.current({ type: "ripple", color: "spark", strength: 0.8 }); }} />;
 }

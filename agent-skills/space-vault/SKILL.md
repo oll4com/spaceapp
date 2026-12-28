@@ -23,10 +23,19 @@ one-time code or seed: Space types them into the page and tells you only the res
 - `space_vault_request_totp_fill {handle, submit?, targetPaneId?}`: fill the one-time code field from the item's authenticator key.
   When `space_vault_list` shows `OTP` among an item's fields, a 2FA/authenticator code is yours: fill it, never ask the operator for it;
   only if the fill fails raise a needs-you, with its reason in `checked`.
+- Android lab emulator (public-host, phone tests): add `target: {kind: "android-lab", serial: "emulator-5554"}` to either fill, one field
+  per call, only for the lab Google account's items (else `NOT_LAB_ITEM`). Open Google sign-in on the device and tap the field first
+  (adb); Space types into it only when it is Google's field of that type (`FIELD_TYPE_MISMATCH`, `FOCUS_NOT_GOOGLE_SIGNIN`,
+  `NO_FOCUSED_FIELD` otherwise). Never unmask or read the password field.
 - `space_vault_save_totp_from_qr {handle, targetPaneId?}`: a site's 2FA setup page shows a QR in your browser: Space reads it and sets
   it as the item's authenticator key; you never see the key. Never snapshot, screenshot or read the setup page (the key is printed there);
   after this call the page is fenced blind. Then confirm the enrolment with `space_vault_request_totp_fill`. `OTP_QR_NEEDS_HOST_RESTART`:
   the Browser Host needs the operator's guarded restart; `QR_NOT_FOUND`: scroll the QR into the page and retry.
+- `space_vault_capture_key {label, near | selector, gatewayProvider, targetPaneId?}`: a page shows an API key or secret (often once: Stripe's "Your new
+  secret key"): Space reads it in the page, also a fenced one, and keeps it as a kept key (`id`, for `space_vault_key_install`); you never
+  see it. Call it as soon as the key shows, before any snapshot; the page is fenced blind from then on. `near`: words next to the key or its
+  start ("Secret key", "sk_live_"); `KEY_AMBIGUOUS`: narrower words or a `selector`; `KEY_MASKED`: reveal it first;
+  `KEY_CAPTURE_NEEDS_HOST_RESTART`: the Browser Host needs the operator's guarded restart, never copy the key yourself.
 - `space_vault_generate_fill {purpose, ...}`: Space generates a strong password and fills the new-password (and confirm)
   fields; the password goes straight into the Vault and you never see it. `CHANGE_PASSWORD` needs the item's `handle`.
   `NEW_ACCOUNT {label, username?}` is for a new account **and** for a password reset of an account the Vault has no item
@@ -47,8 +56,9 @@ one-time code or seed: Space types them into the page and tells you only the res
 - `space_vault_key_list {q?}`: the operator's kept passwords and keys (servers, VMs, SSH and admin accounts, API keys): ids
   (`vault_key:...`) and labels, never a value. Look here before you ask the operator for any password or key; `q` is words of
   the label (`"vm_lab_o spaceadmin"`).
-- `space_vault_key_save {label, value}`: keep a password or key that reached you (a mail, the operator, a service) in the Vault
+- `space_vault_key_save {label, value, gatewayProvider}`: keep a password or key that reached you (a mail, the operator, a service) in the Vault
   for every agent; label it with host, account and purpose (`"vm_lab_o macOS spaceadmin password"`). Answer `{status: SAVED, id}`.
+  `gatewayProvider`: the free or granted AI provider that issued an API key (`JINA`, `GROQ`, ...), so it joins Space Gateway at once; `null` for anything else.
   Never put such a value in Space Memory, notes, plans, chat or a file of your own.
 - `space_vault_key_install {id, path, content, mode?}`: write a key or password (an id from `space_vault_key_list`, or one the
   operator handed to you from the Vault dock's Passwords & keys) into the file it belongs in. Pass the absolute path and that
@@ -89,8 +99,13 @@ while the browser is fenced; or open the sign-in in a tab of its own), then fill
    to the operator with `space_browser_request_handoff`; no reload is needed, and the fence stays on through the handoff.
 4. A code the site mailed you (passcode, verification code): finish it yourself, never ask the operator for it or hand
    Verify over. Read the code from the mail, type it, then `space_browser_press` Enter; if the form does not submit,
-   press Tab to the Verify or Continue button and Enter (a masked screenshot shows where you are). If the code expired,
-   use the page's resend link and read the new code from the mail. `BROWSER_ACTION_UNAVAILABLE` means the Browser Host
+   press Tab to the Verify or Continue button and Enter (a masked screenshot shows where you are). Reuse the session of
+   the last SUCCESS (`space_site_signin_get`: its browser profile or pane) before asking for any code. Record
+   `space_site_signin_record` outcome `CODE_REQUESTED` before every Send code; a refusal (a code in flight for 10 min, from
+   any pane, or a `COOLDOWN`) means wait, never press again. Read only the mail newer than your request (the message's own
+   time, not the thread's: Microsoft threads its codes), polling 2-3 minutes, and never retype a code already tried. On
+   «reached your limit» record `COOLDOWN` (`retryAfter` if shown) and report the wait; never ask the operator to press
+   Send code. `BROWSER_ACTION_UNAVAILABLE` means the Browser Host
    has not been restarted with these tools yet: report that in one line and go on with other work.
    Once that tab shows the next page (or you navigate it), everything works again. Switching to another tab does not
    lift the fence while the filled tab is open; close it (`space_browser_tab_close`) when you are done with it.
@@ -122,7 +137,7 @@ only: never type, read or ask for card details yourself.
    including a cross-site payment frame such as Stripe's or Adyen's. It never presses Pay. You get `FILLED` with `fields
    {filled, disabled}` and an `auditId`. Afterwards the page is fenced, as after a login fill.
 3. Check the total again (`space_browser_page_readout`). Then press Pay or Place order yourself, once.
-4. 3-D Secure / "approve in your banking app": raise ONE needs-you with focus, for example
+4. 3-D Secure / "approve in your banking app": raise ONE needs-you with focus and `--hands DEVICE_APPROVAL`, for example
    `space-progress needs-you "Approve in the Revolut app: <merchant>, <amount>. Nothing to type." --checked "card fields filled
    from the Vault on the final checkout page, Pay pressed | total <amount> and package <package> verified on the page"`. The
    checkout gate needs those two `checked` facts (form reached, amount verified). Then read the page back for the result.

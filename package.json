@@ -22,7 +22,8 @@
     "ws": "8.23.1"
   },
   "overrides": {
-    "@hono/node-server": "2.1.6",
+    "katex": "0.18.2",
+    "@hono/node-server": "2.1.13",
     "ip-address": "10.7.4",
     "@xmldom/xmldom": "0.8.15",
     "mammoth": {
@@ -36,9 +37,9 @@
         "fast-uri": "3.1.9"
       }
     },
-    "sanitize-html": "2.18.1",
+    "sanitize-html": "2.19.0",
     "@fastify/busboy": "3.2.2",
-    "hono": "4.13.16",
+    "hono": "4.13.28",
     "qs": "6.16.1",
     "proxy-addr": "2.0.8",
     "http-cache-semantics": "4.3.0",
@@ -55,7 +56,14 @@
     },
     "@bundled-es-modules/glob": {
       "glob": "14.0.6"
-    }
+    },
+    "plist": {
+      ".": "5.0.1",
+      "@xmldom/xmldom": "0.9.12"
+    },
+    "tar": "8.1.12",
+    "node-gyp": "13.2.0",
+    "semver@~7.7.3": "7.8.6"
   },
   "scripts": {
     "dev:api": "npm run dev -w @space/api",
@@ -66,13 +74,13 @@
     "public:export:verify": "node scripts/public-export.mjs --verify",
     "check": "npm run test:architecture && npm run build -w @space/contracts && npm run build -w @space/icons && npm run build -w @space/streaming && npm run build -w @space/opencode-control && npm run build -w @space/memory-graph && npm run build -w @space/browser-host && npm run build -w @space/cli-host && npm run build -w @space/codex-app-server && npm run build -w @space/acp-client && npm run build -w @space/runtime && npm run build -w @space/db && npm run build -w @space/gateway && npm run check -w @space/api && npm run check -w @space/worker && npm run check -w @space/web",
     "test": "npm run test:public",
-    "test:deploy": "node --test --test-timeout=300000 --test-force-exit scripts/tests/composition-root-size.test.mjs scripts/tests/quality-known-limitations.test.mjs scripts/tests/space-email-guard.test.mjs scripts/tests/domain-boundaries.test.mjs && npm exec -w @space/api -- vitest run --maxWorkers=2 tests/safe-child-process.test.ts",
     "test:public": "node --test scripts/tests/public-suite.test.mjs && npm run build -w @space/contracts && npm run build -w @space/icons && npm run build -w @space/streaming && npm run build -w @space/opencode-control && npm run build -w @space/memory-graph && npm run build -w @space/browser-host && npm run build -w @space/cli-host && npm run build -w @space/codex-app-server && npm run build -w @space/acp-client && npm run build -w @space/runtime && npm run build -w @space/db && npm run build -w @space/gateway && npm test --workspaces --if-present",
     "hygiene:status": "node scripts/space-hygiene-check.mjs",
     "hygiene:preflight": "node scripts/space-hygiene-check.mjs --preflight",
     "build:demos": "node scripts/build-demo-projects.mjs",
     "test:architecture": "node --test scripts/tests/domain-boundaries.test.mjs scripts/tests/composition-root-size.test.mjs scripts/tests/quality-known-limitations.test.mjs && node scripts/domain-boundaries.mjs",
     "smoke:offline": "npm run build -w @space/cli-host && node scripts/contributor-smoke.mjs",
+    "test:native": "npm run build -w @space/contracts && npm run build -w @space/memory-graph && npm run build -w @space/runtime && npm run build -w @space/cli-host && npm run test -w @space/contracts -- tests/host-paths.test.ts && npm run test -w @space/api -- tests/host-stats-portable.test.ts tests/local-auth.test.ts && npm run test -w @space/cli-host -- tests/ipc.test.ts -t \"pane host socket per platform\"",
     "test:contributor": "node --test scripts/tests/contributor-smoke.test.mjs",
     "lint": "npm --prefix scripts/lint-tools ci --ignore-scripts --no-audit --no-fund && eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ --max-warnings=869 apps packages scripts"
   },
@@ -94,7 +102,7 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "typescript-api": "npm:typescript@6.0.3",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vitest": "^4.1.12"
   }
 }

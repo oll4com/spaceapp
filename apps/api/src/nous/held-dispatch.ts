@@ -1,7 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
-import { controlTargetSchema } from "@space/contracts";
+import { controlTargetSchema, holdCodeOf, type NousDecisionOutcomeCode, type NousHoldCode } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { makeSpaceId } from "@space/runtime";
+import { PAID_OPEN_MODEL } from "./glm-helper.js";
 
 /**
  * Held dispatch (plan clipboard:VZEewZRaodZR step R2): text Nous sends with when "calm" waits here until the server's
@@ -18,14 +20,26 @@ export interface HeldModel { modelId: string; reasoningEffort?: string }
 export type HeldConfigure = Record<string, unknown>;
 /** behindModel: a text held while a model change or configure waited ahead of it; it goes back with that change if the change fails. */
 /** approved: the Nous decision whose approved pane text this is (nous_msg:1d430271); it goes only at an empty prompt and its outcome is written when it arrives or goes back. */
-export interface HeldText { id: string; text: string; priority: HeldPriority; heldAt: string; attempts: number; model?: HeldModel; configure?: HeldConfigure; behindModel?: true; waitNoticed?: true; approved?: string }
+export interface HeldText { id: string; text: string; priority: HeldPriority; heldAt: string; attempts: number; model?: HeldModel; configure?: HeldConfigure; behindModel?: true; waitNoticed?: true; approved?: string; paid?: PaidPrompt }
 export interface HeldQueue { status: "HELD" | "EMPTY"; roomId: string; roomName: string; paneId: string; paneName: string; items: HeldText[] }
-export interface HeldDelivery { owner: string; roomId: string; paneId: string; paneName: string; text: string; model?: HeldModel; configure?: HeldConfigure; approved?: string }
+export interface HeldDelivery { owner: string; roomId: string; paneId: string; paneName: string; text: string; model?: HeldModel; configure?: HeldConfigure; approved?: string; paid?: PaidPrompt }
+
+export interface PaidPrompt {
+  settingId: string;
+  model: HeldModel;
+  /** A send refused before all of Nous's checks must go through space_send_to_pane again. */
+  retrySend?: { work?: string };
+}
+
+function paidPrompt(items: HeldText[]): PaidPrompt | undefined {
+  const change = items.findLast(item => item.model);
+  return change?.model && PAID_OPEN_MODEL.test(change.model.modelId) ? { settingId: change.id, model: change.model } : undefined;
+}
 
 /** Safety: a pane that is never ready gets 3 tries, then the text goes back to Nous with a line (R18-6), never lost. */
 export const HELD_MAX_ATTEMPTS = 3;
-/** The CLI's own answer that its model menu does not list the model: final for that pane, never a try to repeat (R74). */
-export const MODEL_MENU_LACKS = /not available in (?:this Claude account's|the CLI's current) model menu|model menu does not show this model|is no Claude model|The CLI rejected the model selection|model[^.]* (?:is|are) not advertised by/i;
+/** A model or configure that waits for the pane, not a failed try: not ready, no session, a draft, a running turn, no live model control. */
+const HELD_WAIT_CODES: ReadonlySet<NousHoldCode> = new Set(["PANE_NOT_READY", "NO_SESSION", "DRAFT_PENDING", "INPUT_NOT_READY", "PANE_BUSY", "MODEL_CONTROL_DOWN"]);
 // RSI 11/12 (9/12 13:30 Cody: "The model is not advertised by this CLI." counted as a failure, not a final refusal): the catalogue's own answer is final too.
 // A model/configure that waits this long on a pane that never comes ready is named to Nous once; it keeps waiting.
 export const HELD_WAIT_NOTICE_MS = 15 * 60_000;
@@ -45,10 +59,10 @@ export interface HeldDispatchDeps {
   repository: Pick<ControlRepository, "get" | "list" | "write" | "listActive">;
   level(): Promise<NousLoadLevel>;
   /** Sends the text to the pane as its next prompt (after its current turn), or sets its model; throws or returns ok false when it cannot. `dropped`: an approved item removed unsent (no longer wanted, or with ok false failed for good). */
-  deliver(item: HeldDelivery): Promise<{ ok: boolean; result: string; dropped?: boolean }>;
+  deliver(item: HeldDelivery): Promise<{ ok: boolean; result: string; dropped?: boolean; holdCode?: NousHoldCode }>;
   notice(owner: string, key: string, line: string): Promise<void>;
   /** Writes an approved item's decision outcome once it arrived or went back. */
-  settled?(owner: string, decisionId: string, outcome: string): Promise<void>;
+  settled?(owner: string, decisionId: string, outcome: string, code: NousDecisionOutcomeCode): Promise<void>;
   now?(): string;
 }
 
@@ -57,11 +71,12 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
   const kind = "nous_held" as const;
 
   /** Changes one pane's queue with the record's version check, retried on a concurrent change. */
-  async function change(owner: string, target: Omit<HeldQueue, "status" | "items">, edit: (items: HeldText[]) => HeldText[]): Promise<HeldQueue> {
+  async function change(owner: string, target: Omit<HeldQueue, "status" | "items">, edit: (items: HeldText[]) => HeldText[] | null): Promise<HeldQueue> {
     for (let attempt = 0; attempt < 8; attempt++) {
       const record = await deps.repository.get(kind, owner, target.paneId);
       const current = record?.value as HeldQueue | undefined;
       const items = edit([...(current?.items ?? [])]);
+      if (!items) return current ?? { ...target, status: "EMPTY", items: [] };
       const next: HeldQueue = { ...target, ...(current ? { roomName: current.roomName, paneName: current.paneName } : {}), status: items.length ? "HELD" : "EMPTY", items };
       const version = record?.version ?? 0;
       if (await deps.repository.write({ kind, actorId: owner, key: target.paneId, roomId: target.roomId, version: version + 1, value: next }, version)) return next;
@@ -83,6 +98,8 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
    * again behind it, so model A → prompt → model B ran the prompt on B. Each is used once by the send it released.
    */
   // shortcut: in memory, so an after-turn send still scheduled across an API restart waits behind the later change again; persist it if that shows up.
+  // Paid sends run NOW in this call; operatorWordsBrief can expand their text before Space Control sees it.
+  const paidRelease = new AsyncLocalStorage<{ owner: string; paneId: string }>();
   const released = new Map<string, string[]>();
   const release = (paneId: string, text: string, on: boolean) => {
     const texts = released.get(paneId) ?? [];
@@ -96,11 +113,29 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
     approved?: string): Promise<{ id: string; waiting: number }> {
     const id = makeSpaceId("nous_held");
     const queue = await change(owner, target, (items) => [...items, { id, text, priority, heldAt: now(), attempts: 0, ...(model ? { model } : {}), ...(configure ? { configure } : {}), ...(approved ? { approved } : {}),
-      ...(!model && !configure && items.some(setting) ? { behindModel: true as const } : {}) }]);
+      ...(!model && !configure && items.some(setting) ? { behindModel: true as const, paid: paidPrompt(items) } : {}) }]);
     return { id, waiting: queue.items.length };
   }
 
-  return {
+  // The switch can fail during this write. Recompute its dependents inside the same version check in both directions.
+  async function behind(owner: string, target: HeldTarget, text: string, priority: HeldPriority, retrySend?: PaidPrompt["retrySend"]) {
+    const id = makeSpaceId("nous_held");
+    let matchId = id, binding: string | undefined;
+    const queue = await change(owner, target, items => {
+      const selected = paidPrompt(items);
+      if (binding && binding !== selected?.settingId) throw new Error("The pending model changed while holding this prompt. Nothing was sent.");
+      binding = selected?.settingId;
+      const duplicate = items.find(item => item.paid && item.text === text && (!selected || item.paid.settingId === selected.settingId));
+      if (duplicate) { matchId = duplicate.id; return null; }
+      if (retrySend && !selected) return null;
+      if (!items.some(setting)) return items.some(superseded(text)) ? items.filter(item => !superseded(text)(item)) : null;
+      return [...items, { id, text, priority, heldAt: now(), attempts: 0, behindModel: true, ...(selected ? { paid: { ...selected, retrySend } } : {}) }];
+    });
+    const held = queue.items.find(item => item.id === matchId);
+    return held ? { id: held.id, waiting: queue.items.length, ...(held.paid ? { model: held.paid.model.modelId } : {}) } : null;
+  }
+
+  const dispatch = {
     /** Holds a text for the pane; returns how many wait for it now. */
     hold,
 
@@ -109,12 +144,15 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
      * prompt waits behind the change in the same queue; null when nothing is held for the pane, so the prompt goes now.
      */
     async holdPromptBehindModel(owner: string, target: Omit<HeldQueue, "status" | "items">, text: string, keepRelease = false): Promise<{ id: string; waiting: number } | null> {
+      const paid = paidRelease.getStore();
+      if (paid?.owner === owner && paid.paneId === target.paneId) return null;
       // keepRelease: Space Control's check before it schedules; the send that types the text later still uses the release.
       if (keepRelease ? released.get(target.paneId)?.includes(text.trim()) : release(target.paneId, text, false)) return null;
-      const queue = (await deps.repository.get(kind, owner, target.paneId))?.value as HeldQueue | undefined;
-      if (queue?.items?.some(setting)) return hold(owner, target, text, "light");
-      if (queue?.items?.some(superseded(text))) await change(owner, target, (items) => items.filter((item) => !superseded(text)(item)));
-      return null;
+      return behind(owner, target, text, "light");
+    },
+
+    async holdPaidBrief(owner: string, target: HeldTarget, text: string, priority: HeldPriority, work?: string) {
+      return (await behind(owner, target, text, priority, { work }))?.model ?? null;
     },
 
     /** Whether this approved decision's text still waits in the pane's held queue (a re-run never queues it twice). */
@@ -144,17 +182,20 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         if (!mayDeliver(level, item.priority)) continue;
         const target = { roomId: queue.roomId, roomName: queue.roomName, paneId: queue.paneId, paneName: queue.paneName };
         let error: string | null = null;
+        let code: NousHoldCode | null = null;
         let dropped = false;
-        if (!setting(item)) release(queue.paneId, item.text, true);
+        if (!setting(item) && !item.paid) release(queue.paneId, item.text, true);
         try {
-          const outcome = await deps.deliver({ owner, roomId: queue.roomId, paneId: queue.paneId, paneName: queue.paneName, text: item.text, ...(item.model ? { model: item.model } : {}), ...(item.configure ? { configure: item.configure } : {}),
-            ...(item.approved ? { approved: item.approved } : {}) });
-          if (!outcome.ok) error = outcome.result;
+          const deliver = () => deps.deliver({ owner, roomId: queue.roomId, paneId: queue.paneId, paneName: queue.paneName, text: item.text, ...(item.model ? { model: item.model } : {}), ...(item.configure ? { configure: item.configure } : {}),
+            ...(item.approved ? { approved: item.approved } : {}), ...(item.paid ? { paid: item.paid } : {}) });
+          const outcome = await (item.paid ? paidRelease.run({ owner, paneId: queue.paneId }, deliver) : deliver());
+          if (!outcome.ok) { error = outcome.result; code = outcome.holdCode ?? null; }
           dropped = outcome.dropped === true;
         } catch (cause) {
           error = cause instanceof Error ? cause.message : String(cause);
+          code = holdCodeOf(cause);
         }
-        if ((error !== null || dropped) && !setting(item)) release(queue.paneId, item.text, false);
+        if ((error !== null || dropped) && !setting(item) && !item.paid) release(queue.paneId, item.text, false);
         if (dropped) {
           await change(owner, target, (items) => items.filter((entry) => entry.id !== item.id));
           if (error !== null) await deps.notice(owner, `held-failed:${item.id}`, `${queue.roomName}/${queue.paneName}: ${error}`);
@@ -162,34 +203,37 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         }
         if (error === null) {
           await change(owner, target, (items) => items.filter((entry) => entry.id !== item.id));
-          if (item.approved) await deps.settled?.(owner, item.approved, `Delivered to ${queue.roomName}/${queue.paneName} at its next empty prompt (held since ${item.heldAt.slice(11, 16)} UTC).`).catch(() => undefined);
+          if (item.approved) await deps.settled?.(owner, item.approved, `Delivered to ${queue.roomName}/${queue.paneName} at its next empty prompt (held since ${item.heldAt.slice(11, 16)} UTC).`, "OK").catch(() => undefined);
           delivered.set(owner, [...(delivered.get(owner) ?? []), `${queue.roomName}/${queue.paneName}`]);
           continue;
         }
         // R65-1: waiting for a model's empty prompt is not a failed delivery. Keep it across long turns/drafts and startup.
         // A menu that did not confirm is a failed try (5/11 Bruno/Bob: kept forever, each minute's try ended in an Esc "Kept model").
-        if (((item.model || item.configure) && /Native state is unknown|Pane has no active session|Send or clear the current CLI draft|not confirmed ready for input|Wait for (?:the OpenCode|this CLI) turn to finish|is working; change its model after the current turn|Live (?:Codex|OpenCode) model control is unavailable/i.test(error)) || (item.approved && /^Waits for an empty prompt/.test(error))) {
+        if (((item.model || item.configure) && code && HELD_WAIT_CODES.has(code)) || ((item.approved || item.paid) && code === "AWAITS_PROMPT")) {
           // 30/11 Dino/Finn: 83 silent minutes of "Native state is unknown" while a handover brief waited behind the model change.
-          if (!item.waitNoticed && /Waits for an empty prompt|Native state is unknown|Pane has no active session/i.test(error) && Date.parse(now()) - Date.parse(item.heldAt) >= HELD_WAIT_NOTICE_MS) {
+          if (!item.waitNoticed && (code === "AWAITS_PROMPT" || code === "PANE_NOT_READY" || code === "NO_SESSION") && Date.parse(now()) - Date.parse(item.heldAt) >= HELD_WAIT_NOTICE_MS) {
             await change(owner, target, (items) => items.map((entry) => entry.id === item.id ? { ...entry, waitNoticed: true } : entry));
-            const what = item.model ? "model change" : item.configure ? "configure" : "approved text";
+            const what = item.model ? "model change" : item.configure ? "configure" : item.paid ? "prompt" : "approved text";
             await deps.notice(owner, `held-waiting:${item.id}`, `A ${what} held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC still waits (${error})`
               + `${queue.items.length > 1 ? ` with ${queue.items.length - 1} text${queue.items.length === 2 ? "" : "s"} behind it` : ""}: read the pane (space_read_pane); if its CLI is stuck or never started, restart it (space_restart_pane) and the ${what} goes after. It keeps waiting.`);
           }
           continue;
         }
         // 31/10 Alex/Max: a text left as an unsent draft is in the composer and Nous already has its line; typing it again would double it.
-        const drafted = /unsent draft/.test(error);
+        const drafted = code === "DRAFT_LEFT";
         // 30/11 09:45 Nous Upgrades/Cody, Andy, Dana, Emma: gemini-4-neon held on starting Antigravity panes was tried 3 times against a menu that never lists it.
-        const unlisted = Boolean(item.model) && MODEL_MENU_LACKS.test(error);
+        const unlisted = Boolean(item.model) && (code === "MODEL_NOT_IN_MENU" || code === "MODEL_NOT_LISTED");
         const attempts = drafted || unlisted ? HELD_MAX_ATTEMPTS : item.attempts + 1;
         // A failed model change takes the texts held behind it back too: they must not run on the model they waited to leave.
-        const behind = attempts >= HELD_MAX_ATTEMPTS && setting(item) ? queue.items.filter((entry) => entry.behindModel) : [];
-        await change(owner, target, (items) => attempts >= HELD_MAX_ATTEMPTS ? items.filter((entry) => entry.id !== item.id && !behind.some((text) => text.id === entry.id))
-          : items.map((entry) => entry.id === item.id ? { ...entry, attempts } : entry));
+        let behind: HeldText[] = [];
+        await change(owner, target, items => {
+          if (attempts < HELD_MAX_ATTEMPTS) return items.map(entry => entry.id === item.id ? { ...entry, attempts } : entry);
+          behind = setting(item) ? items.filter(entry => entry.behindModel && (!entry.paid || entry.paid.settingId === item.id || Boolean(item.configure))) : [];
+          return items.filter(entry => entry.id !== item.id && !behind.includes(entry));
+        });
         // 2026-10-30 REVIEW (Alex/Dana: held texts failed 3 tries twice while its Codex read UNKNOWN): a pane not ready on 2 tries is named once, before the last try.
         const what = item.model ? "model change" : item.configure ? "configure" : "text";
-        if (attempts === HELD_MAX_ATTEMPTS - 1 && /not confirmed ready for input|UNKNOWN/i.test(error)) {
+        if (attempts === HELD_MAX_ATTEMPTS - 1 && (code === "INPUT_NOT_READY" || code === "PANE_NOT_READY")) {
           await deps.notice(owner, `held-stuck:${item.id}`, `${queue.roomName}/${queue.paneName} was not ready for input on ${attempts} tries of a ${what} held since ${item.heldAt.slice(11, 16)} UTC `
             + `(${error}): read it (space_read_pane); if its CLI is stuck, restart it (space_restart_pane) and the ${what} goes after. One try is left.`);
         }
@@ -197,7 +241,7 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         if (attempts >= HELD_MAX_ATTEMPTS && item.approved) {
           // A text left in the composer arrived as a draft: Failed would let a re-run type it a second time.
           await deps.settled?.(owner, item.approved, drafted ? `Left as an unsent draft in ${queue.roomName}/${queue.paneName}'s composer (held since ${item.heldAt.slice(11, 16)} UTC): ${error.slice(0, 600)}`
-            : `Failed: held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC and not delivered (${HELD_MAX_ATTEMPTS} tries: ${error.slice(0, 600)}).`).catch(() => undefined);
+            : `Failed: held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC and not delivered (${HELD_MAX_ATTEMPTS} tries: ${error.slice(0, 600)}).`, drafted ? "UNCONFIRMED" : "FAILED").catch(() => undefined);
         }
         if (attempts >= HELD_MAX_ATTEMPTS && !drafted) {
           await deps.notice(owner, `held-failed:${item.id}`, `A ${what} held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC could not be delivered `
@@ -212,6 +256,9 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
       return { delivered: [...delivered.values()].reduce((sum, panes) => sum + panes.length, 0), failed };
     }
   };
+  // A slow control call can outlive the minute tick; never release its head twice.
+  let draining: ReturnType<typeof dispatch.tick> | undefined;
+  return { ...dispatch, tick: () => draining ??= dispatch.tick().finally(() => { draining = undefined; }) };
 }
 
 export type HeldDispatch = ReturnType<typeof createHeldDispatch>;
@@ -225,7 +272,7 @@ export const calmPromptActionSchema = z.object({
 }).strict().describe("A pane prompt sent once the server's load allows it: normal waits for CALM, light also goes when BUSY, urgent at once.");
 
 /** What Nous's tools need: the load level now and the hold. */
-export interface NousHeld { level(): Promise<NousLoadLevel>; hold: HeldDispatch["hold"] }
+export interface NousHeld { level(): Promise<NousLoadLevel>; hold: HeldDispatch["hold"]; holdPaidBrief?: HeldDispatch["holdPaidBrief"] }
 export type HeldTarget = Omit<HeldQueue, "status" | "items">;
 export type HeldPriorityArg = HeldPriority | "urgent";
 

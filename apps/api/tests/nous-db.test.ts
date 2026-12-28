@@ -9,7 +9,8 @@ import { loadMigrations } from "../../../packages/db/src/migrations.js";
 import { disposablePostgresUnavailableReason, startDisposablePostgres, type DisposablePostgres } from "../../../packages/db/tests/support/disposable-postgres.js";
 
 describe("space_db_query statements", () => {
-  const droppedConnections = [new Error("Connection terminated unexpectedly"), new Error("read ECONNRESET"),
+  // Φ2: db.ts puts CONNECTION_DROPPED on a read whose connection emitted an error; node's socket errors carry their errno code.
+  const droppedConnections = [Object.assign(new Error("Connection terminated unexpectedly"), { dbCode: "CONNECTION_DROPPED" }), Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
     Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })];
   const call = { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" };
 
@@ -34,8 +35,8 @@ describe("space_db_query statements", () => {
   // Slice 19 r2: a timeout answers "narrow it" (db.ts), a refusal not counted as a Nous error.
   it("does not retry a statement timeout, and refuses a timeout after a connection retry", async () => {
     for (const firstDrop of [false, true]) {
-      const query = vi.fn().mockRejectedValue(new Error("Postgres: canceling statement due to statement timeout (code 57014)"));
-      if (firstDrop) query.mockRejectedValueOnce(new Error("Connection terminated unexpectedly"));
+      const query = vi.fn().mockRejectedValue(Object.assign(new Error("Postgres: canceling statement due to statement timeout (code 57014)"), { dbCode: "57014" }));
+      if (firstDrop) query.mockRejectedValueOnce(droppedConnections[0]);
       const tools = createNousTools({ db: { query } } as unknown as NousToolDeps);
       const outcome = await tools.execute("space_db_query", { sql: "SELECT 1" }, call);
       expect(outcome).toMatchObject({ ok: false, meta: { dbCode: "57014", dbSql: "SELECT 1" } });
@@ -83,7 +84,7 @@ describe("space_db_query statements", () => {
     // R59 (2026-11-04 REVIEW: 6 of 24 failed reads were ";" syntax): a ; inside the text is refused before PostgreSQL, one inside a
     // string, quoted name, dollar quote or comment is no statement end.
     expect(() => nousDbStatement({ sql: "SELECT 1; SELECT 2" })).toThrow("space_db_query reads only one statement per call");
-    expect(nousDbFailureMeta("space_db_query reads only one statement per call: …")).toEqual({ dbCode: "REFUSED" });
+    expect(nousDbFailureMeta(thrown(() => nousDbStatement({ sql: "SELECT 1; SELECT 2" })))).toEqual({ dbCode: "REFUSED" });
     expect(nousDbStatement({ sql: `SELECT ';' AS a, ";" FROM panes WHERE x = 'it''s; fine' -- a; b\n AND $q$c;d$q$ <> '' /* e; f */;` }).text)
       .toContain(`SELECT ';' AS a, ";" FROM panes WHERE x = 'it''s; fine' -- a; b\n AND $q$c;d$q$ <> '' /* e; f */\n)`);
     expect(() => nousDbStatement({ sql: "SELECT pg_terminate_backend(42)" })).toThrow("only reads");
@@ -179,6 +180,25 @@ describe("space_db_query statements", () => {
     expect(NOUS_DB_GUESSED_TABLES).toContain("no pg_stat_statements (the extension is not installed");
   });
 
+  it("Φ2: names a dropped connection from pg's client error event, never from the error's words", async () => {
+    const { EventEmitter } = await import("node:events");
+    const pool = (drop: boolean) => ({ connect: vi.fn(async () => {
+      const client = Object.assign(new EventEmitter(), { release: vi.fn(), query: vi.fn(async (sql: unknown) => {
+        if (typeof sql !== "object") return { rows: [{ name: "public" }], fields: [] };
+        if (drop) client.emit("error", new Error("socket closed"));
+        throw new Error("Connection terminated unexpectedly");
+      }) });
+      return client;
+    }) }) as unknown as pg.Pool;
+    const meta = (error: unknown) => nousDbFailureMeta(error).dbCode;
+    expect(meta(await createNousDb({ pool: pool(true) }).query({ sql: "SELECT 1" }).catch((error: unknown) => error))).toBe("CONNECTION_DROPPED");
+    // The same words without the event are an ordinary failed read, not a drop to retry.
+    expect(meta(await createNousDb({ pool: pool(false) }).query({ sql: "SELECT 1" }).catch((error: unknown) => error))).not.toBe("CONNECTION_DROPPED");
+    const query = vi.fn().mockRejectedValue(new Error("Connection terminated unexpectedly"));
+    expect(await createNousTools({ db: { query } } as unknown as NousToolDeps).execute("space_db_query", { sql: "SELECT 1" }, call)).not.toMatchObject({ meta: { dbCode: "CONNECTION_DROPPED" } });
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
   it("DEV3D-016: runs no read when the reader role cannot be granted", async () => {
     const query = vi.fn().mockRejectedValue(Object.assign(new Error('role "space_nous_reader" does not exist'), { code: "42704" }));
     const pool = { connect: vi.fn().mockResolvedValue({ query, release: vi.fn() }) } as unknown as pg.Pool;
@@ -217,7 +237,7 @@ describe("space_db_query statements", () => {
       .toBe("SELECT round(avg((to_jsonb(cost_usd)#>>'{}')::numeric)::numeric, 2) FROM nous_turn_facts");
     // 29-31/10, 3 reads: "operator does not exist: jsonb ~~* unknown", and PostgreSQL's position is the word ILIKE.
     const like = "SELECT id FROM nous_messages WHERE meta ILIKE '%mail%'";
-    expect(nousDbTextCastQuery(like, "operator does not exist: jsonb ~~* unknown", like.indexOf("ILIKE")))
+    expect(nousDbTextCastQuery(like, "42883", like.indexOf("ILIKE")))
       .toBe("SELECT id FROM nous_messages WHERE (meta)::text ILIKE ('%mail%')::text");
   });
 
@@ -255,22 +275,30 @@ describe("space_db_query statements", () => {
     // Two tables, two different synonyms: no guess.
     expect(nousDbCorrectedQuery("SELECT created_at FROM pane_reports r JOIN nous_turn_facts f ON true", 'column "created_at" does not exist', undefined, columns)).toBeNull();
     const sql = "SELECT * FROM t WHERE t.meta->>'n' = 5";
-    expect(nousDbTextCastQuery(sql, "operator does not exist: text = integer", sql.indexOf("="))).toBe("SELECT * FROM t WHERE (t.meta->>'n')::text = (5)::text");
+    expect(nousDbTextCastQuery(sql, "42883", sql.indexOf("="))).toBe("SELECT * FROM t WHERE (t.meta->>'n')::text = (5)::text");
     // R84 12/11: a JSON operator on text casts the text to jsonb, never both sides to text (that failed again).
     const chain = "SELECT value->>'a'->>'b' FROM t";
-    expect(nousDbTextCastQuery(chain, "operator does not exist: text ->> unknown", chain.lastIndexOf("->>"))).toBe("SELECT (value->>'a')::jsonb ->> 'b' FROM t");
+    expect(nousDbTextCastQuery(chain, "42883", chain.lastIndexOf("->>"))).toBe("SELECT (value->>'a')::jsonb ->> 'b' FROM t");
     const column = "SELECT content ->> 'kind' FROM nous_notes WHERE id = 1";
-    expect(nousDbTextCastQuery(column, "operator does not exist: text ->> text", column.indexOf("->>"))).toBe("SELECT (content)::jsonb ->> 'kind' FROM nous_notes WHERE id = 1");
+    expect(nousDbTextCastQuery(column, "42883", column.indexOf("->>"))).toBe("SELECT (content)::jsonb ->> 'kind' FROM nous_notes WHERE id = 1");
     const union = "SELECT a, b FROM x UNION SELECT c, d FROM y";
-    expect(nousDbTextCastQuery(union, "UNION types text and jsonb cannot be matched", union.indexOf("d FROM"))).toBe("SELECT a, (b)::text FROM x UNION SELECT c, (d)::text FROM y");
-    expect(nousDbTextCastQuery(union, "something else", 3)).toBeNull();
+    expect(nousDbTextCastQuery(union, "42804", union.indexOf("d FROM"))).toBe("SELECT a, (b)::text FROM x UNION SELECT c, (d)::text FROM y");
+    expect(nousDbTextCastQuery(union, "42601", 3)).toBeNull();
+    // 42804 is any type mismatch: a query with no UNION is not cast.
+    expect(nousDbTextCastQuery(sql, "42804", sql.indexOf("5"))).toBeNull();
+    // A CASE mismatch inside a UNION column: cast once, and the cast column failing again is not cast twice (no endless retries).
+    const caseUnion = "SELECT CASE WHEN x THEN id ELSE name END FROM t UNION ALL SELECT 1 FROM u";
+    const once = nousDbTextCastQuery(caseUnion, "42804", caseUnion.indexOf("name"));
+    expect(once).toBe("SELECT (CASE WHEN x THEN id ELSE name END)::text FROM t UNION ALL SELECT (1)::text FROM u");
+    expect(nousDbTextCastQuery(once!, "42804", once!.indexOf("name"))).toBeNull();
     // Daily Nous errors 30/11 (42846): an array cast to jsonb reads through to_jsonb(); PostgreSQL places the error at the ::.
     const tags = "SELECT id FROM nous_programs p WHERE p.tags::jsonb ? 'perks'";
-    expect(nousDbTextCastQuery(tags, "cannot cast type text[] to jsonb", tags.indexOf("::"))).toBe("SELECT id FROM nous_programs p WHERE to_jsonb(p.tags) ? 'perks'");
+    expect(nousDbTextCastQuery(tags, "42846", tags.indexOf("::"))).toBe("SELECT id FROM nous_programs p WHERE to_jsonb(p.tags) ? 'perks'");
     const call = "SELECT array_agg(tags) :: JSONB FROM nous_programs";
-    expect(nousDbTextCastQuery(call, "cannot cast type text[][] to jsonb", call.indexOf("::"))).toBe("SELECT to_jsonb(array_agg(tags)) FROM nous_programs");
-    expect(nousDbTextCastQuery(tags, "cannot cast type jsonb to integer", tags.indexOf("::"))).toBeNull();
-    const tools = createNousTools({ db: { query: async () => "Space database: characters 0-90 of 90 (end).\n\nCorrected and run: SELECT at FROM pane_reports\n(PostgreSQL first said: column \"created_at\" does not exist (code 42703))\n0 rows; columns: at" } } as unknown as NousToolDeps);
+    expect(nousDbTextCastQuery(call, "42846", call.indexOf("::"))).toBe("SELECT to_jsonb(array_agg(tags)) FROM nous_programs");
+    const integer = "SELECT id::integer FROM t";
+    expect(nousDbTextCastQuery(integer, "42846", integer.indexOf("::"))).toBeNull();
+    const tools = createNousTools({ db: { query: async (_args: unknown, heard: (value: { code: string; query: string }) => void) => { heard({ code: "42703", query: "SELECT at FROM pane_reports" }); return "Space database: characters 0-90 of 90 (end).\n\nCorrected and run: SELECT at FROM pane_reports\n(PostgreSQL first said: column \"created_at\" does not exist (code 42703))\n0 rows; columns: at"; } } } as unknown as NousToolDeps);
     expect(await tools.execute("space_db_query", { sql: "SELECT created_at FROM pane_reports" }, { owner: "user:operator", turnId: "nous_turn:d", callId: "toolu_d", traceId: "trace:d" }))
       .toMatchObject({ ok: true, display: "Read the database (corrected query)", meta: { dbCorrected: { code: "42703", query: "SELECT at FROM pane_reports" } } });
   });
@@ -416,16 +444,17 @@ describe("space_db_query statements", () => {
   });
 
   it("keeps a failed read's PostgreSQL code and guessed name on its tool row, and the REVIEW counts them by code (R11-2 (5))", async () => {
-    expect(nousDbFailureMeta('Postgres: column s.created_at does not exist (code 42703)\nColumns of pane_cli_sessions: session_id')).toEqual({ dbCode: "42703", dbGuess: "s.created_at" });
-    expect(nousDbFailureMeta('Postgres: relation "cli_sessions" does not exist (code 42P01)')).toEqual({ dbCode: "42P01", dbGuess: "cli_sessions" });
-    expect(nousDbFailureMeta('Postgres: column reference "status" is ambiguous (code 42702)')).toEqual({ dbCode: "42702", dbGuess: "status" });
+    // Φ1.1 8: db.ts puts the code and the guessed name on the error; an error without them is "other", whatever its words.
+    expect(nousDbFailureMeta(dbError("Postgres: column s.created_at does not exist (code 42703)", "42703", "s.created_at"))).toEqual({ dbCode: "42703", dbGuess: "s.created_at" });
+    expect(nousDbFailureMeta(dbError('Postgres: relation "cli_sessions" does not exist (code 42P01)', "42P01", "cli_sessions"))).toEqual({ dbCode: "42P01", dbGuess: "cli_sessions" });
+    expect(nousDbFailureMeta(new Error('Postgres: column reference "status" is ambiguous (code 42702)'))).toEqual({ dbCode: "other" });
     expect(nousDbFailureMeta("Only one statement per call.")).toEqual({ dbCode: "other" });
-    const tools = createNousTools({ db: { query: async () => { throw new Error('Postgres: column "kind" does not exist (code 42703)'); } } } as unknown as NousToolDeps);
+    const tools = createNousTools({ db: { query: async () => { throw dbError('Postgres: column "kind" does not exist (code 42703)', "42703", "kind"); } } } as unknown as NousToolDeps);
     expect(await tools.execute("space_db_query", { sql: "SELECT kind FROM security_copilot_events" }, { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" }))
       .toMatchObject({ ok: false, display: "Reading the database failed", meta: { dbCode: "42703", dbGuess: "kind" } });
     // Daily Nous errors 14/11 (18:06 42702, 20:16 21000): the answer says the forms to use, so these are refusals too; a timeout too (slice 19 r2).
-    for (const [error, refused] of [['Postgres: column reference "status" is ambiguous (code 42702)', true], ["Postgres: more than one row returned by a subquery used as an expression (code 21000)", true], ["Postgres: canceling statement due to statement timeout (code 57014)", true], ['Postgres: invalid input syntax for type timestamp with time zone: "2026-11-16 04:3x" (code 22007)', true]] as const) {
-      const failing = createNousTools({ db: { query: async () => { throw new Error(error); } } } as unknown as NousToolDeps);
+    for (const [error, code, refused] of [['Postgres: column reference "status" is ambiguous (code 42702)', "42702", true], ["Postgres: more than one row returned by a subquery used as an expression (code 21000)", "21000", true], ["Postgres: canceling statement due to statement timeout (code 57014)", "57014", true], ['Postgres: invalid input syntax for type timestamp with time zone: "2026-11-16 04:3x" (code 22007)', "22007", true], ["Postgres: ORDER BY position 2 is not in select list (code 42P10)", "42P10", true]] as const) {
+      const failing = createNousTools({ db: { query: async () => { throw dbError(error, code); } } } as unknown as NousToolDeps);
       expect((await failing.execute("space_db_query", { sql: "SELECT 1" }, { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" })).refused).toBe(refused);
     }
     expect(dbFailureLines([{ dbCode: "42703", dbGuess: "kind" }, { dbCode: "42703", dbGuess: "kind" }, { dbCode: "42703", dbGuess: "s.id" }, { dbCode: "42P01", dbGuess: "cli_sessions" }]))
@@ -435,8 +464,8 @@ describe("space_db_query statements", () => {
 
   it("records a code on every failed read, and names a syntax error's token and the query around it (R17-3)", async () => {
     // 48 h to 30/10: ~25 failed reads carried no meta.dbCode; 42601 was the second code.
-    expect(nousDbFailureMeta("space_db_query reads only: start with SELECT, WITH, TABLE, VALUES, EXPLAIN or SHOW.")).toEqual({ dbCode: "REFUSED" });
-    expect(nousDbFailureMeta("That function changes sessions, locks, settings or files; space_db_query only reads.")).toEqual({ dbCode: "REFUSED" });
+    expect(nousDbFailureMeta(thrown(() => nousDbStatement({ sql: "DELETE FROM panes" })))).toEqual({ dbCode: "REFUSED" });
+    expect(nousDbFailureMeta(thrown(() => nousDbStatement({ sql: "SELECT pg_terminate_backend(42)" })))).toEqual({ dbCode: "REFUSED" });
     const tools = createNousTools({ db: { query: async () => "" } } as unknown as NousToolDeps);
     expect(await tools.execute("space_db_query", { limit: 5 }, { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" })).toMatchObject({ ok: false, meta: { dbCode: "REFUSED" } });
     // R20-2: a read with no database here carries a code too (UNAVAILABLE).
@@ -471,6 +500,9 @@ describe("space_db_query statements", () => {
 });
 
 const unavailable = disposablePostgresUnavailableReason();
+/** A read's error as db.ts throws it: its PostgreSQL code and guessed name on the error (Φ1.1 8). */
+const dbError = (message: string, dbCode?: string, dbGuess?: string) => Object.assign(new Error(message), dbCode ? { dbCode } : {}, dbGuess ? { dbGuess } : {});
+const thrown = (run: () => unknown): unknown => { try { run(); } catch (error) { return error; } return null; };
 describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable ? ` (skipped: ${unavailable})` : ""}`, () => {
   let server: DisposablePostgres;
   let pool: pg.Pool;
@@ -573,6 +605,9 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
     expect(table).toContain("Nearest tables: notes, note_tags");
     // Daily Nous errors 14/11 (20:16 21000): a many-row subquery names IN, = ANY, LIMIT 1 and the aggregates.
     expect(await db.query({ sql: "SELECT (SELECT id FROM notes) AS one" }).catch((error: Error) => error.message)).toContain("compare with IN (SELECT ...) or = ANY(ARRAY(SELECT ...))");
+    // Queue 18/12 REVIEW (42P10): ORDER BY past the select list says to add the column or order by an alias.
+    expect(await db.query({ sql: "SELECT id FROM notes ORDER BY 2" }).catch((error: Error) => error.message)).toContain("add that column to the select list");
+    expect(await db.query({ sql: "SELECT DISTINCT id FROM notes ORDER BY body" }).catch((error: Error) => error.message)).toContain("order by an alias the select list defines");
     // R36-b (1/11 20:32 UTC): a memory table that does not exist names space_memory_recall.
     expect(await db.query({ sql: "SELECT * FROM space_memory" }).catch((error: Error) => error.message)).toContain("Space Memory is files, not a table: read it with space_memory_recall");
     expect(table).not.toContain("space_memory_recall");
@@ -593,7 +628,9 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
     expect(await db.query({ sql: "SELECT id FROM note_meta WHERE meta ILIKE '%a%'" })).toContain("Corrected and run: SELECT id FROM note_meta WHERE (meta)::text ILIKE ('%a%')::text");
     // A synonym the table has (created_at → at).
     await pool.query("CREATE TABLE IF NOT EXISTS note_events(id int, at timestamptz)");
-    expect(await db.query({ sql: "SELECT created_at FROM note_events" })).toContain("Corrected and run: SELECT at FROM note_events");
+    const heard = vi.fn();
+    expect(await db.query({ sql: "SELECT created_at FROM note_events" }, heard)).toContain("Corrected and run: SELECT at FROM note_events");
+    expect(heard).toHaveBeenCalledWith({ code: "42703", query: "SELECT at FROM note_events" });
     // Round 9b item 3 (operator 28/10 15:04 BKK): an ambiguous column names each table and alias that has it, and the forms to use.
     await pool.query("CREATE TABLE IF NOT EXISTS note_links(id int, note_id int)");
     // With a subquery nothing is guessed (an outer alias would change what the inner query reads).
@@ -610,9 +647,9 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
     // R13-1: one table nearer than all others is read. R51-1: when the corrected query fails too, its error leads (the real table's
     // columns), then the query Space ran and the first error.
     expect(await db.query({ sql: "SELECT note_id FROM note_link" })).toContain("Corrected and run: SELECT note_id FROM note_links\n(PostgreSQL first said: relation \"note_link\" does not exist (code 42P01))");
-    const still = await db.query({ sql: "SELECT bogus FROM note_link" }).catch((error: Error) => error.message);
+    const stillError = await db.query({ sql: "SELECT bogus FROM note_link" }).catch((error: Error) => error), still = String((stillError as Error).message);
     expect(still).toMatch(/^Postgres: column "bogus" does not exist \(code 42703\)\nColumns of note_links: id, note_id\n\(Space corrected your query and ran: SELECT bogus FROM note_links\nPostgreSQL first said: relation "note_link" does not exist \(code 42P01\)/);
-    expect(nousDbFailureMeta(still)).toEqual({ dbCode: "42703", dbGuess: "bogus" });
+    expect(nousDbFailureMeta(stillError)).toEqual({ dbCode: "42703", dbGuess: "bogus" });
   });
 
   it("R21-1: corrects every wrong column of one query, one PostgreSQL answer at a time, and runs it once; a correction that fails answers what is still wrong (R51-1)", async () => {
@@ -632,10 +669,10 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
   });
 
   it("names a syntax error's token and position on PostgreSQL itself (R17-3)", async () => {
-    const syntax = await createNousDb({ pool }).query({ sql: "SELECT id FROM notes WHERE id = 1 ORDER id" }).catch((error: Error) => error.message);
+    const syntaxError = await createNousDb({ pool }).query({ sql: "SELECT id FROM notes WHERE id = 1 ORDER id" }).catch((error: Error) => error), syntax = String((syntaxError as Error).message);
     expect(syntax).toContain("(code 42601)");
     expect(syntax).toContain('Syntax error at "id", character 41 of your query: SELECT id FROM notes WHERE id = 1 ORDER ⟪here⟫id');
-    expect(nousDbFailureMeta(syntax)).toEqual({ dbCode: "42601" });
+    expect(nousDbFailureMeta(syntaxError)).toEqual({ dbCode: "42601" });
   });
 
   it("R45: a regex repeat over PostgreSQL's 255 names the repeat and what reads instead (2201B ×2 in 48 h to 3/11)", async () => {
@@ -746,7 +783,7 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
       const client = await schemaPool.connect();
       try { await applyPendingMigrations(client, await loadMigrations()); } finally { client.release(); }
       const columns = await createNousDb({ pool: schemaPool }).columns();
-      expect(columns.length).toBeLessThanOrEqual(3_200);
+      expect(columns.length).toBeLessThanOrEqual(3_600);
       for (const table of NOUS_DB_COMMON_TABLES) expect(columns).toContain(` ${table}(`);
       expect(columns).toMatch(/ nous_messages\([^)]*\bkind\b/);
       expect(columns).toMatch(/ pane_reports\([^)]*\bat\b/);

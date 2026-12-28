@@ -1,3 +1,4 @@
+import { useFullscreenPaneNavigation } from "./features/pane-grid/use-fullscreen-pane-navigation.js";
 import { bridgePlanExecutionEvent } from "./features/terminal-pane/plan-execution-events.js";
 import { DOT_CALL_EVENT, OPEN_DOT_SETTINGS_EVENT, readLivePaneDot, writeLivePaneDot, type DotSettingsSection } from "./features/agent-pane/dot-home-events.js";
 import { OPEN_SETTINGS_SECTION_EVENT } from "./features/settings/settings-section-request.js";
@@ -66,6 +67,7 @@ import {
   Monitor,
   MoveHorizontal,
   Network,
+  ListFilter,
   Palette,
   PanelTopOpen,
   Pencil,
@@ -106,7 +108,6 @@ import type {
   SetupStatus,
   Skill,
   StorageReadiness,
-  SwarmState,
   Turn,
   WorkerReadiness,
   UserLink,
@@ -119,7 +120,7 @@ import {
   seedInitialLocalSettingsToServer,
   syncFromServer
 } from "./features/user-settings/user-settings-manager.js";
-import { isLightCodexPane, LIGHT_CODEX_RUNTIME_ID, type PaneCategoryColor } from "@space/contracts";
+import { MAX_ROOMS, isLightCodexPane, panesTowardCap, LIGHT_CODEX_RUNTIME_ID, type PaneCategoryColor } from "@space/contracts";
 import {
   nextCategoryColor,
   readStoredCategoryFilter,
@@ -147,7 +148,6 @@ import {
 } from "./cli-runtime-presentation.js";
 import {
   CLI_RUNTIME_VISIBILITY_EVENT,
-  dispatchCliRuntimeVisibilityChange,
   readCliRuntimeVisibilityChange
 } from "./cli-runtime-visibility-events.js";
 import { useToolbarVpn } from "./features/toolbar-vpn/useToolbarVpn.js";
@@ -175,8 +175,9 @@ import type { CopilotLaunchChoice } from "./features/copilot-kit/CopilotLaunchDi
 import { APP_STUDIO_KIND, DESIGN_KIND, FREELANCE_COPILOT_KIND, JOB_COPILOT_KIND, MAIL_COPILOT_KIND, MARKETING_COPILOT_KIND, MONITORING_COPILOT_KIND, ENGINEER_COPILOT_KIND, SECURITY_COPILOT_KIND, VIDEO_KIND, type CopilotKind } from "./features/copilot-kit/copilot-kind.js";
 import { resolveCopilotLaunch } from "./features/copilot-kit/copilot-runtimes.js";
 import { rememberNewPaneAccount } from "./features/cli-accounts/cli-account-memory.js";
-import { forwardCopilotStreamEvents } from "./features/copilot-kit/copilot-stream.js";
-import { forwardNousPaneBoardEvents, useNousFocus } from "./features/nous-focus/NousFocus.js";
+import { streamResumeId, trackStreamEventIds, useAppEventStream } from "./app-event-stream.js";
+import { onHiddenWarmRoomPanesChanged, readAfterInFlight } from "./hidden-room-pane-events.js";
+import { useNousFocus } from "./features/nous-focus/NousFocus.js";
 import {
   AppDiagnosticsGlobalIndicators,
   useDiagnosticsState
@@ -189,7 +190,7 @@ import {
 import { GitBranch } from "./features/ui-theme/app-icons.js";
 import { SettingsDisclosure, SettingsSections } from "./features/settings/SettingsDisclosure.js";
 import { useRoomAgentAttention } from "./features/room-agent/use-room-agent-attention.js";
-import { dispatchNotificationStreamEvent, useNotificationBootstrap } from "./features/notifications/useNotifications.js";
+import { useNotificationBootstrap } from "./features/notifications/useNotifications.js";
 import { pushNotificationsEnabled, setPushNotifications } from "./features/notifications/desktop-notifications.js";
 import { notificationsBadge, useNotificationStore, type NotificationNavigator } from "./features/notifications/notification-store.js";
 import { NotificationToastHost } from "./features/notifications/NotificationToastHost.js";
@@ -200,7 +201,7 @@ import { sideSurfaceMeta } from "./features/docks/side-surface-meta.js";
 import { useSideSurfaceEffects, useSideSurfaces } from "./features/docks/useSideSurfaces.js";
 import { CompactSideSurfaceDrawer, DockLoading, InlineSideSurface } from "./features/docks/SideSurfaceFrame.js";
 import { UiText } from "./features/ui-language/UiText.js";
-import { closeOrConfirm } from "./features/marketing-copilot-pane/close-or-confirm.js";
+import { closeOrConfirm, confirmCloseRunningCli } from "./features/marketing-copilot-pane/close-or-confirm.js";
 import { preloadDockModules } from "./features/docks/dock-preloader.js";
 import { usePanesVisibility } from "./features/pane-visibility/use-panes-visibility.js";
 // Evaluated at its old position so the stylesheet order is unchanged; the room toolbar and rail render it.
@@ -275,7 +276,6 @@ import {
   ToolbarMetrics,
   type ToolbarMetricsHandle
 } from "./features/toolbar-metrics/ToolbarMetrics.js";
-import type { SystemAnalyticsTab } from "./features/system-analytics/SystemAnalyticsWorkspace.js";
 import { shouldLoadHarnessPane } from "./features/harness-pane/harness-load-policy.js";
 import {
   WorkspaceTextSizePicker
@@ -318,9 +318,10 @@ import {
 import { reuseVersionedItems, useStableCallback } from "./render-performance.js";
 import { lazyWithPreload } from "./lazy-with-preload.js";
 import { LazyTaskDock, LazyVaultDock } from "./features/docks/lazy-docks.js";
+import { usePaneFilters } from "./features/pane-filters/use-pane-filters.js";
 import { useUserPreferenceWriteThrough, useUserPreferences } from "./features/user-settings/useUserPreferences.js";
 import { readStoredBoolean } from "./stored-boolean.js";
-import { readStoredSessionString } from "./session-string-storage.js";
+import { readStoredSessionString, writeStoredSessionString } from "./session-string-storage.js";
 import { useSnipTool } from "./features/snip-tool/useSnipTool.js";
 import { useToolbarPopovers } from "./features/room-toolbar/useToolbarPopovers.js";
 import { buildRoomToolbarActions } from "./features/room-toolbar/room-toolbar-actions.js";
@@ -341,7 +342,7 @@ import { leaveNousFullscreen } from "./features/nous/nous-ui-state.js";
 import {
   LazyMemoryWorkspace, LazySystemAnalyticsWorkspace, LazyAdminOperationsDialog, LazyCopilotLaunchDialog,
   LazyMaintenanceHub, LazyAdminCodexToolsDialog, LazyUserManagementDialog, LazySpaceGatewayDialog,
-  LazySetupConnectionsWizard, LazyFirstSetupWizard, LazyEmbeddedDashboardDialog, LazySystemServicesDialog, LazyHelpPage,
+  LazySetupConnectionsWizard, LazyFirstSetupWizard, LazyEmbeddedDashboardDialog, LazyServicesOverview, LazySystemServicesDialog, LazyHelpPage,
   LazyBenchmarkPage, LazyDemoModeOverlay, LazyNotificationCenterDock, LazyRoomAgentDock, LazyMediaDock, LazyStreamingDock,
   LazyCliDock, LazyAgentsDashboard, LazyAgentSessionsDock, LazyAgentFilesDock, LazySharedChatDock, LazyNousDock,
   LazyClipboardDock, LazyUiThemeSettingsCard, LazySourceControlPublishingCard, LazySourceControlDock,
@@ -350,21 +351,18 @@ import {
   LazyGoogleAccountSettingsCard, LazyDocksSettingsCard, LazyPanesSettingsCard, LazyWidgetsSettingsCard,
   LazyDateTimeSettingsCard, LazyAppDiagnosticsSettingsCard, LazyReleasesSettingsCard, LazyPluginsSettingsCard,
   LazyAgentCapabilitiesCard, LazyKeyboardAutocorrectSettingsCard, LazyPromptVariablesSettingsCard, LazyDotsSettingsCard,
-  LazyJobCopilotSettingsCard, LazyMailCopilotSettingsCard, LazyMarketingCopilotSettingsCard,
-  LazyFreelanceCopilotSettingsCard, LazyDesignSettingsCard, LazyAppStudioSettingsCard, LazyVideoSettingsCard,
-  LazySecurityCopilotSettingsCard, LazyMonitoringCopilotSettingsCard, LazyEngineerCopilotSettingsCard
+  LazyCopilotsSettingsCard
 } from "./lazy-surfaces.js";
 
 const ROOM_PRESENTATION_FAILURE_TIMEOUT_MS = 800; // Operator-approved Warm change B (4/12): a cold room shows after 800 ms, not 8 s; slow panes fill in after.
 
 type ActiveRoomEventStreamStatus = "idle" | "connecting" | "connected" | "disconnected" | "unavailable";
-type RoomRefreshCategory = "panes" | "turns" | "swarm" | "events";
+type RoomRefreshCategory = "panes" | "turns" | "events";
 type RoomRuntimeSnapshot = {
   roomId: string;
   panes: Pane[];
   turns: Turn[];
   events: SpaceEvent[];
-  swarm: SwarmState | null;
   selectedPaneId: string | null;
   bootstrappedPaneIds: string[];
   prefillReadyPaneIds: string[];
@@ -455,7 +453,6 @@ export function roomRefreshCategoriesForEvent(type: SpaceEvent["type"]): RoomRef
   if (type === "TURN_STARTED" || type === "TURN_DELTA" || type === "TURN_COMPLETED" || type === "TURN_FAILED") {
     return ["turns"];
   }
-  if (type.startsWith("SWARM_")) return ["swarm"];
   return [];
 }
 
@@ -515,9 +512,7 @@ const agentSettingsCards: AgentSettingsCards = {
   PromptVariables: LazyPromptVariablesSettingsCard,
   ConfigurationMigration: LazyConfigurationMigrationCard,
   Dots: LazyDotsSettingsCard,
-  JobCopilot: LazyJobCopilotSettingsCard,
-  MailCopilot: LazyMailCopilotSettingsCard,
-  MarketingCopilot: LazyMarketingCopilotSettingsCard, FreelanceCopilot: LazyFreelanceCopilotSettingsCard, Design: LazyDesignSettingsCard, AppStudio: LazyAppStudioSettingsCard, Video: LazyVideoSettingsCard, SecurityCopilot: LazySecurityCopilotSettingsCard, MonitoringCopilot: LazyMonitoringCopilotSettingsCard, EngineerCopilot: LazyEngineerCopilotSettingsCard
+  Copilots: LazyCopilotsSettingsCard
 };
 
 const toolbarMenuLoadingFallback = <span className="sr-only" role="status">Loading menu…</span>;
@@ -528,9 +523,11 @@ const ROOM_TOOLBAR_HIDDEN_ACTIONS_STORAGE_KEY = "space.roomToolbar.hiddenActionI
 const ROOM_TOOLBAR_ACTION_ORDER_STORAGE_KEY = "space.roomToolbar.actionOrder.v3";
 const SELECTED_ROOM_ID_STORAGE_KEY = "space.selectedRoomId";
 const SELECTED_PANE_ID_STORAGE_KEY = "space.selectedPaneId";
+// An unfinished First setup the owner closed does not reopen over their work in this tab; Manage → Setup wizard and a new tab still resume it.
+const FIRST_SETUP_CLOSED_STORAGE_KEY = "space.firstSetupClosed";
 const MOBILE_SHELL_MAX_WIDTH = 767;
 const TABLET_SHELL_MAX_WIDTH = 1100;
-const ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS = 5_000;
+const ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS = 15_000; // PC traffic brief 18/12: 5 s made 530 reads an hour; this tab's CLI start/stop refreshes at once.
 const SUPPORTED_CLIP_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 type ClipImageTarget = {
@@ -779,6 +776,7 @@ export function App() {
   const [displayedRoomId, setDisplayedRoomId] = useState<string | null>(selectedRoomId);
   const [preparingRoomId, setPreparingRoomId] = useState<string | null>(null);
   const [panes, setPanes] = useState<Pane[]>([]);
+  const cappedPaneCount = panesTowardCap(panes);
   const notices = useAppNotices();
   const { showLiveDebug } = notices;
 
@@ -804,7 +802,6 @@ export function App() {
   const [models, setModels] = useState<Model[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [importCandidates, setImportCandidates] = useState<ImportCandidate[]>([]);
-  const [swarmState, setSwarmState] = useState<SwarmState | null>(null);
   const [readiness, setReadiness] = useState<ReadyzPayload | null>(null);
   const [mcp, setMcp] = useState<McpPayload | null>(null);
   const [latestMcpSmoke, setLatestMcpSmoke] = useState<McpDiscoverySmokeCheck | null>(null);
@@ -830,7 +827,7 @@ export function App() {
   const isHarnessEnabled = cliRuntimeSettings?.harness?.enabled ?? true;
   const [restoredDock] = useState(() => readDockSession([runtime.platform.sessionStorage, runtime.platform.localStorage], Object.keys(sideSurfaceMeta)));
   const { hiddenDockIds, isDockHidden } = useDocksVisibility();
-  const { hiddenPaneIds, isPaneHidden } = usePanesVisibility();
+  const { isPaneHidden } = usePanesVisibility();
   const { hiddenWidgetIds, isWidgetHidden } = useWidgetsVisibility();
 
   useEffect(() => {
@@ -845,6 +842,13 @@ export function App() {
     isRoomFocusMode, setIsRoomFocusMode, isRoomToolbarHidden, isDesktopSideSurfaceOpen, setIsDesktopSideSurfaceOpen, projectPresets,
     roomExtraEmptySlots, updateRoomExtraEmptySlots, isRoomWorktreeEnabled, toggleCliFloats, toggleMaskSensitiveData, toggleRoomFocusMode
   } = userPreferences;
+  const [roomLimit, setRoomLimit] = useState<number>(MAX_ROOMS);
+  // Startup and long-lived navigation handlers can run before the settings render commits.
+  const roomLimitRef = useRef(roomLimit);
+  function applyRoomLimit(limit: number = MAX_ROOMS) {
+    roomLimitRef.current = limit;
+    setRoomLimit(limit);
+  }
   const deviceWarmPaneLimit = shellMode === "mobile" ? Math.min(warmConnectedPaneLimit, MOBILE_WARM_ROOM_CONNECTED_PANE_LIMIT) : warmConnectedPaneLimit;
   const sideSurfaces = useSideSurfaces({
     shellMode, restoredDock, isDesktopSideSurfaceOpen, setIsDesktopSideSurfaceOpen, runtimeKind,
@@ -852,7 +856,7 @@ export function App() {
   });
   const {
     activeSideSurface, setActiveSideSurface, isCompactSideSurfaceOpen, setIsCompactSideSurfaceOpen, sourceControlEnabled,
-    sourceControlAvailable, isCompactShell, isSideSurfaceOpen, showInlineSideSurface, showOverlaySideSurface,
+    sourceControlAvailable, isCompactShell, isSideSurfaceOpen, showInlineSideSurface, isSideSurfaceModal,
     sideSurfaceToggleLabel, closeCompactSideSurface, toggleSideSurface, openSideSurface
   } = sideSurfaces;
   const appDiagnosticsState = useDiagnosticsState();
@@ -934,13 +938,6 @@ export function App() {
   const [workspaceKeyboardHost, setWorkspaceKeyboardHost] = useState<HTMLDivElement | null>(null);
   const workspaceKeyboardBack = useRef<(() => void) | null>(null);
   const [resourceIndicatorsVisible, toggleResourceIndicators] = useResourceIndicators(auth?.user?.id);
-  const [systemAnalyticsTab, setSystemAnalyticsTab] = useState<SystemAnalyticsTab | null>(null);
-  useEffect(() => {
-    if (systemAnalyticsTab) {
-      openSystemHealth("analytics", systemAnalyticsTab);
-      setSystemAnalyticsTab(null);
-    }
-  }, [systemAnalyticsTab]);
 
   const [activeUserLink, setActiveUserLink] = useState<UserLink | null>(null);
   const [isRoomToolbarStacked, setIsRoomToolbarStacked] = useState(false);
@@ -980,7 +977,6 @@ export function App() {
   const turnsRef = useRef(turns);
   const roomEventsRef = useRef(roomEvents);
   const paneCompletionLifecycleRef = useRef(paneCompletionLifecycle);
-  const swarmStateRef = useRef(swarmState);
   const roomRuntimesRef = useRef(roomRuntimes);
   const activeRuntimeRoomIdRef = useRef(selectedRoomId);
   const previousWarmRoomIdRef = useRef<string | null>(null);
@@ -1005,11 +1001,9 @@ export function App() {
   const paneCompletionInitialReplayRoomIdsRef = useRef(new Set<string>());
   const roomPaneRequestSequenceRef = useRef(new Map<string, number>());
   const roomTurnsRequestSequenceRef = useRef(new Map<string, number>());
-  const roomSwarmRequestSequenceRef = useRef(new Map<string, number>());
   const roomEventsRequestSequenceRef = useRef(new Map<string, number>());
   const roomPaneLoadPromisesRef = useRef(new Map<string, Promise<void>>());
   const roomTurnsLoadPromisesRef = useRef(new Map<string, Promise<void>>());
-  const roomSwarmLoadPromisesRef = useRef(new Map<string, Promise<void>>());
   const roomEventsLoadPromisesRef = useRef(new Map<string, Promise<void>>());
   const settingsSurfaceDataPromiseRef = useRef<Promise<void> | null>(null);
   const healthSurfaceDataPromiseRef = useRef<Promise<void> | null>(null);
@@ -1052,7 +1046,6 @@ export function App() {
   const refreshHiddenRoomRuntimeRef = useRef<(roomId: string) => Promise<void>>(async () => undefined);
   const loadRoomPanesRef = useRef<(roomId: string) => Promise<void>>(async () => undefined);
   const loadRoomTurnsRef = useRef<(roomId: string) => Promise<void>>(async () => undefined);
-  const loadRoomSwarmRef = useRef<(roomId: string) => Promise<void>>(async () => undefined);
   const loadRoomEventsRef = useRef<(roomId: string) => Promise<void>>(async () => undefined);
   const requestRoomRefreshRef = useRef<(
     roomId: string,
@@ -1065,7 +1058,6 @@ export function App() {
   panesRef.current = panes;
   turnsRef.current = turns;
   roomEventsRef.current = roomEvents;
-  swarmStateRef.current = swarmState;
   roomRuntimesRef.current = roomRuntimes;
   roomPaneLoadStatesRef.current = roomPaneLoadStates;
   displayedRoomIdRef.current = displayedRoomId;
@@ -1147,7 +1139,6 @@ export function App() {
       left.panes === right.panes &&
       left.turns === right.turns &&
       left.events === right.events &&
-      left.swarm === right.swarm &&
       left.selectedPaneId === right.selectedPaneId &&
       left.bootstrappedPaneIds === right.bootstrappedPaneIds &&
       left.prefillReadyPaneIds === right.prefillReadyPaneIds &&
@@ -1197,11 +1188,9 @@ export function App() {
     }
     roomPaneRequestSequenceRef.current.set(roomId, (roomPaneRequestSequenceRef.current.get(roomId) ?? 0) + 1);
     roomTurnsRequestSequenceRef.current.set(roomId, (roomTurnsRequestSequenceRef.current.get(roomId) ?? 0) + 1);
-    roomSwarmRequestSequenceRef.current.set(roomId, (roomSwarmRequestSequenceRef.current.get(roomId) ?? 0) + 1);
     roomEventsRequestSequenceRef.current.set(roomId, (roomEventsRequestSequenceRef.current.get(roomId) ?? 0) + 1);
     roomPaneLoadPromisesRef.current.delete(roomId);
     roomTurnsLoadPromisesRef.current.delete(roomId);
-    roomSwarmLoadPromisesRef.current.delete(roomId);
     roomEventsLoadPromisesRef.current.delete(roomId);
     setRoomPaneLoadState(roomId, null);
     if (!roomRuntimesRef.current[roomId]) return;
@@ -1223,7 +1212,6 @@ export function App() {
       panes: panesRef.current,
       turns: turnsRef.current,
       events: roomEventsRef.current,
-      swarm: swarmStateRef.current,
       selectedPaneId: selectedPaneIdRef.current,
       bootstrappedPaneIds: existing?.bootstrappedPaneIds ?? [],
       prefillReadyPaneIds: existing?.prefillReadyPaneIds ?? [],
@@ -1246,12 +1234,10 @@ export function App() {
     panesRef.current = snapshot.panes;
     turnsRef.current = snapshot.turns;
     roomEventsRef.current = snapshot.events;
-    swarmStateRef.current = snapshot.swarm;
     selectedPaneIdRef.current = snapshot.selectedPaneId;
     setPanes(snapshot.panes);
     setTurns(snapshot.turns);
     setRoomEvents(snapshot.events);
-    setSwarmState(snapshot.swarm);
     setSelectedPaneId(snapshot.selectedPaneId);
   }
 
@@ -1259,12 +1245,10 @@ export function App() {
     panesRef.current = [];
     turnsRef.current = [];
     roomEventsRef.current = [];
-    swarmStateRef.current = null;
     selectedPaneIdRef.current = null;
     setPanes([]);
     setTurns([]);
     setRoomEvents([]);
-    setSwarmState(null);
     setSelectedPaneId(null);
   }
 
@@ -1274,7 +1258,7 @@ export function App() {
     const filter = readStoredCategoryFilter(snapshot.roomId);
     const renderPanes = filter ? snapshot.panes.filter((pane) => pane.categoryColor === filter) : snapshot.panes;
     const shellVisibleIds = new Set(
-      shellVisiblePaneIds(renderPanes, snapshot.selectedPaneId, shellMode, fullscreenLayout)
+      shellVisiblePaneIds(paneFilters.shown(snapshot.roomId, renderPanes), snapshot.selectedPaneId, shellMode, fullscreenLayout)
     );
     return renderPanes
       .filter((pane) => pane.mode === "TERMINAL" && shellVisibleIds.has(pane.id))
@@ -1539,7 +1523,7 @@ export function App() {
       clearActiveRoomRuntime();
       return;
     }
-    recordRoomMru(runtime.platform.sessionStorage, roomId);
+    recordRoomMru(runtime.platform.sessionStorage, roomId, roomLimitRef.current);
     const generation = roomPresentationGenerationRef.current;
     roomPresentationMetricRef.current = {
       roomId,
@@ -1664,7 +1648,6 @@ export function App() {
         panes: nextPanes,
         turns: existing?.turns ?? [],
         events: existing?.events ?? [],
-        swarm: existing?.swarm ?? null,
         selectedPaneId: nextSelectedPaneId,
         bootstrappedPaneIds: stableBootstrappedPaneIds,
         prefillReadyPaneIds: stablePrefillReadyPaneIds,
@@ -1723,39 +1706,6 @@ export function App() {
     }
   }
 
-  async function loadRoomSwarm(roomId: string) {
-    const activeRequest = roomSwarmLoadPromisesRef.current.get(roomId);
-    if (activeRequest) return activeRequest;
-
-    const request = (async () => {
-      const sequence = (roomSwarmRequestSequenceRef.current.get(roomId) ?? 0) + 1;
-      roomSwarmRequestSequenceRef.current.set(roomId, sequence);
-      const swarmPayload = await api.swarm(roomId);
-      if (!appMountedRef.current || roomSwarmRequestSequenceRef.current.get(roomId) !== sequence) return;
-      const existing = roomRuntimesRef.current[roomId];
-      if (!existing) return;
-      replaceRoomRuntime({
-        ...existing,
-        panes: selectedRoomIdRef.current === roomId ? panesRef.current : existing.panes,
-        swarm: swarmPayload,
-        selectedPaneId: selectedRoomIdRef.current === roomId ? selectedPaneIdRef.current : existing.selectedPaneId,
-        lastAccessedAt: selectedRoomIdRef.current === roomId ? Date.now() : existing.lastAccessedAt
-      });
-      if (selectedRoomIdRef.current !== roomId) return;
-      activeRuntimeRoomIdRef.current = roomId;
-      swarmStateRef.current = swarmPayload;
-      setSwarmState(swarmPayload);
-      setError((current) => (isTransientUpstreamErrorMessage(current) ? null : current));
-    })();
-
-    roomSwarmLoadPromisesRef.current.set(roomId, request);
-    try {
-      await request;
-    } finally {
-      if (roomSwarmLoadPromisesRef.current.get(roomId) === request) roomSwarmLoadPromisesRef.current.delete(roomId);
-    }
-  }
-
   function commitPaneCompletionLifecycle(next: PaneCompletionLifecycleState) {
     if (next === paneCompletionLifecycleRef.current) return;
     paneCompletionLifecycleRef.current = next;
@@ -1804,7 +1754,7 @@ export function App() {
   }
 
   async function loadRoomMetadata(roomId: string) {
-    await Promise.all([loadRoomSwarm(roomId), loadRoomTurns(roomId), loadRoomEvents(roomId)]);
+    await Promise.all([loadRoomTurns(roomId), loadRoomEvents(roomId)]);
   }
 
   async function loadRoomRuntime(
@@ -1866,7 +1816,7 @@ export function App() {
         });
       }
       // Active/presented rooms become interactive as soon as panes (and cold terminals) are ready.
-      // Metadata (swarm/turns/events) continues in the background so cold switches stay snappy.
+      // Metadata (turns/events) continues in the background so cold switches stay snappy.
       if (options.loadMetadata !== false) {
         if (hiddenHydration) {
           await loadRoomMetadata(roomId);
@@ -1902,11 +1852,10 @@ export function App() {
 
   async function refreshHiddenRoomRuntime(roomId: string) {
     roomRuntimeLastPolledAtRef.current.set(roomId, Date.now());
-    await loadRoomPanes(roomId);
+    await readAfterInFlight(roomPaneLoadPromisesRef.current.get(roomId), () => loadRoomPanes(roomId));
   }
   loadRoomPanesRef.current = loadRoomPanes;
   loadRoomTurnsRef.current = loadRoomTurns;
-  loadRoomSwarmRef.current = loadRoomSwarm;
   loadRoomEventsRef.current = loadRoomEvents;
   loadRoomRuntimeRef.current = loadRoomRuntime;
   refreshHiddenRoomRuntimeRef.current = refreshHiddenRoomRuntime;
@@ -1923,7 +1872,6 @@ export function App() {
       try {
         if (category === "panes") await loadRoomPanesRef.current(roomId);
         else if (category === "turns") await loadRoomTurnsRef.current(roomId);
-        else if (category === "swarm") await loadRoomSwarmRef.current(roomId);
         else await loadRoomEventsRef.current(roomId);
         recordLifecycleDebugEvent({
           type: "room_refresh_completed",
@@ -1948,7 +1896,7 @@ export function App() {
     replaceRoomRuntime(snapshotActiveRoom(selectedRoomId));
     // State synchronization intentionally follows the active facade only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [panes, roomEvents, selectedPaneId, selectedRoomId, swarmState, turns]);
+  }, [panes, roomEvents, selectedPaneId, selectedRoomId, turns]);
 
   const warmRoomIds = useMemo(() => {
     if (!selectedRoomId) return [];
@@ -1965,7 +1913,8 @@ export function App() {
     });
     const preferredRoomIds = readRoomMru(
       runtime.platform.sessionStorage,
-      new Set(rooms.map((room) => room.id))
+      new Set(rooms.map((room) => room.id)),
+      roomLimit
     );
     return selectWarmRoomIds({
       enabled: warmRoomEnabled,
@@ -1974,14 +1923,15 @@ export function App() {
       preferredRoomIds,
       previousRoomId: previousWarmRoomIdRef.current,
       maxAttachedPanes: deviceWarmPaneLimit,
+      roomLimit,
       candidates
     });
-  }, [panes, roomRuntimes, rooms, selectedRoomId, deviceWarmPaneLimit, warmRoomEnabled]);
+  }, [panes, roomRuntimes, rooms, selectedRoomId, deviceWarmPaneLimit, roomLimit, warmRoomEnabled]);
   warmRoomIdsRef.current = warmRoomIds;
 
   const warmRoomLimitsForDevice = useMemo(() => warmRoomLimits(
-    deviceWarmPaneLimit
-  ), [deviceWarmPaneLimit]);
+    deviceWarmPaneLimit, roomLimit
+  ), [deviceWarmPaneLimit, roomLimit]);
 
   const warmConnectedPaneTotal = useMemo(() => {
     let total = 0;
@@ -2082,7 +2032,6 @@ export function App() {
     setSelectedPaneId(null);
     setTurns([]);
     setRoomEvents([]);
-    setSwarmState(await api.swarm());
   }
 
   async function refreshRoomEvents(roomId: string) {
@@ -2161,6 +2110,7 @@ export function App() {
         ? { setupRequired: false, expiresAt: null }
         : await api.setupStatus();
     setSetupStatus(nextSetupStatus);
+    applyRoomLimit(me.settings?.roomLimit);
     setAuth(me);
     setAuthBootstrapError(null);
     if (!me.isAuthenticated) return;
@@ -2209,8 +2159,8 @@ export function App() {
         const hydrationRoomIds = selectWarmHydrationRoomIds({
           roomIds: candidateRooms.map((room) => room.id),
           activeRoomId: nextRoomId,
-          mruRoomIds: readRoomMru(runtime.platform.sessionStorage, validRoomIds),
-          maxWarmRooms: warmRoomLimits(me.settings?.warmRoomConnectedPaneLimit ?? warmConnectedPaneLimit).maxRooms
+          mruRoomIds: readRoomMru(runtime.platform.sessionStorage, validRoomIds, roomLimitRef.current),
+          maxWarmRooms: roomLimitRef.current
         });
         const hydrateRoomIfNotEmpty = async (roomId: string) => {
           try {
@@ -2246,7 +2196,6 @@ export function App() {
       setSelectedPaneId(null);
       setTurns([]);
       setRoomEvents([]);
-      setSwarmState(await api.swarm());
     }
 
     setStartupReady(true);
@@ -2269,7 +2218,7 @@ export function App() {
         isMounted: () => appMountedRef.current,
         loadOverview: api.setupOverview,
         // An unfinished owner setup resumes in First Setup; Setup & connections stays in Manage.
-        onIncomplete: () => setIsFirstSetupOpen(true),
+        onIncomplete: () => { if (!readStoredSessionString(FIRST_SETUP_CLOSED_STORAGE_KEY)) setIsFirstSetupOpen(true); },
         onError: () => setError((current) => current ?? "Setup status could not be loaded. Open Setup wizard from the room toolbar to finish setup.")
       });
     }
@@ -2513,39 +2462,36 @@ export function App() {
   }, [selectedRoomId]);
 
   useEffect(() => {
-    if (panes.length >= 16) setIsCliLauncherOpen(false);
-  }, [panes.length]);
+    if (cappedPaneCount >= 16) setIsCliLauncherOpen(false);
+  }, [cappedPaneCount]);
 
   useEffect(() => {
     if (!auth?.isAuthenticated) return;
-    const interval = window.setInterval(() => {
-      const roomIds = selectRoomRuntimePollIds({
-        warmRoomIds: warmRoomIdsRef.current,
-        activeRoomId: selectedRoomIdRef.current,
-        lastPolledAtByRoomId: roomRuntimeLastPolledAtRef.current,
-        now: Date.now()
+    const refresh = (roomId: string) => {
+      refreshHiddenRoomRuntimeRef.current(roomId).catch((err: unknown) => {
+        if (!appMountedRef.current) return;
+        if (isRoomNotFoundError(err, roomId)) {
+          if (roomId === selectedRoomIdRef.current) {
+            recoverMissingRoom().catch((recoveryError: unknown) =>
+              setError(recoveryError instanceof Error ? recoveryError.message : "Room recovery failed")
+            );
+          } else {
+            removeRoomRuntime(roomId);
+          }
+          return;
+        }
+        if (roomId !== selectedRoomIdRef.current) return;
+        if (!isTransientUpstreamRuntimeError(err)) {
+          setError(err instanceof Error ? err.message : "Room refresh failed");
+        }
       });
-      for (const roomId of roomIds) {
-        refreshHiddenRoomRuntimeRef.current(roomId).catch((err: unknown) => {
-          if (!appMountedRef.current) return;
-          if (isRoomNotFoundError(err, roomId)) {
-            if (roomId === selectedRoomIdRef.current) {
-              recoverMissingRoom().catch((recoveryError: unknown) =>
-                setError(recoveryError instanceof Error ? recoveryError.message : "Room recovery failed")
-              );
-            } else {
-              removeRoomRuntime(roomId);
-            }
-            return;
-          }
-          if (roomId !== selectedRoomIdRef.current) return;
-          if (!isTransientUpstreamRuntimeError(err)) {
-            setError(err instanceof Error ? err.message : "Room refresh failed");
-          }
-        });
-      }
+    };
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      for (const roomId of selectRoomRuntimePollIds({ warmRoomIds: warmRoomIdsRef.current, activeRoomId: selectedRoomIdRef.current, lastPolledAtByRoomId: roomRuntimeLastPolledAtRef.current, now })) refresh(roomId);
     }, WARM_ROOM_RUNTIME_POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
+    const stopPaneEvents = onHiddenWarmRoomPanesChanged(() => ({ warmRoomIds: warmRoomIdsRef.current, activeRoomId: selectedRoomIdRef.current }), refresh);
+    return () => { window.clearInterval(interval); stopPaneEvents(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auth?.isAuthenticated]);
 
@@ -2662,7 +2608,7 @@ export function App() {
 
   async function addRootAdminPane(targetRoomId?: string) {
     const roomId = targetRoomId || selectedRoomId;
-    if (!roomId || panes.length >= 16) return;
+    if (!roomId || cappedPaneCount >= 16) return;
     const targetRoom = rooms.find((r) => r.id === roomId);
     const targetCwd = targetRoom?.projectPath || "/opt/spaceapp";
     const created = await api.createPane(roomId, "CLI ROOT", "TERMINAL", {
@@ -2676,7 +2622,7 @@ export function App() {
 
   async function addWorktreePane(targetRoomId?: string) {
     const roomId = targetRoomId || selectedRoomId;
-    if (!roomId || panes.length >= 16) return;
+    if (!roomId || cappedPaneCount >= 16) return;
     await addRoomPanes(roomId, {
       panes: [{
         mode: "TERMINAL",
@@ -2688,12 +2634,12 @@ export function App() {
 
   async function addFilesPane(count = 1, targetRoomId?: string) {
     const roomId = targetRoomId || selectedRoomId;
-    if (!roomId || panes.length >= 16) return;
+    if (!roomId || cappedPaneCount >= 16) return;
     const targetRoom = rooms.find((r) => r.id === roomId);
     if (targetRoom?.projectPath) {
       await ensureProjectFolder(targetRoom.projectPath);
     }
-    const targetCount = Math.min(Math.max(1, count), 16 - panes.length);
+    const targetCount = Math.min(Math.max(1, count), 16 - cappedPaneCount);
     try {
       for (let i = 0; i < targetCount; i++) {
         const prior = (await api.panes(roomId, { includeClosed: true }).catch(() => null))?.data ?? [];
@@ -2722,12 +2668,12 @@ export function App() {
 
   async function addDatabasesPane(count = 1, targetRoomId?: string) {
     const roomId = targetRoomId || selectedRoomId;
-    if (!roomId || panes.length >= 16) return;
+    if (!roomId || cappedPaneCount >= 16) return;
     const targetRoom = rooms.find((r) => r.id === roomId);
     if (targetRoom?.projectPath) {
       await ensureProjectFolder(targetRoom.projectPath);
     }
-    const targetCount = Math.min(Math.max(1, count), 16 - panes.length);
+    const targetCount = Math.min(Math.max(1, count), 16 - cappedPaneCount);
     try {
       for (let i = 0; i < targetCount; i++) {
         const prior = (await api.panes(roomId, { includeClosed: true }).catch(() => null))?.data ?? [];
@@ -2755,8 +2701,8 @@ export function App() {
   }
 
   async function addDemosPane(count = 1) {
-    if (!selectedRoomId || panes.length >= 16) return;
-    const targetCount = Math.min(Math.max(1, count), 16 - panes.length);
+    if (!selectedRoomId || cappedPaneCount >= 16) return;
+    const targetCount = Math.min(Math.max(1, count), 16 - cappedPaneCount);
     const newPanes = Array.from({ length: targetCount }, () => ({ mode: "DEMOS" as const }));
     await addRoomPanes(selectedRoomId, { panes: newPanes });
   }
@@ -2775,8 +2721,8 @@ export function App() {
   }
 
   async function addCopilotPane(kind: CopilotKind, count = 1) {
-    if (!selectedRoomId || panes.length >= 16) return;
-    const launch = { kind, roomId: selectedRoomId, count: Math.min(Math.max(1, count), 16 - panes.length) };
+    if (!selectedRoomId || cappedPaneCount >= 16) return;
+    const launch = { kind, roomId: selectedRoomId, count: Math.min(Math.max(1, count), 16 - cappedPaneCount) };
     const decision = await resolveCopilotLaunch(kind).catch(() => null);
     if (!decision?.open) {
       setCopilotLaunch({ ...launch, preselect: decision?.preselect ?? null, notice: decision?.notice ?? null });
@@ -2795,8 +2741,8 @@ export function App() {
   }
 
   async function addT3CodePane(count = 1) {
-    if (!selectedRoomId || panes.length >= 16) return;
-    const targetCount = Math.min(Math.max(1, count), 16 - panes.length);
+    if (!selectedRoomId || cappedPaneCount >= 16) return;
+    const targetCount = Math.min(Math.max(1, count), 16 - cappedPaneCount);
     // Same room worktree isolation as CLI panes: each T3 pane gets its own worktree.
     const useWorktree = isRoomWorktreeEnabled(selectedRoomId);
     const newPanes = Array.from({ length: targetCount }, () => ({ mode: "T3CODE" as const, ...(useWorktree ? { useWorktree: true } : {}) }));
@@ -2847,7 +2793,7 @@ export function App() {
   async function addCliRuntimePane(runtime: AgentRuntime, count = 1) {
     const roomId = selectedRoomIdRef.current;
     if (!roomId) throw new Error("Select a room before adding a CLI pane.");
-    if (panesRef.current.length >= 16) throw new Error("This room already has the maximum of 16 panes.");
+    if (panesTowardCap(panesRef.current) >= 16) throw new Error("This room already has the maximum of 16 panes.");
     if (cliPaneCreationPendingRef.current) throw new Error("A CLI pane is already being created.");
     if (runtime.id === "cli:root" || !runtime.capabilities.includes("CLI") || !isCliRuntimeTerminalLaunchable(runtime)) {
       throw new Error(runtime.statusReason || "This CLI runtime is unavailable.");
@@ -2858,7 +2804,7 @@ export function App() {
     const roomCwd = effectiveProjectPath;
     cliPaneCreationPendingRef.current = true;
     setCliPaneCreationPending(true);
-    const targetCount = Math.min(Math.max(1, count), 16 - panesRef.current.length);
+    const targetCount = Math.min(Math.max(1, count), 16 - panesTowardCap(panesRef.current));
     if (targetCount <= 0) return;
     try {
       const optimisticPanes: Pane[] = [];
@@ -2964,6 +2910,7 @@ export function App() {
         const firstCreated = createdPanes[0];
         if (firstCreated) {
           setSelectedPaneId(firstCreated.id);
+          paneFilters.keep(roomId, firstCreated.id);
         }
       }
       if (failedOptimisticIds.size > 0 && createdPanes.length === 0) {
@@ -3013,6 +2960,12 @@ export function App() {
   }
 
   async function selectRoom(roomId: string, options: { keepCompactSurfaceOpen?: boolean } = {}) {
+    if (preparingRoomIdRef.current === roomId && selectedRoomIdRef.current === roomId) {
+      // Operator-approved 2026-12-22: a repeat click must not restart a reveal in progress; callers still wait for its panes.
+      if (!options.keepCompactSurfaceOpen) setIsCompactSideSurfaceOpen(false);
+      await roomPaneLoadPromisesRef.current.get(roomId);
+      return;
+    }
     const outgoingRoomId = selectedRoomIdRef.current;
     const warmRuntimeReady = Boolean(
       warmRoomIdsRef.current.includes(roomId) &&
@@ -3160,7 +3113,6 @@ export function App() {
         setSelectedPaneId(null);
         setTurns([]);
         setRoomEvents([]);
-        setSwarmState(await api.swarm());
       }
     } else {
       for (const roomId of roomIds) removeRoomRuntime(roomId);
@@ -3224,14 +3176,14 @@ export function App() {
     const roomId = selectedRoomIdRef.current;
     if (
       !roomId ||
-      panesRef.current.length >= 16 ||
+      panesTowardCap(panesRef.current) >= 16 ||
       paneCreationPendingRef.current ||
       cliPaneCreationPendingRef.current
     ) return;
     paneCreationPendingRef.current = true;
     setPaneCreationPendingMode(mode);
     setError(null);
-    const targetCount = Math.min(Math.max(1, count), 16 - panesRef.current.length);
+    const targetCount = Math.min(Math.max(1, count), 16 - panesTowardCap(panesRef.current));
     try {
       for (let i = 0; i < targetCount; i++) {
         // The closed-pane lookup does not depend on the worktree: run both together.
@@ -3303,12 +3255,12 @@ export function App() {
   }
 
   async function addHarnessPane(count = 1) {
-    if (!selectedRoomId || panes.length >= 16) return;
+    if (!selectedRoomId || cappedPaneCount >= 16) return;
     if (!isHarnessEnabled) {
       setError("DeepSeek Harness is disabled. Enable it in Settings to open a Harness pane.");
       return;
     }
-    const targetCount = Math.min(Math.max(1, count), 16 - panes.length);
+    const targetCount = Math.min(Math.max(1, count), 16 - cappedPaneCount);
     try {
       for (let i = 0; i < targetCount; i++) {
         const pane = await api.createPane(selectedRoomId, paneTitleForMode("HARNESS", panes.length + 1), "HARNESS");
@@ -3324,7 +3276,7 @@ export function App() {
   }
 
   async function addCodexLightPane() {
-    if (!selectedRoomId || panes.length >= 16) return;
+    if (!selectedRoomId || cappedPaneCount >= 16) return;
     try {
       const pane = await api.createPane(selectedRoomId, "Codex light", "CHAT", { terminalRuntimeId: LIGHT_CODEX_RUNTIME_ID });
       setPanes((current) => [...current.filter((candidate) => candidate.id !== pane.id), pane]);
@@ -3343,12 +3295,12 @@ export function App() {
       showLiveDebug("Cannot open AI Live: No active room found.", "error");
       return null;
     }
-    if (panes.length >= 16) {
+    if (cappedPaneCount >= 16) {
       showLiveDebug("Room pane limit reached (16 max).", "error");
       return null;
     }
     showLiveDebug("Opening AI Live audio pane...", "info");
-    const targetCount = Math.min(Math.max(1, count), 16 - panes.length);
+    const targetCount = Math.min(Math.max(1, count), 16 - cappedPaneCount);
     let lastPane: Pane | null = null;
     try {
       for (let i = 0; i < targetCount; i++) {
@@ -3382,7 +3334,7 @@ export function App() {
   }
 
   async function addLegacyHarnessPane() {
-    if (!selectedRoomId || panes.length >= 16) return;
+    if (!selectedRoomId || cappedPaneCount >= 16) return;
     let createdPaneId: string | null = null;
     try {
       const pane = await api.createPane(selectedRoomId, "DeepSeek Harness", "BROWSER");
@@ -3402,7 +3354,7 @@ export function App() {
   async function splitPane(sourcePane: Pane, direction: "horizontal" | "vertical") {
     if (!selectedRoomId) return;
     const paneLimit = roomPaneLimit(rooms.find((room) => room.id === selectedRoomId));
-    if (panes.length >= paneLimit) {
+    if (cappedPaneCount >= paneLimit) {
       setError(`This room already has the maximum of ${paneLimit} panes.`);
       return;
     }
@@ -3647,7 +3599,7 @@ export function App() {
     const roomId = selectedRoomId;
     const roomPanes = panesRef.current.filter((pane) => pane.roomId === roomId);
     const allWereMinimized = roomPanes.length > 0 && roomPanes.every((pane) => pane.isMinimized);
-    const candidates = roomPanes.filter((pane) => pane.isMinimized || pane.isMaximized).slice(0, 16);
+    const candidates = roomPanes.filter((pane) => pane.isMinimized || pane.isMaximized);
     const candidateIds = new Set(candidates.map((pane) => pane.id));
     setRestoreAllPending(true);
     setError(null);
@@ -3689,7 +3641,7 @@ export function App() {
   async function minimizeAllPanes() {
     if (!selectedRoomId || minimizeAllPending) return;
     const roomId = selectedRoomId;
-    const candidates = panesRef.current.filter((pane) => pane.roomId === roomId && !pane.isMinimized).slice(0, 16);
+    const candidates = panesRef.current.filter((pane) => pane.roomId === roomId && !pane.isMinimized);
     if (candidates.length === 0) return;
     const candidateIds = new Set(candidates.map((pane) => pane.id));
     const previousSelectedPaneId = selectedPaneIdRef.current;
@@ -3782,7 +3734,7 @@ export function App() {
   );
   const [floatingYouTubePaneIds, setFloatingYouTubePaneIds] = useState<Set<string>>(() => {
     try {
-      const stored = localStorage.getItem("space.youtube.floating.panes.v1");
+      const stored = getSpaceRuntime().platform.localStorage.getItem("space.youtube.floating.panes.v1");
       return stored ? new Set(JSON.parse(stored)) : new Set();
     } catch {
       return new Set();
@@ -3797,19 +3749,21 @@ export function App() {
         next.delete(paneId);
       }
       try {
-        localStorage.setItem("space.youtube.floating.panes.v1", JSON.stringify(Array.from(next)));
+        getSpaceRuntime().platform.localStorage.setItem("space.youtube.floating.panes.v1", JSON.stringify(Array.from(next)));
       } catch {}
       return next;
     });
   }, []);
   useYouTubeFloatRequest({ panes, activeRoomId: activeRoom?.id ?? null, floatingIds: floatingYouTubePaneIds, toggle: toggleYouTubeFloating,
     open: () => void addPane("YOUTUBE", undefined, 1, true) });
+  const paneFilters = usePaneFilters({ roomId: selectedRoomId, displayedRoomId, panes, selectedPaneId, selectPane: setSelectedPaneId });
+  const { shown: panesShownByFilters } = paneFilters;
   const visiblePanes = useMemo(() => {
-    const unfiltered = panes.filter((pane) => (shellMode === "mobile" || !pane.isMinimized) && !floatingYouTubePaneIds.has(pane.id));
+    const unfiltered = (selectedRoomId ? panesShownByFilters(selectedRoomId, panes) : panes).filter((pane) => (shellMode === "mobile" || !pane.isMinimized) && !floatingYouTubePaneIds.has(pane.id));
     return activeRoomCategoryFilter
       ? unfiltered.filter((pane) => pane.categoryColor === activeRoomCategoryFilter)
       : unfiltered;
-  }, [panes, activeRoomCategoryFilter, floatingYouTubePaneIds, shellMode]);
+  }, [panes, activeRoomCategoryFilter, floatingYouTubePaneIds, shellMode, selectedRoomId, panesShownByFilters]);
   const minimizedPaneBar = useMinimizedPaneBar({ panes, shellMode, paneCompletionLifecycle });
   const { minimizedCount, minimizedPaneRunningCount, showMinimizedBar, showMinimizedBarToggle, setMinimizedBarExpanded } = minimizedPaneBar;
 
@@ -3904,7 +3858,8 @@ export function App() {
   }, [auth?.isAuthenticated, auth?.user?.automationScope]);
 
   useEffect(() => {
-    if (!activeRoom || !auth?.isAuthenticated || !activeTerminalPanesBootstrapped || isCliLauncherOpen) {
+    const roomId = activeRoom?.id; // the id only: a refreshed room object must not reopen the stream (operator 18/12)
+    if (!roomId || !auth?.isAuthenticated || !activeTerminalPanesBootstrapped || isCliLauncherOpen) {
       setActiveRoomEventStreamStatus("idle");
       return;
     }
@@ -3913,7 +3868,7 @@ export function App() {
       recordLifecycleDebugEvent({
         type: "sse_state_changed",
         scope: "App",
-        detail: `room=${activeRoom.id} state=unavailable`,
+        detail: `room=${roomId} state=unavailable`,
         notify: false
       });
       return;
@@ -3929,12 +3884,14 @@ export function App() {
     recordLifecycleDebugEvent({
       type: "sse_state_changed",
       scope: "App",
-      detail: `room=${activeRoom.id} state=connecting`,
+      detail: `room=${roomId} state=connecting`,
       notify: false
     });
-    const source = eventGateway.open(api.eventStreamUrl({ roomId: activeRoom.id, replayLimit: 50 }), { withCredentials: true });
+    const source = eventGateway.open(api.eventStreamUrl({ roomId, replayLimit: 50,
+      afterId: paneCompletionInitialReplayRoomIdsRef.current.has(roomId) ? streamResumeId(roomId) : undefined }), { withCredentials: true });
+    const stopTracking = trackStreamEventIds(source, roomId);
     let replaying = true;
-    let baselineReplay = !paneCompletionInitialReplayRoomIdsRef.current.has(activeRoom.id);
+    let baselineReplay = !paneCompletionInitialReplayRoomIdsRef.current.has(roomId);
     let replayCompletionEvents: SpaceEvent[] = [];
     const replayRefreshCategories = new Set<RoomRefreshCategory>();
     const markConnected = () => {
@@ -3943,7 +3900,7 @@ export function App() {
       recordLifecycleDebugEvent({
         type: "sse_state_changed",
         scope: "App",
-        detail: `room=${activeRoom.id} state=connected`,
+        detail: `room=${roomId} state=connected`,
         notify: false
       });
     };
@@ -3953,14 +3910,14 @@ export function App() {
       recordLifecycleDebugEvent({
         type: "sse_state_changed",
         scope: "App",
-        detail: `room=${activeRoom.id} state=disconnected`,
+        detail: `room=${roomId} state=disconnected`,
         notify: false
       });
     };
     const requestRefresh = (category: RoomRefreshCategory, reason: string) => {
-      void requestRoomRefreshRef.current(activeRoom.id, category, reason).catch((refreshError: unknown) => {
-        if (!appMountedRef.current || selectedRoomIdRef.current !== activeRoom.id) return;
-        if (isRoomNotFoundError(refreshError, activeRoom.id)) {
+      void requestRoomRefreshRef.current(roomId, category, reason).catch((refreshError: unknown) => {
+        if (!appMountedRef.current || selectedRoomIdRef.current !== roomId) return;
+        if (isRoomNotFoundError(refreshError, roomId)) {
           void recoverMissingRoom();
           return;
         }
@@ -3970,11 +3927,11 @@ export function App() {
       });
     };
     const handleSpaceEvent = (message: MessageEvent<string>) => {
-      const event = parseStreamEvent(message.data, activeRoom.id);
-      if (!event || selectedRoomIdRef.current !== activeRoom.id) return;
+      const event = parseStreamEvent(message.data, roomId);
+      if (!event || selectedRoomIdRef.current !== roomId) return;
       if (replaying && baselineReplay) replayCompletionEvents.push(event);
       appendRoomEvent(event, !replaying || !baselineReplay);
-      if (/^(PANE_|TASK_|ROOM_AGENT_|MISSION_|MODEL_)/.test(event.type)) window.dispatchEvent(new CustomEvent("space-live-context-invalidated", { detail: { roomId: activeRoom.id } }));
+      if (/^(PANE_|TASK_|ROOM_AGENT_|MISSION_|MODEL_)/.test(event.type)) window.dispatchEvent(new CustomEvent("space-live-context-invalidated", { detail: { roomId: roomId } }));
       if (event.type === "PANE_UPDATED" && event.payload.roomPaneLayoutChanged === true) {
         void requestRoomCatalogRefreshRef.current().catch(() => undefined);
       }
@@ -3990,7 +3947,7 @@ export function App() {
     };
     const handleReplayStart = () => {
       replaying = true;
-      baselineReplay = !paneCompletionInitialReplayRoomIdsRef.current.has(activeRoom.id);
+      baselineReplay = !paneCompletionInitialReplayRoomIdsRef.current.has(roomId);
       replayCompletionEvents = [];
       replayRefreshCategories.clear();
     };
@@ -3999,11 +3956,11 @@ export function App() {
         commitPaneCompletionLifecycle(
           hydratePaneCompletionReplay(
             paneCompletionLifecycleRef.current,
-            activeRoom.id,
+            roomId,
             replayCompletionEvents
           )
         );
-        paneCompletionInitialReplayRoomIdsRef.current.add(activeRoom.id);
+        paneCompletionInitialReplayRoomIdsRef.current.add(roomId);
       }
       replayCompletionEvents = [];
       replaying = false;
@@ -4031,9 +3988,10 @@ export function App() {
       for (const eventType of streamEventTypes) {
         source.removeEventListener(eventType, handleSpaceEvent as EventListener);
       }
+      stopTracking();
       source.close();
     };
-  }, [activeRoom, activeTerminalPanesBootstrapped, appendRoomEvent, auth?.isAuthenticated, isCliLauncherOpen]);
+  }, [activeRoom?.id, activeTerminalPanesBootstrapped, appendRoomEvent, auth?.isAuthenticated, isCliLauncherOpen]);
 
   useEffect(() => {
     if (!activeRoom || !auth?.isAuthenticated || !shouldUseEventStreamFallback(activeRoomEventStreamStatus)) return;
@@ -4042,7 +4000,6 @@ export function App() {
       try {
         await requestRoomRefreshRef.current(activeRoom.id, "panes", "sse:fallback");
         await requestRoomRefreshRef.current(activeRoom.id, "turns", "sse:fallback");
-        await requestRoomRefreshRef.current(activeRoom.id, "swarm", "sse:fallback");
         await requestRoomRefreshRef.current(activeRoom.id, "events", "sse:fallback");
       } catch (refreshError) {
         if (disposed || !appMountedRef.current || selectedRoomIdRef.current !== activeRoom.id) return;
@@ -4063,77 +4020,7 @@ export function App() {
     };
   }, [activeRoom, activeRoomEventStreamStatus, auth?.isAuthenticated]);
 
-  useEffect(() => {
-    if (!auth?.isAuthenticated || !activeTerminalPanesBootstrapped || !eventGateway.supported) return;
-    const source = eventGateway.open(api.eventStreamUrl({ replayLimit: 200 }), { withCredentials: true });
-    let replaying = true;
-    let replayCreatedRoom = false;
-    let replayCapabilityStatusChanged = false;
-    const refreshRoomCatalog = () => {
-      void requestRoomCatalogRefreshRef.current().catch(() => {
-        // The catalog remains usable from its last successful snapshot during temporary failures.
-      });
-    };
-    const handleRoomCreated = (message: MessageEvent<string>) => {
-      const event = parseStreamEvent(message.data);
-      if (!event || event.type !== "ROOM_CREATED") return;
-      if (replaying) {
-        replayCreatedRoom = true;
-        return;
-      }
-      refreshRoomCatalog();
-    };
-    const handleReplayStart = () => {
-      replaying = true;
-      replayCreatedRoom = false;
-      replayCapabilityStatusChanged = false;
-    };
-    const handleReplayComplete = () => {
-      replaying = false;
-      if (replayCreatedRoom) refreshRoomCatalog();
-      if (replayCapabilityStatusChanged) dispatchCliRuntimeVisibilityChange({ source: "server" });
-      replayCreatedRoom = false;
-      replayCapabilityStatusChanged = false;
-    };
-    const handleCapabilityStatusChanged = (message: MessageEvent<string>) => {
-      const event = parseStreamEvent(message.data);
-      if (!event || event.type !== "CAPABILITY_STATUS_CHANGED") return;
-      if (replaying) {
-        replayCapabilityStatusChanged = true;
-        return;
-      }
-      dispatchCliRuntimeVisibilityChange({ source: "server" });
-    };
-    source.addEventListener("replay-start", handleReplayStart);
-    source.addEventListener("replay-complete", handleReplayComplete);
-    source.addEventListener("ROOM_CREATED", handleRoomCreated as EventListener);
-    source.addEventListener("ROOM_DELETED", refreshRoomCatalog);
-    source.addEventListener("CAPABILITY_STATUS_CHANGED", handleCapabilityStatusChanged as EventListener);
-    // Copilot activity (copilot-kit/copilot-stream.ts) and the Nous pane board's updates (nous-focus) reach the page as window events.
-    // A browser handoff reaches the operator as its notification: the needs-you flow (nous-focus) brings them to the pane and takes control.
-    const stopWindowStreams = [forwardCopilotStreamEvents(source), forwardNousPaneBoardEvents(source)];
-    // Notifications and inbox Threads travel as ids only; the store reads the owner's records and delivers the new ones.
-    const handleNotification = (message: MessageEvent<string>) => {
-      const event = parseStreamEvent(message.data);
-      if (!event || (event.type !== "NOTIFICATION_CREATED" && event.type !== "NOTIFICATION_UPDATED" && event.type !== "INBOX_UPDATED") || replaying) return;
-      dispatchNotificationStreamEvent(event.payload);
-    };
-    source.addEventListener("NOTIFICATION_CREATED", handleNotification as EventListener);
-    source.addEventListener("NOTIFICATION_UPDATED", handleNotification as EventListener);
-    source.addEventListener("INBOX_UPDATED", handleNotification as EventListener);
-    return () => {
-      source.removeEventListener("replay-start", handleReplayStart);
-      source.removeEventListener("replay-complete", handleReplayComplete);
-      source.removeEventListener("ROOM_CREATED", handleRoomCreated as EventListener);
-      source.removeEventListener("ROOM_DELETED", refreshRoomCatalog);
-      source.removeEventListener("CAPABILITY_STATUS_CHANGED", handleCapabilityStatusChanged as EventListener);
-      for (const stop of stopWindowStreams) stop();
-      source.removeEventListener("NOTIFICATION_CREATED", handleNotification as EventListener);
-      source.removeEventListener("NOTIFICATION_UPDATED", handleNotification as EventListener);
-      source.removeEventListener("INBOX_UPDATED", handleNotification as EventListener);
-      source.close();
-    };
-  }, [activeTerminalPanesBootstrapped, auth?.isAuthenticated]);
+  useAppEventStream(Boolean(auth?.isAuthenticated), activeTerminalPanesBootstrapped, requestRoomCatalogRefreshRef);
 
   useEffect(() => {
     if (!auth?.isAuthenticated) return;
@@ -4378,7 +4265,7 @@ export function App() {
     window.addEventListener("space-pane-control-action", handlePaneControlAction);
     return () => window.removeEventListener("space-pane-control-action", handlePaneControlAction);
   }, [panes, selectedRoomId]);
-  useRailOrder(collapsedToolbarRef, Boolean(auth?.isAuthenticated && setupStatus) && appView === "workspace" && isRoomToolbarHidden && !showOverlaySideSurface && !systemAnalyticsTab);
+  useRailOrder(collapsedToolbarRef, Boolean(auth?.isAuthenticated && setupStatus) && appView === "workspace" && isRoomToolbarHidden && !isSideSurfaceModal);
   useLayoutEffect(() => {
     const element = collapsedToolbarRef.current;
     if (!element) return;
@@ -4396,7 +4283,7 @@ export function App() {
       window.removeEventListener("resize", measure);
       syncRailScale(shell);
     };
-  }, [isRoomToolbarHidden, showOverlaySideSurface, isMemoryWorkspaceOpen]);
+  }, [isRoomToolbarHidden, isSideSurfaceModal, isMemoryWorkspaceOpen]);
   useEffect(() => {
     if (!isRoomToolbarHidden) setLowerRailVisibilityMenu(null);
   }, [isRoomToolbarHidden]);
@@ -4418,7 +4305,6 @@ export function App() {
     && appView === "workspace"
     && !isMemoryWorkspaceOpen
     && !isSpaceGatewayOpen
-    && systemAnalyticsTab === null
     && activeSideSurface === "rooms"
     && isSideSurfaceOpen;
 
@@ -4432,7 +4318,7 @@ export function App() {
     });
 
     async function refreshRoomCliActivity() {
-      if (requestPending) return;
+      if (requestPending || document.visibilityState === "hidden") return;
       requestPending = true;
       try {
         const payload = await api.roomCliActivity();
@@ -4458,12 +4344,12 @@ export function App() {
     }
 
     void refreshRoomCliActivity();
-    const interval = window.setInterval(() => {
-      void refreshRoomCliActivity();
-    }, ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS);
+    const interval = window.setInterval(() => void refreshRoomCliActivity(), ROOM_CLI_ACTIVITY_POLL_INTERVAL_MS);
+    const onVisible = () => void refreshRoomCliActivity();
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       disposed = true;
-      window.clearInterval(interval);
+      window.clearInterval(interval); document.removeEventListener("visibilitychange", onVisible);
     };
   }, [isRoomsSurfaceVisible, startupReady]);
 
@@ -4702,6 +4588,7 @@ export function App() {
         await loadRoomRuntimeRef.current(link.roomId).catch(() => undefined);
       }
       if (link.paneId) setSelectedPaneId(link.paneId);
+      if (link.roomId && link.paneId) paneFilters.keep(link.roomId, link.paneId);
       if (link.surface) sideSurfaces.openSideSurface(link.surface as SideSurface);
       if (link.paneId && link.target) window.dispatchEvent(new CustomEvent("space:notification-open", { detail: { paneId: link.paneId, target: link.target } }));
     })();
@@ -4729,7 +4616,7 @@ export function App() {
         },
         tools: { desktopWidgets, openStickyNote, isBrowserFullscreen, snip: snipTool, captureRoomScreen, reloadRoomWindow, vpn: toolbarVpn },
         workspace: {
-          isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, setSystemAnalyticsTab, agentsDashboardSummary, setIsAgentsDashboardOpen,
+          isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, agentsDashboardSummary, setIsAgentsDashboardOpen,
           resourceIndicatorsVisible, toggleResourceIndicators, isDebugModeActive, debugModePending, toggleDebugMode, isDemoModeActive,
           setIsDemoModeActive, setAdminModeRequested, openHelp, openBenchmark, signOut, isServerActionsMenuOpen, setIsServerActionsMenuOpen,
           gatewayCompression: { mode: gatewayCompression.mode, pending: gatewayCompression.pending, request: gatewayCompression.request }, gatewayPaceCap: gatewayCompression.paceCap
@@ -4782,7 +4669,7 @@ export function App() {
       gatewayCompression.pending,
       gatewayCompression.request, gatewayCompression.paceCap,
       hiddenDockIds,
-      hiddenPaneIds,
+      isPaneHidden,
       hiddenWidgetIds,
       roomAgentAttention.total,
       notificationStore.pending.total
@@ -4791,12 +4678,7 @@ export function App() {
   const serverActionCommands = manage.buildCommands({
     isCodexEnabled,
     anyCliEnabled,
-    reclaimMemory: (anchor) => toolbarMetricsRef.current?.openMemoryReclaim(anchor),
-    openSystemAnalytics: () => {
-      setIsMemoryWorkspaceOpen(false);
-      setIsSpaceGatewayOpen(false);
-      setSystemAnalyticsTab("overview");
-    }
+    reclaimMemory: (anchor) => toolbarMetricsRef.current?.openMemoryReclaim(anchor)
   });
   const roomToolbar = usePersistentIconToolbar({
     actions: roomToolbarActions,
@@ -4842,7 +4724,7 @@ export function App() {
   }, ...(isHarnessEnabled && !isPaneHidden("harness") ? [{
     id: "add-harness", label: "DeepSeek Harness", title: "Open DeepSeek Harness",
     ariaLabel: "Open DeepSeek Harness", icon: Network,
-    onClick: () => void addHarnessPane(), disabled: !selectedRoomId || panes.length >= 16
+    onClick: () => void addHarnessPane(), disabled: !selectedRoomId || cappedPaneCount >= 16
   }] as IconToolbarAction[] : []), {
     id: "live-model",
     label: "Live voice model",
@@ -4870,7 +4752,7 @@ export function App() {
     onClick: () => {
       setIsChatLauncherOpen(true);
     },
-    disabled: !selectedRoomId || panes.length >= 16
+    disabled: !selectedRoomId || cappedPaneCount >= 16
   }, {
     id: "docks",
     label: "Docks",
@@ -4909,7 +4791,7 @@ export function App() {
   }];
   const workspaceDetailActionIds = [
     ...Object.keys(sideSurfaceMeta).map(surface => `surface-${surface}`),
-    "pane-layout", "pane-span-all", "font-down", "theme", "resources", "system-resources", "system-analytics",
+    "pane-layout", "pane-span-all", "font-down", "theme", "resources", "system-resources",
     "server-restart", "advanced-settings", "setup-connections", "system-services", "help",
     "benchmark", "token-usage", "add-chat", "add-cli", "create", "desktop-displays", "sticky-note", "quick-links",
     "vibe-music", "clip-tool", "snip-tool", "agents-dashboard", "demo-mode", "rename-room", "workspace-room"
@@ -4989,7 +4871,7 @@ export function App() {
     onNavigate?: (id: string) => void;
     availablePanes?: number;
   }) {
-    const availablePanes = passedAvailablePanes ?? Math.max(0, 16 - panes.length);
+    const availablePanes = passedAvailablePanes ?? Math.max(0, 16 - cappedPaneCount);
     return (
       <RecoverableSurface fallback={toolbarMenuLoadingFallback}>
         <LazyCliLauncherMenu
@@ -4997,7 +4879,7 @@ export function App() {
           query={query}
           mobile={false}
           refreshOnOpen={true}
-          atPaneCap={panes.length >= 16 || availablePanes <= 0}
+          atPaneCap={cappedPaneCount >= 16 || availablePanes <= 0}
           availablePanes={availablePanes}
           isCodexEnabled={isCodexEnabled}
           onClose={onClose}
@@ -5224,9 +5106,11 @@ export function App() {
       if (requestPending || document.visibilityState === "hidden") return;
       requestPending = true;
       try {
+        // PROBLEMS Π3 18/12: an ADMIN shares System Health's /api/toolbar/status read instead of two more polls.
+        const status = auth.user?.role === "ADMIN" ? await api.toolbarStatus().catch(() => null) : null;
         const [environment, runtimeSettings] = await Promise.allSettled([
-          api.codexEnvironment(),
-          api.cliRuntimeSettings()
+          status?.environment ?? api.codexEnvironment(),
+          status?.runtimeSettings ?? api.cliRuntimeSettings()
         ]);
         if (disposed) return;
         if (environment.status === "fulfilled") setCodexEnvironmentSummary(environment.value);
@@ -5254,7 +5138,7 @@ export function App() {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("space:app-resumed", handleAppResumed);
     };
-  }, [auth?.isAuthenticated, startupReady]);
+  }, [auth?.isAuthenticated, auth?.user?.role, startupReady]);
   useEffect(() => {
     if (previousShellModeRef.current === null) {
       previousShellModeRef.current = shellMode;
@@ -5328,10 +5212,11 @@ export function App() {
       setSelectedPaneId(pane.id);
       pendingPaneHeaderFocusIdRef.current = pane.id;
     }
+    paneFilters.keep(pane.roomId, pane.id);
   });
   // Room Agent links and a plan's "Open pane" (Clipboard dock, Open plans) open like an Agents Dashboard entry.
   const roomAgentOnOpenPane = usePaneOpener(() => panesRef.current, paneCardOnOpenExisting, setError);
-  const paneCardOnClose = useStableCallback(closePane);
+  const paneCardOnClose = useStableCallback(async (paneId: string, isWorking?: boolean) => { if (await confirmCloseRunningCli(panesRef.current.find((pane) => pane.id === paneId), isWorking === true, paneCloseConfirm.confirm)) await closePane(paneId); });
   const paneCardOnMaximize = useStableCallback(toggleMaximize);
   const paneCardOnRestoreLayout = useStableCallback(() => {
     void applyPaneLayoutPreset(null);
@@ -5350,24 +5235,12 @@ export function App() {
   const paneCardOnDragLeave = useStableCallback(handlePaneDragLeave);
   const paneCardOnDrop = useStableCallback(handlePaneDrop);
 
-  const navigateFullscreenPane = useCallback(
-    (direction: "previous" | "next", fromPaneId?: string) => {
-      const visible = sortPanesForGrid(visiblePanes);
-      if (visible.length < 2) return;
-      const currentTargetId = fromPaneId ?? selectedPaneId;
-      const currentIndex = Math.max(0, visible.findIndex((pane) => pane.id === currentTargetId));
-      const step = direction === "next" ? 1 : -1;
-      const nextPane = visible[(currentIndex + step + visible.length) % visible.length];
-      if (nextPane) {
-        setSelectedPaneId(nextPane.id);
-        commitPaneCompletionLifecycle(
-          acknowledgePaneCompletion(paneCompletionLifecycleRef.current, nextPane.id)
-        );
-      }
-    },
-    [visiblePanes, selectedPaneId]
-  );
-  const paneCardOnFullscreenNavigate = useStableCallback(navigateFullscreenPane);
+  const { navigate: paneCardOnFullscreenNavigate, stagingPaneId } = useFullscreenPaneNavigation(
+    shellMode !== "mobile" && activeRoom?.paneLayoutColumns === 0 && activeRoom.id === displayedRoomId && !preparingRoomId ? activeRoom.id : null,
+    activePane?.id ?? null, visiblePanes, (id) => {
+      setSelectedPaneId(id);
+      commitPaneCompletionLifecycle(acknowledgePaneCompletion(paneCompletionLifecycleRef.current, id));
+    });
   const selectMobilePane = useStableCallback((paneId: string) => { setSelectedPaneId(paneId); commitPaneCompletionLifecycle(acknowledgePaneCompletion(paneCompletionLifecycleRef.current, paneId)); });
 
   async function captureRoomScreen() {
@@ -5598,14 +5471,14 @@ export function App() {
 
   const { entries: filteredRoomEntries, isRoomListFiltered } = selectRoomEntries({
     rooms, selectedRoomId, panes, roomRuntimes, completions: paneCompletionLifecycle.panes, roomCliActivityCounts,
-    isAdminMode, userId: auth?.user?.id, dock: roomsDock, userEmailById: adminUsers.userEmailById, notificationRooms: notificationStore.inbox?.byRoom ?? notificationStore.pending.byRoom, listsEveryRoom: auth?.user?.role === "USER" });
+    isAdminMode, userId: auth?.user?.id, dock: roomsDock, userEmailById: adminUsers.userEmailById, notificationRooms: notificationStore.inbox?.byRoom ?? notificationStore.pending.byRoom, inboxThreads: notificationStore.inbox?.open, listsEveryRoom: auth?.user?.role === "USER" });
   const roomsSurfaceContent = (
     <LazyRoomsDockPanel
       dock={roomsDock}
       adminUsers={adminUsers}
       entries={filteredRoomEntries}
       isRoomListFiltered={isRoomListFiltered}
-      catalog={{ rooms, setRooms, selectedRoomId, panes, roomRuntimes, roomPaneLoadStates, warmRoomIds, warmRoomEnabled, roomPaneCounts, roomCliRuntimeIds, roomPaneModes }}
+      catalog={{ rooms, setRooms, selectedRoomId, panes, roomRuntimes, roomPaneLoadStates, warmRoomIds, warmRoomEnabled, roomPaneCounts, roomCliRuntimeIds, roomPaneModes, paneFiltersByRoom: paneFilters.filtersByRoom, activeRoomMatchCount: paneFilters.matchCount }}
       access={{ auth, isAdminMode, runtimeKind }}
       actions={{
         createRoom, roomCreationPending, selectRoom, requestRoomDelete, requestTestRoomsDelete, deletePendingRoomId, setSelectedPaneId, addFilesPane, addRootAdminPane,
@@ -5618,7 +5491,7 @@ export function App() {
 
   async function resumeAgentSession(item: AgentSessionHistoryItem): Promise<string | null> {
     if (!selectedRoomId) return "Open a room first to resume sessions.";
-    if (panes.length >= 16) return "The room has reached its pane limit.";
+    if (cappedPaneCount >= 16) return "The room has reached its pane limit.";
     if (item.kind === "codex") {
       if (!item.threadId) return "This session cannot be resumed.";
       if (!isCodexEnabled) return "Codex is not enabled in this workspace.";
@@ -5683,8 +5556,6 @@ export function App() {
     ) : surface === "room-agent" ? (
       <LazyRoomAgentDock
         activeRoom={activeRoom}
-        selectedBrowserPaneId={activePane?.mode === "BROWSER" && activePane.id === selectedPaneId ? activePane.id : undefined}
-        isCodexEnabled={isCodexEnabled}
         refreshKey={roomEvents.at(-1)?.id ?? null}
         onOpenPane={roomAgentOnOpenPane}
       />
@@ -5732,6 +5603,11 @@ export function App() {
           runtime.platform.reloadPage();
         }}
         auth={auth}
+        onRoomLimitSaved={(limit) => {
+          applyRoomLimit(limit);
+          const activeId = selectedRoomIdRef.current;
+          if (activeId) recordRoomMru(runtime.platform.sessionStorage, activeId, limit);
+        }}
         onAuthRefresh={refresh}
       />
     ) : surface === "media" ? (
@@ -5747,7 +5623,7 @@ export function App() {
     ) : surface === "agent-sessions" ? (
       <LazyAgentSessionsDock
         activePaneLabel={activePane ? displayPaneTitle(activePane) : null}
-        canResume={Boolean(selectedRoomId)}
+        activeRoomId={selectedRoomId} canResume={Boolean(selectedRoomId)}
         codexEnabled={isCodexEnabled}
         onResume={resumeAgentSession}
       />
@@ -6075,14 +5951,16 @@ export function App() {
     const layerPaneLoadState = roomPaneLoadStates[roomId] ?? "loading";
     const layerRoom = rooms.find((room) => room.id === roomId) ?? null;
     const layerPaneLimit = roomPaneLimit(layerRoom);
-    const layerAddPaneBlockedReason = layerPanes.length >= layerPaneLimit
+    const layerAddPaneBlockedReason = panesTowardCap(layerPanes) >= layerPaneLimit
       ? `This room already has the maximum of ${layerPaneLimit} panes.`
       : null;
     const roomCategoryFilter = activeCategoryColorByRoom[roomId] ?? null;
     const layerRenderPanes = roomCategoryFilter
       ? layerPanes.filter((pane) => pane.categoryColor === roomCategoryFilter)
       : layerPanes;
-    const layerVisiblePanes = layerRenderPanes.filter((pane) => (shellMode === "mobile" || !pane.isMinimized) && !floatingYouTubePaneIds.has(pane.id));
+    // Filtered-out panes stay mounted and connected, only out of the grid (operator 22/12).
+    const layerShownPanes = paneFilters.shown(roomId, layerRenderPanes);
+    const layerVisiblePanes = layerShownPanes.filter((pane) => (shellMode === "mobile" || !pane.isMinimized) && !floatingYouTubePaneIds.has(pane.id));
     // A stored layout may outlive pane creation/closure or a shell mode change.
     // Fall back to the existing grid until it covers the current room exactly.
     const savedControlLayout = controlLayouts[roomId];
@@ -6090,11 +5968,12 @@ export function App() {
       && !layerPanes.some(pane => pane.isMaximized)
       && layerRoom?.paneLayoutColumns !== 0
       && savedControlLayout.placements.length === layerPanes.length
+      && layerShownPanes.length === layerRenderPanes.length
       && layerPanes.every(pane => savedControlLayout.placements.some(placement => placement.paneId === pane.id))
       ? savedControlLayout : null;
     const layerFullscreenLayout = layerRoom?.paneLayoutColumns === 0;
     const layerShellVisiblePaneIds = new Set(
-      shellVisiblePaneIds(layerRenderPanes, layerSelectedPaneId, shellMode, layerFullscreenLayout)
+      shellVisiblePaneIds(layerShownPanes, layerSelectedPaneId, shellMode, layerFullscreenLayout)
     );
     const layerShellVisiblePanes = layerVisiblePanes.filter((pane) =>
       layerShellVisiblePaneIds.has(pane.id)
@@ -6297,13 +6176,16 @@ export function App() {
                 {paneCreationPendingMode === "TERMINAL" ? <Loader2 className="spin" aria-hidden="true" /> : <Terminal aria-hidden="true" />}
                 <UiText text={paneCreationPendingMode === "TERMINAL" ? "Opening CLI…" : "Open CLI"} />
               </button>
-              <button
-                onClick={() => void addPane("CHAT")}
-                disabled={!isInteractive || !selectedRoomId || paneCreationPendingMode !== null || cliPaneCreationPending}
-              >
-                {paneCreationPendingMode === "CHAT" ? <Loader2 className="spin" aria-hidden="true" /> : <MessageSquare aria-hidden="true" />}
-                <UiText text={paneCreationPendingMode === "CHAT" ? "Opening Chat…" : "Open Chat"} />
-              </button>
+              {/* Mac rc6f: a public install has no Chat pane (SPACE_AGENT_PANE_ENABLED off), so the button opened an Offline pane. */}
+              {isPaneHidden("chat") ? null : (
+                <button
+                  onClick={() => void addPane("CHAT")}
+                  disabled={!isInteractive || !selectedRoomId || paneCreationPendingMode !== null || cliPaneCreationPending}
+                >
+                  {paneCreationPendingMode === "CHAT" ? <Loader2 className="spin" aria-hidden="true" /> : <MessageSquare aria-hidden="true" />}
+                  <UiText text={paneCreationPendingMode === "CHAT" ? "Opening Chat…" : "Open Chat"} />
+                </button>
+              )}
               <button
                 onClick={() => void addPane("BROWSER")}
                 disabled={!isInteractive || !selectedRoomId || paneCreationPendingMode !== null || cliPaneCreationPending}
@@ -6351,7 +6233,17 @@ export function App() {
                       })
                 }}
               >
+                {layerVisiblePanes.length === 0 && layerShownPanes.length < layerRenderPanes.length ? (
+                  <div className="empty-state" role={isInteractive ? "status" : undefined} style={{ gridColumn: "1 / -1" }}>
+                    <ListFilter aria-hidden="true" />
+                    <h3><UiText text="No open panes match the filters" /></h3>
+                    <div className="empty-state-actions">
+                      <button type="button" onClick={() => paneFilters.setFilters([])}><UiText text="Clear filters" /></button>
+                    </div>
+                  </div>
+                ) : null}
                 {layerRenderPanes.map((pane) => {
+                  const staging = isInteractive && isActive && stagingPaneId === pane.id;
                   const latestCompletion = layerLatestCompletionByPane.get(pane.id) ?? null;
                   const placement = layerPlacements.get(pane.id);
                   return (
@@ -6371,12 +6263,13 @@ export function App() {
                       isMoveDialogOpen={isInteractive && paneMoveDialog?.pane.id === pane.id}
                       isVisibleInShell={isPresented && (layerShellVisiblePaneIds.has(pane.id) || floatingYouTubePaneIds.has(pane.id))}
                       isPresentationInteractive={isInteractive}
+                      fullscreenStaging={staging}
                       isFloatingYouTube={pane.mode === "YOUTUBE" && floatingYouTubePaneIds.has(pane.id)}
                       onToggleYouTubeFloating={pane.mode === "YOUTUBE" ? () => toggleYouTubeFloating(pane.id) : undefined}
                       maskSensitiveData={maskSensitiveData}
                       isTerminalOutputVisible={
                         acceptsTerminalOutput &&
-                        layerShellVisiblePaneIds.has(pane.id)
+                        (layerShellVisiblePaneIds.has(pane.id) || staging)
                       }
                       oskOpen={isOskKeyboardOpen}
                       browserObserverOnly={auth?.user?.automationScope === "APP_DIAGNOSTICS"}
@@ -6556,22 +6449,22 @@ export function App() {
     }
   }
 
-  const showResourceIndicatorRail = (resourceIndicatorsVisible || (Boolean(showMinimizedBarToggle) && auth?.user?.role === "ADMIN")) && isRoomToolbarHidden;
+  const showCollapsedRail = isRoomToolbarHidden && !isSideSurfaceModal;
+  const showResourceIndicatorRail = (showCollapsedRail || resourceIndicatorsVisible || (Boolean(showMinimizedBarToggle) && auth?.user?.role === "ADMIN")) && isRoomToolbarHidden;
   const renderToolbarMetrics = (hideTrigger = true) => (
     <ToolbarMetrics
       hideTrigger={hideTrigger}
       ref={toolbarMetricsRef}
       presentation="drawer"
       onOpenResources={auth?.user?.role === "ADMIN" ? () => openSystemResources() : undefined}
-      allowChanges={shellMode !== "desktop" || isAdminMode}
       canManage={auth?.user?.role === "ADMIN"}
       environment={codexEnvironmentSummary}
       roomName={presentationRoom?.name}
       roomId={presentationRoom?.id}
-      onOpenAnalytics={(tab) => {
+      onOpenAnalytics={(section) => {
         setIsMemoryWorkspaceOpen(false);
         setIsSpaceGatewayOpen(false);
-        setSystemAnalyticsTab(tab);
+        openSystemHealth(section);
       }}
       onChanged={refreshToolbarSystemState}
       onReopenPane={reopenPane}
@@ -6592,6 +6485,7 @@ export function App() {
             ) : undefined;
 
   function renderManageGroupIntro(group: string, open: (id: string) => void) {
+    if (group === "services") return <RecoverableSurface fallback={<p role="status">Loading services…</p>}><LazyServicesOverview onOpenAll={() => open("system-services")} /></RecoverableSurface>;
     if (group !== "maintenance") return null;
     return <RecoverableSurface fallback={<p role="status">Loading maintenance…</p>}><LazyMaintenanceHub onOpenTool={open} /></RecoverableSurface>;
   }
@@ -6599,10 +6493,10 @@ export function App() {
   function renderWorkspaceManageAction(id: string, back: () => void, navigate: (id: string) => void = openManage, inline = false) {
               if (id === "setup-connections" && inline) return <WorkspacePortalMount onTargetChange={setWorkspaceSetupHost} onBack={back} onBackRef={workspaceSetupBack} />;
               if (id === "space-cli-maintenance" || id === "cli-update-all" || id === "publish-space-release")
-                return <LazyAdminOperationsDialog embedded initialTool={id === "publish-space-release" ? "release" : id === "cli-update-all" ? "update-all" : "maintenance"} onClose={back}
+                return <LazyAdminOperationsDialog key={id} embedded initialTool={id === "publish-space-release" ? "release" : id === "cli-update-all" ? "update-all" : "maintenance"} onClose={back}
                   onMinimize={() => { setIsServerActionsMenuOpen(false); back(); }} />;
               if (id === "codex-lb-speed-control" || id === "cli-session-cleanup" || id === "codex-history-purge")
-                return <LazyAdminCodexToolsDialog embedded initialTool={id === "codex-lb-speed-control" ? "speed" : id === "cli-session-cleanup" ? "cleanup" : "history"} isCodexEnabled={isCodexEnabled} anyCliEnabled={anyCliEnabled} onClose={back} />;
+                return <LazyAdminCodexToolsDialog key={id} embedded initialTool={id === "codex-lb-speed-control" ? "speed" : id === "cli-session-cleanup" ? "cleanup" : "history"} isCodexEnabled={isCodexEnabled} anyCliEnabled={anyCliEnabled} onClose={back} />;
               if (id === "system-services") return <LazySystemServicesDialog embedded onClose={back} />;
               if (id === "user-management") return <LazyUserManagementDialog embedded currentUserId={auth?.user?.id} onClose={back} />;
               if (id === "setup-connections") return <LazySetupConnectionsWizard embedded open onOpenMaintenance={() => navigate("space-cli-maintenance")} connectionsContent={setupConnectionsContent} checks={api} finish={api.finishSetup} loadOverview={api.setupOverview} openLogin={async connection => {
@@ -6627,10 +6521,9 @@ export function App() {
       content = <WorkspaceRoomSettings actions={workspaceNavigationActions} detailActionIds={workspaceDetailActionIds} onNavigate={onNavigate} />;
     } else if (id === "resources" || id === "system-resources" || id === "surface-health") {
       content = <SystemHealth userId={auth?.user?.id ?? ""} railVisible={false} environment={codexEnvironmentSummary}
-        allowChanges={isAdminMode} isAdmin={auth?.user?.role === "ADMIN"} onClose={onBack} onReopenPane={reopenPane} onReopenAllDetached={reopenAllDetachedPanes}
-        onCloseSession={closeDetachedPane} />;
-    } else if (id.startsWith("surface-")) {
-      const surface = id.slice(8) as SideSurface;
+        isAdmin={auth?.user?.role === "ADMIN"} onClose={onBack} />;
+    } else if (id.startsWith("surface-") || id === "quick-links") {
+      const surface = (id === "quick-links" ? "links" : id.slice(8)) as SideSurface;
       content = <section className="workspace-dock-detail" aria-label={sideSurfaceMeta[surface].surfaceLabel}>
         {renderSideSurfaceContent(surface, onBack, onNavigate)}
       </section>;
@@ -6673,8 +6566,8 @@ export function App() {
     } else if (id === "memory-workspace") {
       content = <MemoryWorkspaceErrorBoundary onClose={onBack}><LazyMemoryWorkspace shellMode={shellMode}
         activeRoomId={activeRoom?.id ?? null} onClose={onBack} /></MemoryWorkspaceErrorBoundary>;
-    } else if (id === "system-analytics" || id === "token-usage") {
-      content = <LazySystemAnalyticsWorkspace shellMode={shellMode} initialTab={id === "token-usage" ? "models" : "overview"} onClose={onBack} />;
+    } else if (id === "token-usage") {
+      content = <LazySystemAnalyticsWorkspace />;
     } else if (id === "help") {
       content = <LazyHelpPage onBack={onBack} />;
     } else if (id === "benchmark") {
@@ -6698,8 +6591,6 @@ export function App() {
       content = <LazyDemoModeOverlay isOpen onClose={onBack} onActionPreview={onNavigate} />;
     } else if (id === "link-preview" && workspaceUserLink) {
       content = <LazyEmbeddedDashboardDialog link={workspaceUserLink} onClose={() => { setWorkspaceUserLink(null); onBack(); }} />;
-    } else if (id === "quick-links") {
-      content = renderSideSurfaceContent("links", onBack, onNavigate);
     } else if (id === "sticky-note") {
       content = <LazyStickyNoteWindow key={workspaceStickyItem?.id ?? "new"} id="workspace-sticky-note"
         initialText={workspaceStickyItem?.text} itemId={workspaceStickyItem?.id}
@@ -6723,15 +6614,15 @@ export function App() {
     } else if (id === "add-chat") {
       content = <LazyChatLauncherMenu mobile={false} onClose={onBack} onSelectChat={() => void addPane("CHAT")}
         onSelectHarness={() => void addHarnessPane()} onSelectLive={() => void addLivePane()} triggerRef={triggerRef}
-        onSelectCodexLight={() => void addCodexLightPane()} codexLightDisabled={!isCodexEnabled || panes.length >= 16}
-        chatDisabled={!isCodexEnabled || panes.length >= 16} harnessDisabled={panes.length >= 16}
+        onSelectCodexLight={() => void addCodexLightPane()} codexLightDisabled={!isCodexEnabled || cappedPaneCount >= 16}
+        chatDisabled={!isCodexEnabled || cappedPaneCount >= 16} harnessDisabled={cappedPaneCount >= 16}
         chatHidden={isPaneHidden("chat")}
         harnessHidden={!isHarnessEnabled || isPaneHidden("harness")}
-        liveDisabled={isPaneHidden("live") || panes.length >= 16}
+        liveDisabled={isPaneHidden("live") || cappedPaneCount >= 16}
         liveHidden={isPaneHidden("live")} />;
     } else if (id === "add-cli" || id === "create") {
-      content = <LazyCliLauncherMenu embedded query="" mobile={false} refreshOnOpen atPaneCap={panes.length >= 16}
-        availablePanes={Math.max(0, 16 - panes.length)}
+      content = <LazyCliLauncherMenu embedded query="" mobile={false} refreshOnOpen atPaneCap={cappedPaneCount >= 16}
+        availablePanes={Math.max(0, 16 - cappedPaneCount)}
         isCodexEnabled={isCodexEnabled} onClose={onBack} onCreate={addCliRuntimePane} onLogin={openCliRuntimeLogin}
         onOpenSettings={() => onNavigate("surface-settings")} triggerRef={triggerRef} />;
     }
@@ -6756,8 +6647,13 @@ export function App() {
     renderDesktopCreateTools,
     renderWorkspaceAction,
     setWorkspaceNavigationDetail,
-    availablePanes: Math.max(0, 16 - panes.length),
-    emptySlots: activeRoomEmptySlotsMetrics ?? undefined
+    availablePanes: Math.max(0, 16 - cappedPaneCount),
+    emptySlots: activeRoomEmptySlotsMetrics ?? undefined,
+    searchTargets: {
+      rooms: userNavigableRooms,
+      openRoom: (roomId) => { leaveNousFullscreen(); void selectRoom(roomId); },
+      openPane: (pane) => void paneCardOnOpenExisting(pane)
+    }
   };
 
   return (
@@ -6802,7 +6698,7 @@ export function App() {
         </RecoverableSurface>
       ) : null}
       {isFirstSetupOpen ? <RecoverableSurface fallback={<div className="setup-connections-backdrop" role="status">Loading first setup…</div>}>
-        <LazyFirstSetupWizard client={api} onOpenChange={setIsFirstSetupOpen} onOpenAgentLogin={openSetupConnectionLogin} onFinished={reloadSettingsAfterSetup} roomTheme={roomTheme} colorMode={modernColorMode} />
+        <LazyFirstSetupWizard client={api} onOpenChange={(open) => { if (!open) writeStoredSessionString(FIRST_SETUP_CLOSED_STORAGE_KEY, "1"); setIsFirstSetupOpen(open); }} onOpenAgentLogin={openSetupConnectionLogin} onFinished={reloadSettingsAfterSetup} roomTheme={roomTheme} colorMode={modernColorMode} />
       </RecoverableSurface> : null}
       <AppDiagnosticsGlobalIndicators />
       <SensitiveDataMask enabled={maskSensitiveData} />
@@ -6960,7 +6856,7 @@ export function App() {
       {manage.cliRuntimeRestartAll.isOpen ? <RecoverableSurface fallback={null}><LazyCliRuntimeRestartAllDialog controller={manage.cliRuntimeRestartAll} /></RecoverableSurface> : null}
       {gatewayCompression.dialog}
 
-      {auth.user?.role === "ADMIN" && (isRoomToolbarHidden || isMemoryWorkspaceOpen || isSpaceGatewayOpen || systemAnalyticsTab || !presentationRoom) ? renderToolbarMetrics(true) : null}
+      {auth.user?.role === "ADMIN" && (isRoomToolbarHidden || isMemoryWorkspaceOpen || isSpaceGatewayOpen || !presentationRoom) ? renderToolbarMetrics(true) : null}
       {auth.user?.role === "ADMIN" ? (
         <RecoverableSurface fallback={isAgentsDashboardOpen ? <div role="status">Loading agents dashboard…</div> : null}>
           <LazyAgentsDashboard key={auth.user.id} userId={auth.user.id} open={isAgentsDashboardOpen} rooms={rooms} completions={paneCompletionLifecycle.panes}
@@ -6969,13 +6865,14 @@ export function App() {
             currentRoomId={activeRoom?.id ?? selectedRoomId ?? null} selectedPaneId={selectedPaneId} preset={agentsDashboardPreset} />
         </RecoverableSurface>
       ) : null}
-      {auth.user && <SystemHealth key={auth.user.id} userId={auth.user.id} allowChanges={shellMode !== "desktop" || isAdminMode} isAdmin={auth.user.role === "ADMIN"}
+      {auth.user && <SystemHealth key={auth.user.id} userId={auth.user.id} isAdmin={auth.user.role === "ADMIN"}
         onOpenAgentsDashboard={() => setIsAgentsDashboardOpen(true)}
         agentsSummary={agentsDashboardSummary}
         railVisible={showResourceIndicatorRail}
         indicatorsVisible={resourceIndicatorsVisible}
         environment={codexEnvironmentSummary}
         readOnly={auth.user.role !== "ADMIN"}
+        onShowToolbar={showCollapsedRail ? () => updateRoomToolbarVisibility(false) : undefined}
         minimizedBarToggle={auth.user.role === "ADMIN" && showMinimizedBarToggle && isRoomToolbarHidden ? (
           <MinimizedPaneBarToggle
             count={minimizedCount}
@@ -6983,13 +6880,9 @@ export function App() {
             expanded={showMinimizedBar}
             onToggle={() => setMinimizedBarExpanded((value) => !value)}
           />
-        ) : undefined}
-        onManage={auth.user.role === "ADMIN" ? (panel) => openSystemHealth(panel === "accounts" ? "ai" : panel === "cli" ? "sessions" : "provider") : undefined}
-        onReopenPane={auth.user.role === "ADMIN" ? reopenPane : undefined}
-        onReopenAllDetached={auth.user.role === "ADMIN" ? reopenAllDetachedPanes : undefined}
-        onCloseSession={auth.user.role === "ADMIN" ? closeDetachedPane : undefined} />}
+        ) : undefined} />}
 
-      {!isRoomToolbarHidden || showOverlaySideSurface || systemAnalyticsTab ? null : (
+      {!showCollapsedRail ? null : (
         <CollapsedRoomRail
           popovers={toolbarPopovers}
           railVisibility={roomRailVisibility(lowerRailVisibility, presentationRoom)}
@@ -6997,6 +6890,10 @@ export function App() {
           navigation={workspaceNavigation}
           roomNavigation={{ previousRoom, nextRoom, selectRoom }}
           docks={sideSurfaces}
+          paneFilters={{
+            filters: paneFilters.filters, onChange: paneFilters.setFilters, totalCount: panes.length,
+            shownCount: selectedRoomId ? paneFilters.shown(selectedRoomId, panes).length : 0
+          }}
           liveRail={liveRail}
           onActivateLive={activateLiveFromRail}
           liveDisabled={!selectedRoomId && !activeRoom && rooms.length === 0}
@@ -7013,7 +6910,6 @@ export function App() {
             expanded: showMinimizedBar,
             onToggle: () => setMinimizedBarExpanded((value) => !value)
           }}
-          onShowToolbar={() => updateRoomToolbarVisibility(false)}
           paneMenus={(
             <>
           {isCollapsedPaneLayoutMenuOpen && activeRoom ? (
@@ -7159,8 +7055,8 @@ export function App() {
                     <RecoverableSurface fallback={toolbarMenuLoadingFallback}>
                       <LazyCliLauncherMenu
                         refreshOnOpen={true}
-                        atPaneCap={panes.length >= 16}
-                        availablePanes={Math.max(0, 16 - panes.length)}
+                        atPaneCap={cappedPaneCount >= 16}
+                        availablePanes={Math.max(0, 16 - cappedPaneCount)}
                         isCodexEnabled={isCodexEnabled}
                         mobile={shellMode === "mobile"}
                         onClose={() => setIsCliLauncherOpen(false)}
@@ -7180,13 +7076,13 @@ export function App() {
                         onSelectHarness={() => void addHarnessPane()}
                         onSelectLive={() => void addLivePane()}
                         onSelectCodexLight={() => void addCodexLightPane()}
-                        codexLightDisabled={!isCodexEnabled || panes.length >= 16}
+                        codexLightDisabled={!isCodexEnabled || cappedPaneCount >= 16}
                         triggerRef={chatLauncherButtonRef}
-                        chatDisabled={!isCodexEnabled || panes.length >= 16}
+                        chatDisabled={!isCodexEnabled || cappedPaneCount >= 16}
                         chatHidden={isPaneHidden("chat")}
-                        harnessDisabled={panes.length >= 16}
+                        harnessDisabled={cappedPaneCount >= 16}
                         harnessHidden={!isHarnessEnabled || isPaneHidden("harness")}
-                        liveDisabled={isPaneHidden("live") || panes.length >= 16}
+                        liveDisabled={isPaneHidden("live") || cappedPaneCount >= 16}
                         liveHidden={isPaneHidden("live")}
                       />
                     </RecoverableSurface>

@@ -49,6 +49,12 @@ function client() {
     defaults: vi.fn(async () => ({ projectPath: "/proof", defaults: { github: { fullName: null, repository: null, isDefault: false, active: true }, gitea: { fullName: null, repository: null, isDefault: false, active: false } } })),
     setDefault: vi.fn(async () => ({ ok: true, isDefault: true, repository: null })),
     pullRequest: vi.fn(async () => ({ pullRequest: null })),
+    createPullRequest: vi.fn(),
+    pullRequests: vi.fn(async () => ({ pullRequests: [] })),
+    pullRequestDetail: vi.fn(),
+    reviewPullRequest: vi.fn(),
+    mergePullRequest: vi.fn(),
+    rerunJob: vi.fn(),
     issues: vi.fn(async () => ({ issues: [] })),
     status: vi.fn(async () => ({ version: "1", initialized: true, branch: "main", head: "abc", upstream: null, ahead: 1, behind: 0, changes: [{ path: "file.txt", status: "M", originalPath: null }], staged: [], conflicts: [], outgoing: [{ id: "abc", message: "Earlier local commit" }], remoteUrl: null })),
     diff: vi.fn(async () => ({ path: "file.txt", staged: false, binary: false, version: "1", text: "", hunks: [{ id: "hunk:1", header: "@@ -1 +1 @@", lines: ["-old", "+new"] }] })),
@@ -237,6 +243,15 @@ describe("Source Control dock", () => {
     expect(within(dialog).getByRole("link", { name: "Open pull request" }).getAttribute("href"))
       .toBe("https://github.com/proof/repo/compare/main...feat/commit-draft?expand=1&title=Edited&body=-+First%0A-+Second");
     expect(api.operate).not.toHaveBeenCalledWith("push", expect.anything());
+    const input = { branch: "feat/commit-draft", title: "Edited", body: "- First\n- Second" };
+    vi.mocked(api.createPullRequest).mockRejectedValueOnce(new Error("The provider refused the pull request."));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create pull request" }));
+    await within(dialog).findByText("The provider refused the pull request.");
+    vi.mocked(api.createPullRequest).mockResolvedValueOnce({ pullRequest: { number: 9, title: "Edited", state: "open", draft: false, url: "https://github.com/proof/repo/pull/9", checks: null } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create pull request" }));
+    await waitFor(() => expect(screen.queryByLabelText("Pull request title")).toBeNull());
+    expect(api.createPullRequest).toHaveBeenLastCalledWith("binding:1", input);
+    expect(screen.getByTitle("Edited").getAttribute("href")).toBe("https://github.com/proof/repo/pull/9");
   });
 
   it("drafts a commit message from the staged files and asks before replacing a typed one", async () => {

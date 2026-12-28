@@ -4,6 +4,7 @@ export * from "./credential-cipher.js";
 export * from "./errors.js";
 export * from "./server.js";
 export { anthropicAdminStatus, anthropicBillingReport } from "./anthropic-billing.js";
+export { createPoolCreditPolicy, keyPoolProviders } from "./providers/key-pools/key-pools.js";
 export { createApiBudgetPacer } from "./providers/claude/api-budget.js";
 export { isClaudeCodeRequest } from "./providers/claude/api-key.js";
 export { lanAccessFromSettings } from "./lan-access.js";
@@ -11,6 +12,8 @@ export { claudeCostUsd, costUsd, geminiCostUsd, inputPrices } from "./pricing/pr
 export { NOUS_MODEL_RANKING_PATH, rankedFreePools, staticFreePools, type RankedFreePool } from "./nous-model-ranking.js";
 export { NOUS_CLOUD_KEY_PREFIX } from "./providers/space/space-pool.js";
 export { codexUsageWindows } from "./providers/codex/weekly-remaining.js";
+export { parseRetryAfter } from "./router/retry.js";
 export { quotaGroupForModel } from "./providers/antigravity/code-assist.js";
 export { gcpKmsKeyProvider } from "./nous/kms.js";
 export * from "./azure-credit-reading.js";
+export * from "./azure-account-credits.js";

@@ -15,6 +15,8 @@ export const publicPaths = new Set([
   "/readyz",
   "/version",
   "/api/auth/login",
+  // SpaceApp Native's per-launch secret (local-auth.ts); registered only when SPACE_LOCAL_AUTH_SECRET is set.
+  "/api/auth/local",
   "/api/auth/me",
   "/api/auth/google/start",
   "/api/auth/google/callback",
@@ -111,7 +113,7 @@ export function requiresCsrf(request: FastifyRequest): boolean {
   const routeUrl = requestRoutePath(request);
   return (
     routeUrl.startsWith("/api/") &&
-    routeUrl !== "/api/auth/login" &&
+    routeUrl !== "/api/auth/login" && routeUrl !== "/api/auth/local" &&
     routeUrl !== "/api/auth/google/credential" && routeUrl !== "/api/auth/desktop-handoff" && routeUrl !== "/api/auth/app-handoff" &&
     routeUrl !== "/api/voice/realtime/history/search" &&
     routeUrl !== "/api/voice/realtime/logs" &&

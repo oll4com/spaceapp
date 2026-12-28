@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readFile, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { NOUS_CRYPTO_VERDICTS, type NousCryptoReport, type NousCryptoRow, type NousCryptoVerdict, type NousJobReport, type NousMarketingReport } from "@space/contracts";
+import { NOUS_CRYPTO_REASONS, NOUS_CRYPTO_VERDICTS, type NousCryptoReport, type NousCryptoRow, type NousCryptoVerdict, type NousJobReport, type NousMarketingReport } from "@space/contracts";
 import { NOUS_PROGRAMS_IMPORT_OWNER } from "./programs.js";
 import { SPACE_AGENT_HOME } from "@space/contracts";
 
@@ -14,6 +14,7 @@ import { SPACE_AGENT_HOME } from "@space/contracts";
 export const NOUS_CRYPTO_DIR = `${SPACE_AGENT_HOME}/agent-workspace/nous/crypto`;
 export const NOUS_CRYPTO_TABLES = [{ file: "final-table.md", final: true }, { file: "final-table-draft.md", final: false }] as const;
 const READABLE_ROOT = `${SPACE_AGENT_HOME}/agent-workspace/`;
+// format: secret-redaction
 const SECRET_NAME = /code|secret|key|token|password|credential|\.env/i;
 
 const strip = (text: string) => text.replace(/\*\*/g, "").replace(/<br\s*\/?>/gi, " · ").trim();
@@ -21,42 +22,21 @@ const cellsOf = (line: string) => line.trim().replace(/^\|/, "").replace(/\|$/, 
 const isSeparator = (line: string | undefined) => /^\|\s*:?-{3,}/.test(line?.trim() ?? "");
 const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase();
 
-export function verdictOf(cell: string): NousCryptoVerdict {
-  const text = plain(strip(cell));
-  if (text.startsWith("PASS")) return "PASS";
-  if (text.startsWith("FAIL")) return "FAIL";
-  if (text.startsWith("SKIP")) return "SKIP";
-  if (/^(ΑΝΕΠΑΡΚ|INSUFFICIENT)/.test(text)) return "INSUFFICIENT";
-  if (/^(ΕΡΕΥΝΑ|RESEARCH)/.test(text)) return "RESEARCH";
-  if (/^(ΕΚΚΡΕΜ|PENDING)/.test(text)) return "PENDING";
-  return "OTHER";
-}
+// The verdict cell's first word; the draft writes some in Greek.
+const VERDICT_WORDS: Record<string, NousCryptoVerdict> = { PASS: "PASS", FAIL: "FAIL", SKIP: "SKIP", INSUFFICIENT: "INSUFFICIENT", RESEARCH: "RESEARCH", PENDING: "PENDING",
+  ΑΝΕΠΑΡΚΗ: "INSUFFICIENT", ΕΡΕΥΝΑ: "RESEARCH", ΕΚΚΡΕΜΕΙ: "PENDING" };
+export const verdictOf = (cell: string): NousCryptoVerdict => VERDICT_WORDS[/^[\p{L}-]*/u.exec(plain(strip(cell)))![0]] ?? "OTHER";
 
+const HOUR_UNITS = new Set(["h", "hour", "hours", "live", "runtime"]);
 /** Hours, when the registry's "h logged" starts with a number of hours ("60.4 (stopped 1/11)", "~4"); "179 pool events" is no hours. */
 export function hoursOf(text: string | undefined): number | null {
-  const match = /^~?\s*(\d+(?:[.,]\d+)?)\s*(?:(?:h|hours?)\b|$|\(|;|,|\+|live\b|runtime\b)/i.exec(text?.trim() ?? "");
-  return match ? Number(match[1]!.replace(",", ".")) : null;
+  const match = /^~?\s*(\d+(?:[.,]\d+)?)\s*(?:$|[(;,+]|([a-z]+))/i.exec(text?.trim() ?? "");
+  return match && (!match[2] || HOUR_UNITS.has(match[2].toLowerCase())) ? Number(match[1]!.replace(",", ".")) : null;
 }
 
-// A rejection's stated reason, grouped by its words (a row can name several reasons).
-const REASONS: Array<[string, RegExp]> = [
-  ["Success rate below 70%", /<<?\s*70\b|\bbelow 70\b|\bunder 70\b|CI reaches 70|upper \d+(?:[.,]\d+)?\s*%?\s*<\s*70|Άνω όριο CI/i],
-  ["Net result negative after costs", /mean net\s*<\s*0|net per trade\s*<\s*0|net (?:return )?<\s*0|net negative|negative mean|net loss|lost money|cost\s*(?:>|exceeds)|adverse selection|pays gas|backtest negative|exceeds (?:lease revenue|payout|spread)|equals buy-and-hold|negative expected/i],
-  ["No trade or opportunity found", /no opportunity|does not trade|forward n\s*=\s*0|not reproducible|no dry-run/i],
-  // Only a program's own "(closed": "0/4 closed trades" and "closed round" are results (stable 3/11: eight FAIL rows read "Program closed").
-  ["Program closed or nothing open", /discontinued|no live|nothing live|none live|no open|nothing open|\(closed\b|signups closed|in person only|no public bounties/i],
-  // "zero-capital (read)" is how a test ran, "idle capital", "a paying program" and "zero operator money" are no need (fourteen rows read it as one).
-  ["Needs capital or the operator", /needs capital|without capital|capital unavailable|bought with capital|\(capital\)|operator action|(?<!zero )operator money|operator's hands|without paying|account or a bypass|needs a product|no cash/i],
-  ["Reviewed only, never run", /source review|classification|eligibility review|research only|not verifiable|shadow \/ research/i],
-  ["One-off or not repeatable", /unrepeatable|one-off|historic win|μοναδικό/i],
-  ["Not eligible", /we are excluded|not a grant/i]
-];
-// "(CI 10.2-49.5)": the first interval the reason states, when its upper end is under 70.
-const ciBelow70 = (text: string) => { const ci = /\bCI\s*(\d+(?:[.,]\d+)?)\s*%?\s*[-–]\s*(\d+(?:[.,]\d+)?)/.exec(text); return ci ? Number(ci[2]!.replace(",", ".")) < 70 : false; };
-const meanNegative = (text: string) => /\b(?:mean|net)\s*[-−]\s*\$?\d/i.test(text);
-export const reasonsOf = (text: string) => {
-  const named = REASONS.filter(([reason, pattern]) => pattern.test(text) || (reason.startsWith("Success rate") && ciBelow70(text))
-    || (reason.startsWith("Net result") && meanNegative(text))).map(([reason]) => reason);
+/** A rejection's reasons, as the "Reasons" column names them; the row's other words are only shown. */
+export const reasonsOf = (cell: string) => {
+  const given = cell.split(" · "), named = NOUS_CRYPTO_REASONS.filter((reason) => given.includes(reason));
   return named.length ? named : ["Not grouped (see the row)"];
 };
 
@@ -68,12 +48,8 @@ export function parseCryptoTable(markdown: string, readLines: (path: string) => 
   const at = lines.findIndex((line, index) => /^\|\s*ID\s*\|/i.test(line.trim()) && isSeparator(lines[index + 1]) && cellsOf(line).length >= 9);
   const title = strip(lines.find((line) => line.startsWith("# "))?.slice(2) ?? "");
   const notes = (at < 0 ? lines : lines.slice(0, at)).filter((line) => line.trim() && !line.trim().startsWith("|") && !line.startsWith("#")).map((line) => strip(line.replace(/^\s*-\s+/, "")));
-  const header = at < 0 ? [] : cellsOf(lines[at]!);
-  const column = (pattern: RegExp, fallback: number) => { const index = header.findIndex((cell, position) => position > 0 && pattern.test(cell)); return index > 0 ? index : fallback; };
-  // By the header's first word ("Κέρδος ανά μήνα / βάση πηγής" also says πηγή), else the draft's order.
-  const columns = { method: column(/^(μέθοδος|method)/i, 1), category: column(/^(κατηγορία|category)/i, 2), success: column(/^(ποσοστό|success)/i, 3),
-    monthly: column(/^(κέρδος|expected|profit|€)/i, 4), capital: column(/^(κεφάλαιο|capital)/i, 5), risk: column(/^(κίνδυνος|risk)/i, 6),
-    source: column(/^(πηγή|source|evidence)/i, 7), verdict: column(/^(PASS|verdict|status|κατάσταση)/i, 8) };
+  // Both tables keep this order; "Reasons" is the tenth column, when the table has it.
+  const columns = { method: 1, category: 2, success: 3, monthly: 4, capital: 5, risk: 6, source: 7, verdict: 8, reasons: 9 };
   const rows: NousCryptoRow[] = [];
   for (const line of at < 0 ? [] : lines.slice(at + 2)) {
     if (!line.trim().startsWith("|")) break;
@@ -98,7 +74,7 @@ export function parseCryptoTable(markdown: string, readLines: (path: string) => 
     rows.push({ id, method: cell(columns.method), category: cell(columns.category), success: cell(columns.success), monthly: cell(columns.monthly), capital: cell(columns.capital),
       risk: cell(columns.risk), verdict, verdictText, sources, sourceText: strip(sourceCell.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, "")).replace(/^[\s·]+|[\s·]+$/g, ""),
       registry, hours: hoursOf(registryField("h logged")), retestOf: /^(.+)-n2$/i.exec(id)?.[1] ?? null, retests: [],
-      reasons: verdict === "FAIL" || verdict === "SKIP" ? reasonsOf([registryField("status"), verdictText, cell(columns.success), registryField("test mode"), registryField("h logged")].filter(Boolean).join(" ")) : [] });
+      reasons: verdict === "FAIL" || verdict === "SKIP" ? reasonsOf(cell(columns.reasons)) : [] });
   }
   for (const row of rows) if (row.retestOf) rows.find((entry) => entry.id === row.retestOf)?.retests.push(row.id);
   const verdicts = Object.fromEntries(NOUS_CRYPTO_VERDICTS.map((verdict) => [verdict, rows.filter((row) => row.verdict === verdict).length])) as Record<NousCryptoVerdict, number>;

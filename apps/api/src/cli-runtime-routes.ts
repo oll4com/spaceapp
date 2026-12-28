@@ -52,7 +52,8 @@ export function registerCliRuntimeRoutes(app: FastifyInstance, options: {
   app.get("/api/cli/runtimes", defaultRouteRateLimitOptions, async (request) => {
     // A USER with an own CLI container sees whether their own keys and logins are ready, not the owner's.
     const own = request.user?.role === "USER" ? userRegistry?.(request.user.id) : null;
-    const registry = await (own ?? cliRuntimeRegistryCache).readStaleWhileRefreshing();
+    // The desktop's list waits for the current answer: a pane may have just installed a CLI.
+    const registry = await (process.env.SPACE_LOCAL_AUTH_SECRET ? cliRuntimeRegistryCache.read() : (own ?? cliRuntimeRegistryCache).readStaleWhileRefreshing());
     const settings = new Map((await store.listCliRuntimeSettings()).map((setting) => [setting.runtimeId, setting.enabled]));
     const visible = registry.data.filter((runtime) => {
       const toggleRuntimeId = cliToggleRuntimeIdSchema.safeParse(runtime.id);

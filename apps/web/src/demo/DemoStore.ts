@@ -22,6 +22,7 @@ import type {
   MemoryChangeSet,
   MemoryChangeSetSummary,
   MemoryGraphNode,
+  MemoryEntry,
   MemoryGraphPayload,
   Pane,
   Room,
@@ -31,6 +32,8 @@ import type {
   SetupConnectionCheckReplay,
   SetupConnectionCheckRun,
   SetupOverview,
+  SystemServicesResponse,
+  SystemServiceUnit,
   StreamingBotActivity,
   StreamingBotSettings,
   StreamingBotStatus,
@@ -114,7 +117,6 @@ function initialStreamingBotSettings(): StreamingBotSettings {
     fallbackModelSelection: null,
     memoryEnabled: true,
     moderationEnabled: false,
-    jevEnabled: false,
     overlayTickerEnabled: false,
     updatedAt: DEMO_FIXED_AT,
     updatedBy: "user:demo-admin"
@@ -196,6 +198,26 @@ function initialSetupConnectionResults(): Map<string, DemoSetupConnectionResult>
   ]));
 }
 
+function demoSystemServices(): SystemServicesResponse {
+  const service = (name: string, description: string, hoursAgo: number): SystemServiceUnit => ({
+    unit: `${name}.service`, type: "service", description, loadState: "loaded", activeState: "active", subState: "running", unitFileState: "enabled",
+    lastStartedAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(), automaticRestarts: 0,
+    timerActivates: null, timerNextElapse: null, timerLastTrigger: null
+  });
+  const units: SystemServiceUnit[] = [
+    service("space-web", "Space web app", 5),
+    service("space-api", "Space API", 5),
+    service("space-worker", "Space worker", 5),
+    service("codex-pane-host", "Space CLI pane host", 76),
+    service("space-browser-host", "Space browser pane host", 76),
+    { ...service("space-cli-maintenance", "Space nightly CLI maintenance", 9), unit: "space-cli-maintenance.timer", type: "timer", subState: "waiting", lastStartedAt: null,
+      timerActivates: "space-cli-maintenance.service", timerNextElapse: new Date(Date.now() + 15 * 3_600_000).toISOString(),
+      timerLastTrigger: new Date(Date.now() - 9 * 3_600_000).toISOString() }
+  ];
+  return { units, sampledAt: new Date().toISOString(),
+    summary: { total: 6, active: 6, inactive: 0, failed: 0, services: 5, timers: 1, enabled: 6, disabled: 0 } };
+}
+
 export class DemoStore {
   private fixture = cloneFixture();
   private sequence = 0;
@@ -242,7 +264,7 @@ export class DemoStore {
             return Promise.reject(error);
           }
         }
-        if (["artifactFileUrl", "agentFilePreviewUrl", "agentFileDownloadUrl", "browserBookmarksExportUrl", "browserFrameWebSocketUrl", "browserStreamWebSocketUrl", "cliRuntimesSnapshot", "cliRuntimeSettingsSnapshot", "cliTerminalWebSocketUrl", "eventStreamUrl", "invalidateCliRuntimes", "invalidateCliRuntimeSettings", "openSetupConnectionCheckStream", "resetCliRuntimeSettingsCache", "setCliTerminalControlLease", "warmCliRuntimes", "warmCliRuntimeSettings"].includes(method)) {
+        if (["artifactFileUrl", "agentFilePreviewUrl", "agentFileDownloadUrl", "browserBookmarksExportUrl", "browserFrameWebSocketUrl", "browserStreamWebSocketUrl", "gatewayAccountVerifyStreamUrl", "cliRuntimesSnapshot", "cliRuntimeSettingsSnapshot", "cliTerminalWebSocketUrl", "eventStreamUrl", "invalidateCliRuntimes", "invalidateCliRuntimeSettings", "openSetupConnectionCheckStream", "resetCliRuntimeSettingsCache", "setCliTerminalControlLease", "warmCliRuntimes", "warmCliRuntimeSettings"].includes(method)) {
           return this.invoke(method, args);
         }
         return Promise.resolve().then(() => this.invoke(method, args));
@@ -308,6 +330,10 @@ export class DemoStore {
     this.streamingSettings = initialStreamingSettings();
     this.streamingBotSettings = initialStreamingBotSettings();
     this.streamingBotStatus = initialStreamingBotStatus();
+  }
+
+  private demoTime(): string {
+    return new Date(Date.parse(DEMO_FIXED_AT) + this.sequence * 1000).toISOString();
   }
 
   private nextId(prefix: string): string {
@@ -479,23 +505,7 @@ export class DemoStore {
   }
 
   private roomAgent(roomId: string): RoomAgentSession {
-    return {
-      roomId,
-      paneId: null,
-      sessionId: `room_agent:demo:${roomId}`,
-      threadId: `thread:demo:${roomId}`,
-      status: "IDLE",
-      statusReason: "Demo Room Agent is ready and local-only.",
-      modelId: "gpt-5.6-sol",
-      reasoningEffort: "high",
-      messages: [{ id: `room_agent_message:${roomId}`, role: "assistant", kind: "CHAT", content: DEMO_LOCAL_REPLY, status: "COMPLETED", createdAt: DEMO_FIXED_AT }],
-      activeMission: null,
-      queuedMissionCount: 0,
-      currentPaneId: null,
-      activePaneIds: [],
-      progress: { totalSteps: 0, completedSteps: 0, runningSteps: 0, queuedSteps: 0, blockedSteps: 0, peakConcurrency: 0, elapsedMs: 0 },
-      capabilities: { canSend: true, canPause: false, canResume: false, canStop: false, canClear: true }
-    };
+    return { roomId, messages: [], monitor: { enabled: true, autopilot: true } };
   }
 
   private cliSession(paneId: string) {
@@ -662,6 +672,11 @@ export class DemoStore {
     };
   }
 
+  private demoMemoryEntry(id: string): MemoryEntry | null {
+    const record = this.fixture.memoryWorkspace.nodeDetails[id]?.record;
+    return record ? { id: record.id, scope: record.scope, roomId: record.roomId, title: record.title, body: record.body, provenance: record.sourcePath, createdAt: record.createdAt } : null;
+  }
+
   private memoryGraph(query: DemoMemoryGraphQuery = {}): MemoryGraphPayload {
     const base = this.fixture.memoryWorkspace.graph;
     const needle = query.q?.trim().toLowerCase();
@@ -730,7 +745,6 @@ export class DemoStore {
           fallbackModelSelection: input.fallbackModelSelection,
           memoryEnabled: input.memoryEnabled,
           moderationEnabled: input.moderationEnabled,
-          jevEnabled: input.jevEnabled,
           overlayTickerEnabled: input.overlayTickerEnabled,
           updatedAt: DEMO_FIXED_AT,
           updatedBy: "user:demo-admin"
@@ -938,6 +952,13 @@ export class DemoStore {
       case "login": this.fixture.auth.isAuthenticated = true; return Promise.resolve(structuredClone(this.fixture.auth));
       case "logout": this.fixture.auth.isAuthenticated = false; return Promise.resolve({ ok: true });
       case "healthPing": return Promise.resolve({ ok: true });
+      case "toolbarStatus": {
+        const parts = { health: "systemHealth", sessions: "toolbarCliSessions", models: "systemAnalyticsModels", accounts: "toolbarUsageAccounts",
+          claudeAccounts: "toolbarClaudeUsageAccounts", antigravityAccounts: "toolbarAntigravityUsageAccounts",
+          apiProviderAccounts: "toolbarApiProviderAccounts", environment: "codexEnvironment", runtimeSettings: "cliRuntimeSettings" };
+        return Promise.all(Object.entries(parts).map(async ([key, part]) => [key, await this.invoke(part, part === "systemAnalyticsModels" ? ["10m"] : [])]))
+          .then(Object.fromEntries);
+      }
       case "systemHealth": return Promise.resolve(demoHealthSnapshot());
       case "systemHealthHistory": {
         const range = String(args[0] ?? "10m");
@@ -1145,10 +1166,6 @@ export class DemoStore {
       }
       case "toolbarCliSessions": return Promise.resolve(structuredClone({ ...this.fixture.cliSessionStats, sampledAt: new Date().toISOString() }));
       case "toolbarModelStats": return Promise.resolve(structuredClone(this.fixture.modelStats));
-      case "systemAnalyticsOverview": return Promise.resolve(structuredClone({
-        ...this.fixture.systemAnalyticsOverview,
-        range: args[0] ?? "10m"
-      }));
       case "systemAnalyticsModels": return Promise.resolve(structuredClone({
         ...this.fixture.systemAnalyticsModels,
         sampledAt: new Date().toISOString(),
@@ -1163,8 +1180,7 @@ export class DemoStore {
         ...this.fixture.systemAnalyticsCliSessions,
         range: args[0] ?? "10m"
       }));
-      // The demo has no install pings: the Installs tab stays hidden and nothing is reported.
-      case "systemAnalyticsInstalls": return Promise.resolve({ available: false, updatedAt: null, summary: { installs: 0, completed: 0, failed: 0, setupCompleted: 0, firstCli: 0, firstAnswer: 0, active7d: 0, internal: 0 }, installs: [] });
+      // The demo has no install pings: the installs panel stays hidden and nothing is reported.
       case "reportInstallActivity": return Promise.resolve(null);
       case "reapToolbarCliSessions": return Promise.resolve(structuredClone(this.fixture.cliSessionReap));
       case "toolbarHostMemory": return Promise.resolve(structuredClone(this.fixture.hostMemoryDetails));
@@ -1178,7 +1194,6 @@ export class DemoStore {
       case "saveGatewayAnthropicAdminKey": return Promise.resolve({ configured: false, keyHint: null, savedAt: null, lastSyncAt: null, lastError: null, upstream: [] });
       case "removeGatewayAnthropicAdminKey": return Promise.resolve({ removed: false });
       case "gatewayAnthropicBilling": return Promise.resolve({ status: { configured: false, keyHint: null, savedAt: null, lastSyncAt: null, lastError: null, upstream: [] }, days: [] });
-      case "nousCloud": return Promise.resolve({ at: DEMO_FIXED_AT, days: args[0], installs: [], rollout: null });
       case "gatewaySettings": return Promise.resolve(structuredClone(this.demoGatewaySettings));
       case "updateGatewaySettings":
         this.demoGatewaySettings = { ...this.demoGatewaySettings, ...(args[0] as object), updatedAt: DEMO_FIXED_AT };
@@ -1321,6 +1336,13 @@ export class DemoStore {
       });
       case "listCliMaintenanceRuns":
       case "listReleaseRuns": return Promise.resolve({ data: [] });
+      case "listSystemServices": return Promise.resolve(demoSystemServices());
+      case "listUserInvites": return Promise.resolve({ invites: [] });
+      case "listAdminUsers": {
+        const user = this.fixture.auth.user;
+        return Promise.resolve({ users: user ? [{ id: user.id, email: user.email, role: user.role, roomCount: this.fixture.rooms.length,
+          createdAt: DEMO_FIXED_AT, updatedAt: DEMO_FIXED_AT }] : [] });
+      }
       case "detectCliUpdateAll": return Promise.resolve(this.demoCliUpdateDetection());
       case "runCliUpdateAll": {
         const input = (args[0] ?? {}) as { keys?: string[]; reinstall?: boolean };
@@ -1513,6 +1535,18 @@ export class DemoStore {
         const graph = this.memoryGraph((args[0] ?? {}) as DemoMemoryGraphQuery);
         return Promise.resolve({ data: { ...graph, totalMatchingNodes: graph.nodes.length, totalMatchingEdges: graph.edges.length, truncated: false } });
       }
+      case "memory": {
+        const query = (args[0] ?? {}) as { q?: string; page?: number; pageSize?: number };
+        const page = requestedPage(this.memoryGraph({ q: query.q }).nodes.flatMap((node) => this.demoMemoryEntry(node.id) ?? []), query);
+        const lane = { status: "VERIFIED" as const, statusReason: DEMO_LOCAL_REPLY, checkedAt: null };
+        return Promise.resolve({ ...page, search: { mode: "keyword", keyword: lane, semantic: { ...lane, status: "DISABLED" } } });
+      }
+      case "memoryEntry": {
+        const entry = this.demoMemoryEntry(String(args[0]));
+        if (!entry) throw new SpaceApiError("Memory entry not found.", { status: 404, code: "NOT_FOUND" });
+        return Promise.resolve(entry);
+      }
+      case "createMemory": throw new SpaceApiError(DEMO_LOCAL_REPLY, { status: 409, code: "DEMO_LOCAL_ONLY" });
       case "memoryCalendar": {
         const query = (args[0] ?? {}) as { year?: number; month?: string; date?: string };
         const activeMonth = query.month && query.month !== "all" ? query.month : "2026-10";
@@ -1641,7 +1675,6 @@ export class DemoStore {
         });
       }
       case "codexThread": return Promise.resolve(this.codexThread(roomId ?? "thread:demo-public-launch"));
-      case "swarm": return Promise.resolve(structuredClone(this.fixture.swarm[roomId ?? this.fixture.rooms[0]!.id]));
       case "dots": return Promise.resolve({ dots: this.demoDots() });
       case "dotCollection": {
         const dotId = String(args[0]);
@@ -1734,20 +1767,15 @@ export class DemoStore {
           throw new SpaceApiError("The selected Dot session changed.", { status: 409 });
         }
         const messages = current.messages;
-        messages.push(
-          { id: this.nextId("agent_message"), role: "user", content, status: "COMPLETED", createdAt: DEMO_FIXED_AT },
-          { id: this.nextId("agent_message"), role: "assistant", content: DEMO_LOCAL_REPLY, status: "COMPLETED", createdAt: DEMO_FIXED_AT }
-        );
+        // The feed sorts by createdAt then id; a later time keeps new messages below the seeded ones.
+        const userMessage = { id: this.nextId("agent_message"), role: "user" as const, content, status: "COMPLETED" as const, createdAt: this.demoTime() };
+        messages.push(userMessage, { id: this.nextId("agent_message"), role: "assistant", content: DEMO_LOCAL_REPLY, status: "COMPLETED", createdAt: this.demoTime() });
         this.agentMessages.set(current.binding.sessionId!, messages);
         const response = this.agentSession(paneId);
         if (savedKey) this.demoSubmissions.set(savedKey, { fingerprint, session: structuredClone(response) });
         return Promise.resolve(response);
       }
       case "roomAgent":
-      case "acknowledgeRoomAgentCommand":
-      case "sendRoomAgentMessage":
-      case "stopRoomAgent":
-      case "controlRoomAgent":
       case "clearRoomAgentTranscript": return Promise.resolve(this.roomAgent(roomId ?? this.fixture.rooms[0]!.id));
       case "cliRuntimes": return Promise.resolve(this.cliRuntimeRegistry());
       case "cliRuntimesSnapshot": return this.cliRuntimeRegistry();
@@ -1948,6 +1976,7 @@ export class DemoStore {
       case "updateCliModelSettings": return Promise.resolve({ current: { modelId: String((args[1] as { modelId?: string })?.modelId ?? "gpt-5.6-sol"), reasoningEffort: String((args[1] as { reasoningEffort?: string })?.reasoningEffort ?? "high") }, message: DEMO_LOCAL_REPLY });
       case "cliTurnActivity": return Promise.resolve({ marker: String(args[1]), status: "COMPLETED", turnId: null });
       case "paneWorkingTime": return Promise.resolve({ paneId: String(args[0]), cumulativeWorkingMs: 0, isWorking: false, state: "IDLE" });
+      case "paneTimeline": return Promise.resolve({ paneId: String(args[0]), tasks: [] });
       case "cliTerminalWebSocketUrl": {
         const ticket = args[0] as { paneId: string; sessionId: string };
         const runtimeId = this.cliSession(ticket.paneId).session.runtimeId;
@@ -1974,7 +2003,8 @@ export class DemoStore {
       }
       case "browserBookmarks": return Promise.resolve({ sessionId: `browser_session:${roomId}`, paneId: roomId, roomId: this.fixture.rooms[0]!.id, bookmarks: [] });
       case "browserFrameWebSocketUrl":
-      case "browserStreamWebSocketUrl": return null;
+      case "browserStreamWebSocketUrl":
+      case "gatewayAccountVerifyStreamUrl": return null;
       case "browserBookmarksExportUrl": return "data:application/json,%7B%22bookmarks%22%3A%5B%5D%7D";
       case "reviewState": return Promise.resolve({ decisions: [], checks: [], diffs: [], artifacts: [], gateStatus: "PASS", statusReason: "Demo review gate passed locally." });
       case "artifacts": {
@@ -2337,7 +2367,11 @@ export class DemoStore {
       });
       // The demo keeps no CLI history; answer with the real response shape so the Sessions dock shows its empty state.
       case "agentSessions": return Promise.resolve({ data: [], totalItems: 0, visibleItems: 0, checkedAt: DEMO_FIXED_AT });
-      default: return Promise.resolve(this.fallback(method));
+      default: {
+        // The demo workspace uses the public mock's canned answers (Nous, Council, …) for what it has none of its own (operator 19/12: those docks crashed).
+        const extra = this.publicMock ? { handled: false } : this.mockServices.invoke(method, args);
+        return Promise.resolve(extra.handled ? extra.value : this.fallback(method));
+      }
     }
   }
 
@@ -2597,7 +2631,7 @@ export class DemoStore {
     compressionTimeBudgetMs: 250, compressionProviders: {}, requestLogRetentionDays: 30, displayTimeFormat: "24H" as const, displayAccountWindows: "BOTH" as const,
     displayBurnProjection: true, upstreamStreamTransport: "DEFAULT" as const, promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false,
     warmupWindows: "BOTH" as const, warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null,
-    lanMode: "ENV" as const, lanHost: null, lanPort: null, lanAllowedSources: [] as string[], disabledLiveProviders: [] as string[], paceCapEnabled: true,
+    lanMode: "ENV" as const, lanHost: null, lanPort: null, lanAllowedSources: [] as string[], disabledModels: [], disabledLiveProviders: [] as string[], paceCapEnabled: true,
     nousCloudNewKeyLimits: [{ limitType: "COST_USD" as const, limitWindow: "DAILY" as const, maxValue: 5_000_000, modelFilter: null }], nousCloudPolicy: {}, bedrockDailyCapUsd: 150, updatedAt: DEMO_FIXED_AT
   };
 
@@ -2627,13 +2661,13 @@ export class DemoStore {
 
   private demoGatewayDashboard(range: string) {
     const timing = { samples: 0, averageMs: null, p50Ms: null, p95Ms: null };
-    const totals = { key: "total", requests: 0, errors: 0, rateLimited: 0, inputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 0,
+    const totals = { key: "total", requests: 0, errors: 0, rateLimited: 0, unpriced: 0, inputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 0,
       reasoningTokens: 0, costUsd: 0, compressionTokensSaved: 0, latency: timing, ttft: timing, lastAt: null };
     const errors = (minutes: number) => ({ minutes, requests: 0, errors: 0, errorRate: null, topError: null });
     return {
       range, from: DEMO_FIXED_AT, to: DEMO_FIXED_AT, bucketSeconds: 3600, generatedAt: DEMO_FIXED_AT, totals,
       perPeriod: { unit: "hour" as const, requests: 0, costUsd: 0, tokens: 0 }, errorRate: errors(1440), errorRate7d: errors(10_080), errorRate5m: errors(5),
-      trend: [], topKeys: [], topModels: [], latencyByModel: [], routes: [], pools: [], live: [], recent: []
+      trend: [], providers: [], failures: [], topKeys: [], topModels: [], latencyByModel: [], routes: [], pools: [], live: [], recent: []
     };
   }
 

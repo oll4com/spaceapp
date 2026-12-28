@@ -5,17 +5,15 @@ import { createTelegramPairingInputSchema, updateTelegramIntegrationInputSchema,
 import { z } from "zod";
 import { sendApiError } from "./http-errors.js";
 import type { AuditRecorder } from "./request-audit.js";
-import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
 
 const idParamSchema = z.object({ id: idSchema });
 
-/** Authentication, CSRF and error serialization belong to the parent application. */
+/** Authentication, CSRF and error serialization belong to the parent application. Telegram is not Codex: no Codex switch gates it (a Nous Cloud box pairs its own bot). */
 export function registerTelegramRoutes(app: FastifyInstance, options: {
   manager: Pick<TelegramIntegrationManager, "getStatus" | "createPairing" | "checkPairing" | "sendTest" | "setEnabled" | "disconnect">;
-  visibility: Pick<CliRuntimeVisibilityPolicy, "assertEnabled">;
   recordAudit: AuditRecorder;
 }) {
-  const { manager: telegramIntegrationManager, visibility: cliRuntimeVisibility, recordAudit } = options;
+  const { manager: telegramIntegrationManager, recordAudit } = options;
   app.get(
     "/api/integrations/telegram",
     { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
@@ -28,7 +26,6 @@ export function registerTelegramRoutes(app: FastifyInstance, options: {
       if (request.user?.role !== "ADMIN") {
         return sendApiError(reply, 403, "ADMIN_REQUIRED", "Telegram integration changes require the ADMIN role.");
       }
-      await cliRuntimeVisibility.assertEnabled("cli:codex");
       const input = createTelegramPairingInputSchema.parse(request.body);
       const pairing = await telegramIntegrationManager.createPairing(input.botToken, request.user.id);
       await recordAudit(request, {
@@ -51,7 +48,6 @@ export function registerTelegramRoutes(app: FastifyInstance, options: {
       if (request.user?.role !== "ADMIN") {
         return sendApiError(reply, 403, "ADMIN_REQUIRED", "Telegram integration changes require the ADMIN role.");
       }
-      await cliRuntimeVisibility.assertEnabled("cli:codex");
       const params = idParamSchema.parse(request.params);
       const status = await telegramIntegrationManager.checkPairing(params.id);
       await recordAudit(request, {
@@ -70,7 +66,6 @@ export function registerTelegramRoutes(app: FastifyInstance, options: {
       if (request.user?.role !== "ADMIN") {
         return sendApiError(reply, 403, "ADMIN_REQUIRED", "Telegram integration changes require the ADMIN role.");
       }
-      await cliRuntimeVisibility.assertEnabled("cli:codex");
       const status = await telegramIntegrationManager.sendTest();
       await recordAudit(request, {
         action: "telegram.test_delivery.sent",
@@ -88,7 +83,6 @@ export function registerTelegramRoutes(app: FastifyInstance, options: {
       if (request.user?.role !== "ADMIN") {
         return sendApiError(reply, 403, "ADMIN_REQUIRED", "Telegram integration changes require the ADMIN role.");
       }
-      await cliRuntimeVisibility.assertEnabled("cli:codex");
       const input = updateTelegramIntegrationInputSchema.parse(request.body);
       const status = await telegramIntegrationManager.setEnabled(input.isEnabled);
       await recordAudit(request, {
@@ -107,7 +101,6 @@ export function registerTelegramRoutes(app: FastifyInstance, options: {
       if (request.user?.role !== "ADMIN") {
         return sendApiError(reply, 403, "ADMIN_REQUIRED", "Telegram integration changes require the ADMIN role.");
       }
-      await cliRuntimeVisibility.assertEnabled("cli:codex");
       const status = await telegramIntegrationManager.disconnect();
       await recordAudit(request, {
         action: "telegram.disconnected",

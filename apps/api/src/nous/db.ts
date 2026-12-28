@@ -3,6 +3,7 @@ import pg from "pg";
 import { z } from "zod";
 import { redactMemoryText } from "@space/runtime";
 import { countRailDecisions, currentTenantId, listRailDecisions, searchCopilotMemories, TENANT_LOCAL, type PgClientLike } from "@space/db";
+import { databaseDown, errorCauseCode } from "../error-cause.js";
 
 /**
  * Nous reads Space's own database (operator order 2026-10-24: access to everything). Read only by construction: one statement per
@@ -11,8 +12,8 @@ import { countRailDecisions, currentTenantId, listRailDecisions, searchCopilotMe
  * the read runs as NOUS_DB_READER, which cannot select them (DEV3D-016), columns named like them still show [hidden], and the answer is
  * redacted like every other Nous read.
  */
-// Technical: a slice and its header within the 12,000-character tool result; the answer names the offset of the next slice.
-export const NOUS_DB_SLICE = 11_500;
+// Technical: a slice and its header within one tool answer page (NOUS_TOOL_RESULT_MAX_CHARS, 40,000, tools.ts); the answer names the offset of the next slice.
+export const NOUS_DB_SLICE = 39_000;
 const TIMEOUT_MS = 15_000;
 // Technical: planning (no rows are read) of a statement that timed out.
 const PLAN_TIMEOUT_MS = 2_000;
@@ -22,7 +23,9 @@ const WRAP_HEAD = "SELECT * FROM (\n";
 const WRAP_TAIL = "\n) AS nous_query";
 const PLAIN = new Set(["explain", "show"]);
 // Side effects a read-only transaction still allows (or that need privileges the API should not lend): sessions, locks, settings, files.
+// format: sql-identifier
 const BLOCKED_CALLS = /\b(?:pg_terminate_backend|pg_cancel_backend|pg_advisory\w*|set_config|pg_sleep\w*|lo_\w+|dblink\w*|pg_read_\w+|pg_ls_\w+|pg_reload_conf|pg_rotate_logfile|pg_promote|pg_switch_wal|pg_create_\w+|pg_drop_\w+|pg_stat_reset\w*|pg_notify|query_to_xml\w*|ts_stat)\s*\(/i;
+// format: secret-redaction
 const SECRET_COLUMN = /(?:encrypted|sealed|cipher|password|secret|envelope|key_hash|token_hash|session_hash|sid_sha|^token$|preview_token|totp)/i;
 /**
  * DEV3D-016: every read runs as this role (migration 0356), which may SELECT only the columns whose names are not secret, so an alias
@@ -37,7 +40,7 @@ const NOUS_DB_JOIN_KEYS = ["mail_open_messages.token", "mail_open_hits.token"];
 
 /** Grants the reader SELECT on every non-secret column of the schema's tables, after taking back what it held (a renamed column). */
 export async function nousDbGrantReader(pool: pg.Pool): Promise<void> {
-  const client = await pool.connect();
+  const client = await pool.connect().catch((error: unknown) => { throw databaseDown(error); });
   try {
     const schema = (await client.query<{ name: string }>("SELECT quote_ident(current_schema()) AS name")).rows[0]!.name;
     const tables = await client.query<{ rel: string; readable: string | null }>(
@@ -59,6 +62,7 @@ const readerError = (error: unknown) => `space_db_query is unavailable: this API
 const QUOTED = /'(?:[^']|'')*'|"(?:[^"]|"")*"|\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$|--[^\n]*|\/\*[\s\S]*?\*\//g;
 
 /** R59 (2026-11-04 REVIEW, 42P01 ×4): tables Nous guessed and where their rows are; the description lists them, a 42P01 answers its line first. */
+const MEMORY_TABLES = ["nous_memories", "space_memories", "space_memory"];
 export const NOUS_DB_TABLE_USE: Record<string, string> = {
   cli_sessions: "pane_cli_sessions", mail_copilot_reviews: "mail_copilot_events", nous_held_texts: "space_control_records with kind 'nous_held'",
   vault_audit_events: "vault_audit", job_copilot_events: "job_apply_events: type, message, payload",
@@ -71,8 +75,7 @@ export const NOUS_DB_TABLE_USE: Record<string, string> = {
   auth_sessions: "sessions are signed cookies, not rows: sign-ins and logouts are audit_events with action LIKE 'auth.%', the app's paired devices app_device_sessions",
   pg_stat_statements: "the extension is not installed: pg_stat_activity and pg_stat_user_tables are readable",
   // R84 12/11 (42P01 7 d: nous_memories ×3, space_memories, space_memory, space_appointments, settings).
-  nous_memories: "Space Memory is files: space_memory_recall", space_memories: "Space Memory is files: space_memory_recall",
-  space_memory: "Space Memory is files: space_memory_recall", space_appointments: "appointments", settings: "user_settings",
+  ...Object.fromEntries(MEMORY_TABLES.map((table) => [table, "Space Memory is files: space_memory_recall"])), space_appointments: "appointments", settings: "user_settings",
   // Daily Nous errors 13/11 (42P01 02:44 UTC): a Freelance proposal is a message row.
   freelance_copilot_proposals: "freelance_copilot_messages with kind 'PROPOSAL'"
 };
@@ -83,7 +86,7 @@ export const NOUS_DB_GUESSED_TABLES = `${guessed.slice(0, -1).join(", ")} and ${
 export const nousDbArgsSchema = z.object({
   sql: z.string().trim().min(1).max(8_000).describe("One read: SELECT, WITH, TABLE, VALUES, EXPLAIN or SHOW (a trailing ; is fine)."),
   limit: z.number().int().min(1).optional().describe("Rows at most (default 100; any number: a long answer is paged by offset)."),
-  offset: z.number().int().min(0).max(100_000_000).optional().describe("Character offset of the next slice of a long answer (11,500 characters a call).")
+  offset: z.number().int().min(0).max(100_000_000).optional().describe("Character offset of the next slice of a long answer (39,000 characters a call).")
 });
 export type NousDbArgs = z.infer<typeof nousDbArgsSchema>;
 
@@ -91,6 +94,7 @@ export type NousDbArgs = z.infer<typeof nousDbArgsSchema>;
 export function nousDbStatement(args: NousDbArgs): { text: string; limit: number } {
   // Queue item 45a (28/10): a leading `--` or `/* */` comment is dropped, not refused (a nested one still fails closed below).
   // R50-2 (3/11 08:28 and 09:06 UTC: "…; SELECT 1" refused as two statements): a trailing no-op SELECT 1 is dropped like a final ;.
+  // format: sql-identifier
   const sql = args.sql.trim().replace(/^(?:\s*(?:--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/))+\s*/, "").replace(/;\s*select\s+1\s*;?\s*$/i, "")
     // Goal 401b115b (9/11): also /* */ comments and zero-width characters after the final ;.
     .replace(/;[\s;\u200b-\u200d\u2060\ufeff]*(?:(?:--[^\n]*(?:\n|$)|\/\*(?:[^*]|\*(?!\/))*\*\/)[\s;\u200b-\u200d\u2060\ufeff]*)*$/, "");
@@ -100,13 +104,16 @@ export function nousDbStatement(args: NousDbArgs): { text: string; limit: number
   // DEV3D-047: a quoted name ("set_config"), a comment before ( or a U& escape hid set_config('role','none') from the test; the dynamic
   // SQL of query_to_xml/ts_stat would build the name in a string, so those are refused outright.
   const called = sql.replace(QUOTED, (token) => token.startsWith('"') ? token.slice(1, -1) : token.startsWith("--") || token.startsWith("/*") ? " " : token);
-  if (BLOCKED_CALLS.test(called) || /U&\s*"/i.test(sql)) throw new Error("That function changes sessions, locks, settings or files; space_db_query only reads.");
+  if (BLOCKED_CALLS.test(called) || /U&\s*"/i.test(sql)) throw dbRefused("That function changes sessions, locks, settings or files; space_db_query only reads.");
   // R59 (2026-11-04 REVIEW: 6 of 24 failed reads were a ; syntax error): a ; left inside the text starts a second statement.
-  if (sql.replace(QUOTED, "").includes(";")) throw new Error("space_db_query reads only one statement per call: send each statement as its own space_db_query (a final ; is fine).");
+  if (sql.replace(QUOTED, "").includes(";")) throw dbRefused("space_db_query reads only one statement per call: send each statement as its own space_db_query (a final ; is fine).");
   if (WRAPPED.has(first)) return { text: `${WRAP_HEAD}${sql}${WRAP_TAIL} LIMIT ${limit + 1}`, limit };
   if (PLAIN.has(first)) return { text: sql, limit };
-  throw new Error("space_db_query reads only: start with SELECT, WITH, TABLE, VALUES, EXPLAIN or SHOW.");
+  throw dbRefused("space_db_query reads only: start with SELECT, WITH, TABLE, VALUES, EXPLAIN or SHOW.");
 }
+/** A failed read carries its PostgreSQL code (REFUSED: Space refused it first) the name PostgreSQL said it lacks and whether it gave a hint: the tool row counts them, never the words (Φ1.1 8). */
+const dbFailed = (message: string, dbCode: string | undefined, dbGuess?: string, dbHint?: boolean) => Object.assign(new Error(message), { dbCode: dbCode ?? "other", ...(dbGuess ? { dbGuess } : {}), ...(dbHint ? { dbHint } : {}) });
+const dbRefused = (message: string) => dbFailed(message, "REFUSED");
 
 const cell = (column: string, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
@@ -159,7 +166,7 @@ export function nousDbSyntaxLine(statement: string, position: number, token: str
   const one = token === ";" ? " One statement per call: send each statement as its own space_db_query." : "";
   // queue.md 3/11 (42601 at "at"): a keyword PostgreSQL takes only after AS, written as a bare alias in a select list (`created_at at,` / `… at FROM`).
   const before = query.slice(0, Math.max(0, at));
-  const list = /\bselect\b(?![\s\S]*\b(?:select|from)\b)[\s\S]*[\w")\]]\s+$/i.test(before);
+  const list = /\bselect\b(?![\s\S]*\b(?:select|from)\b)[\s\S]*[\w")\]]\s+$/i.test(before); // format: sql-identifier
   const label = token && /^[a-z_]+$/i.test(token) && list && /^\s*(?:,|from\b|$)/i.test(query.slice(at + token.length))
     ? ` "${token}" is an SQL keyword: as a column alias write AS "${token}".` : "";
   if (!Number.isFinite(at) || at < 0 || at >= query.length) return `Syntax error${near} at the end of your query: …${query.slice(-80)}${one}${label}`;
@@ -238,30 +245,36 @@ async function nousDbSlowPlan(client: pg.PoolClient, statement: string): Promise
   return nousDbSlowPlanLines(root, new Map(sizes.rows.map((row) => [row.relname, Number(row.rows)])));
 }
 
-async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: string, statement: string, timeoutMs = TIMEOUT_MS): Promise<{ error: string; corrected: { code: string; sql: string } | null }> {
+async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: string, statement: string, timeoutMs = TIMEOUT_MS): Promise<{ error: string; corrected: { code: string; sql: string } | null; code?: string; guess?: string; hint?: boolean; slowPlan?: boolean }> {
   const pgError = error as { message?: string; code?: string; hint?: string; detail?: string; position?: string };
   let corrected: { code: string; sql: string } | null = null;
+  let slowPlan = false;
   const lines = [`Postgres: ${String(pgError.message ?? error)}${pgError.code ? ` (code ${pgError.code})` : ""}`];
   if (pgError.detail) lines.push(`Detail: ${pgError.detail}`);
   if (pgError.hint) lines.push(`Hint: ${pgError.hint}`);
   try {
+    // format: sql-identifier
     if (pgError.code === "42601") lines.push(nousDbSyntaxLine(statement, Number(pgError.position) - 1, /at or near "(.*)"$/.exec(pgError.message ?? "")?.[1] ?? null));
     // R45 (2201B ×2 in 48 h to 3/11, nothing else in the answer): PostgreSQL's regex repeats count to 255 (DUPMAX).
     const repeats = pgError.code === "2201B" ? [...sql.matchAll(/\{(\d+)(?:,(\d*))?\}/g)].filter((match) => Number(match[1]) > 255 || Number(match[2]) > 255) : [];
     // R52-3 (22P02 ×2 in 21 h to 3/11: "prizes-2" as integer, Token "ONCE" as json): some rows do not cast; keep only those that do.
-    const cast = pgError.code === "22P02" ? /invalid input syntax for type ([\w ]+?)(?:: "(.*)")?$/.exec(pgError.message ?? "") : null;
+    const cast = pgError.code === "22P02" ? /invalid input syntax for type ([\w ]+?)(?:: "(.*)")?$/.exec(pgError.message ?? "") : null; // format: sql-identifier
     // R60 (3/11 18:40: recurrence <> 'ONCE'): a json column compared with a word has no cast to blame.
+    // format: sql-identifier
     const token = cast?.[1] === "json" ? /Token "(.*)" is invalid/.exec(pgError.detail ?? "")?.[1] : undefined;
     const compared = token ? new RegExp(`(${OPERAND})\\s*(?:=|<>|!=|(?:not\\s+)?in\\s*\\([^)]*?)\\s*'${escapeRegExp(token)}'`, "i").exec(sql)?.[1] : undefined;
     if (compared) lines.push(`${compared} is JSON, so '${token}' is read as JSON, not as text: compare one of its fields (${compared}->>'<field>') or its whole value as text (${compared} #>> '{}').`);
     else if (cast) lines.push(`A value of the column you cast is not ${cast[1]}${cast[2] ? ` ("${cast[2]}")` : ""}: cast only the rows that are, WHERE pg_input_is_valid(<column>, '${cast[1]}'), or compare it as text.`);
     // queue.md 8/12 (22007: '2026-11-16 04' as timestamptz): a partial date/time literal; say the whole form and the range for an hour or day.
+    // format: sql-identifier
     const datetime = pgError.code === "22007" ? /invalid input syntax for type ([\w ]+?): "(.*)"$/.exec(pgError.message ?? "") : null;
     // Daily Nous errors 7/12 (22007 still a failed tool): a date with only an hour means that hour's start, so Space completes it and runs it once.
     const hourOnly = datetime && /^\d{4}-\d{2}-\d{2}[ T]\d{1,2}$/.test(datetime[2]!) ? sql.replace(/'(\d{4}-\d{2}-\d{2}[ T]\d{1,2})'/g, "'$1:00'") : sql;
     if (hourOnly !== sql) corrected = { code: "22007", sql: hourOnly };
     // Queue 9/12 REVIEW (42725 "~ unknown": text ILIKE ~ '\mDOB\M'): LIKE/ILIKE joined to a regex ~ leaves ~ as prefix NOT; the regex operator was meant.
+    // format: sql-identifier
     const regex = pgError.code === "42725" ? sql.split(/('(?:[^']|'')*')/).map((part, index, parts) => index % 2 || index === parts.length - 1 ? part
+      // format: sql-identifier
       : part.replace(/\b(not\s+)?(i?)like\s*(~\*?)(?=\s*$)/gi, (_all, not: string | undefined, i: string, op: string) => `${not ? "!" : ""}~${i || op.length > 1 ? "*" : ""}`)).join("") : sql;
     if (regex !== sql) {
       corrected = { code: "42725", sql: regex };
@@ -269,20 +282,24 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
     }
     if (datetime) lines.push(`"${datetime[2]}" is no whole ${datetime[1]}: write the date with hours and minutes ('2026-11-16 04:00') or ISO 8601 ('2026-11-16T04:00:00Z'); for one hour or day compare a range (<column> >= '2026-11-16 04:00' AND <column> < '2026-11-16 05:00').`);
     // Goal 401b115b (9/11: 2201B ×3 in 7 d): a { meant as text starts a repeat; escape it.
-    if (pgError.code === "2201B" && !repeats.length && /repetition count/.test(pgError.message ?? "")) lines.push("A { followed by a digit starts a repeat {n} or {n,m} with n ≤ m ≤ 255: to match a brace as text escape it (\\{ and \\}, or [{] and [}]); or compare plain text with ILIKE or position(), where a brace needs no escape.");
+    if (pgError.code === "2201B" && !repeats.length && /\{\d/.test(sql)) lines.push("A { followed by a digit starts a repeat {n} or {n,m} with n ≤ m ≤ 255: to match a brace as text escape it (\\{ and \\}, or [{] and [}]); or compare plain text with ILIKE or position(), where a brace needs no escape.");
     if (repeats.length) lines.push(`A regex repeat counts to 255 at most in PostgreSQL (${repeats.map((match) => match[0]).join(", ")} here): compare length(<column>) >= ${repeats[0]![1]} for a length, or split it into repeats of 255 or fewer.`);
     // Daily Nous errors 13/11 02:08 UTC (57014, nothing else in the answer): say how to make the read fit the limit.
     if (pgError.code === "57014") {
       lines.push(`The read ran past ${timeoutMs / 1_000} s, the limit that keeps the database answering everyone: narrow it to recent rows (created_at > now() - interval '1 day'), add a LIMIT (LIMIT 100) with an ORDER BY on an indexed column, filter on an id, drop a join or a text search over a whole table, or count first.`);
-      lines.push(...await nousDbSlowPlan(client, statement).catch(() => []));
+      const plan = await nousDbSlowPlan(client, statement).catch(() => []);
+      slowPlan = plan.length > 0;
+      lines.push(...plan);
     }
     // Daily Nous errors 14/11 (20:16 UTC 21000, nothing else in the answer): say which forms take several rows.
     if (pgError.code === "21000") lines.push("A subquery used as one value returned several rows: compare with IN (SELECT ...) or = ANY(ARRAY(SELECT ...)), or make it one row with LIMIT 1 or an aggregate (max, count, string_agg).");
+    // Queue 18/12 REVIEW (42P10 17/12 16:16Z, nothing else in the answer): ORDER BY a position or, under DISTINCT, an expression the select list lacks.
+    if (pgError.code === "42P10") lines.push("ORDER BY names a position or column the select list does not have: add that column to the select list (with SELECT DISTINCT every ORDER BY expression must be in it), or order by an alias the select list defines (SELECT x AS y … ORDER BY y).");
     if (pgError.code === "42883" || pgError.code === "42804" || pgError.code === "42846") {
       // R13-1: the statement's own text holds the query after the wrapper; PostgreSQL's position counts from 1 in the statement.
       const inner = statement.startsWith(WRAP_HEAD) ? statement.slice(WRAP_HEAD.length, statement.lastIndexOf(WRAP_TAIL)) : statement;
       const at = Number(pgError.position) - 1 - (statement.startsWith(WRAP_HEAD) ? WRAP_HEAD.length : 0);
-      const cast = nousDbCastQuery(inner, pgError.message ?? "") ?? (Number.isFinite(at) ? nousDbTextCastQuery(inner, pgError.message ?? "", at) : null);
+      const cast = nousDbCastQuery(inner, pgError.message ?? "") ?? (Number.isFinite(at) ? nousDbTextCastQuery(inner, pgError.code, at) : null);
       if (cast) {
         corrected = { code: pgError.code, sql: cast };
         lines.push(`Corrected query (cast where the types differ): ${cast}`);
@@ -291,6 +308,7 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
     if (["42703", "42P01", "42702", "42501"].includes(pgError.code ?? "")) await client.query("ROLLBACK");
     if (pgError.code === "42501") {
       lines.push("space_db_query never reads secret columns (passwords, tokens, keys, sealed or encrypted values): name the columns you need instead of * or a whole row (to_jsonb(t), t::text, row_to_json(t)).");
+      // format: sql-identifier
       const table = /permission denied for table (\S+)/.exec(pgError.message ?? "")?.[1];
       const result = table ? await client.query<{ column_name: string }>(
         "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position", [table]) : { rows: [] };
@@ -300,6 +318,7 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
     // Round 9b item 3 (operator 28/10 15:04 BKK: 8 of 11 failed calls were reads): an ambiguous column names every table (and its
     // alias) in the query that has it, and the qualified forms to use.
     if (pgError.code === "42702") {
+      // format: sql-identifier
       const column = /column reference "([^"]+)" is ambiguous/.exec(pgError.message ?? "")?.[1]?.toLowerCase() ?? "";
       const refs = tableRefs(sql);
       const result = column ? await client.query<{ table_name: string }>(
@@ -318,6 +337,7 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
         `SELECT table_name, string_agg(column_name, ', ' ORDER BY ordinal_position) AS columns FROM information_schema.columns WHERE ${SYSTEM_SCHEMAS} AND table_name = ANY($1) GROUP BY table_name ORDER BY table_name LIMIT 6`,
         [[...new Set(named)]]);
       for (const row of result.rows) lines.push(`Columns of ${row.table_name}: ${row.columns}`);
+      // format: sql-identifier
       const guessed = /column "?(?:[\w$]+\.)?([\w$]+)"? does not exist/i.exec(pgError.message ?? "")?.[1]?.toLowerCase() ?? "";
       for (const table of new Set(named)) { const note = NOUS_DB_COLUMN_NOTES[table]?.[guessed]; if (note) lines.push(note); }
       // Tool error samples 8/11 (7 d: models and space_gateway_accounts is_active, providers is_enabled, rooms is_closed): a guessed flag is the table's state.
@@ -333,6 +353,7 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
       }
     }
     if (pgError.code === "42P01") {
+      // format: sql-identifier
       const missing = /relation "([^"]+)"/.exec(pgError.message ?? "")?.[1]?.split(".").pop() ?? "";
       const result = await client.query<{ table_name: string }>(`SELECT DISTINCT table_name FROM information_schema.tables WHERE ${SYSTEM_SCHEMAS}`);
       const tables = result.rows.map((row) => row.table_name);
@@ -341,7 +362,7 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
       if (use) lines.push(`${missing} is no table: use ${use}.`);
       lines.push(nearest.length ? `Nearest tables: ${nearest.join(", ")}` : "No table has a similar name: list them with SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'.");
       // R36-b (1/11 20:32 UTC: relation "space_memory" does not exist): Space Memory is files; its tool also searches the copilots' memories.
-      if (/memor/i.test(missing)) lines.push("Space Memory is files, not a table: read it with space_memory_recall, which also searches the copilots' and Live's memories.");
+      if (MEMORY_TABLES.includes(missing.toLowerCase())) lines.push("Space Memory is files, not a table: read it with space_memory_recall, which also searches the copilots' and Live's memories.");
       // R52-4 (3/11 15:54 UTC: space_control_schedules): Space Control keeps every kind of item in one table.
       if (/^(?:space_)?control_/.test(missing) && missing !== "space_control_records") lines.push("Space Control's schedules, watches, operations and audit are rows of space_control_records: WHERE kind = 'schedule' (or 'watch', 'operation', 'audit'); the item is its value JSON.");
       // R13-1: one table nearer than every other is the table meant; R59: a known guess goes only to the table it names.
@@ -352,7 +373,10 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
   } catch {
     // The connection may be gone (timeout, server restart): the error itself still answers.
   }
-  return { error: lines.join("\n"), corrected };
+  const message = pgError.message ?? "";
+  // format: sql-identifier (the name a 42703, 42P01 or 42702 answer quotes)
+  const guess = (pgError.code === "42703" ? /column "?([\w$.]+)"? does not exist/ : pgError.code === "42P01" ? /relation "([^"]+)" does not exist/ : pgError.code === "42702" ? /column reference "([^"]+)" is ambiguous/ : null)?.exec(message)?.[1];
+  return { error: lines.join("\n"), corrected, code: pgError.code, ...(guess ? { guess: guess.slice(0, 80) } : {}), hint: Boolean(pgError.hint), slowPlan };
 }
 
 /** The tables (and their aliases) a query reads; an alias is never the next clause's word, or the match would swallow the next JOIN. */
@@ -424,6 +448,7 @@ const TURN_CORRECTIONS_NOTE = "nous_turn_facts has no corrections column: each e
 /** A guessed is_<flag> column: where the table keeps that state instead (its status or state column, or a <word>_at time). */
 export function nousDbFlagNote(table: string, guessed: string, columns: string[]): string[] {
   const states = columns.filter((column) => column === "status" || column === "state").map((column) => `${column} (SELECT DISTINCT ${column} FROM ${table} lists its values)`);
+  // format: sql-identifier
   const times = columns.filter((column) => /^(?:archived|closed|deleted|disabled|revoked|ended|completed|expires)_at$/.test(column)).map((column) => `${column} (NULL while it has not happened)`);
   return states.length + times.length ? [`${table} has no ${guessed} flag: its state is ${[...states, ...times].join(" or ")}.`] : [];
 }
@@ -495,6 +520,7 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
  * synonyms above, then the only column of that table sharing a name part. Null when none or several fit.
  */
 export function nousDbCorrectedQuery(sql: string, message: string, hintText: string | undefined, columnsOf: Map<string, string[]>): { from: string; to: string; sql: string } | null {
+  // format: sql-identifier
   const wrong = /column "?(?:([\w$]+)\.)?([\w$]+)"? does not exist/i.exec(message);
   if (!wrong) return null;
   const qualifier = wrong[1] ?? null;
@@ -504,6 +530,7 @@ export function nousDbCorrectedQuery(sql: string, message: string, hintText: str
   const candidates = [...new Set(tables.flatMap((table) => columnsOf.get(table) ?? []))];
   // R25-1 (7 days to 1/11: s.created_at, s.id, c.status, l.created_at never corrected; a.kind became a.id): PostgreSQL's hint may name
   // another alias's column, which is no fix for this one; only a hint for the same reference wins over the synonyms.
+  // format: sql-identifier
   const hint = /Perhaps you meant to reference the column "(?:([\w$]+)\.)?([\w$]+)"/.exec(hintText ?? "");
   const hinted = hint && (!qualifier || hint[1] === qualifier) && hint[2]!.toLowerCase() !== column ? hint[2] : undefined;
   // R13-1: each table takes its own synonym (pane_reports.at, nous_turn_facts.started_at); one answer across the tables named.
@@ -528,6 +555,7 @@ export function nousDbCorrectedQuery(sql: string, message: string, hintText: str
  * string or after AS; null when the query has a subquery (an outer alias would change what an inner reference reads) or nothing changes.
  */
 export function nousDbQualifiedQuery(sql: string, column: string, qualifier: string): string | null {
+  // format: sql-identifier
   if ((sql.match(/\bselect\b/gi) ?? []).length > 1) return null;
   const pattern = new RegExp(`(?<![\\w$."])(?<!\\bas\\s+)${escapeRegExp(column)}\\b(?![("])`, "gi");
   // The odd parts are string literals.
@@ -540,10 +568,13 @@ export function nousDbQualifiedQuery(sql: string, column: string, qualifier: str
  * named function cast to text, (arg)::text; null when the function takes no json argument or the query never calls it.
  */
 export function nousDbCastQuery(sql: string, message: string): string | null {
+  // format: sql-identifier
   const named = /function ([\w$.]+)\(([^)]*)\) does not exist/i.exec(message);
   const types = named?.[2]!.split(",").map((type) => type.trim().toLowerCase()) ?? [];
   // 8/11 REVIEW (jsonb_array_length over a text[] column): an array's length is cardinality().
+  // format: sql-identifier
   if (named && /^jsonb?_array_length$/i.test(named[1]!.split(".").pop()!) && types[0]?.endsWith("[]")) {
+    // format: sql-identifier
     const fixed = sql.replace(/\bjsonb?_array_length\s*\(/gi, "cardinality(");
     return fixed === sql ? null : fixed;
   }
@@ -575,6 +606,7 @@ export function nousDbCastQuery(sql: string, message: string): string | null {
   return at ? out + sql.slice(at) : null;
 }
 
+// format: sql-identifier
 const NUMERIC_FUNCTIONS = /^(?:avg|sum|round|abs|ceil|ceiling|floor|trunc|stddev(?:_pop|_samp)?|variance|var_pop|var_samp)$/i;
 
 /** `text` split where the sticky regex `at` matches outside parentheses and quotes, with each part's start. */
@@ -601,12 +633,13 @@ const OPERAND = String.raw`(?:"[^"]+"|[\w$]+)(?:\.(?:"[^"]+"|[\w$]+))*(?:\s*->>?
 /**
  * R13-1: a type mismatch PostgreSQL places at `at` (0-based in `sql`), cast to text on both sides: "operator does not exist: text = integer"
  * (42883) casts the two operands; "UNION types text and jsonb cannot be matched" (42804) casts that column in every branch. Null otherwise.
+ * Decided by the SQLSTATE `code` and the query's own text at `at`, never by PostgreSQL's message.
  */
-export function nousDbTextCastQuery(sql: string, message: string, at: number): string | null {
+export function nousDbTextCastQuery(sql: string, code: string | undefined, at: number): string | null {
   // Daily Nous errors 30/11 (42846 "cannot cast type text[] to jsonb", nous_programs.tags): no cast reaches json from an array; to_jsonb() reads any type.
-  const toJson = /cannot cast type .+ to (jsonb?)$/i.exec(message);
-  if (toJson) {
-    const cast = new RegExp(`^::\\s*${toJson[1]}\\b`, "i").exec(sql.slice(at));
+  if (code === "42846") {
+    // format: sql-identifier
+    const cast = /^::\s*(jsonb?)\b/i.exec(sql.slice(at));
     const before = sql.slice(0, at).trimEnd();
     let from = -1;
     if (before.endsWith(")")) {
@@ -617,30 +650,37 @@ export function nousDbTextCastQuery(sql: string, message: string, at: number): s
       }
     } else from = before.length - (new RegExp(`(?:${OPERAND})$`).exec(before)?.[0].length ?? before.length + 1);
     if (!cast || from < 0) return null;
-    return `${sql.slice(0, from)}to_${toJson[1]!.toLowerCase()}(${before.slice(from)})${sql.slice(at + cast[0].length)}`;
+    return `${sql.slice(0, from)}to_${cast[1]!.toLowerCase()}(${before.slice(from)})${sql.slice(at + cast[0].length)}`;
   }
-  if (/operator does not exist/i.test(message)) {
+  if (code === "42883") {
     const left = new RegExp(`(${OPERAND})\\s*$`).exec(sql.slice(0, at));
     // R25 (3 reads 29-31/10: "jsonb ~~* unknown"): for LIKE and ILIKE PostgreSQL points at the word, not at ~~*.
+    // format: sql-identifier
     const op = /^(?:[=<>!~+\-*/%|&^#@]+|i?like\b)/i.exec(sql.slice(at));
     const right = op ? new RegExp(`^\\s*(${OPERAND})`).exec(sql.slice(at + op[0].length)) : null;
     if (!left || !op || !right) return null;
     const leftAt = at - left[0].length;
     // R84 12/11 (text ->> text ×2 in 7 d): a JSON operator on text reads the text as JSON; casting both sides to text failed again.
-    if (/operator does not exist: (?:text|character varying|unknown) (?:->>?|#>>?) /i.test(message)) return `${sql.slice(0, leftAt)}(${left[1]})::jsonb ${op[0]} ${right[1]}${sql.slice(at + op[0].length + right[0].length)}`;
+    if (["->", "->>", "#>", "#>>"].includes(op[0])) return `${sql.slice(0, leftAt)}(${left[1]})::jsonb ${op[0]} ${right[1]}${sql.slice(at + op[0].length + right[0].length)}`;
     return `${sql.slice(0, leftAt)}(${left[1]})::text ${op[0]} (${right[1]})::text${sql.slice(at + op[0].length + right[0].length)}`;
   }
-  if (!/UNION types .* cannot be matched/i.test(message)) return null;
+  // 42804 is any type mismatch; only a UNION query whose select lists hold `at` is cast below.
+  if (code !== "42804") return null;
   // Each branch's select list: from SELECT [DISTINCT] to its FROM (or its end), split at top-level commas.
+  // format: sql-identifier
   const lists = splitTop(sql, /\bunion(?:\s+all)?\b/iy).map(({ part, start }) => {
-    const head = /^\s*select\s+(?:distinct\s+)?/i.exec(part);
+    const head = /^\s*select\s+(?:distinct\s+)?/i.exec(part); // format: sql-identifier
     if (!head) return null;
+    // format: sql-identifier
     const body = splitTop(part.slice(head[0].length), /\bfrom\b/iy)[0]!.part;
     return splitTop(body, /,/y).map((column) => ({ text: column.part, start: start + head[0].length + column.start }));
   });
   if (lists.some((list) => !list) || lists.length < 2) return null;
   const index = lists.flatMap((list) => list!.map((column, position) => ({ ...column, position }))).find((column) => at >= column.start && at <= column.start + column.text.length)?.position;
   if (index === undefined || lists.some((list) => list!.length <= index)) return null;
+  // A column cast already that still mismatches (a CASE inside it, not the UNION) is no UNION mismatch: casting it again would loop.
+  // format: sql-identifier
+  if (lists.every((list) => /\)::text(?:\s+as\s+"?[A-Za-z_][\w$]*"?)?$/i.test(list![index]!.text.trim()))) return null;
   let out = sql;
   for (const column of lists.map((list) => list![index]!).reverse()) {
     const text = column.text.trim();
@@ -662,7 +702,8 @@ export const NOUS_DB_COMMON_TABLES = ["nous_messages", "pane_reports", "panes", 
 const SQL_WORDS = new Set(["where", "on", "join", "left", "right", "inner", "outer", "full", "cross", "natural", "lateral", "using", "group", "order", "limit",
   "offset", "having", "union", "except", "intersect", "window", "fetch", "for", "as"]);
 /** Technical: the column list's share of the tool description loaded every turn; 42703/42P01 answers name the other columns. */
-const COLUMNS_CHARS = 3_200;
+// 21/12: 3_200 cut mail_copilot_events once migrations 0486/0488 added plan_id and left; the 15 tables need ~3_250.
+const COLUMNS_CHARS = 3_600;
 const COLUMNS_CACHE_MS = 5 * 60_000;
 /** Technical: how long tools/list (every turn's MCP handshake) waits for the column list before answering without it. */
 const COLUMNS_WAIT_MS = 3_000;
@@ -689,13 +730,17 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
   async function read(args: NousDbArgs): ReturnType<typeof readOnce> {
     const first = await readOnce(args);
     // DEV3D-016: a table made after the last grant sync is denied as well; sync once more and read again.
-    if (!/\(code 42501\)/.test(first.error ?? "")) return first;
+    if (first.code !== "42501") return first;
     return grantReader(true).then(() => readOnce(args), () => readOnce(args));
   }
-  async function readOnce(args: NousDbArgs): Promise<{ out?: string; error?: string; corrected?: { code: string; sql: string } | null }> {
+  async function readOnce(args: NousDbArgs): Promise<{ out?: string; error?: string; corrected?: { code: string; sql: string } | null; code?: string; guess?: string; hint?: boolean; slowPlan?: boolean }> {
     const { text, limit } = nousDbStatement(args);
-    try { await grantReader(); } catch (error) { return { error: readerError(error) }; }
-    const client = await deps.pool.connect();
+    try { await grantReader(); } catch (error) { return { error: readerError(error), ...(errorCauseCode(error) === "DATABASE_DOWN" ? { code: "DATABASE_DOWN" } : {}) }; }
+    const client = await deps.pool.connect().catch((error: unknown) => { throw databaseDown(error); });
+    // Φ2: pg emits a client error when the connection itself fails (pg's "Connection terminated" carries no code).
+    let dropped = false;
+    const drop = () => { dropped = true; };
+    client.on("error", drop);
     try {
       await client.query("BEGIN READ ONLY");
       await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
@@ -707,8 +752,10 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
       const result = await client.query<unknown[]>({ name: `nous_db_${randomUUID().slice(0, 8)}`, text, rowMode: "array" });
       return { out: nousDbRows(result.fields.map((field) => field.name), result.rows, limit) };
     } catch (error) {
+      if (dropped) return { error: error instanceof Error ? error.message : String(error), code: "CONNECTION_DROPPED" };
       return await nousDbErrorText(client, error, args.sql, text, timeoutMs);
     } finally {
+      client.off("error", drop);
       // Destroyed, never pooled again: the rollback ends the transaction with it.
       client.release(true);
     }
@@ -735,11 +782,12 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
       const late = new Promise<string>((resolve) => { timer = setTimeout(resolve, deps.columnsWaitMs ?? COLUMNS_WAIT_MS, ""); timer.unref(); });
       return Promise.race([columns, late]).finally(() => clearTimeout(timer));
     },
-    async query(args: NousDbArgs): Promise<string> {
+    /** onCorrected hears the query Space corrected and ran, so callers never parse the answer text (Φ1.1 12). */
+    async query(args: NousDbArgs, onCorrected?: (corrected: { code: string; query: string }) => void): Promise<string> {
       let first = await read(args);
       // Slice 12 (57014 ×3 in 7 d to 14/11): a timeout whose plan names no slow scan waited on a lock or a busy server, so it runs once more;
       // a slow plan's timeout would only time out again.
-      const transient = /\(code 57014\)/.test(first.error ?? "") && !first.error!.includes("Where the time goes");
+      const transient = first.code === "57014" && !first.slowPlan;
       if (transient) first = await read(args);
       let out = first.out === undefined || !transient ? first.out : `(The first run hit the ${timeoutMs / 1_000} s limit with no slow plan; run once more it answered.)\n${first.out}`;
       if (out === undefined) {
@@ -760,9 +808,10 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
         // R51-1 (3/11 13:33 UTC: marketing_posts ran as marketing_copilot_posts and failed on "account"; Nous saw only the first error and
         // failed on account 2 minutes later): a corrected run that fails too answers with what is still wrong in it, then the first error.
         if (retry?.out === undefined && retry?.error) {
-          throw new Error(redactMemoryText(`${retry.error}\n(Space corrected your query and ran: ${ran}\nPostgreSQL first said: ${first.error!.replace(/^Postgres: /, "")})\nFix what is still wrong in the corrected query.`));
+          throw dbFailed(redactMemoryText(`${retry.error}\n(Space corrected your query and ran: ${ran}\nPostgreSQL first said: ${first.error!.replace(/^Postgres: /, "")})\nFix what is still wrong in the corrected query.`), retry.code ?? first.code, retry.guess ?? first.guess, retry.hint);
         }
-        if (retry?.out === undefined) throw new Error(redactMemoryText(first.error!));
+        if (retry?.out === undefined) throw dbFailed(redactMemoryText(first.error!), first.code, first.guess, first.hint);
+        onCorrected?.({ code: first.code ?? first.corrected?.code ?? "other", query: ran });
         out = `Corrected and run: ${ran}\n(PostgreSQL first said: ${first.error!.split("\n")[0]!.replace(/^Postgres: /, "")})\n${retry.out}`;
       }
       const start = Math.min(args.offset ?? 0, out.length);

@@ -79,6 +79,13 @@ case "$runtime_name" in
     command_name="copilot"
     export COPILOT_HOME="$state_root"
     ;;
+  qoder)
+    command_name="qodercli"
+    ;;
+  droid)
+    command_name="droid"
+    export FACTORY_DROID_AUTO_UPDATE_ENABLED=false
+    ;;
   *)
     echo "Unsupported SpaceApp CLI wrapper." >&2
     exit 64
@@ -92,6 +99,29 @@ fi
 ensure_runtime_dirs() {
   mkdir -p "$HOME" "$TMPDIR" "$credential_root"
   chmod 0700 "$HOME" "$TMPDIR" "$credential_root"
+  # The image pins Gemini and run-spaceapp releases update it: its in-place self-update cannot succeed here and showed
+  # "Automatic update failed" in the pane (1.2.7 macOS lab). Merge the setting; the user's other settings stay.
+  if [ "$runtime_name" = gemini ]; then
+    node -e '
+      const fs = require("node:fs"), file = process.argv[1];
+      const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+      const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+      let settings = {};
+      if (existing) {
+        if (!existing.isFile()) process.exit(0);
+        try { settings = JSON.parse(fs.readFileSync(file, "utf8")); } catch { process.exit(0); }
+        if (!object(settings) || (settings.general !== undefined && !object(settings.general))) process.exit(0);
+        if (settings.general?.enableAutoUpdate === false) process.exit(0);
+      }
+      settings.general = { ...settings.general, enableAutoUpdate: false };
+      fs.mkdirSync(require("node:path").dirname(file), { recursive: true });
+      const temp = `${file}.${require("node:crypto").randomUUID()}.tmp`;
+      try {
+        fs.writeFileSync(temp, JSON.stringify(settings, null, 2) + "\n", { flag: "wx" });
+        fs.renameSync(temp, file);
+      } finally { fs.rmSync(temp, { force: true }); }
+    ' "$state_root/.gemini/settings.json" || true
+  fi
 }
 
 credential_ready() {
@@ -111,9 +141,15 @@ credential_ready() {
   esac
 }
 
+provider_executable() {
+  local path
+  path="$(command -v "$command_name")" && [ -f "$path" ] && [ -x "$path" ]
+}
+
 ensure_optional_provider() {
-  export PATH="/var/lib/spaceapp-cli/vendor/$runtime_name/node_modules/.bin:/var/lib/spaceapp-cli/vendor/$runtime_name:$PATH"
-  if [ "$runtime_name" != "opencode" ] && ! command -v "$command_name" >/dev/null 2>&1; then
+  local vendor="/var/lib/spaceapp-cli/vendor/$runtime_name"
+  export PATH="$vendor/node_modules/.bin:$vendor:$PATH"
+  if [ "$runtime_name" != "opencode" ] && { ! provider_executable || [ -e "$vendor/.install-incomplete" ]; }; then
     node /app/deploy/docker/provider-install.mjs "$runtime_name"
   fi
 }
@@ -128,7 +164,8 @@ case "${1:-}" in
     exit 1
     ;;
   credential-observation)
-    credential_ready || exit 1
+    # Not signed in yet is an answer, not a failure: the API opens a CLI's login only after one (cli-terminal.ts).
+    credential_ready || { printf 'OBSERVATION:MISSING\n'; exit 0; }
     printf 'OBSERVATION:%s\n' \
       "$(printf '%s' "$runtime_name:ready" | sha256sum | cut -d ' ' -f 1)"
     exit 0
@@ -137,7 +174,11 @@ case "${1:-}" in
     credential_ready || exit 1
     if [ "$runtime_name" = "opencode" ]; then
       ensure_runtime_dirs
-      node /app/deploy/docker/opencode-first-run.mjs
+      status=0
+      node /app/deploy/docker/opencode-first-run.mjs || status=$?
+      # 75 is opencode-first-run.mjs's QUOTA_EXIT_CODE.
+      if [ "$status" -eq 75 ]; then printf 'SPACE_OPENCODE_QUOTA_LIMITED\n'; exit 0; fi
+      [ "$status" -eq 0 ] || exit "$status"
     fi
     printf '%s\n' "SPACE_$(printf '%s' "$runtime_name" | tr '[:lower:]' '[:upper:]')_OK"
     exit 0
@@ -243,25 +284,32 @@ if [ "$runtime_name" = "opencode" ]; then
        fi ;;
   esac
 fi
-if ! command -v "$command_name" >/dev/null 2>&1; then
+if ! provider_executable; then
   echo "$runtime_name could not be installed. Run spaceapp doctor for help." >&2
   exit 69
 fi
 
 if [ "$opencode_pane" = 1 ]; then
   server_url=""
+  session_id=""
   while IFS='=' read -r key value; do
     case "$key" in
       OPENCODE_SERVER_URL) server_url="$value" ;;
       OPENCODE_SERVER_USERNAME) export OPENCODE_SERVER_USERNAME="$value" ;;
       OPENCODE_SERVER_PASSWORD) export OPENCODE_SERVER_PASSWORD="$value" ;;
+      OPENCODE_SESSION_ID) session_id="$value" ;;
     esac
-  done < <(node /app/deploy/docker/opencode-shared-server.mjs || true)
+  done < <(node /app/deploy/docker/opencode-shared-server.mjs "$PWD" "$$" "${1:-}" || true)
   if [ -z "$server_url" ]; then
     echo "SpaceApp could not start OpenCode. Reopen this pane; run spaceapp doctor if it keeps failing." >&2
     exit 69
   fi
-  set -- --server "$server_url" "$@" "$PWD"
+  # The pane opens its own session (fresh, or the latest one for --continue), which the core's model picker controls.
+  if [ -n "$session_id" ]; then
+    set -- --server "$server_url" --session "$session_id" "$PWD"
+  else
+    set -- --server "$server_url" "$@" "$PWD"
+  fi
 fi
 
 exec "$command_name" "$@"

@@ -45,7 +45,7 @@ type ServiceId = keyof typeof SERVICES;
 const iso = (stamp?: string) => /^@\d+$/.test(stamp ?? "") ? new Date(Number(stamp!.slice(1)) * 1000).toISOString() : null;
 
 class OpRefusal extends Error {
-  constructor(readonly statusCode: number, readonly code: string, message: string) { super(message); }
+  constructor(readonly statusCode: number, readonly code: string, message: string, readonly details?: { sessions: number }) { super(message); }
 }
 
 export function registerServerOpsRoutes(app: FastifyInstance, deps: {
@@ -81,7 +81,7 @@ export function registerServerOpsRoutes(app: FastifyInstance, deps: {
         await recordAudit(store, request, { action: `server_ops.${action}`, targetType: "server", targetId: action, metadata: { status: body.status, service: body.service } });
         return reply.code(code).send(body);
       } catch (error) {
-        if (error instanceof OpRefusal) return sendApiError(reply, error.statusCode, error.code, error.message);
+        if (error instanceof OpRefusal) return sendApiError(reply, error.statusCode, error.code, error.message, error.details);
         request.log.error({ err: error }, `Server operation ${action} failed`);
         return sendApiError(reply, 502, "OPERATION_FAILED", `${action} failed; the API log has the cause.`);
       }
@@ -107,7 +107,7 @@ export function registerServerOpsRoutes(app: FastifyInstance, deps: {
   app.post("/api/admin/server-ops/deploy-remotes", routeOptions,
     startUnit("deploy-remotes", DEPLOY_REMOTES_UNIT, "Pushing verified main to GitHub and Gitea."));
   app.post("/api/admin/server-ops/clean-worktrees", routeOptions, operation("clean-worktrees", async () => {
-    const cwds = (await Promise.all((await store.listRooms()).map((room) => store.listPanes(room.id, false)))).flat()
+    const cwds = (await Promise.all((await store.listRooms()).map((room) => store.listPanes(room.id, false, true)))).flat()
       .map((pane) => pane.cwd).filter((cwd): cwd is string => Boolean(cwd));
     const result = await runner.cleanWorktrees(cwds);
     return { code: 200, body: { status: "DONE", message: `Removed ${result.cleaned.length} worktrees, kept ${result.preserved.length}.`, ...result } };
@@ -126,8 +126,9 @@ export function registerServerOpsRoutes(app: FastifyInstance, deps: {
     }
     for (const guard of service.guards) {
       await runner.run(process.execPath, [guard[0], "assert-restart-safe", "--timeout-ms", "5000", ...guard.slice(1), ...open]).catch((error: { stderr?: string }) => {
-        const count = /"activeSessionCount":(\d+)/.exec(String(error.stderr ?? ""))?.[1];
-        throw new OpRefusal(409, "HOST_BUSY", count ? `Not restarted: ${count} sessions are running on it.` : "Not restarted: the host's restart guard refused.");
+        let count: number | undefined;
+        try { count = (JSON.parse(String(error.stderr ?? "").trim().split("\n").at(-1)!) as { activeSessionCount?: number }).activeSessionCount; } catch { /* the guard failed before its JSON line */ }
+        throw new OpRefusal(409, "HOST_BUSY", count ? `Not restarted: ${count} sessions are running on it.` : "Not restarted: the host's restart guard refused.", count ? { sessions: count } : undefined);
       });
     }
     for (const unit of service.units) await runner.run(SUDO[0], [...SUDO.slice(1), "restart", unit]);

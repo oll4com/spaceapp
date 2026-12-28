@@ -7,8 +7,7 @@ import { AppDevicesManager } from "./AppDevicesManager.js";
 import { InstanceLinksManager } from "./InstanceLinksManager.js";
 import { ApiTokensManager } from "./ApiTokensManager.js";
 import { MobileAppManager } from "./MobileAppManager.js";
-import { SettingsLabel } from "../settings/SettingsLabel.js";
-import { InfoTip } from "../ui-controls/InfoTip.js";
+import { SettingsFold, SettingsLabel } from "../settings/SettingsLabel.js";
 import { useUiText } from "../ui-language/ui-language.js";
 
 export function maskEmail(email: string): string {
@@ -48,7 +47,6 @@ export function GoogleAccountSettingsCard({ auth, onAuthRefresh }: GoogleAccount
   const [success, setSuccess] = useState<string | null>(null);
   const [configClientId, setConfigClientId] = useState("");
   const [configClientSecret, setConfigClientSecret] = useState("");
-  const [showConfig, setShowConfig] = useState(false);
   const [showFullEmail, setShowFullEmail] = useState(false);
   const t = useUiText();
 
@@ -69,7 +67,7 @@ export function GoogleAccountSettingsCard({ auth, onAuthRefresh }: GoogleAccount
       await api.configureGoogleOAuth({ clientId: configClientId.trim(), clientSecret: configClientSecret.trim() });
       await onAuthRefresh();
       setSuccess("Google OAuth configured successfully! You can now link your Google account.");
-      setShowConfig(false);
+      setConfigClientSecret("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to configure Google OAuth");
     } finally {
@@ -79,45 +77,20 @@ export function GoogleAccountSettingsCard({ auth, onAuthRefresh }: GoogleAccount
 
   return (
     <section className="agent-settings-card settings-flat-card google-account-card" aria-label="Google account linking">
-      <div className="agent-settings-section-title settings-flat-heading">
-        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0 }}>
-          <path
-            fill="#4285F4"
-            d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-          />
-          <path
-            fill="#34A853"
-            d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-          />
-          <path
-            fill="#FBBC05"
-            d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-          />
-          <path
-            fill="#EA4335"
-            d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-          />
-        </svg>
-        <span>
-          <strong>Sign in with Google</strong>
-          <small>{isLinked ? "Connected to Google" : "Not connected"}</small>
-        </span>
-      </div>
-
       <div className="settings-flat-row" style={{ alignItems: "center", gridTemplateColumns: "1fr auto" }}>
         <SettingsLabel label="Signed in as" help="The Space user of this session and its role. The eye shows the full email.">
           <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
             <span data-sensitive-masked="manual">
               {user?.email
                 ? (showFullEmail ? user.email : maskEmail(user.email))
-                : (user?.id ?? "Current session")}
+                : (user?.id ?? t("Current session"))}
             </span>
             {user?.email ? (
               <button
                 type="button"
                 onClick={() => setShowFullEmail(!showFullEmail)}
-                aria-label={showFullEmail ? "Hide email" : "Show full email"}
-                title={showFullEmail ? "Hide email" : "Show full email"}
+                aria-label={t(showFullEmail ? "Hide email" : "Show full email")}
+                title={t(showFullEmail ? "Hide email" : "Show full email")}
                 style={{
                   background: "none",
                   border: "none",
@@ -193,7 +166,7 @@ export function GoogleAccountSettingsCard({ auth, onAuthRefresh }: GoogleAccount
                 Google ID {user?.googleId ? `${user.googleId.slice(0, 4)}••••${user.googleId.slice(-4)}` : ""}
               </span>
             )
-            : googleAuthEnabled ? null : "Google sign-in is not turned on for this Space yet."}
+            : googleAuthEnabled ? null : t("Google sign-in is not turned on for this Space yet.")}
         </SettingsLabel>
       </div>
 
@@ -218,7 +191,7 @@ export function GoogleAccountSettingsCard({ auth, onAuthRefresh }: GoogleAccount
               pointerEvents: googleAuthEnabled ? "auto" : "none",
               cursor: googleAuthEnabled ? "pointer" : "not-allowed"
             }}
-            title={googleAuthEnabled ? "Choose a Google account to link" : "Google Auth is disabled"}
+            title={t(googleAuthEnabled ? "Choose a Google account to link" : "Google Auth is disabled")}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -238,97 +211,30 @@ export function GoogleAccountSettingsCard({ auth, onAuthRefresh }: GoogleAccount
                 d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
               />
             </svg>
-            <span>Connect Google Account</span>
+            <span>{t("Connect Google Account")}</span>
           </a>
         </div>
       )}
 
       {user?.role === "ADMIN" ? (
-        <div>
-          <div className="settings-flat-actions">
-            <button
-              type="button"
-              className="button"
-              onClick={() => setShowConfig(!showConfig)}
-              style={{
-                fontSize: "0.78rem",
-                padding: "0.3rem 0.6rem",
-                background: "transparent",
-                color: "var(--room-text-secondary, #9ca3af)",
-                border: "1px dashed rgba(255, 255, 255, 0.15)",
-                cursor: "pointer"
-              }}
-            >
-              {showConfig ? "Hide Google OAuth Config" : (googleAuthEnabled ? "Update Google OAuth Credentials" : "Configure Google OAuth (Admin)")}
-            </button>
-            <InfoTip text={t("The OAuth client Space uses for Sign in with Google. Set it once from your Google Cloud project; update it only when you replace that client.")}
-              label={t("About {label}", { label: t("Google OAuth") })} />
-          </div>
-
-          {showConfig ? (
-            <form onSubmit={handleConfigureGoogle} style={{ marginTop: "0.6rem", display: "grid", gap: "0.5rem" }}>
-              <div style={{ display: "grid", gap: "0.25rem" }}>
-                <label style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--room-text-secondary, #9ca3af)" }}>
-                  Google OAuth Client ID
-                </label>
-                <input
-                  type="text"
-                  value={configClientId}
-                  onChange={(e) => setConfigClientId(e.target.value)}
-                  placeholder="e.g. 123456789.apps.googleusercontent.com"
-                  style={{
-                    padding: "0.4rem 0.6rem",
-                    borderRadius: "4px",
-                    background: "var(--room-input-bg, rgba(0, 0, 0, 0.3))",
-                    border: "1px solid var(--room-border, rgba(255, 255, 255, 0.12))",
-                    color: "inherit",
-                    fontSize: "0.82rem"
-                  }}
-                />
-              </div>
-
-              <div style={{ display: "grid", gap: "0.25rem" }}>
-                <label style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--room-text-secondary, #9ca3af)" }}>
-                  Google OAuth Client Secret
-                </label>
-                <input
-                  type="password"
-                  value={configClientSecret}
-                  onChange={(e) => setConfigClientSecret(e.target.value)}
-                  placeholder="e.g. GOCSPX-xxxxxxxxxxxx"
-                  style={{
-                    padding: "0.4rem 0.6rem",
-                    borderRadius: "4px",
-                    background: "var(--room-input-bg, rgba(0, 0, 0, 0.3))",
-                    border: "1px solid var(--room-border, rgba(255, 255, 255, 0.12))",
-                    color: "inherit",
-                    fontSize: "0.82rem"
-                  }}
-                />
-              </div>
-
-              <div className="settings-flat-actions">
-                <button
-                  type="submit"
-                  className="button"
-                  disabled={pending || !configClientId || !configClientSecret}
-                  style={{
-                    padding: "0.4rem 0.8rem",
-                    fontSize: "0.8rem",
-                    fontWeight: 600,
-                    borderRadius: "4px",
-                    background: "#3b82f6",
-                    color: "#ffffff",
-                    border: "none",
-                    cursor: pending || !configClientId || !configClientSecret ? "not-allowed" : "pointer"
-                  }}
-                >
-                  {pending ? "Saving..." : "Save & Enable Google SSO"}
-                </button>
-              </div>
-            </form>
-          ) : null}
-        </div>
+        <SettingsFold label="Google OAuth" help="The OAuth client Space uses for Sign in with Google. Set it once from your Google Cloud project; update it only when you replace that client."
+          state={t(googleAuthEnabled ? "Set up" : "Not set up")}>
+          <form onSubmit={handleConfigureGoogle}>
+            <label className="settings-flat-row">
+              <SettingsLabel label="Google OAuth Client ID" help="From your Google Cloud project, under APIs & Services → Credentials." />
+              <input type="text" value={configClientId} onChange={(e) => setConfigClientId(e.target.value)} placeholder="123456789.apps.googleusercontent.com" />
+            </label>
+            <label className="settings-flat-row">
+              <SettingsLabel label="Google OAuth Client Secret" help="The secret Google shows for the same client." />
+              <input type="password" value={configClientSecret} onChange={(e) => setConfigClientSecret(e.target.value)} placeholder="GOCSPX-xxxxxxxxxxxx" />
+            </label>
+            <div className="settings-flat-actions">
+              <button type="submit" className="button" disabled={pending || !configClientId || !configClientSecret}>
+                {t(pending ? "Saving..." : "Save & Enable Google SSO")}
+              </button>
+            </div>
+          </form>
+        </SettingsFold>
       ) : null}
 
       <GoogleAccountsManager enabled={googleAuthEnabled} onAuthRefresh={onAuthRefresh} />
@@ -339,15 +245,15 @@ export function GoogleAccountSettingsCard({ auth, onAuthRefresh }: GoogleAccount
 
       {error ? (
         <div className="validation-result bad" role="alert" style={{ marginTop: "0.5rem" }}>
-          <strong>Couldn't save</strong>
-          <small>{error}</small>
+          <strong>{t("Couldn't save")}</strong>
+          <small>{t(error)}</small>
         </div>
       ) : null}
 
       {success ? (
         <div className="validation-result ok" role="status" style={{ marginTop: "0.5rem" }}>
-          <strong>Saved</strong>
-          <small>{success}</small>
+          <strong>{t("Saved")}</strong>
+          <small>{t(success)}</small>
         </div>
       ) : null}
 

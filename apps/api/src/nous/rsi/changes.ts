@@ -75,13 +75,26 @@ export function changeVerdict(before: NousChangeCounts, after: NousChangeCounts)
 }
 
 /**
+ * Whether a NO_EFFECT verdict says the fix did not lower its cause: only when the week before had enough mistakes that none after would
+ * read KEPT (14/12 q-20261207-021232-019e: 1 before, 4 from other causes after, reopened as a fifth failed fix of space_ask_operator).
+ */
+export const couldReadKept = (before: NousChangeCounts, after: NousChangeCounts): boolean => {
+  const share = after.turns / (before.turns + after.turns);
+  return before.count * share / (1 - share) >= 4;
+};
+const notLoweredVerdict = (verdict: NousChangeVerdict, before: NousChangeCounts, after: NousChangeCounts): boolean =>
+  verdict === "WORSE" || (verdict === "NO_EFFECT" && couldReadKept(before, after));
+
+/**
  * A lesson is a change too (plan step 5): one row per text it ever had (`<key>@<when written>`), measured like a fix by the tools it
  * names. This replaces ACE's per-turn helpful/harmful marks: a lesson is recalled exactly when its tool is about to be used, so a
  * mark per turn would count the hard turns against it; the rate of that tool's mistakes before and after the lesson does not.
  * A user skill (`skills-<name>`, plan clipboard:lIJvTm_bz0ck step Δ7) is measured the same way, by the tools its steps name.
+ * 22/12 (40 of a week's lessons UNMEASURED): a text with no metric is a note, not an improvement, and gets no row; review.ts counts it.
  */
 export const lessonChanges = (notes: NousNote[]): Array<Pick<NousChange, "kind" | "ref" | "cause" | "metric" | "deployedAt">> =>
-  notes.filter((note) => /^lessons(?:-|$)|^skills-/.test(note.key)).map((note) => ({ kind: "LESSON" as const, ref: `${note.key}@${note.updatedAt}`, cause: note.key, metric: lineMetric(note.text), deployedAt: note.updatedAt }));
+  // format: id-prefix
+  notes.filter((note) => /^lessons(?:-|$)|^skills-/.test(note.key) && lineMetric(note.text)).map((note) => ({ kind: "LESSON" as const, ref: `${note.key}@${note.updatedAt}`, cause: note.key, metric: lineMetric(note.text), deployedAt: note.updatedAt }));
 
 /** Plan step 9: a module text that runs is a change too, measured by the misses of Nous's own live predictions a week each side of it. */
 export const NOUS_PREDICTIONS_METRIC = "predictions";
@@ -153,7 +166,7 @@ export function createNousChanges(deps: NousChangesDeps) {
         if (await deps.repository.add(row) && before && at + NOUS_CHANGE_WINDOW_MS <= now()) due.push(row);
       }
       // Judged again from the stored counts: a verdict stored under an older rule (28/11 1 then 0 read NO_EFFECT) is no earlier failure.
-      const failed = rows.filter((row) => row.kind === "CODE" && row.before && row.after && ["NO_EFFECT", "WORSE"].includes(changeVerdict(row.before, row.after)));
+      const failed = rows.filter((row) => row.kind === "CODE" && row.before && row.after && notLoweredVerdict(changeVerdict(row.before, row.after), row.before, row.after));
       for (const row of due) {
         const at = Date.parse(row.deployedAt);
         const after = await count(row.metric!, at, at + NOUS_CHANGE_WINDOW_MS);
@@ -163,7 +176,7 @@ export function createNousChanges(deps: NousChangesDeps) {
         // One NO_EFFECT is mostly small counts: the review names it and Nous judges (rsi/review.ts). WORSE, or a second fix of the same
         // metric that did not lower it, is the clear case (plan steps 10 and 11).
         // UNMEASURED (no turns on a side) is no evidence either way: 90 lines of "0 in 0 turns" went back to the panes on 28/11.
-        const notLowered = row.kind === "CODE" && (verdict === "NO_EFFECT" || verdict === "WORSE");
+        const notLowered = row.kind === "CODE" && notLoweredVerdict(verdict, row.before!, after);
         const earlier = notLowered ? failed.filter((item) => item.metric === row.metric && item.ref !== row.ref) : [];
         if (notLowered) failed.push(row);
         // Once per ref and metric: a ledger that forgets its rows (in-memory, tests on the real paths) re-judged 4539 and appended it 115 times 8-10/12.

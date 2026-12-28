@@ -7,23 +7,12 @@ import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("ConfigurationMigrationCard", () => {
-  it("renders export and import sections with default mode", () => {
+  it("renders the export and import sections with the secret switches off", () => {
     render(<ConfigurationMigrationCard canManageInstallation />);
 
     expect(screen.getByText("Save a backup")).toBeDefined();
     expect(screen.getByText("Restore from a backup")).toBeDefined();
     expect(screen.getByText("Download backup file")).toBeDefined();
-
-    const replaceRadio = screen.getByRole("radio", { name: /Replace/i }) as HTMLInputElement;
-    const mergeRadio = screen.getByRole("radio", { name: /Merge/i }) as HTMLInputElement;
-
-    // Merge is the default; Replace deletes and must be chosen (Record Retention Invariant).
-    expect(replaceRadio.checked).toBe(false);
-    expect(mergeRadio.checked).toBe(true);
-
-    fireEvent.click(replaceRadio);
-    expect(replaceRadio.checked).toBe(true);
-    expect(mergeRadio.checked).toBe(false);
 
     const apiKeysSwitch = screen.getByRole("switch", { name: /Include Provider API Keys/i }) as HTMLInputElement;
     const credsSwitch = screen.getByRole("switch", { name: /Include CLI logins/i }) as HTMLInputElement;
@@ -98,13 +87,16 @@ describe("ConfigurationMigrationCard", () => {
     const file = Object.assign(new File([json], "backup.spaceapp", { type: "application/json" }), { text: async () => json });
     fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [file] } });
 
+    // Merge is the default; Replace deletes and must be chosen (Record Retention Invariant).
+    expect((await screen.findByRole("radio", { name: /Merge/i }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: /Replace/i }) as HTMLInputElement).checked).toBe(false);
     fireEvent.click(await screen.findByRole("button", { name: /Apply & Import \(MERGE\)/ }));
     await waitFor(() => expect(importConfiguration).toHaveBeenCalledTimes(1));
     expect(importConfiguration.mock.calls[0]![0]).toMatchObject({ mode: "merge" });
     expect(importConfiguration.mock.calls[0]![0]).not.toHaveProperty("confirmReplace");
 
     fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [file] } });
-    fireEvent.click(screen.getByRole("radio", { name: /Replace/i }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Replace/i }));
     fireEvent.click(await screen.findByRole("button", { name: /Apply & Import \(REPLACE\)/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     expect(importConfiguration).toHaveBeenCalledTimes(1);

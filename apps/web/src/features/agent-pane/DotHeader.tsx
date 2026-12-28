@@ -40,8 +40,8 @@ function usePopupMenu(triggerRef: RefObject<HTMLButtonElement | null>, menuRef: 
       if (event.target instanceof Node && (menuRef.current?.contains(event.target) || triggerRef.current?.contains(event.target))) return;
       setOpen(false);
     };
-    document.addEventListener("pointerdown", dismissOutside);
-    return () => document.removeEventListener("pointerdown", dismissOutside);
+    document.addEventListener("pointerdown", dismissOutside, true);
+    return () => document.removeEventListener("pointerdown", dismissOutside, true);
   }, [open, menuRef, triggerRef]);
   function close() { setOpen(false); triggerRef.current?.focus(); }
   return { open, setOpen, close };

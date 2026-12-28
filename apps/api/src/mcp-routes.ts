@@ -56,7 +56,7 @@ export function registerMcpRoutes(app: FastifyInstance, options: {
     const backends = usage.backends as Array<{ id?: unknown; stale?: unknown }>;
     return {
       backendCount: backends.length,
-      staleIds: backends.filter((backend) => backend?.stale === true).map((backend) => String(backend.id)).slice(0, 50),
+      staleIds: backends.filter((backend) => backend?.stale === true).map((backend) => String(backend.id)),
       checkedAt: typeof usage.generatedAt === "string" ? usage.generatedAt : null
     };
   };

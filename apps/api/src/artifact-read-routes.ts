@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import type { FileHandle } from "node:fs/promises";
+import { parse } from "node:path";
 import { z } from "zod";
 import { idSchema, isAgentFileArtifact, listArtifactsQuerySchema } from "@space/contracts";
 import { SpaceNotFoundError, type SpaceStore } from "@space/runtime";
@@ -10,6 +11,7 @@ import { agentFilePreviewKind, readAgentFileTextPreview, renderAgentFileDocxPrev
 import { sendApiError } from "./http-errors.js";
 import { classifyAttachment, readBufferText } from "./attachment-readers.js";
 import { imageDimensions, readPngText } from "./design/images.js";
+import { imageThumbnail } from "./image-thumbnail.js";
 
 const idParamSchema = z.object({ id: idSchema });
 
@@ -69,8 +71,9 @@ export function registerArtifactReadRoutes(app: FastifyInstance, options: {
       const fileStat = await handle.stat();
       const filename = artifactFilename(artifact);
       applyFileResponsePolicy(reply, artifact.mimeType, filename);
-      // An artifact's bytes never change: images (CLI photo thumbnails and viewer) reuse the browser cache.
-      if (artifact.mimeType.toLowerCase().startsWith("image/")) {
+      // An artifact's bytes never change: images (CLI photo thumbnails and viewer) and the Media dock's video tiles (PROBLEMS Π6: 153 ranges, 124 MB) reuse the browser cache.
+      // format: mime
+      if (/^(image|video|audio)\//i.test(artifact.mimeType)) {
         reply.header("cache-control", "private, max-age=86400, stale-while-revalidate=604800");
       }
       // A player scrubs a video or a track with byte ranges (the Video pane's Studio and Library).
@@ -135,9 +138,18 @@ export function registerArtifactReadRoutes(app: FastifyInstance, options: {
     const handle = await openWorkspacePath(artifactRoot, filePath);
     let streaming = false;
     try {
+      const previewKind = agentFilePreviewKind(artifact);
+      // The opened file as a path another process or library reads, never the name resolved a second time.
+      const openedPath = `/proc/${process.pid}/fd/${handle.fd}`;
+      // The Files and Shared lists' tiles: a small JPEG or an error the tile shows as its icon, never the whole file.
+      if ((request.query as { thumb?: unknown }).thumb === "1") {
+        const thumbnail = previewKind === "IMAGE" ? await imageThumbnail(handle, openedPath, () => reply.raw.destroyed) : null;
+        if (!thumbnail) return sendApiError(reply, 422, "THUMBNAIL_UNAVAILABLE", "No thumbnail can be made of this file. Preview and download remain available.");
+        applyFileResponsePolicy(reply, "image/jpeg", `${parse(artifactFilename(artifact)).name}.jpg`);
+        return reply.header("cache-control", "private, max-age=86400, stale-while-revalidate=604800").send(thumbnail);
+      }
       const fileStat = await handle.stat();
       applyFileResponsePolicy(reply, artifact.mimeType, artifactFilename(artifact));
-      const previewKind = agentFilePreviewKind(artifact);
       if (previewKind === "IMAGE") {
         reply.header("cache-control", "private, max-age=86400, stale-while-revalidate=604800");
       } else {
@@ -169,7 +181,7 @@ export function registerArtifactReadRoutes(app: FastifyInstance, options: {
       }
       if (previewKind === "DOCX") {
         try {
-          const html = await renderAgentFileDocxPreview(`/proc/${process.pid}/fd/${handle.fd}`);
+          const html = await renderAgentFileDocxPreview(openedPath);
           reply
             .type("text/html; charset=utf-8")
             .header("content-disposition", "inline")

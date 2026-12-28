@@ -4,6 +4,8 @@ import type { ControlRepository } from "@space/db";
 import { SpaceConflictError, nowIso } from "@space/runtime";
 import { execGit } from "./worktrees/worktree-service.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { operatorOrder, type OperatorMessageRefs } from "./copilot-operator-order.js";
+import { OPERATOR_ORDER_ID } from "./signin-readback.js";
 
 /**
  * Release trains: one live release per product that every pane joins (operator decision 2026-10-15), so panes ship
@@ -19,6 +21,10 @@ const sha = z.string().trim().regex(/^[0-9a-f]{7,40}$/i, "a git commit hash");
 // lab: the captain records its lab run's proof for the exact candidate ("May publish after a green lab proof", 2026-10-28).
 // captain: Nous or the Room Agent names a new captain pane when the old one closed (1.2.0, 2026-11-10), never a pane for itself.
 export const releaseTrainOps = ["status", "open", "join", "leave", "candidate", "lab", "approve", "publishing", "published", "cancel", "captain"] as const;
+/** Operator plan wRch_ZXi5o9t A1: every Nous app APK passes the device-proof gate before it is published; the lab emulator public-host counts (nous_decision:9eba5a9de0db49ae901d328a, 15/12: tests never on the operator's phone). */
+export const REAL_PHONE_PRODUCTS = new Set(["nous-app", "nous-cloud"]);
+export const REAL_PHONE_CASES = ["signIn", "chat", "gmailConsent", "photo", "youtube", "notification", "decisionApproval", "firstAnswerUnder10s"] as const;
+type RealPhoneCase = typeof REAL_PHONE_CASES[number];
 const version = z.string().trim().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, "a version like 1.1.5");
 export const releaseLabProofSchema = z.object({
   acceptanceSha256: z.string().trim().regex(/^[0-9a-f]{64}$/i).describe("SHA-256 of the release/acceptance.json the lab run wrote for this candidate."),
@@ -29,7 +35,14 @@ export const releaseLabProofSchema = z.object({
   rollbackKeepsData: z.boolean().describe("Lab box upgraded from previousVersion to the candidate, data written, `run-spaceapp rollback` to previousVersion: the data is there and the app works (docs/agents/migrations-n1-compatible.md)."),
   warm: z.enum(["NONE", "APPROVED", "UNAPPROVED"]).describe("Warm changes since the last published version: none, all approved by the operator, or some not."),
   previousVersion: version.describe("The published version npm latest moves back to if this release must be rolled back."),
-  report: z.string().trim().max(400).optional().describe("Where the lab report lies.")
+  report: z.string().trim().max(400).optional().describe("Where the lab report lies."),
+  realPhone: z.object({
+    device: z.string().trim().min(2).max(120)
+      .describe("The device the gate ran on and its Android version: the lab emulator public-host or a physical phone."),
+    cases: z.object(Object.fromEntries(REAL_PHONE_CASES.map((name) => [name, z.union([z.boolean(), z.string().regex(OPERATOR_ORDER_ID)])])) as Record<RealPhoneCase, z.ZodUnion<[z.ZodBoolean, z.ZodString]>>).strict()
+      .describe("Each gate case PASS (true) on that device with this exact APK. A case the operator explicitly skipped: the id of their message to Nous that says so (nous_msg:...), never true."),
+    report: z.string().trim().min(1).max(400).describe("Where the report with its unpublished screenshots lies (agent-workspace/reports/...).")
+  }).strict().optional().describe("Nous app products: the device-proof gate (plan clipboard:wRch_ZXi5o9t A1, public-host counts); publishing waits for it.")
 }).strict();
 export type ReleaseLabProof = z.infer<typeof releaseLabProofSchema>;
 export const releaseTrainInputSchema = z.object({
@@ -38,7 +51,7 @@ export const releaseTrainInputSchema = z.object({
   version: version.optional(),
   commit: sha.optional(),
   sourceSha: sha.optional().describe("The commit the release candidate is built from (op candidate)."),
-  note: z.string().trim().max(300).optional(),
+  note: z.string().trim().optional(),
   lab: releaseLabProofSchema.optional().describe("op lab: the captain's lab proof for the candidate named by sourceSha.")
 }).strict();
 export type ReleaseTrainInput = z.infer<typeof releaseTrainInputSchema>;
@@ -61,7 +74,8 @@ export interface ReleaseTrain {
 }
 
 /** Who asks: the Room Agent or the operator name any pane; a pane acting for itself may not run the captain's steps. */
-export interface ReleaseTrainActor { roomId: string; pane: ReleaseTrainPane | null; paneSelf: boolean; /** The operator approved it in a Nous decision. */ operatorApproved?: boolean }
+export interface ReleaseTrainActor { roomId: string; pane: ReleaseTrainPane | null; paneSelf: boolean; /** The operator approved it in a Nous decision. */ operatorApproved?: boolean;
+  /** Op lab: whose messages may skip a device-proof case; without it no skip counts. */ orders?: { owner: string; messages: OperatorMessageRefs } }
 
 export function isLiveTrain(train: ReleaseTrain): boolean {
   return LIVE.has(train.status);
@@ -118,6 +132,9 @@ export async function changeReleaseTrain(repo: ControlRepository, input: Release
         if (!by.paneSelf || by.pane?.paneId !== live.captain.paneId) throw new SpaceConflictError(`Only the captain pane (${live.captain.name}) records the lab proof, from its own lab run.`);
         if (!live.sourceSha || input.sourceSha?.toLowerCase() !== live.sourceSha) throw new SpaceConflictError("The lab proof must name the current candidate's sourceSha exactly.");
         if (!input.lab) throw new SpaceConflictError("Give the lab proof (lab: acceptanceSha256, allCasesPass, freshInstall, ciGreen, versionVerified, rollbackKeepsData, warm, previousVersion).");
+        for (const order of new Set(Object.values(input.lab.realPhone?.cases ?? {}))) {
+          if (typeof order === "string") await operatorOrder(by.orders?.messages, by.orders?.owner ?? "", order);
+        }
         next.lab = { ...input.lab, acceptanceSha256: input.lab.acceptanceSha256.toLowerCase(), sourceSha: live.sourceSha, recordedAt: at, by: by.pane!.name };
       } else if (op === "approve") {
         if (!by.operatorApproved) throw new SpaceConflictError("Only the operator approves a release, through Nous (a RELEASE decision in the Nous dock).");
@@ -127,6 +144,12 @@ export async function changeReleaseTrain(repo: ControlRepository, input: Release
       } else if (op === "publishing") {
         if (!live.sourceSha) throw new SpaceConflictError("Record the candidate (op candidate with sourceSha) before publishing.");
         if (live.approvedSha !== live.sourceSha) throw new SpaceConflictError(`The operator has not approved ${product} ${live.version} at ${live.sourceSha.slice(0, 10)}: ask Nous to bring the release to the operator.`);
+        if (REAL_PHONE_PRODUCTS.has(product)) {
+          const phone = live.lab?.sourceSha === live.sourceSha ? live.lab.realPhone : undefined;
+          const failed = phone ? REAL_PHONE_CASES.filter((name) => !phone.cases[name]) : [];
+          if (!phone || failed.length) throw new SpaceConflictError(phone ? `The device-proof gate failed on ${phone.device}: ${failed.join(", ")}. Fix it and run the gate again on a new candidate.`
+            : `${product} ${live.version} at ${live.sourceSha.slice(0, 10)} has no device-proof gate yet: record lab.realPhone (${REAL_PHONE_CASES.join(", ")}) from the lab emulator public-host before publishing.`);
+        }
         next.status = "PUBLISHING";
       } else {
         next.status = op === "published" ? "PUBLISHED" : "CANCELLED";
@@ -177,6 +200,14 @@ export const spaceRepoContains: Contains = cachedContains(async (commit, ref) =>
   return result?.code === 0 ? true : result?.code === 1 ? false : null;
 }, spaceRefKey);
 
+function phoneLine(product: string, phone: ReleaseLabProof["realPhone"]): string {
+  if (!phone) return REAL_PHONE_PRODUCTS.has(product) ? ", device-proof gate not run yet" : "";
+  const failed = REAL_PHONE_CASES.filter((name) => !phone.cases[name]);
+  const skipped = REAL_PHONE_CASES.filter((name) => typeof phone.cases[name] === "string").map((name) => `${name} (${phone.cases[name]})`);
+  return `, device proof ${phone.device}: ${failed.length ? `FAIL ${failed.join(", ")}` : skipped.length ? "every other case PASS" : "all cases PASS"}`
+    + (skipped.length ? `, SKIPPED by the operator ${skipped.join(", ")}` : "");
+}
+
 function yes(value: boolean | null): string {
   return value === null ? "unknown" : value ? "yes" : "no";
 }
@@ -191,7 +222,7 @@ export async function releaseTrainLines(trains: ReleaseTrain[], contains: Contai
     if (train.lab) {
       const lab = train.lab;
       lines.push(`  - Lab proof for ${lab.sourceSha.slice(0, 10)}${lab.sourceSha === train.sourceSha ? "" : " (an older candidate: does not count)"}: all cases PASS ${lab.allCasesPass ? "yes" : "no"}, fresh install ${lab.freshInstall ? "yes" : "no"}, `
-        + `CI green ${lab.ciGreen ? "yes" : "no"}, space-version verify ${lab.versionVerified ? "yes" : "no"}, rollback keeps data ${lab.rollbackKeepsData ? "yes" : "no"}, Warm ${lab.warm}, rollback to ${lab.previousVersion}; recorded by ${lab.by} at ${lab.recordedAt.slice(0, 16)} UTC.`);
+        + `CI green ${lab.ciGreen ? "yes" : "no"}, space-version verify ${lab.versionVerified ? "yes" : "no"}, rollback keeps data ${lab.rollbackKeepsData ? "yes" : "no"}, Warm ${lab.warm}, rollback to ${lab.previousVersion}${phoneLine(train.product, lab.realPhone)}; recorded by ${lab.by} at ${lab.recordedAt.slice(0, 16)} UTC.`);
     }
     for (const item of train.contributors) {
       const [inDev, inMain, inCandidate] = await Promise.all([contains(item.commit, "dev"), contains(item.commit, "main"),

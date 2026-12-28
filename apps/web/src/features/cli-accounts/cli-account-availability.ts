@@ -1,6 +1,7 @@
 import {
   antigravityAccountGroup,
   antigravityModelRequiresPaidPlan,
+  claudeModelFamily,
   isGatewayFreePlan,
   claudeSubscriptionAccounts,
   quotaLeftAtReset,
@@ -16,7 +17,9 @@ import {
   type CliAccountIdentity,
   type CodexUsageAccount,
   type CodexUsageAccountList,
+  type UiLanguage,
 } from "@space/contracts";
+import { uiText } from "../ui-language/ui-language.js";
 import type { SharedQuotaCache } from "../desktop-widgets/shared-quota-cache.js";
 import { antigravityMenuAccounts } from "./antigravity-menu-quota.js";
 import { availabilityLabel, bestAvailability, classifyQuota, formatUntil, quotaCapacity, type AvailabilityState } from "../toolbar-metrics/account-availability.js";
@@ -34,6 +37,14 @@ export type CliAccountRuntimeId = "cli:gemini" | "cli:claude" | "cli:copilot" | 
 export type CliAccountMenuRuntimeId = CliAccountRuntimeId | "cli:codex";
 export const CODEX_GATEWAY_PROFILE_ID = "space-gateway";
 export const CODEX_AZURE_PROFILE_ID = "space-gateway-azure";
+// One Azure resource or ChatGPT account of Space Gateway the Codex provider menu pins (operator 17/12); the API's codex-azure-profile.ts.
+// format: id-prefix
+const CODEX_PINNED_PROFILE = /^space-gateway-(azure|chatgpt)-[0-9a-f]{32}$/;
+const codexPinnedProfileId = (kind: "azure" | "chatgpt", accountId: string | undefined) =>
+  accountId && /^gw_account:[0-9a-f]{32}$/.test(accountId) ? `space-gateway-${kind}-${accountId.slice("gw_account:".length)}` : undefined;
+export const isCodexPinnedProfileId = (id: string | null | undefined) => CODEX_PINNED_PROFILE.test(id ?? "");
+/** The provider whose catalog and model memory a Codex profile uses: Azure for its resources, else Space Gateway. */
+export const codexModelProvider = (id: string) => id === CODEX_AZURE_PROFILE_ID || CODEX_PINNED_PROFILE.exec(id)?.[1] === "azure" ? CODEX_AZURE_PROFILE_ID : CODEX_GATEWAY_PROFILE_ID;
 // Antigravity's Space Gateway profile (the same id Claude and Copilot use).
 const GATEWAY_PROFILE_ID = CODEX_GATEWAY_PROFILE_ID;
 
@@ -44,7 +55,7 @@ export type AntigravityModelGroup = string;
 export function antigravityGroupLabel(id: string, displayName?: string | null): string {
   if (id === "gemini") return "Gemini";
   if (id === "claude") return "Claude · GPT";
-  return displayName?.replace(/\s+models?$/i, "").trim() || id;
+  return displayName?.trim() || id;
 }
 
 // The quota groups Google reports for the accounts, in its order: a group no account reports any more is not offered.
@@ -83,9 +94,10 @@ export function antigravityModelGroup(
   const named = groups.find((group) => group.id !== "gemini" && group.id !== "claude" && words(group.label).length > 0
     && words(group.label).every((word) => words(modelId).includes(word)));
   if (named) return named.id;
-  if (/argon|^gemini-(?:3(?:\.1)?-)?pro/i.test(modelId)) return "gemini-argon-wtu";
-  if (/gemini/i.test(modelId)) return "gemini";
-  if (/claude|sonnet|opus|haiku|gpt/i.test(modelId)) return "claude";
+  const id = modelId.toLowerCase();
+  if (id.includes("argon") || ["gemini-pro", "gemini-3-pro", "gemini-3.1-pro"].some((prefix) => id.startsWith(prefix))) return "gemini-argon-wtu";
+  if (id.includes("gemini")) return "gemini";
+  if (id.includes("claude") || id.includes("gpt") || claudeModelFamily(id)) return "claude";
   return null;
 }
 
@@ -117,11 +129,15 @@ export interface CliAccountAvailability {
   // Signed out on this profile while Space Gateway holds the account: picking it runs the pane through the Gateway on that account.
   heldByGateway?: boolean;
   windows: CliAccountQuotaWindow[];
+  // Blocked only: when it is usable again; the label says it in words.
+  backAt?: string | null;
 }
 
 // An account Space Gateway routes the CLI's requests to; the menu lists them under the gateway row.
 export interface CliAccountPoolMember {
   id: string;
+  // The Codex profile that pins this account, when Space Gateway reports its id.
+  profileId?: string;
   name: string;
   plan: string | null;
   availability: CliAccountAvailability;
@@ -152,18 +168,36 @@ function tightest(...values: Array<number | null | undefined>): number | null {
   return known.length ? Math.min(...known) : null;
 }
 
-// "in 3h 20m", "now" or "at Tue 10:00"; null when the time is unknown.
-const resetText = (until: string | null) => (!until ? null : until === "now" || until.startsWith("in ") ? until : `at ${until}`);
+// "in 3h 20m", "now" or "at Tue 10:00" (Greek has no "at"); null when the time is unknown.
+const resetText = (until: string | null, language: UiLanguage = "en") => (!until ? null : language === "el" || until === "now" || until.startsWith("in ") ? until : `at ${until}`);
 
 // With a clock, each window also says when it resets (tooltips); without one it stays short (the line under a name).
-function windowsSummary(windows: CliAccountQuotaWindow[], clock?: number): string {
+function windowsSummary(windows: CliAccountQuotaWindow[], clock?: number, language: UiLanguage = "en"): string {
   return windows
     .filter((window) => window.percent != null)
     .map((window) => {
-      const reset = clock === undefined ? null : resetText(formatUntil(window.resetAt, clock));
-      return `${window.label} ${percentText(window.percent!)}${reset ? ` (resets ${reset})` : ""}`;
+      const reset = clock === undefined ? null : resetText(formatUntil(window.resetAt, clock, undefined, language), language);
+      return `${uiText(language, window.label)} ${percentText(window.percent!)}${reset ? ` (${uiText(language, "resets {when}", { when: reset })})` : ""}`;
     })
     .join(" · ");
+}
+
+/** The line under an account's name: its quota windows; the label beside the name already says when a blocked one is back. */
+export function availabilityLine(availability: CliAccountAvailability, clock: number, language: UiLanguage = "en"): string {
+  return windowsSummary(availability.windows, availability.tone === "blocked" ? undefined : clock, language) || uiText(language, availability.description);
+}
+
+/** `label` in the interface language: a blocked account's return time is composed here, every other label is a fixed text. */
+export function availabilityStatus(availability: CliAccountAvailability, clock: number, language: UiLanguage): string {
+  const until = formatUntil(availability.backAt, clock, undefined, language);
+  return until && Date.parse(availability.backAt!) > clock ? uiText(language, "Back {when}", { when: until }) : uiText(language, availability.label);
+}
+
+/** `description` in the interface language: the status, then each window with its reset. */
+export function availabilitySummary(availability: CliAccountAvailability, clock: number, language: UiLanguage): string {
+  const windows = windowsSummary(availability.windows, clock, language);
+  return windows || availability.backAt || availability.percent != null
+    ? [availabilityStatus(availability, clock, language), windows].filter(Boolean).join(" · ") : uiText(language, availability.description);
 }
 
 function blocked(label: string, description: string, windows: CliAccountQuotaWindow[] = []): CliAccountAvailability {
@@ -205,7 +239,7 @@ function fromQuota(
       // A spent week says when it comes back, "Back Fri 13 Nov 06:00" (operator 8/11); the tooltip keeps "Week exhausted".
       const back = entry.availability.state === "exhausted" ? formatUntil(entry.availability.backAt, clock) : null;
       const text = back ? `${label} · back ${back}` : label;
-      return blocked(back ? `Back ${back}` : label, `Not available now · ${text}${summary ? ` · ${summary}` : ""}`, windows);
+      return { ...blocked(back ? `Back ${back}` : label, `Not available now · ${text}${summary ? ` · ${summary}` : ""}`, windows), backAt: entry.availability.backAt };
     }
     case "unknown":
       return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Signed in", description: "Signed in · no quota data reported", windows };
@@ -296,6 +330,13 @@ function subscriptionWindows(account: ClaudeUsageAccount | CodexUsageAccount): C
   ];
 }
 
+export function managedGatewayAvailability(models: number | null): CliAccountAvailability {
+  const detail = "Enabled ChatGPT accounts and eligible Azure deployments";
+  if (models === null) return {tone:"pending",percent:null,color:CLI_ACCOUNT_PENDING_COLOR,label:"Unknown",description:"Live catalog unavailable",detail,windows:[]};
+  if (!models) return {...blocked("No eligible models", "No model can be served now"),detail};
+  return {tone:"ready",percent:null,color:cliAccountAvailabilityColor(100),label:`${models} ${models === 1 ? "model" : "models"} available`,description:detail,detail,windows:[]};
+}
+
 // The gateway is as available as the best ChatGPT account in its pool.
 function codexGatewayAvailability(codex: CodexUsageAccountList | null, clock: number): CliAccountAvailability {
   if (!codex) {
@@ -319,10 +360,46 @@ export function cliAccountPool(runtimeId: CliAccountMenuRuntimeId, quota: Shared
     const availability = fromQuota(entry, windows, clock);
     return {
       id: account.id,
+      profileId: codexPinnedProfileId("chatgpt", account.id),
       name: account.label,
       plan: account.planType ? `${account.planType[0]!.toUpperCase()}${account.planType.slice(1)}` : null,
       availability: { ...availability, detail: windowsSummary(windows) || undefined },
     };
+  });
+}
+
+// The Codex provider menu's header (operator 17/12): the Claude menu's figure, each Azure billing scope's API credit one more pool member, credits summed.
+export function codexProviderForecasts(quota: SharedQuotaCache | null, clock: number): CliAccountForecast[] {
+  const forecasts = cliAccountForecasts("cli:codex", quota, clock);
+  const azure = quota?.api?.data.find((row) => row.providerId === "azure_openai")?.pooledAccounts?.filter((member) => member.status !== "PAUSED" && member.credit) ?? [];
+  // A grant belongs to its billing scope: resources sharing one count it once.
+  const credits = [...new Map(azure.map((member) => [member.credit!.scope, member.credit!])).values()];
+  const [chatgpt] = forecasts;
+  if (!credits.length || !chatgpt || chatgpt.checking) return forecasts;
+  const counted = chatgpt.percent === null ? 0 : chatgpt.accounts;
+  const shares = credits.reduce((sum, credit) => sum + Math.min(100, Math.max(0, 100 * credit.left / credit.granted)), 0);
+  const share = (chatgptPercent: number) => (counted * chatgptPercent + shares) / (counted + credits.length);
+  // API credit does not reset, so it counts the same now and at the ChatGPT reset.
+  const percent = share(chatgpt.percent ?? 0);
+  const left = `${usdText(credits.reduce((sum, credit) => sum + credit.left, 0))} API credits`;
+  return [{ ...chatgpt, percent, now: share(chatgpt.now ?? 0), accounts: counted + credits.length,
+    color: percent >= 1 ? cliAccountAvailabilityColor(percent) : CLI_ACCOUNT_BLOCKED_COLOR, credits: chatgpt.credits ? `${chatgpt.credits} · ${left}` : left,
+    title: `${Math.round(share(chatgpt.now ?? 0))}% of the pool is free now: ${counted ? `${counted} ChatGPT ${counted === 1 ? "account" : "accounts"} (${Math.round(chatgpt.now ?? 0)}% now, ${Math.round(chatgpt.percent!)}% free ${chatgpt.resetWhen}) and ` : "ChatGPT quota unknown; "}${credits.length} Azure ${credits.length === 1 ? "account" : "accounts"} (${left} left of ${usdText(credits.reduce((sum, credit) => sum + credit.granted, 0))}), each account counted once.` }, ...forecasts.slice(1)];
+}
+
+// The Azure OpenAI resources Space Gateway pools; the Codex provider menu pins one by its profileId.
+export function cliAccountAzurePool(runtimeId: CliAccountMenuRuntimeId, quota: SharedQuotaCache | null): CliAccountPoolMember[] | null {
+  // Paused accounts stay on the Resources card but are not in the pool this menu describes.
+  const members = runtimeId === "cli:codex" ? quota?.api?.data.find((row) => row.providerId === "azure_openai")?.pooledAccounts?.filter((member) => member.status !== "PAUSED") : undefined;
+  if (!members?.length) return null;
+  return members.map(({ label, accountId, status, credit }) => {
+    const state = status === "CONNECTED" ? "In pool" : status === "EXHAUSTED" ? "Quota exhausted" : "Key needs attention";
+    const tone = status === "CONNECTED" ? "ready" : status === "EXHAUSTED" ? "blocked" : "pending";
+    const percent = credit ? Math.min(100, Math.max(0, 100 * credit.left / credit.granted)) : null;
+    const detail = credit ? `${state} · ${percentText(percent!)} of ${usdText(credit.granted)} · ${credit.stale ? "Last known" : "As of"} ${credit.readAt.slice(0, 10)}` : `${state} · Balance not reported`;
+    return { id: `azure:${label}`, profileId: codexPinnedProfileId("azure", accountId), name: label, plan: "Azure", availability: { tone, percent,
+      color: tone === "blocked" ? CLI_ACCOUNT_BLOCKED_COLOR : tone === "pending" ? CLI_ACCOUNT_PENDING_COLOR : cliAccountAvailabilityColor(percent ?? 100),
+      label: credit ? `${usdText(credit.left)} left` : state, detail, description: `${detail}. Space Gateway chooses the Azure resource for each request.`, windows: [] } };
   });
 }
 
@@ -378,7 +455,7 @@ function antigravityGatewayAvailability(inventory: AntigravityUsageAccount[] | u
   const states = entries.map((entry) => entry.availability);
   if (!states.length || (states.some((state) => state.state === "unknown") && !states.some((state) => state.state === "available"))) {
     const detail = `${accounts.length} pooled ${accounts.length === 1 ? "account" : "accounts"}`;
-    return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Quota unknown", description: `${detail} · quota readings do not confirm availability for this group`, detail, windows: [] };
+    return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Quota unknown", description: "Quota readings do not confirm that this group is free", detail, windows: [] };
   }
   const detail = poolDetail(states, accounts.length);
   const entry: QuotaEntry = { availability: bestAvailability(states), capacity: Math.max(-1, ...entries.map((candidate) => candidate.capacity)) };
@@ -408,7 +485,7 @@ function balanceAvailability(entry: BalanceEntry, clock: number): CliAccountAvai
   const summary = windowsSummary(windows, clock);
   if (entry.exhaustedUntil && Date.parse(entry.exhaustedUntil) > clock) {
     const label = availabilityLabel({ state: "soon", backAt: entry.exhaustedUntil }, clock);
-    return blocked(label, `Not available now · this account reached its limit · ${label}`, windows);
+    return { ...blocked(label, `Not available now · this account reached its limit · ${label}`, windows), backAt: entry.exhaustedUntil };
   }
   if (usage.status === "NOT_CONNECTED") return blocked("Not signed in", "Not available now · sign in from a pane that uses this account");
   if (usage.status === "GATEWAY") {
@@ -421,7 +498,7 @@ function balanceAvailability(entry: BalanceEntry, clock: number): CliAccountAvai
   }
   if (percent <= 0) {
     const label = usage.resetAt ? availabilityLabel({ state: "soon", backAt: usage.resetAt }, clock) : "Limit reached";
-    return blocked(label, `Not available now · ${label}${summary ? ` · ${summary}` : ""}`, windows);
+    return { ...blocked(label, `Not available now · ${label}${summary ? ` · ${summary}` : ""}`, windows), backAt: usage.resetAt };
   }
   return {
     tone: "ready",
@@ -453,10 +530,23 @@ export function cliAccountAvailability(input: {
   // An API key, the gateway or a held account has no login of its own; the quota sample says more than the sign-in check.
   if (identity?.authStatus === "NOT_CONNECTED" && (!claudeAccount || claudeAccount.status === "CONNECTED")) return identityAvailability(identity);
   // Claude, Antigravity and Codex report quota; until the first sample arrives the account is still being checked.
+  if (runtimeId === "cli:codex" && isCodexPinnedProfileId(profileId)) {
+    const member = codexPinnedMembers(quota, clock).find((candidate) => candidate.profileId === profileId);
+    return member?.availability ?? { tone: "pending", percent: null, color: CLI_ACCOUNT_PENDING_COLOR, label: "Unknown", description: "Space Gateway does not report this account now", windows: [] };
+  }
   if (runtimeId === "cli:codex" && profileId === CODEX_AZURE_PROFILE_ID) {
     // The credit Resources shows (operator 12/12): Space Gateway's Azure OpenAI row, paid per token from the shared sponsorship credit.
     const azure = quota?.api?.data.find((candidate) => candidate.providerId === "azure_openai");
     if (!azure) return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Azure credits", description: "Azure OpenAI deployments", windows: [] };
+    const pooled = azure.pooledAccounts?.filter((member) => member.status !== "PAUSED");
+    if (pooled?.length) {
+      const one = pooled.length === 1 ? pooled[0]?.credit : undefined;
+      const percent = one ? Math.min(100, Math.max(0, 100 * one.left / one.granted)) : null;
+      const detail = azure.status === "EXHAUSTED" ? "Gateway stop reached" : "See billing credit by account below";
+      return { tone: azure.status === "CONNECTED" ? "ready" : azure.status === "EXHAUSTED" ? "blocked" : "pending", percent,
+        color: azure.status === "CONNECTED" ? cliAccountAvailabilityColor(percent ?? 100) : CLI_ACCOUNT_PENDING_COLOR,
+        label: one ? `${usdText(one.left)} left` : "Account credits", detail, description: detail, windows: [] };
+    }
     const credit = apiProviderAvailability(azure);
     const left = [azure.remainingPercent == null ? null : `${percentText(azure.remainingPercent)} left`, azure.limit ? `of ${azure.limit}` : null].filter(Boolean).join(" ");
     // EXHAUSTED with credit left is Space Gateway's own Azure stop (12/12: $193.68 of its $200, so it sends nothing): keep the balance, name the stop.
@@ -497,6 +587,8 @@ export interface CliAccountForecast {
   reason?: string;
   // Codex: "+4 resets (≈ +100% of a week)", the pool's weekly reset credits beyond the figure (operator 2/11 15:38 BKK).
   credits?: string;
+  // A header that mixes pools (the Codex provider menu) explains its own figure.
+  title?: string;
   // Space has not read the quota yet (the menu just opened): "Checking…", never "Unknown".
   checking?: boolean;
   // The accounts' average pace: used minus the share of their period passed (AHEAD runs out early, UNDER leaves quota unused); null when unknown.
@@ -507,6 +599,7 @@ const paceText: Record<QuotaLeftAtReset["pace"], string> = { AHEAD: "ahead of pa
 
 // The menu header's and the provider cards' "56% free at Fri 06:00" in words, for their tooltips; an unknown figure gives its reason.
 export function cliAccountForecastTitle(forecast: CliAccountForecast): string {
+  if (forecast.title) return forecast.title;
   if (forecast.checking) return `${forecast.scope ? `${forecast.scope}: ` : ""}checking the accounts' quota…`;
   if (forecast.percent === null) return `${forecast.scope ? `${forecast.scope}: ` : ""}share free at reset unknown. ${forecast.reason ?? ""}`.trim();
   return `${Math.round(forecast.now ?? 0)}% is free now. At the current pace, ${Math.round(forecast.percent)}% of the ${forecast.scope ? `${forecast.scope} ` : ""}${forecast.period ? `${forecast.period} ` : ""}quota of ${forecast.accounts} subscription ${forecast.accounts === 1 ? "account" : "accounts"} is still free when the last of them resets ${forecast.resetWhen} (${paceText[forecast.pace!]}).${forecast.credits ? ` Plus ${forecast.credits.slice(1)}: each reset credit gives its account a fresh week.` : ""} API keys are not counted.`;
@@ -566,7 +659,7 @@ function forecastOf(periods: QuotaPeriod[], clock: number, unknown: string): Cli
 }
 
 // When a quota period resets, as the menu headers say it: "at Tue 10:00", "in 3h 20m" within a day.
-export const cliResetWhen = (resetAt: string, clock: number) => resetText(formatUntil(resetAt, clock)) ?? "at reset";
+export const cliResetWhen = (resetAt: string, clock: number, language: UiLanguage = "en") => resetText(formatUntil(resetAt, clock, undefined, language), language) ?? uiText(language, "at reset");
 
 // "3% now · 54% free at Tue 10:00" or "Unknown free at reset": the pickers' figure as one line (model picker providers, Nous's provider list).
 export function cliAccountForecastText(forecast: CliAccountForecast): string {
@@ -687,11 +780,11 @@ export function cliAccountPlan(runtimeId: CliAccountMenuRuntimeId, profileId: st
     if (account?.status === "GATEWAY") return null;
     return account?.plan?.trim() || null;
   }
+  if (runtimeId === "cli:codex" && isCodexPinnedProfileId(profileId)) return codexPinnedMembers(quota, 0).find((member) => member.profileId === profileId)?.plan ?? null;
   if (runtimeId === "cli:gemini") {
     const account = quota?.agy?.data.find((candidate) => candidate.id === profileId)
       ?? quota?.agy?.outOfRotation?.find((candidate) => candidate.id === profileId);
-    const tier = account?.tier?.trim();
-    return tier ? tier.replace(/^Google\s+/i, "") : null;
+    return account?.tier?.trim() || null;
   }
   if (balance?.runtimeId !== runtimeId) return null;
   return balance.profiles.find((candidate) => candidate.profileId === profileId)?.usage.plan?.trim() || null;
@@ -701,4 +794,10 @@ export function cliAccountInitials(displayName: string): string {
   const words = displayName.trim().split(/[\s._@-]+/).filter(Boolean);
   if (words.length >= 2) return `${words[0]![0]}${words[1]![0]}`.toUpperCase();
   return (words[0] ?? "?").slice(0, 2).toUpperCase();
+}
+
+/** The Codex provider menu's pickable accounts: Space Gateway's ChatGPT accounts, then its Azure resources. */
+export function codexPinnedMembers(quota: SharedQuotaCache | null, clock: number): Array<CliAccountPoolMember & { profileId: string }> {
+  return [...cliAccountPool("cli:codex", quota, clock) ?? [], ...cliAccountAzurePool("cli:codex", quota) ?? []]
+    .flatMap((member) => (member.profileId ? [{ ...member, profileId: member.profileId }] : []));
 }

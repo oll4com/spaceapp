@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ClipboardItem, TaskMetadata, ManagedPlanExecution, PaneCliModelSettings, StageModelSelection } from "@space/contracts";
-import { planShownStatus } from "@space/contracts";
+import type { ClipboardItem, PlanStep, TaskMetadata, ManagedPlanExecution, PaneCliModelSettings, StageModelSelection } from "@space/contracts";
+import { CLI_PANE_TYPES, planShownStatus } from "@space/contracts";
 import { api } from "../../api.js";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import {
@@ -19,11 +19,14 @@ import {
   Search,
   X
 } from "../ui-theme/app-icons.js";
+import "./cli-popovers.css";
 import { SPACE_CLIPBOARD_UPDATED_EVENT } from "../clipboard-dock/clipboard-events.js";
 import { canOpenPlanPane, openPlanPane, planAssignee, planOnOpenPane, useOpenPaneNames, useRoomNames } from "../clipboard-dock/plan-assignee.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { isGenericTaskTitle } from "../task-titles/TaskTitleDetails.js";
 import { ManagedPlanProgress } from "./ManagedPlanProgress.js";
+import { PlanScheduledTasks } from "./PlanScheduledTasks.js";
 import { isSameModel, resolveStepModel } from "./plan-model-resolver.js";
 
 export interface CliPlansMenuPaneContext {
@@ -64,7 +67,7 @@ interface DisplayStep {
   id: string;
   order: number;
   title: string;
-  status: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "BLOCKED" | "FAILED";
+  status: PlanStep["status"];
   progress: number;
   agent?: string | null;
   notes?: string | null;
@@ -91,13 +94,9 @@ function formatPlanDate(isoString?: string | null): string {
   return `${date.getDate()} ${months[date.getMonth()]} · ${time}`;
 }
 
-function formatPlanSnippet(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("#"))
-    .join(" ")
-    .slice(0, 160);
+/** "IN_PROGRESS" reads "In progress". */
+function planStatusLabel(status: string): string {
+  return status.charAt(0) + status.slice(1).toLowerCase().replaceAll("_", " ");
 }
 
 function resolvePlanDisplaySteps(plan: ClipboardItem): DisplayStep[] {
@@ -200,10 +199,7 @@ function resolvePlanDisplaySteps(plan: ClipboardItem): DisplayStep[] {
 function isGenericCliTitle(title?: string | null): boolean {
   if (!title) return true;
   const t = title.trim().toLowerCase();
-  return (
-    t.length < 4 ||
-    /^(?:gemini cli|codex|opencode|qwen|hermes|cli \d+|terminal|bash|zsh|task|untitled|new session|child session)/i.test(t)
-  );
+  return t.length < 4 || isGenericTaskTitle(t) || CLI_PANE_TYPES.some((type) => [type.typeId, type.displayName, type.shortLabel, ...type.aliases].some((name) => name.toLowerCase() === t));
 }
 
 function normalizeTitle(str?: string | null): string {
@@ -222,7 +218,7 @@ interface ActivePlanMatch {
   basis: ActivePlanBasis;
 }
 
-function resolveActivePlan(
+export function resolveActivePlan(
   plans: ClipboardItem[],
   pane?: CliPlansMenuPaneContext | null
 ): ActivePlanMatch | null {
@@ -409,7 +405,7 @@ async function readOpenPlans(): Promise<ClipboardItem[]> {
   return openPlans;
 }
 
-function requestOpenPlans(fresh: boolean): Promise<ClipboardItem[]> {
+export function requestOpenPlans(fresh: boolean): Promise<ClipboardItem[]> {
   const cached = openPlansRequest;
   if (!fresh && cached && (cached.settledAt === null || Date.now() - cached.settledAt < OPEN_PLANS_CACHE_TTL_MS)) {
     return cached.promise;
@@ -1158,7 +1154,7 @@ export function CliPlansMenu({
                           </span>
                         ) : null}
                         <span className="terminal-plan-status-tag" data-status={previewPlan.executionStatus}>
-                          {previewPlan.executionStatus}{previewPlan.progressPercentage ? ` ${previewPlan.progressPercentage}%` : ""}
+                          {planStatusLabel(previewPlan.executionStatus)}{previewPlan.progressPercentage ? ` ${previewPlan.progressPercentage}%` : ""}
                         </span>
                       </div>
                     </div>
@@ -1277,9 +1273,6 @@ export function CliPlansMenu({
                     <div className="terminal-plans-header-title">
                       <ClipboardList aria-hidden="true" style={{ width: 16, height: 16 }} />
                       <span className="terminal-plans-title-text">Plan Progress</span>
-                      <span className="terminal-plan-progress-pill" data-status={displayPlan.executionStatus}>
-                        {displayPlan.progressPercentage}%
-                      </span>
                     </div>
                     <div className="terminal-plans-header-actions">
                       <button
@@ -1343,7 +1336,7 @@ export function CliPlansMenu({
                             className="terminal-plan-status-tag"
                             data-status={displayPlanStatus ?? displayPlan.executionStatus}
                           >
-                            {displayPlanStatus ?? displayPlan.executionStatus}
+                            {planStatusLabel(displayPlanStatus ?? displayPlan.executionStatus)}
                           </span>
                         </div>
                       </div>
@@ -1373,14 +1366,14 @@ export function CliPlansMenu({
                           </span>
                           <span className="terminal-plan-graphic-progress-sub">
                             {activePlanSteps.length > 0
-                              ? `${activePlanCompletedSteps} of ${activePlanSteps.length} stages completed${activePlanSteps.some((step) => step.estimated) ? " (estimated from overall progress)" : ""}`
+                              ? `${activePlanCompletedSteps} of ${activePlanSteps.filter((step) => step.status !== "CANCELLED").length} stages completed${activePlanSteps.some((step) => step.estimated) ? " (estimated from overall progress)" : ""}`
                               : formatPlanDate(displayPlan.createdAt || displayPlan.lastUsedAt)}
                           </span>
                         </div>
                         <div className="terminal-plan-progress-track" role="progressbar" aria-valuenow={displayPlan.progressPercentage} aria-valuemin={0} aria-valuemax={100}>
                           <div
                             className="terminal-plan-progress-fill"
-                            style={{ width: `${Math.max(4, Math.min(100, displayPlan.progressPercentage))}%` }}
+                            style={{ width: `${Math.min(100, displayPlan.progressPercentage)}%` }}
                           />
                         </div>
                         {activePlanCurrentStep ? (
@@ -1398,6 +1391,8 @@ export function CliPlansMenu({
                         ) : null}
                       </div>
                     </div>
+
+                    <PlanScheduledTasks planId={displayPlan.id} />
 
                     {/* Stepper Timeline */}
                     {activePlanSteps.length > 0 ? (
@@ -1477,7 +1472,7 @@ export function CliPlansMenu({
                                       <span
                                         className={`terminal-plan-step-badge ${isCompleted ? "badge-completed" : isInProgress ? "badge-in-progress" : "badge-pending"}`}
                                       >
-                                        {isCompleted ? "Completed" : isInProgress ? `In Progress ${step.progress > 0 ? `${step.progress}%` : ""}` : "Pending"}
+                                        {isCompleted ? "Completed" : isInProgress ? `In Progress ${step.progress > 0 ? `${step.progress}%` : ""}` : step.status === "CANCELLED" ? "Cancelled" : "Pending"}
                                       </span>
                                     </div>
                                   </div>
@@ -1610,8 +1605,9 @@ export function CliPlansMenu({
                     </div>
                   ) : null}
 
-                  {/* Search Bar */}
+                  {/* Search and model filter */}
                   {plans.length > 0 ? (
+                    <div className="terminal-plans-search-row">
                     <div className="terminal-plans-search-container">
                       <Search aria-hidden="true" style={{ width: 13, height: 13 }} />
                       <input
@@ -1633,58 +1629,6 @@ export function CliPlansMenu({
                         </button>
                       ) : null}
                     </div>
-                  ) : null}
-
-                  {/* Filter Bar: Status & Models */}
-                  {plans.length > 0 ? (
-                    <div className="terminal-plans-filters-bar">
-                      {/* Status Filter */}
-                      <div className="terminal-plans-status-filters" role="group" aria-label="Filter plans by status">
-                        <button
-                          type="button"
-                          className={`terminal-plans-filter-chip ${statusFilter === "all" ? "is-active" : ""}`}
-                          onClick={() => setStatusFilter("all")}
-                          aria-pressed={statusFilter === "all"}
-                        >
-                          All ({plans.length})
-                        </button>
-                        <button
-                          type="button"
-                          className={`terminal-plans-filter-chip ${statusFilter === "in_progress" ? "is-active" : ""}`}
-                          onClick={() => setStatusFilter("in_progress")}
-                          aria-pressed={statusFilter === "in_progress"}
-                        >
-                          In Progress ({inProgressCount})
-                        </button>
-                        <button
-                          type="button"
-                          className={`terminal-plans-filter-chip ${statusFilter === "not_in_progress" ? "is-active" : ""}`}
-                          onClick={() => setStatusFilter("not_in_progress")}
-                          aria-pressed={statusFilter === "not_in_progress"}
-                        >
-                          Not in Progress ({notInProgressCount})
-                        </button>
-                      </div>
-                      {/* Pane filter (operator request 2026-10-26): plans on an open pane apart from the rest; a second click shows all. */}
-                      <div className="terminal-plans-status-filters" role="group" aria-label="Filter plans by pane">
-                        <button
-                          type="button"
-                          className={`terminal-plans-filter-chip ${paneFilter === "on_pane" ? "is-active" : ""}`}
-                          onClick={() => setPaneFilter((current) => current === "on_pane" ? "all" : "on_pane")}
-                          aria-pressed={paneFilter === "on_pane"}
-                        >
-                          On a pane ({onPaneCount})
-                        </button>
-                        <button
-                          type="button"
-                          className={`terminal-plans-filter-chip ${paneFilter === "no_pane" ? "is-active" : ""}`}
-                          onClick={() => setPaneFilter((current) => current === "no_pane" ? "all" : "no_pane")}
-                          aria-pressed={paneFilter === "no_pane"}
-                        >
-                          No pane ({plans.length - onPaneCount})
-                        </button>
-                      </div>
-
                       {/* Model Multi-Select Filter */}
                       {availableModels.length > 0 || hasPlansWithoutModel ? (
                         <div className="terminal-plans-models-filter-container" ref={modelDropdownRef}>
@@ -1772,6 +1716,58 @@ export function CliPlansMenu({
                     </div>
                   ) : null}
 
+                  {/* Status and pane filters */}
+                  {plans.length > 0 ? (
+                    <div className="terminal-plans-filters-bar">
+                      {/* Status Filter */}
+                      <div className="terminal-plans-status-filters" role="group" aria-label="Filter plans by status">
+                        <button
+                          type="button"
+                          className={`terminal-plans-filter-chip ${statusFilter === "all" ? "is-active" : ""}`}
+                          onClick={() => setStatusFilter("all")}
+                          aria-pressed={statusFilter === "all"}
+                        >
+                          All ({plans.length})
+                        </button>
+                        <button
+                          type="button"
+                          className={`terminal-plans-filter-chip ${statusFilter === "in_progress" ? "is-active" : ""}`}
+                          onClick={() => setStatusFilter("in_progress")}
+                          aria-pressed={statusFilter === "in_progress"}
+                        >
+                          In Progress ({inProgressCount})
+                        </button>
+                        <button
+                          type="button"
+                          className={`terminal-plans-filter-chip ${statusFilter === "not_in_progress" ? "is-active" : ""}`}
+                          onClick={() => setStatusFilter("not_in_progress")}
+                          aria-pressed={statusFilter === "not_in_progress"}
+                        >
+                          Not in Progress ({notInProgressCount})
+                        </button>
+                      </div>
+                      {/* Pane filter (operator request 2026-10-26): plans on an open pane apart from the rest; a second click shows all. */}
+                      <div className="terminal-plans-status-filters" role="group" aria-label="Filter plans by pane">
+                        <button
+                          type="button"
+                          className={`terminal-plans-filter-chip ${paneFilter === "on_pane" ? "is-active" : ""}`}
+                          onClick={() => setPaneFilter((current) => current === "on_pane" ? "all" : "on_pane")}
+                          aria-pressed={paneFilter === "on_pane"}
+                        >
+                          On a pane ({onPaneCount})
+                        </button>
+                        <button
+                          type="button"
+                          className={`terminal-plans-filter-chip ${paneFilter === "no_pane" ? "is-active" : ""}`}
+                          onClick={() => setPaneFilter((current) => current === "no_pane" ? "all" : "no_pane")}
+                          aria-pressed={paneFilter === "no_pane"}
+                        >
+                          No pane ({plans.length - onPaneCount})
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
                   {/* Active Selected Model Chips */}
                   {selectedModels.length > 0 ? (
                     <div className="terminal-plans-active-model-chips">
@@ -1851,7 +1847,6 @@ export function CliPlansMenu({
                       {filteredPlans.map((plan) => {
                         const planTitle = plan.title?.trim() || "Untitled Plan";
                         const dateLabel = formatPlanDate(plan.createdAt || plan.lastUsedAt);
-                        const snippet = formatPlanSnippet(plan.text);
                         const isProgressActive =
                           plan.executionStatus && plan.executionStatus !== "PLANNED";
                         const isThisPaneActive = Boolean(activePlan && activePlan.id === plan.id);
@@ -1872,58 +1867,33 @@ export function CliPlansMenu({
                           >
                             <div className="terminal-plan-item-top">
                               <span className="terminal-plan-item-title">{planTitle}</span>
-                              <div className="terminal-plan-item-badges">
-                                {plan.minimumModel ? (
-                                  <span
-                                    className="terminal-plan-min-model-tag"
-                                    title={`Minimum capable model: ${plan.minimumModel}${plan.minimumReasoning ? `; Recommended reasoning: ${plan.minimumReasoning}` : ""}`}
-                                  >
-                                    {plan.minimumModel}{plan.minimumReasoning ? ` · ${plan.minimumReasoning}` : ""}
-                                  </span>
-                                ) : null}
-                                {isProgressActive ? (
-                                  <span
-                                    className="terminal-plan-status-tag"
-                                    data-status={plan.executionStatus}
-                                  >
-                                    {plan.executionStatus}{" "}
-                                    {plan.progressPercentage ? `${plan.progressPercentage}%` : ""}
-                                  </span>
-                                ) : null}
-                              </div>
+                              {plan.progressPercentage > 0 ? (
+                                <span className="terminal-plan-card-progress-text">{plan.progressPercentage}%</span>
+                              ) : null}
                             </div>
-
-                            {/* Graphic Mini Progress Bar on Card */}
                             {plan.progressPercentage > 0 ? (
-                              <div className="terminal-plan-card-progress">
-                                <div className="terminal-plan-card-progress-bar">
-                                  <div
-                                    className="terminal-plan-card-progress-fill"
-                                    style={{ width: `${Math.max(4, Math.min(100, plan.progressPercentage))}%` }}
-                                  />
-                                </div>
-                                <span className="terminal-plan-card-progress-text">
-                                  {plan.progressPercentage}% complete {stepsCount > 0 ? `· ${stepsCount} stages` : ""}
-                                </span>
+                              <div className="terminal-plan-progress-track">
+                                <div className="terminal-plan-progress-fill" style={{ width: `${Math.min(100, plan.progressPercentage)}%` }} />
                               </div>
                             ) : null}
-
                             <div className="terminal-plan-item-meta">
+                              {isProgressActive ? (
+                                <span className="terminal-plan-status-tag" data-status={plan.executionStatus}>{planStatusLabel(plan.executionStatus)}</span>
+                              ) : null}
                               <span className="terminal-plan-pane-tag" data-on-pane={onPane ? "true" : "false"} title={assignee ? `Linked to ${assignee}` : "Not linked to a pane"}>
                                 {onPane ? `On ${assignee}` : plan.isCompleted ? "Closed" : assignee ? "Pane closed" : "No pane"}
                               </span>
-                              <Clock3 aria-hidden="true" style={{ width: 11, height: 11 }} />
+                              {plan.minimumModel ? (
+                                <span
+                                  className="terminal-plan-min-model-tag"
+                                  title={`Minimum capable model: ${plan.minimumModel}${plan.minimumReasoning ? `; Recommended reasoning: ${plan.minimumReasoning}` : ""}`}
+                                >
+                                  {plan.minimumModel}{plan.minimumReasoning ? ` · ${plan.minimumReasoning}` : ""}
+                                </span>
+                              ) : null}
+                              {stepsCount > 0 ? <span>{stepsCount} stages</span> : null}
                               <span>{dateLabel}</span>
-                              {plan.characterCount ? (
-                                <span>· {plan.characterCount.toLocaleString()} chars</span>
-                              ) : null}
-                              {stepsCount > 0 && plan.progressPercentage === 0 ? (
-                                <span>· {stepsCount} stages</span>
-                              ) : null}
                             </div>
-                            {snippet ? (
-                              <div className="terminal-plan-item-snippet">{snippet}</div>
-                            ) : null}
                           </button>
                           </div>
                         );

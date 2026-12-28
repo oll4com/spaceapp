@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryCalendarView } from "../src/features/memory-workspace/MemoryCalendarView.js";
 import { MemoryWorkspace } from "../src/features/memory-workspace/MemoryWorkspace.js";
 import { api, type MemoryCalendarResponseEnvelope } from "../src/live-api.js";
-import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
+import { SpaceApiError, installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
+import { MEMORY_BROWSING_OFF } from "../src/features/memory-workspace/memory-errors.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 
 const mockCalendarData: MemoryCalendarResponseEnvelope = {
@@ -90,6 +91,15 @@ describe("MemoryCalendarView", () => {
     await waitFor(() => {
       expect(screen.getByText("2026")).toBeDefined();
     });
+  });
+
+  // Plan RSGA3 step 5: a public install has memory browsing off; the view says so in plain words, never the server code.
+  it("shows a plain note instead of MEMORY_GRAPH_DISABLED", async () => {
+    vi.spyOn(api, "memoryCalendar").mockRejectedValue(new SpaceApiError("MEMORY_GRAPH_DISABLED: The memory graph workspace is disabled until its guarded rollout is enabled.",
+      { code: "MEMORY_GRAPH_DISABLED", status: 409 }));
+    render(<MemoryCalendarView onSelectNode={vi.fn()} selectedNodeId={null} onCloseDetail={vi.fn()} />);
+    expect((await screen.findByRole("alert")).textContent).toContain(MEMORY_BROWSING_OFF);
+    expect(screen.queryByText(/MEMORY_GRAPH_DISABLED/)).toBeNull();
   });
 
   it("selects a day on click and shows Day Inspector with memories", async () => {
@@ -197,6 +207,8 @@ describe("MemoryCalendarView", () => {
 
   it("opens in Calendar mode by default when mounted inside MemoryWorkspace", async () => {
     vi.spyOn(api, "memoryCalendar").mockResolvedValue(mockCalendarData);
+    const words = vi.spyOn(api, "memory").mockResolvedValue({ data: [], pagination: { page: 1, pageSize: 20, totalItems: 0, totalPages: 0 },
+      search: { mode: "keyword", keyword: { status: "VERIFIED", statusReason: "on", checkedAt: null }, semantic: { status: "VERIFIED", statusReason: "on", checkedAt: null } } });
     vi.spyOn(api, "memoryGraphOverview").mockResolvedValue({
       data: {
         version: 2,
@@ -248,6 +260,7 @@ describe("MemoryCalendarView", () => {
     fireEvent.submit(screen.getByRole("search"));
     await act(async () => {});
     expect(api.memoryGraphOverview).toHaveBeenCalledTimes(1);
+    expect(words).toHaveBeenCalledWith({ q: "release", searchMode: "keyword", page: 1, pageSize: 20 });
     fireEvent.click(screen.getByRole("button", { name: /^Atlas$/ }));
     await waitFor(() => expect(api.memoryGraphOverview).toHaveBeenLastCalledWith({ q: "release", month: "all", relationMode: "RELATIONS" }));
 

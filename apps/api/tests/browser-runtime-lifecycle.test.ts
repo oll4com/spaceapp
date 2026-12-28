@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { WebSocketServer } from 'ws';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultFreelanceCopilotPaneMetadata } from '@space/contracts';
@@ -42,10 +43,10 @@ vi.mock('node:fs', async importOriginal => {
       : (actual.readFileSync as (...args: unknown[]) => unknown)(path, ...rest)) as typeof actual.readFileSync
   };
 });
-import { ORPHAN_CHROME_GRACE_MS, allocateDisplay, browserSessionDisplayCapacity, createBrowserSessionManager, releaseDisplay, stopChromeAndDisplay } from '../src/browser-sessions.js';
+import { ORPHAN_CHROME_GRACE_MS, allocateDisplay, browserSessionDisplayCapacity, chromeUserAgentPlatform, createBrowserSessionManager, releaseDisplay, stopChromeAndDisplay } from '../src/browser-sessions.js';
 import { getApiConfig } from '../src/config.js';
 
-async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUTUBE', profile = 'profile', cdpSendTimeoutMs?: number) {
+async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUTUBE', profile = 'profile', cdpSendTimeoutMs?: number, env: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'browser-lifecycle-'));
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise<void>(resolve => server.once('listening', resolve));
@@ -64,6 +65,7 @@ async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUT
   let listTargets = false;
   // A Chrome that stops answering (API audit 16/11): commands arrive and are never answered.
   let muted = false;
+  let answer: (method: string, expression: string) => unknown = () => undefined;
   server.on('connection', socket => socket.on('message', data => {
     const { id, method, sessionId, params } = JSON.parse(data.toString());
     cdpMethods.push(method);
@@ -77,14 +79,14 @@ async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUT
       const chrome = children.find(child => child.command === process.execPath && child.exitCode === null && child.signalCode === null);
       if (chrome) { chrome.exitCode = 0; chrome.emit('exit', 0, null); }
     }
-    const result = method === 'Target.createTarget' ? { targetId: `page:test:${++targets}` }
+    const result = answer(method, String(params?.expression)) ?? (method === 'Target.createTarget' ? { targetId: `page:test:${++targets}` }
       : method === 'Target.attachToTarget' ? { sessionId: `cdp:${params.targetId}` }
       : method === 'Page.captureScreenshot' ? { data: 'iVBORw0KGgo=' }
       : method === 'Runtime.evaluate' && String(params?.expression).includes("querySelectorAll('video, audio')") ? { result: { value: mediaPlaying } }
       : method === 'Runtime.evaluate' ? { result: { value: { href: currentUrl === 'about:blank' ? null : currentUrl, title: 'Lifecycle proof', scrollX: 0, scrollY: 0, videoPaused: null } } }
       : method === 'Browser.getWindowForTarget' ? { windowId: 1, bounds: { ...win } }
       : method === 'Target.getTargets' && listTargets ? { targetInfos: Array.from({ length: targets }, (_, index) => ({ targetId: `page:test:${index + 1}`, type: 'page' })) }
-      : {};
+      : {});
     socket.send(JSON.stringify({ id, result, ...(sessionId ? { sessionId } : {}) }));
     if (method === 'Page.navigate') socket.send(JSON.stringify({ method: 'Page.loadEventFired', sessionId, params: {} }));
   }));
@@ -108,8 +110,10 @@ async function fixture(mode: 'BROWSER' | 'YOUTUBE' | 'FREELANCE_COPILOT' = 'YOUT
   const pane = store.createPane({ roomId: room.id, title: 'Browser lifecycle', mode });
   const session = store.createPaneBrowserSession({ sessionId: 'browser_session:lifecycle', agentNumber: 1, paneId: pane.id, roomId: room.id,
     profileId: 'profile:lifecycle', profilePath: join(root, profile), viewport: 'wide', targetUrl: null, status: 'READY', isActive: true });
-  const manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_CHROME_PATH: process.execPath, SPACE_BROWSER_SESSIONS_XVFB_PATH: '/fixture/Xvfb', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true', SPACE_VPN_SOCKS_PROXIES: 'greece=10.20.1.2:1080,thailand=10.20.2.2:1080' }), cdpSendTimeoutMs });
+  const manager = createBrowserSessionManager({ store, config: getApiConfig({ SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_CHROME_PATH: process.execPath, SPACE_BROWSER_SESSIONS_XVFB_PATH: '/fixture/Xvfb', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true', SPACE_VPN_SOCKS_PROXIES: 'greece=10.20.1.2:1080,thailand=10.20.2.2:1080', ...env }), cdpSendTimeoutMs });
   return { manager, pane, store, session, children, cdpMethods, scriptSources, windowMoves, lifecycle, playMedia: (on: boolean) => { mediaPlaying = on; }, failWindowMoves: (on: boolean) => { windowMovesFail = on; }, listTargets: () => { listTargets = true; }, mute: (on: boolean) => { muted = on; },
+    answerWith: (next: typeof answer) => { answer = next; },
+    emit: (method: string, params: unknown, sessionId: string) => { for (const socket of server.clients) socket.send(JSON.stringify({ method, sessionId, params })); },
     hold: () => { holdChrome = true; }, release: () => releaseChrome?.(),
     async cleanup() { await manager.closeAll(); for (const socket of server.clients) socket.terminate(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, { recursive: true, force: true }); } };
 }
@@ -132,6 +136,116 @@ describe('managed browser runtime lifecycle', () => {
       expect(f.cdpMethods).toContain('Browser.getVersion');
       expect(f.children.filter(child => child.command === process.execPath)).toHaveLength(1);
     } finally { await f.cleanup(); }
+  });
+  describe('an action text over the contract limit (too_big, 23/12)', () => {
+    const labels = Array.from({ length: 500 }, (_, index) => `${index} `.padEnd(80, 'x'));
+    async function page(body: string) {
+      const f = await fixture('BROWSER');
+      f.answerWith((method, expression) => method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top' } } }
+        : method === 'Page.createIsolatedWorld' ? { executionContextId: 1 }
+        : method === 'Target.attachToTarget' ? { sessionId: 'C0FFEE' } // like Chrome's own ids, without a colon
+        : expression.includes('innerText') ? { result: { value: body } }
+        : expression.includes('HTMLSelectElement') ? { result: { value: { selectedIndex: 0, box: { x: 0, y: 0, width: 9, height: 9 }, labels, disabled: [], truncated: false } } }
+        : undefined);
+      await f.manager.getActive(f.pane);
+      const text = async (type: 'extract_text' | 'select_state') => (await f.manager.action(f.pane, { type }, 'trace')).text!;
+      /** The page asks for a passkey; answers the first page text that carries the note. */
+      const passkeyWaits = () => {
+        const binding = /__spaceWebAuthn_[0-9a-f]+/.exec(f.scriptSources.join())![0];
+        f.emit('Runtime.bindingCalled', { name: binding, executionContextId: 1, payload: JSON.stringify({ id: 1, kind: 'get', state: 'start' }) }, 'C0FFEE');
+        return vi.waitFor(async () => { const value = await text('extract_text'); expect(value.startsWith('Space: the page')).toBe(true); return value; });
+      };
+      return { ...f, text, passkeyWaits };
+    }
+    it('fits when a waiting passkey request puts its note before a text that already filled the limit', async () => {
+      const f = await page('a'.repeat(20_000));
+      try {
+        expect(await f.text('extract_text')).toBe('a'.repeat(20_000));
+        const noted = await f.passkeyWaits();
+        expect(noted.length).toBeLessThanOrEqual(20_000);
+        expect(noted.slice(-60)).toContain('more characters not shown]');
+      } finally { await f.cleanup(); }
+    });
+    it('says how much of a long page was cut and never leaves half a character', async () => {
+      const f = await page(`${'a'.repeat(19_899)}😀${'b'.repeat(10_000)}`);
+      try { expect(await f.text('extract_text')).toBe(`${'a'.repeat(19_899)}\n\n[Space: text cut here, 10002 more characters not shown]`); }
+      finally { await f.cleanup(); }
+    });
+    it('keeps the JSON of the largest dropdown whole, also while a passkey request waits: labels are left out and it says so', async () => {
+      const f = await page('');
+      try {
+        await f.passkeyWaits();
+        const json = await f.text('select_state');
+        expect(json.length).toBeLessThanOrEqual(20_000);
+        const state = JSON.parse(json) as { labels: string[]; truncated: boolean };
+        expect(state.truncated).toBe(true);
+        expect(state.labels).toEqual(labels.slice(0, state.labels.length));
+      } finally { await f.cleanup(); }
+    });
+    it.each([false, true])('keeps the diagnostics JSON whole: the newest entries stay and the missing ones are counted (passkey waits: %s)', async (waits) => {
+      const f = await page('');
+      type Report = { consoleEntryCount: number; networkEntryCount: number; consoleEntries: { values: string[] }[]; networkEntries: unknown[]; omittedForLength: { consoleEntries: number; networkEntries: number } };
+      const diagnostics = async () => {
+        const text = (await f.manager.action(f.pane, { type: 'diagnostics', limit: 500, includeNetwork: true }, 'trace')).text!;
+        expect(text.length).toBeLessThanOrEqual(20_000);
+        expect(text.startsWith('Space: the page')).toBe(waits);
+        return { text, report: JSON.parse(text.slice(text.indexOf('{'))) as Report };
+      };
+      const log = (...values: string[]) => f.emit('Runtime.consoleAPICalled', { type: 'log', args: values.map(value => ({ value })) }, 'C0FFEE');
+      try {
+        if (waits) await f.passkeyWaits();
+        for (let index = 0; index < 300; index += 1) log(`line ${index} "quoted"\n`);
+        f.emit('Network.requestWillBeSent', { requestId: '1', request: { url: 'https://example.test/', method: 'GET', headers: {} } }, 'C0FFEE');
+        await vi.waitFor(async () => expect((await diagnostics()).report.networkEntryCount).toBe(1));
+        const { text, report } = await diagnostics();
+        expect(report.networkEntries).toHaveLength(1);
+        expect(report.omittedForLength).toEqual({ consoleEntries: 300 - report.consoleEntries.length, networkEntries: 0 });
+        expect(report.consoleEntries.map(entry => entry.values[0])).toEqual(
+          Array.from({ length: 300 }, (_, index) => `line ${index} "quoted"\n`).slice(report.omittedForLength.consoleEntries));
+        expect(text.length).toBeGreaterThan(19_500); // no more left out than needed
+        // One entry that alone is over the limit goes too, and is counted.
+        log(...Array.from({ length: 10 }, () => 'x'.repeat(4_000)));
+        await vi.waitFor(async () => expect((await diagnostics()).report.consoleEntryCount).toBe(301));
+        const { report: huge } = await diagnostics();
+        expect(huge.consoleEntries).toEqual([]);
+        expect(huge.networkEntries).toHaveLength(1);
+        expect(huge.omittedForLength).toEqual({ consoleEntries: 301, networkEntries: 0 });
+      } finally { await f.cleanup(); }
+    });
+    it('keeps the JSON of a long recording whole: segments are left out and counted, the job, its files and the warnings stay', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'browser-record-'));
+      const f = await fixture('BROWSER', 'profile', undefined, { SPACE_ARTIFACT_ROOT: root });
+      const spawnFixture = mocks.spawn.getMockImplementation()!;
+      mocks.spawn.mockImplementation((command: string, args: string[], options?: unknown) => {
+        const child = spawnFixture(command, args, options);
+        if (command === 'ffmpeg') void (async () => {
+          const gif = args.at(-1)!.endsWith('.gif');
+          if (gif) child.stderr.write('no gif today'); else await writeFile(args.at(-1)!, 'webm');
+          setImmediate(() => child.emit('exit', gif ? 1 : 0, null));
+        })();
+        return child;
+      });
+      // A 30-minute recording's segments, without waiting for them: they join the one that was recorded.
+      const list = f.store.listBrowserCaptureSegments.bind(f.store);
+      vi.spyOn(f.store, 'listBrowserCaptureSegments').mockImplementation(jobId => {
+        const segments = list(jobId);
+        return f.store.getBrowserCaptureJob(jobId)?.status === 'COMPLETED' ? Array.from({ length: 360 }, (_, sequence) => ({ ...segments[0]!, sequence })) : segments;
+      });
+      f.answerWith((method, expression) => method === 'Page.captureScreenshot' ? { data: 'AAAA' }
+        : expression.includes('__space_pairing_mask') ? { result: { value: true } } : undefined);
+      try {
+        await f.manager.getActive(f.pane);
+        const text = (await f.manager.action(f.pane, { type: 'record', durationMs: 250, intervalMs: 100, format: 'both' }, 'trace')).text!;
+        expect(text.length).toBeLessThanOrEqual(20_000);
+        const report = JSON.parse(text) as { job: { status: string; artifactIds: string[] }; warnings: string[]; segments: { sequence: number }[]; omittedForLength: { segments: number } };
+        expect(report.job.status).toBe('COMPLETED');
+        expect(report.job.artifactIds).toHaveLength(2); // recording.webm and manifest.json
+        expect(report.warnings).toEqual(['gif:no gif today']);
+        expect(report.segments.length).toBeGreaterThan(0);
+        expect(report.omittedForLength).toEqual({ segments: 360 - report.segments.length });
+        expect(report.segments.at(-1)!.sequence).toBe(359);
+      } finally { await f.cleanup(); await rm(root, { recursive: true, force: true }); }
+    });
   });
   it.each([undefined, 'http://127.0.0.1:4911/browser-live-proof.html'])('restarts a stopped blank browser with target %s', async (targetUrl) => {
     const f = await fixture('BROWSER');
@@ -170,7 +284,17 @@ describe('managed browser runtime lifecycle', () => {
     const free = () => { const all: number[] = []; for (let d = allocateDisplay(); d !== null; d = allocateDisplay()) all.push(d); all.forEach(releaseDisplay); return all; };
     const chrome = fake(false), xvfb = fake(true), display = allocateDisplay()!;
     let freed = 0;
-    await expect(stopChromeAndDisplay(chrome, undefined, xvfb, display, () => { freed += 1; })).rejects.toThrow(/Chrome did not exit/);
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const stopping = stopChromeAndDisplay(chrome, undefined, xvfb, display, () => { freed += 1; }).finally(() => { settled = true; });
+      stopping.catch(() => undefined);
+      // SIGTERM gets 1 s, then a killed Chrome 10 s to finish its disk writes, before the stop gives up (21/12, load 30).
+      await vi.advanceTimersByTimeAsync(10_500);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(stopping).rejects.toThrow(/Chrome did not exit/);
+    } finally { vi.useRealTimers(); }
     expect(free()).not.toContain(display);
     expect(xvfb.signalCode).toBeNull();
     chrome.signalCode = 'SIGKILL';
@@ -234,6 +358,22 @@ describe('managed browser runtime lifecycle', () => {
       expect(chrome.env?.DISPLAY).toMatch(/^:\d+$/);
       expect(chrome.args.some(arg => arg.startsWith('--headless') || arg.startsWith('--user-agent'))).toBe(false);
     } finally { await f.cleanup(); mocks.chromeVersion = null; }
+  });
+  it('on a desktop opens a Google account browser in a real window, without Xvfb, on the real GPU (SpaceApp Native Phase 5)', async () => {
+    mocks.chromeVersion = chrome157;
+    const f = await fixture('YOUTUBE', 'google-accounts/owner/account', undefined, { SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'false', SPACE_BROWSER_SESSIONS_DESKTOP_WINDOW: 'true' });
+    try {
+      await f.manager.getActive(f.pane);
+      const chrome = f.children.find(child => child.command === process.execPath)!;
+      expect(f.children.filter(child => child.command === '/fixture/Xvfb')).toHaveLength(0);
+      expect(chrome.env?.DISPLAY).toBe(process.env.DISPLAY);
+      expect(chrome.args.some(arg => arg.startsWith('--headless') || arg.includes('swiftshader'))).toBe(false);
+    } finally { await f.cleanup(); mocks.chromeVersion = null; }
+  });
+  it('names the desktop platform in the user agent of a headless Chrome', () => {
+    expect(chromeUserAgentPlatform('win32')).toBe('Windows NT 10.0; Win64; x64');
+    expect(chromeUserAgentPlatform('darwin')).toBe('Macintosh; Intel Mac OS X 10_15_7');
+    expect(chromeUserAgentPlatform('linux')).toBe('X11; Linux x86_64');
   });
   it('minimizes an idle headless window, freezes its pages only then, and restores both on the next use (light browser step 5)', async () => {
     mocks.chromeVersion = chrome157;
@@ -433,6 +573,18 @@ describe('managed browser runtime lifecycle', () => {
         expect(f.manager.capacity?.().activeSessions).toBe(0);
       } finally { await f.cleanup(); }
     });
+    it('a stored route the host cannot read or route never opens Chrome direct, and is logged (operator 21/12, UpCloud left direct)', async () => {
+      const f = await fixture('BROWSER');
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        f.store.getPaneBrowserRoute = () => { throw new Error('unknown route'); };
+        await expect(f.manager.getActive(f.pane)).rejects.toThrow(/unknown route/);
+        f.store.getPaneBrowserRoute = () => 'upcloud';
+        await expect(f.manager.getActive(f.pane)).rejects.toThrow(/BROWSER_ROUTE/);
+        expect(chromes(f)).toHaveLength(0);
+        expect(log.mock.calls.map(([line]) => String(line)).some(line => line.includes('"browser_route_unavailable"') && line.includes('"upcloud"'))).toBe(true);
+      } finally { log.mockRestore(); await f.cleanup(); }
+    });
     it('a browser stopped on a non-http page (a route change restart) starts again on its http target, not failing (19/11 set_route)', async () => {
       const f = await fixture('BROWSER');
       try {
@@ -502,6 +654,7 @@ describe('managed browser runtime lifecycle', () => {
       const args = freelance.children.find(child => child.command === process.execPath)?.args ?? [];
       const pacArg = args.find(arg => arg.startsWith('--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,'));
       expect(pacArg).toBeTruthy();
+      expect(args.some(arg => arg.startsWith('--proxy-server='))).toBe(false);
       const pac = Buffer.from(pacArg!.split('base64,')[1]!, 'base64').toString('utf8');
       expect(pac).toContain('["upwork.com","SOCKS5 10.20.2.2:1080"]');
       expect(pac).toContain('return "SOCKS5 10.20.2.2:1080"');
@@ -517,8 +670,26 @@ describe('managed browser runtime lifecycle', () => {
       await plain.manager.getActive(plain.pane);
       const args = plain.children.find(child => child.command === process.execPath)?.args ?? [];
       expect(args.some(arg => arg.startsWith('--proxy-pac-url') || arg.startsWith('--accept-lang'))).toBe(false);
+      // EXT121-G12: http goes through the address check, https and Space's own origin do not.
+      expect(args.some(arg => /^--proxy-server=http=127\.0\.0\.1:\d+$/.test(arg))).toBe(true);
+      expect(args.find(arg => arg.startsWith('--proxy-bypass-list='))).toMatch(/^--proxy-bypass-list=<-loopback>;[^;/]+:\d+(;|$)/);
       expect(plain.children.find(child => child.command === process.execPath)?.env?.TZ).toBe(process.env.TZ);
     } finally { await plain.cleanup(); }
+  });
+  it('fences the direct http hosts of a Freelance pane that sends only some platforms through a VPN (EXT121-G12)', async () => {
+    const f = await fixture('FREELANCE_COPILOT', 'profile', undefined, { SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: 'http://127.0.0.1:4911' });
+    try {
+      const { settings, ...metadata } = defaultFreelanceCopilotPaneMetadata();
+      f.store.updateFreelanceCopilotMetadata(f.pane.id, { ...metadata, settings: { ...settings, browserEgress: 'direct', channels: { ...settings.channels, UPWORK: { ...settings.channels.UPWORK, egress: 'thailand' } } } });
+      await f.manager.getActive((await f.store.getPane(f.pane.id))!);
+      const args = f.children.find(child => child.command === process.execPath)?.args ?? [];
+      const pac = Buffer.from(args.find(arg => arg.startsWith('--proxy-pac-url='))!.split('base64,')[1]!, 'base64').toString('utf8');
+      const route = (url: string) => runInNewContext(`${pac}\nFindProxyForURL(${JSON.stringify(url)}, ${JSON.stringify(new URL(url).hostname)})`, { dnsDomainIs: (host: string, domain: string) => host.endsWith(domain) }) as string;
+      expect(route('http://www.upwork.com/')).toBe('SOCKS5 10.20.2.2:1080');
+      expect(route('https://example.com/')).toBe('DIRECT');
+      for (const url of ['http://example.com/', 'http://example.com:8080/a:1', 'ws://example.com/live']) expect(route(url)).toMatch(/^PROXY 127\.0\.0\.1:\d+$/);
+      for (const url of ['http://127.0.0.1:4911/', 'ws://127.0.0.1:4911/api/events']) expect(route(url)).toBe('DIRECT');
+    } finally { await f.cleanup(); }
   });
   it('starts any pane browser on the network route chosen for it, and an explicit "This server" restarts a routed Chrome (plan clipboard:iLvBs5eOMZjF)', async () => {
     const f = await fixture('BROWSER');

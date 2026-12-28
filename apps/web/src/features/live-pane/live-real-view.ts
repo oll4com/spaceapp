@@ -155,6 +155,7 @@ export function grabVideoFrame(video: HTMLVideoElement, maxDataUrlChars: number)
     dataUrl = canvas.toDataURL("image/jpeg", quality);
     if (dataUrl.length <= maxDataUrlChars) break;
   }
+  // format: mime
   if (!dataUrl.startsWith("data:image/jpeg;base64,") || dataUrl.length > maxDataUrlChars) return null;
   // A 16×9 brightness signature is enough to tell a still screen from a changed one.
   const small = document.createElement("canvas");

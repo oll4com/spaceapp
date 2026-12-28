@@ -6,7 +6,9 @@ import { api } from "../../api.js";
  */
 export type StepUpResume =
   | { purpose: "link-scopes"; deviceId: string; scopes: string[] }
-  | { purpose: "linked-decision"; linkId: string; decisionId: string; answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string };
+  | { purpose: "linked-decision"; linkId: string; decisionId: string; answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string }
+  /** The reload locked the Vault, so the person unlocks it and presses the reset again. */
+  | { purpose: "vault-pin" };
 
 const KEY = "space:step-up-resume";
 const TTL_MS = 10 * 60_000;
@@ -31,6 +33,7 @@ export async function runStepUpResume(resume: StepUpResume): Promise<string> {
     await api.setLinkScopes(resume.deviceId, resume.scopes);
     return "Confirmed it is you. The link's grants in Settings > Account > Devices are saved.";
   }
+  if (resume.purpose === "vault-pin") return "Confirmed it is you for 5 minutes. Unlock the Vault and press Reset the PIN again.";
   await api.answerLinkedNousDecision(resume.linkId, resume.decisionId, { answer: resume.answer, ...(resume.text ? { text: resume.text } : {}) });
   return "Confirmed it is you. Your answer went to the linked SpaceApp.";
 }

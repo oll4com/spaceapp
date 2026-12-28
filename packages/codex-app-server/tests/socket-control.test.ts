@@ -192,6 +192,15 @@ describe("Codex App Server Unix-socket control", () => {
       .toEqual([expect.objectContaining({ supportedReasoningEfforts: ["none"], reasoningOptions: [] })]);
   });
 
+  it("selects an advertised effort when Codex materializes an absent default as none", async () => {
+    const server = await listen(initializedServer(message => message.method !== "model/list" ? undefined : {
+      id: message.id, result: { data: [{ model: "future", displayName: "Future", isDefault: false,
+        supportedReasoningEfforts: [{ reasoningEffort: "xhigh" }], defaultReasoningEffort: "none" }], nextCursor: null }
+    }));
+    expect(await createCodexAppServerSocketControlService({ socketPath: server.socketPath, timeoutMs: 500 }).listModels())
+      .toEqual([expect.objectContaining({id:"future", defaultReasoningEffort:"xhigh", supportedReasoningEfforts:["xhigh"]})]);
+  });
+
   it("rejects a provider default that is absent from its advertised reasoning options", async () => {
     const server = await listen(initializedServer((message) => {
       if (message.method !== "model/list") return undefined;

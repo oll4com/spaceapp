@@ -59,7 +59,7 @@ describe("a streamed Claude turn whose first reply never starts", () => {
     vi.useFakeTimers();
     const proc = child();
     const turn = runNousTurn(input, new AbortController().signal);
-    const failed = expect(turn).rejects.toThrow(/no reply within 2 minutes.*unavailable/);
+    const failed = expect(turn).rejects.toMatchObject({ message: expect.stringMatching(/no reply within 2 minutes.*unavailable/), code: "NO_REPLY" });
     await vi.advanceTimersByTimeAsync(NOUS_FIRST_REPLY_MS - 1);
     expect(proc.kill).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);

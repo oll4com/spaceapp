@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact, BrowserCaptureJob, BrowserCaptureOptions, BrowserFrame, MarketingBookmark, Pane, PaneBrowserSessionResponse } from "@space/contracts";
 import { BROWSER_PANE_ACTION_EVENT, BrowserPane, queueBrowserHttpInput } from "../src/features/browser-pane/BrowserPane.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { CopilotBrowserControlHint } from "../src/features/copilot-kit/browser-control-hint.js";
@@ -261,6 +262,12 @@ async function browserAction(name: string): Promise<HTMLButtonElement> {
   return action;
 }
 
+async function clickBarButton(name: string): Promise<void> {
+  const button = await screen.findByRole("button", { name }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+}
+
 async function chooseBrowserAction(name: string): Promise<void> {
   fireEvent.click(await browserAction(name));
 }
@@ -270,7 +277,7 @@ describe("BrowserPane", () => {
     apiMock.browserRoute.mockResolvedValue({ route: "direct" });
     apiMock.setBrowserRoute.mockResolvedValue({ route: "greece", restarted: true });
     render(<BrowserPane pane={browserPane()} agentNumber={4} />);
-    await chooseBrowserAction("Network route Research Browser");
+    await clickBarButton("Network route Research Browser");
     const group = await within(await screen.findByRole("dialog", { name: "Network route Research Browser" })).findByRole("radiogroup", { name: "Network route" });
     await waitFor(() => expect(within(group).getByRole("radio", { name: "This server" }).getAttribute("aria-checked")).toBe("true"));
     fireEvent.click(within(group).getByRole("radio", { name: "Greece WireGuard" }));
@@ -278,31 +285,33 @@ describe("BrowserPane", () => {
     expect(apiMock.setBrowserRoute).toHaveBeenCalledWith("pane:browser-proof", "greece");
     expect(document.querySelector('input[type="checkbox"]')).toBeNull();
   });
-  it("shows each route's exit IP and follows the VPNs added or removed in Settings each time it opens (operator 11/11)", async () => {
+  it("shows each route's exit IP and follows the VPNs added, removed or disabled in Settings each time it opens (operator 11/11, 20/12)", async () => {
     const vpn = (egressIpv4: string | null, profileConfigured = true) => ({ profileConfigured, status: profileConfigured ? "CONNECTED" : "NOT_CONFIGURED", egressIpv4 });
-    const egress = (removed: string[]) => ({ supported: true, directEgressIpv4: "192.0.2.253", removedProfiles: removed,
+    const egress = (removed: string[], disabled: string[] = []) => ({ supported: true, directEgressIpv4: "192.0.2.253", removedProfiles: removed, disabledProfiles: disabled,
       profiles: { greece: vpn("145.224.119.228"), thailand: vpn("186.247.190.76"), mullvad: vpn(null, !removed.includes("mullvad")), nord: vpn("45.150.175.247") } });
     apiMock.browserRoute.mockResolvedValue({ route: "direct" });
     apiMock.cliGlobalEgress.mockResolvedValue(egress(["mullvad"]));
     render(<BrowserPane pane={browserPane()} agentNumber={4} />);
     const openGroup = async () => {
-      await chooseBrowserAction("Network route Research Browser");
+      await clickBarButton("Network route Research Browser");
       return within(await screen.findByRole("dialog", { name: "Network route Research Browser" })).findByRole("radiogroup", { name: "Network route" });
     };
     let group = await openGroup();
     await waitFor(() => expect(within(group).getAllByRole("radio").map((radio) => radio.getAttribute("aria-label"))).toEqual(["This server", "Greece WireGuard", "Thailand", "NordVPN"]));
     expect(within(group).getByRole("radio", { name: "Greece WireGuard" }).textContent).toContain("145.224.119.228");
     expect(within(group).getByRole("radio", { name: "This server" }).textContent).toContain("192.0.2.253");
-    await chooseBrowserAction("Network route Research Browser");
+    await clickBarButton("Network route Research Browser");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Network route Research Browser" })).toBeNull());
-    apiMock.cliGlobalEgress.mockResolvedValue(egress([]));
+    apiMock.cliGlobalEgress.mockResolvedValue(egress([], ["nord"]));
     group = await openGroup();
     await waitFor(() => expect(within(group).getByRole("radio", { name: "Mullvad" }).textContent).toContain("connected"));
+    // A disabled VPN is hidden (operator 20/12).
+    expect(within(group).queryByRole("radio", { name: "NordVPN" })).toBeNull();
   });
   it("offers only this server's route on a self-hosted install, which has no VPN routes", async () => {
     apiMock.browserRoute.mockResolvedValue({ route: "direct", routes: ["direct"] });
     render(<BrowserPane pane={browserPane()} agentNumber={4} />);
-    await chooseBrowserAction("Network route Research Browser");
+    await clickBarButton("Network route Research Browser");
     const group = await within(await screen.findByRole("dialog", { name: "Network route Research Browser" })).findByRole("radiogroup", { name: "Network route" });
     await waitFor(() => expect(within(group).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["This server"]));
   });
@@ -310,6 +319,35 @@ describe("BrowserPane", () => {
     apiMock.startBrowserSession.mockResolvedValue(sessionResponse({ viewport: "mobile" }));
     render(<BrowserPane pane={browserPane()} agentNumber={4} mobile />);
     await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledWith("pane:browser-proof", expect.objectContaining({ viewport: "mobile" })));
+  });
+  it("gives the desktop view back when a phone stops showing the pane", async () => {
+    const viewportDimensions = { width: 1600, height: 900 };
+    apiMock.browserSession.mockResolvedValue({ ...sessionResponse(), viewportDimensions });
+    apiMock.setBrowserViewport.mockImplementation(async (_paneId: string, viewport: "desktop" | "mobile") => ({ ...sessionResponse({ viewport }), viewportDimensions }));
+    const pane = browserPane();
+    const { rerender } = render(<BrowserPane pane={pane} agentNumber={4} mobile />);
+    await waitFor(() => expect(apiMock.setBrowserViewport.mock.calls).toEqual([[pane.id, "mobile"]]));
+    await act(async () => undefined);
+    rerender(<BrowserPane pane={pane} agentNumber={4} mobile isVisible={false} />);
+    await waitFor(() => expect(apiMock.setBrowserViewport).toHaveBeenLastCalledWith(pane.id, "desktop", viewportDimensions));
+    await act(async () => undefined);
+    expect(apiMock.setBrowserViewport).toHaveBeenCalledTimes(2);
+    rerender(<BrowserPane pane={pane} agentNumber={4} mobile />);
+    await waitFor(() => expect(apiMock.setBrowserViewport).toHaveBeenLastCalledWith(pane.id, "mobile"));
+  });
+  it("gives a browser the phone started the desktop view when the phone leaves", async () => {
+    apiMock.startBrowserSession.mockResolvedValue(sessionResponse({ viewport: "mobile" }));
+    const { unmount } = render(<BrowserPane pane={browserPane()} agentNumber={4} mobile />);
+    await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalled());
+    expect(apiMock.setBrowserViewport).not.toHaveBeenCalled();
+    unmount();
+    expect(apiMock.setBrowserViewport).toHaveBeenCalledExactlyOnceWith("pane:browser-proof", "desktop", undefined);
+  });
+  it.each([[400, "mobile" as const], [900, "desktop" as const]])("starts a new session in a %ipx pane in the %s view", async (width, expected) => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width, height: 600, right: width, bottom: 600, x: 0, y: 0, toJSON: () => undefined } as DOMRect);
+    apiMock.startBrowserSession.mockResolvedValue(sessionResponse({ viewport: expected }));
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledWith("pane:browser-proof", expect.objectContaining({ viewport: expected })));
   });
   // F6 (13/11): a browser closed by its last tab, Stop or the reaper stays closed when the pane loads again; ERROR starts again.
   it.each([false, true])("keeps a closed browser closed when the pane loads (mobile: %s)", async (mobile) => {
@@ -342,7 +380,7 @@ describe("BrowserPane", () => {
     apiMock.artifacts.mockResolvedValue({ data: [], pagination: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 } });
     apiMock.browserFrameWebSocketUrl.mockReturnValue(null);
     apiMock.browserStreamWebSocketUrl.mockReturnValue(null);
-    apiMock.browserStreamTicket.mockRejectedValue(new Error("legacy browser host"));
+    apiMock.browserStreamTicket.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
     apiMock.browserStatus.mockResolvedValue({
       enabled: true,
       statusReason: "Managed Chrome browser sessions are enabled.",
@@ -357,16 +395,16 @@ describe("BrowserPane", () => {
     apiMock.navigateBrowser.mockResolvedValue(sessionResponse());
     apiMock.setBrowserViewport.mockResolvedValue(sessionResponse());
     apiMock.updateBrowserSession.mockResolvedValue(sessionResponse());
-    apiMock.browserPages.mockRejectedValue(new Error("legacy browser host"));
+    apiMock.browserPages.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
     apiMock.browserAccounts.mockResolvedValue({ selectedProfileId: null, profiles: [] });
-    apiMock.acquireBrowserControl.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.releaseBrowserControl.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.createBrowserCapture.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.stopBrowserCapture.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.cancelBrowserCapture.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.browserCaptureSegments.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.browserCaptureTimeline.mockRejectedValue(new Error("legacy browser host"));
-    apiMock.browserDiagnostics.mockRejectedValue(new Error("legacy browser host"));
+    apiMock.acquireBrowserControl.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.releaseBrowserControl.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.createBrowserCapture.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.stopBrowserCapture.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.cancelBrowserCapture.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.browserCaptureSegments.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.browserCaptureTimeline.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    apiMock.browserDiagnostics.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
     apiMock.stopBrowserSession.mockResolvedValue({ ok: true, paneId: "pane:browser-proof" });
   });
 
@@ -702,12 +740,25 @@ describe("BrowserPane", () => {
     expect(screen.queryByPlaceholderText("Type into page")).toBeNull();
   });
 
+  it("never opens the text box by itself when a Go to a handoff card takes a plain Browser pane (operator 18/12)", async () => {
+    apiMock.browserSession.mockResolvedValue(sessionResponse());
+    apiMock.acquireBrowserControl.mockResolvedValue(operatorLease());
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    const join = await screen.findByRole("button", { name: "Join browser session Research Browser" });
+    await waitFor(() => expect(join.hasAttribute("disabled")).toBe(false));
+    fireEvent(window, new CustomEvent(BROWSER_PANE_ACTION_EVENT, { detail: { paneId: "pane:browser-proof", action: "handoff", roomId: "room:browser-proof" } }));
+    expect(await screen.findByRole("button", { name: "Release browser control Research Browser" })).toBeTruthy();
+    expect(screen.queryByPlaceholderText("Type into page")).toBeNull();
+  });
+
   it("restarts a browser closed for the night on its last page when the operator takes control (nous_msg:efbc6ddef88f4e2daebfa884)", async () => {
     apiMock.browserSession.mockResolvedValue(sessionResponse({ status: "CLOSED", isActive: false, pages: [], activePageId: null }));
     apiMock.startBrowserSession.mockResolvedValue(sessionResponse());
     apiMock.acquireBrowserControl.mockResolvedValue(operatorLease());
     render(<BrowserPane pane={browserPane({ mode: "JOB_APPLY" })} agentNumber={4} />);
     await screen.findByRole("button", { name: "Start browser" });
+    // The event listener attaches in a passive effect after the button renders.
+    await act(async () => {});
     fireEvent(window, new CustomEvent(BROWSER_PANE_ACTION_EVENT, { detail: { paneId: "pane:browser-proof", action: "handoff", roomId: "room:browser-proof" } }));
     // No targetUrl: the API restores the closed session's page.
     await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledExactlyOnceWith("pane:browser-proof", { viewport: "desktop", ownerAgentId: "agent:4" }));
@@ -938,7 +989,7 @@ describe("BrowserPane", () => {
     const start = await screen.findByRole("button", { name: "Start browser" });
     await waitFor(() => expect(start.hasAttribute("disabled")).toBe(false));
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    apiMock.browserPages.mockRejectedValue(new Error("legacy browser host"));
+    apiMock.browserPages.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
     return start;
   }
 
@@ -955,6 +1006,13 @@ describe("BrowserPane", () => {
     expect(await screen.findByText("Enter a valid web address, such as google.com.")).toBeTruthy();
     expect(apiMock.navigateBrowser).not.toHaveBeenCalled();
     expect(input.disabled).toBe(false);
+  });
+
+  it("says why no browser can start instead of a dead Start button", async () => {
+    apiMock.browserStatus.mockResolvedValue({ enabled: false, statusReason: "Browser panes need Chrome.", defaultUrl: "", checkedAt: "2026-12-24T00:00:00.000Z" });
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    expect(await screen.findByText("Browser panes need Chrome.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start browser" })).toBeNull();
   });
 
   it("keeps the explicitly closed browser stopped until Start browser is pressed", async () => {
@@ -983,13 +1041,13 @@ describe("BrowserPane", () => {
     try {
       // An agent's account switch stopped the view's session before its first tab list: the view shows it closed.
       await act(async () => settle({ sessionId: "browser_session:proof", pages: [], activePageId: null }));
-      expect(screen.getByText("No open tabs. Use + to open a new tab.")).toBeTruthy();
+      expect(screen.getByText("Browser is stopped.")).toBeTruthy();
       const agent = { ...before, sessionId: "browser_session:agent" };
       apiMock.browserSession.mockResolvedValue(sessionResponse({ sessionId: agent.sessionId, pages: agent.pages, activePageId: agent.activePageId }));
       apiMock.browserPages.mockResolvedValue(agent);
       await act(() => vi.advanceTimersByTimeAsync(5000));
       expect(screen.getByRole("tab", { name: "First tab" })).toBeTruthy();
-      expect(screen.queryByText("No open tabs. Use + to open a new tab.")).toBeNull();
+      expect(screen.queryByText("Browser is stopped.")).toBeNull();
       expect(apiMock.startBrowserSession).not.toHaveBeenCalled();
     } finally { view.unmount(); vi.useRealTimers(); }
   });
@@ -1073,6 +1131,18 @@ describe("BrowserPane", () => {
     await waitFor(() => expect(apiMock.browserStatus).toHaveBeenCalledTimes(1));
     await act(async () => resolveStatus(nextStatus));
     await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledTimes(2));
+  });
+
+  it("offers no bookmarks without the Marketing Copilot module, whose routes serve them", async () => {
+    noteServerModules({ optionalModules: ["browser"] });
+    try {
+      render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+      expect(await screen.findByRole("img", { name: "Research Browser browser frame" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /bookmark/i })).toBeNull();
+      expect(apiMock.marketingBookmarks).not.toHaveBeenCalled();
+    } finally {
+      noteServerModules({ optionalModules: ["browser", "marketing-copilot"] });
+    }
   });
 
   it("wires the shared bookmarks and human handoff through mediated browser actions", async () => {
@@ -1173,8 +1243,9 @@ describe("BrowserPane", () => {
     render(<BrowserPane pane={browserPane()} agentNumber={4} />);
     expect(await screen.findByRole("img", { name: "Research Browser browser frame" })).toBeTruthy();
 
-    const desktopViewport = screen.getByRole("button", { name: "PC view Research Browser" });
-    expect(desktopViewport.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Device view Research Browser" }));
+    expect(screen.getByRole("menuitem", { name: "PC view Research Browser" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(window, { key: "Escape" });
 
     await chooseBrowserAction("Browser bookmarks Research Browser");
     expect(screen.getByRole("dialog", { name: "Saved browser bookmarks Research Browser" })).toBeTruthy();
@@ -1227,6 +1298,23 @@ describe("BrowserPane", () => {
     await waitFor(() =>
       expect(window.localStorage.getItem("space.browserToolbar.actionOrder")).toContain("\"stop\"")
     );
+  });
+
+  it("offers Start in the frame after Stop, and names a first load instead of an empty frame (22/12)", async () => {
+    let answer!: (value: unknown) => void;
+    apiMock.browserSession.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    expect(screen.getByText("Loading browser...")).toBeTruthy();
+    await act(async () => answer(sessionResponse()));
+    apiMock.stopBrowserSession.mockResolvedValue({ ok: true, paneId: "pane:browser-proof" });
+    fireEvent.click(await browserAction("Stop browser session Research Browser"));
+    const start = await screen.findByRole("button", { name: "Start browser" });
+    expect(start.closest(".browser-frame-empty")?.textContent).toContain("Browser is stopped.");
+    apiMock.startBrowserSession.mockClear();
+    apiMock.startBrowserSession.mockResolvedValue(sessionResponse());
+    await waitFor(() => expect(start.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(start);
+    await waitFor(() => expect(apiMock.startBrowserSession).toHaveBeenCalledTimes(1));
   });
 
   function tabFixture() {
@@ -1339,6 +1427,25 @@ describe("BrowserPane", () => {
     window.removeEventListener("space:marketing-bookmarks-changed", changed);
   });
 
+  it("saves the open page from the address bar's star once, then the star opens the bookmarks (operator 21/12)", async () => {
+    const { before } = tabFixture();
+    apiMock.browserSession.mockResolvedValue(sessionResponse({ pages: before.pages, activePageId: before.activePageId }));
+    apiMock.browserPages.mockResolvedValue(before);
+    const active = before.pages.find((page) => page.pageId === before.activePageId)!;
+    apiMock.createMarketingBookmark.mockImplementation(async () => {
+      apiMock.marketingBookmarks.mockResolvedValue({ bookmarks: [{ id: "bookmark:1", url: active.url, title: "Saved", profileId: null, accountLabel: null }] });
+      return { bookmark: {} };
+    });
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    await clickBarButton("Save page to bookmarks Research Browser");
+    await waitFor(() => expect(apiMock.createMarketingBookmark).toHaveBeenCalledWith(expect.objectContaining({ url: active.url })));
+    const saved = await screen.findByRole("button", { name: "Saved in bookmarks Research Browser" });
+    expect(saved.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(saved);
+    expect(await screen.findByRole("dialog", { name: "Saved browser bookmarks Research Browser" })).toBeTruthy();
+    expect(apiMock.createMarketingBookmark).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["BROWSER", "MARKETING_COPILOT"] as const)("with a Browser Host from before per-tab accounts, moves the %s pane's tab to a new Browser pane in the other account", async (mode) => {
     tabFixture();
     twoAccounts();
@@ -1378,7 +1485,9 @@ describe("BrowserPane", () => {
     apiMock.acquireBrowserControl.mockResolvedValue(operatorLease());
     render(<BrowserPane pane={browserPane()} agentNumber={4} />);
     await screen.findByRole("tab", { name: "First tab" });
-    await chooseBrowserAction("Reload page Research Browser");
+    const reload = screen.getByRole("button", { name: "Reload page Research Browser" }) as HTMLButtonElement;
+    await waitFor(() => expect(reload.disabled).toBe(false));
+    fireEvent.click(reload);
     await waitFor(() => expect(apiMock.browserInput).toHaveBeenCalledWith("pane:browser-proof", expect.objectContaining({ type: "NAVIGATION", action: "RELOAD" })));
 
     apiMock.startBrowserSession.mockResolvedValue(sessionResponse({ currentUrl: "https://example.com/two", targetUrl: "https://example.com/two" }));
@@ -1401,6 +1510,7 @@ describe("BrowserPane", () => {
     // A later viewport/stream response still contains the old persisted tabs.
     apiMock.updateBrowserSession.mockResolvedValue(initial);
     apiMock.browserPages.mockResolvedValue(after);
+    await openBrowserActions();
     fireEvent.change(screen.getByLabelText("Stream mode Research Browser"), { target: { value: "REALTIME" } });
     await waitFor(() => expect(apiMock.updateBrowserSession).toHaveBeenCalled());
     expect(screen.queryByRole("tab", { name: "First tab" })).toBeNull();
@@ -1429,7 +1539,7 @@ describe("BrowserPane", () => {
     await act(async () => { resolveClose(blank); });
     expect(screen.queryByRole("tab", { name: "Second tab" })).toBeNull();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(screen.getByText("No open tabs. Use + to open a new tab.")).toBeTruthy();
+    expect(screen.getByText("Browser is stopped.")).toBeTruthy();
     expect((screen.getByLabelText("Browser URL Research Browser") as HTMLInputElement).value).toBe("");
     const newTab = screen.getByRole("button", { name: "New browser tab Research Browser" });
     expect(newTab.hasAttribute("disabled")).toBe(false);
@@ -1527,6 +1637,7 @@ describe("BrowserPane", () => {
     render(<BrowserPane pane={browserPane()} agentNumber={4} />);
 
     expect(await screen.findByRole("tab", { name: "Olla" })).toBeTruthy();
+    await openBrowserActions();
     fireEvent.change(screen.getByLabelText("Stream mode Research Browser"), { target: { value: "REALTIME" } });
     await waitFor(() => expect(apiMock.updateBrowserSession).toHaveBeenCalledWith("pane:browser-proof", { streamMode: "REALTIME" }));
     expect((await screen.findAllByText("Live")).length).toBeGreaterThan(0);
@@ -1845,7 +1956,9 @@ describe("BrowserPane", () => {
       detail: { paneId: "pane:browser-proof", action: "handoff", roomId: "room:browser-proof" }
     }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Browser text input Research Browser")));
+    // Operator 18/12: the live page takes the keys; the text box stays closed until the operator opens it.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("img", { name: "Research Browser browser frame" })));
+    expect(screen.queryByLabelText("Browser text input Research Browser")).toBeNull();
   });
 
   it("does not enter operator mode when the v2 control lease is held elsewhere", async () => {
@@ -1875,32 +1988,49 @@ describe("BrowserPane", () => {
     expect(browserCss).not.toContain("!important");
   });
 
-  it("uses a compact canvas-first layout while keeping every viewport one click away", async () => {
+  it("keeps a plain toolbar: navigation, address, Paste, device, control and focus icons; the rest in the menu", async () => {
+    apiMock.acquireBrowserControl.mockResolvedValue(operatorLease());
     const { container } = render(<BrowserPane pane={browserPane()} agentNumber={4} />);
 
     expect(await screen.findByRole("img", { name: "Research Browser browser frame" })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Browser URL Research Browser" }).getAttribute("name")).toBe("browser-url");
-    expect(screen.getByRole("combobox", { name: "Stream mode Research Browser" }).getAttribute("name")).toBe("browser-stream-mode");
     expect(container.querySelector("canvas[aria-label='Research Browser browser frame']")).toBeTruthy();
     expect(container.querySelector(".browser-status-row")).toBeNull();
     expect(container.querySelector(".browser-control-strip")).toBeNull();
     expect(screen.queryByLabelText("Browser text input Research Browser")).toBeNull();
 
-    expect(screen.getByRole("button", { name: "PC view Research Browser" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Tablet view Research Browser" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Mobile view Research Browser" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Join browser session Research Browser" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Expand browser view Research Browser" })).toBeTruthy();
+    for (const name of ["Go back", "Go forward", "Reload page", "Save page to bookmarks", "Network route", "Paste into browser", "Device view", "Join browser session", "Expand browser view"]) {
+      expect(screen.getByRole("button", { name: `${name} Research Browser` })).toBeTruthy();
+    }
+    // Stream mode, the Live badge, DevTools and the viewports are not on the bar (operator 21/12).
+    expect(screen.queryByRole("combobox", { name: "Stream mode Research Browser" })).toBeNull();
+    expect(container.querySelector(".browser-pane-toolbar .browser-live-status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "DevTools Research Browser" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "PC view Research Browser" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "More browser actions Research Browser" }));
-    const tools = await screen.findByRole("menu", { name: "Browser actions Research Browser" });
+    const back = screen.getByRole("button", { name: "Go back Research Browser" }) as HTMLButtonElement;
+    await waitFor(() => expect(back.disabled).toBe(false));
+    fireEvent.click(back);
+    await waitFor(() => expect(apiMock.browserInput).toHaveBeenCalledWith("pane:browser-proof", expect.objectContaining({ type: "NAVIGATION", action: "BACK" })));
+
+    fireEvent.click(screen.getByRole("button", { name: "Device view Research Browser" }));
+    const devices = screen.getByRole("menu", { name: "Device view Research Browser" });
+    for (const name of ["PC view", "Tablet view", "Mobile view", "Wide view", "Fit browser to pane"]) {
+      expect(within(devices).getByRole("menuitem", { name: `${name} Research Browser` })).toBeTruthy();
+    }
+    fireEvent.click(within(devices).getByRole("menuitem", { name: "Tablet view Research Browser" }));
+    await waitFor(() => expect(apiMock.setBrowserViewport).toHaveBeenCalledWith("pane:browser-proof", "tablet"));
+    expect(screen.queryByRole("menu", { name: "Device view Research Browser" })).toBeNull();
+
+    const tools = await openBrowserActions();
+    expect(within(tools).getByRole("combobox", { name: "Stream mode Research Browser" }).getAttribute("name")).toBe("browser-stream-mode");
+    expect(tools.querySelector(".browser-live-status")).toBeTruthy();
     for (const actionName of [
       "Browser bookmarks Research Browser",
       "Type text into browser Research Browser",
       "Capture browser screenshot Research Browser",
       "Record browser session Research Browser",
       "Open browser debugger Research Browser",
-      "Reload page Research Browser",
       "Restart browser Research Browser",
       "Stop browser session Research Browser"
     ]) {
@@ -1908,7 +2038,7 @@ describe("BrowserPane", () => {
     }
   });
 
-  it("keeps the URL usable and moves viewport controls into overflow in narrow panes", async () => {
+  it("keeps the URL usable and moves the bar's icons into the menu in narrow panes", async () => {
     apiMock.browserSession.mockResolvedValue(sessionResponse());
     apiMock.browserAccounts.mockResolvedValue({ selectedProfileId: null, effectiveProfileId: "google_account:primary", profiles: [
       { profileId: "google_account:primary", displayName: "Primary", label: "Konstantinos", email: "primary@example.test", browserStatus: "CONNECTED" }] });
@@ -1919,11 +2049,11 @@ describe("BrowserPane", () => {
       const { container } = render(<BrowserPane pane={browserPane()} agentNumber={4} />);
       await screen.findByRole("button", { name: "More browser actions Research Browser" });
       expect(container.querySelector(".browser-toolbar-compact")).toBeTruthy();
-      // At 320px the Live badge would leave the address field under 160px: it stays out until the toolbar is wider.
-      expect(container.querySelector(".browser-live-status")).toBeNull();
-      // ...and so would the account name, the globe and Paste (public-host F6: the address was 37px); Go stays for the proofs' click.
+      // At 320px the account name, the globe and the bar's icons would leave the address under 160px (public-host F6); Go stays for the proofs' click.
       expect(container.querySelector(".browser-toolbar-narrow")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Paste into browser Research Browser" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Go back Research Browser" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Device view Research Browser" })).toBeNull();
       expect(screen.getByRole("button", { name: "Navigate browser Research Browser" })).toBeTruthy();
       // The tab's account stays on screen as a short chip (operator rule); the CSS keeps the address usable beside it.
       await waitFor(() => expect(container.querySelector(".browser-toolbar-narrow .browser-account-email")?.textContent).toBeTruthy());
@@ -1933,25 +2063,20 @@ describe("BrowserPane", () => {
       expect(css).toMatch(/\.browser-toolbar-narrow \.browser-url-form > svg \{ display: none; \}/);
       expect(css).toMatch(/\.browser-toolbar-narrow \.browser-url-form \{ min-width: 13rem; grid-template-columns: minmax\(0, 1fr\) auto; \}/);
       expect(container.querySelector(".browser-url-form input")).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "DevTools Research Browser" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "PC view Research Browser" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "More browser actions Research Browser" }));
-      expect(screen.getByRole("menuitem", { name: "DevTools Research Browser" })).toBeTruthy();
-      expect(screen.getByRole("menuitem", { name: "Paste into browser Research Browser" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Network route Research Browser" })).toBeNull();
+      for (const name of ["Go back", "Go forward", "Reload page", "Save page to bookmarks", "Network route", "Paste into browser", "PC view", "Fit browser to pane", "Join browser session", "Open browser debugger"]) {
+        expect(screen.getByRole("menuitem", { name: `${name} Research Browser` })).toBeTruthy();
+      }
       expect(screen.getByRole("combobox", { name: "Stream mode Research Browser" })).toBeTruthy();
-      expect(screen.getByRole("menuitem", { name: "PC view Research Browser" })).toBeTruthy();
-      expect(screen.getByRole("menuitem", { name: "Fit browser to pane Research Browser" })).toBeTruthy();
       fireEvent.click(screen.getByRole("menuitem", { name: "Mobile view Research Browser" }));
       await waitFor(() => expect(apiMock.setBrowserViewport).toHaveBeenCalledWith("pane:browser-proof", "mobile"));
       measure.mockReturnValue({ x:0,y:0,left:0,top:0,right:1200,bottom:600,width:1200,height:600,toJSON:()=>({}) });
       act(() => callbacks.forEach((callback) => callback()));
-      expect(container.querySelector(".browser-toolbar-stacked")).toBeNull();
       expect(container.querySelector(".browser-toolbar-narrow")).toBeNull();
-      // From 1000px to LABELLED_TOOLBAR_WIDTH the inline controls are icons only, so the address keeps 160px.
-      expect(container.querySelector(".browser-toolbar-tight")).toBeTruthy();
+      expect(container.querySelector(".browser-toolbar-compact")).toBeNull();
       expect(screen.getByRole("button", { name: "Paste into browser Research Browser" })).toBeTruthy();
-      expect(container.querySelector(".browser-live-status")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "PC view Research Browser" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Device view Research Browser" })).toBeTruthy();
     } finally { measure.mockRestore(); vi.unstubAllGlobals(); }
   });
 
@@ -2054,6 +2179,35 @@ describe("BrowserPane", () => {
     expect(apiMock.browserInput).not.toHaveBeenCalled();
   });
 
+  // Stable 21/12 PROVE_BROWSER_LIVE: the click-to-Live switch reconnected the stream before the click's ACKs came back.
+  it("switches a clicked Auto browser to Live only after the click's ACKs", async () => {
+    const auto = { ...streamingSessionResponse(), session: { ...streamingSessionResponse().session, streamMode: "AUTO" as const } };
+    apiMock.browserSession.mockResolvedValue(auto);
+    apiMock.browserStreamTicket.mockResolvedValue({ websocket: streamTicket(1) });
+    apiMock.browserStreamWebSocketUrl.mockReturnValue("ws://space.test/browser");
+    apiMock.acquireBrowserControl.mockResolvedValue(operatorLease());
+    apiMock.updateBrowserSession.mockResolvedValue(streamingSessionResponse());
+    const { container } = render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    await waitFor(() => expect(MockBrowserWebSocket.instances[0]?.readyState).toBe(1));
+    const socket = MockBrowserWebSocket.instances[0]!;
+    act(() => socket.serverMessage({ type: "ready", paneId: "pane:browser-proof", sessionId: "browser_session:proof",
+      streamId: "browser_stream:test", encoding: "image/jpeg", requestedMode: "AUTO", resolvedMode: "REALTIME", framesPerSecond: 35 }));
+    const canvas = await screen.findByRole("img", { name: "Research Browser browser frame" });
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ x:0,y:0,left:0,top:0,right:1440,bottom:900,width:1440,height:900,toJSON:()=>({}) });
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: "mouse", clientX: 220, clientY: 120, button: 0, buttons: 1 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: "mouse", clientX: 220, clientY: 120, button: 0, buttons: 0 });
+    const inputs = () => socket.sent.map(value => JSON.parse(value)).filter(message => message.type === "input");
+    await waitFor(() => expect(inputs()).toHaveLength(2));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(apiMock.updateBrowserSession).not.toHaveBeenCalled();
+    act(() => socket.serverMessage({ type: "inputAck", requestId: inputs()[0].requestId, ok: true, serverDurationMs: 2 }));
+    expect(apiMock.updateBrowserSession).not.toHaveBeenCalled();
+    act(() => socket.serverMessage({ type: "inputAck", requestId: inputs()[1].requestId, ok: true, serverDurationMs: 2 }));
+    await waitFor(() => expect(apiMock.updateBrowserSession).toHaveBeenCalledWith("pane:browser-proof", { streamMode: "REALTIME" }));
+    expect((container.querySelector(".browser-pane") as HTMLElement).dataset.browserInputLastAck).toBe("ok");
+    expect(apiMock.browserInput).not.toHaveBeenCalled();
+  });
+
   // 26/11 Andy pane: an agent replaced the browser, the view followed it and streamed, but a red "ticket for a different
   // session" banner stayed. The switch is followed silently and no error is left once the new session streams.
   it("follows a session an agent swapped in under the stream without leaving an error", async () => {
@@ -2070,6 +2224,20 @@ describe("BrowserPane", () => {
     act(() => socket.serverMessage({ type: "ready", paneId: "pane:browser-proof", sessionId: "browser_session:agent",
       streamId: "browser_stream:test", encoding: "image/jpeg", requestedMode: "REALTIME", resolvedMode: "REALTIME", framesPerSecond: 35 }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  // 18/12 PROBLEMS: 25 × 404 stream-ticket in bursts for a browser the reaper had closed; the view kept asking for tickets.
+  it("stops asking for stream tickets once the server says the session closed", async () => {
+    apiMock.browserSession.mockResolvedValue(streamingSessionResponse());
+    apiMock.browserStreamTicket.mockRejectedValue(Object.assign(new Error("Active browser session was not found."), { status: 404 }));
+    apiMock.browserStreamWebSocketUrl.mockImplementation((ticket: { token: string }) => `ws://space.test/browser?token=${ticket.token}`);
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    await waitFor(() => expect(MockBrowserWebSocket.instances).toHaveLength(1));
+    apiMock.browserSession.mockResolvedValue(sessionResponse({ status: "CLOSED", isActive: false, pages: [], activePageId: null }));
+    act(() => MockBrowserWebSocket.instances[0]!.close());
+    await waitFor(() => expect(apiMock.browserStreamTicket).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(apiMock.browserStreamTicket).toHaveBeenCalledTimes(2);
   });
 
   it("closes the frame stream while the page is hidden and reconnects with a fresh ticket when it shows", async () => {

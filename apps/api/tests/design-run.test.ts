@@ -59,6 +59,17 @@ describe("Design pane request loop", () => {
     expect(sniffDesignMime(mp4)).toBe("video/mp4");
   });
 
+  it("forgets the previews of panes a deleted room took, and keeps the others", async () => {
+    const { store, service, designRoom, requesterRoom, openDesign } = await fixture({ preview: async () => ({ html: "<p>x</p>", scriptHash: null }) });
+    const gone = openDesign();
+    const kept = openDesign(requesterRoom.id);
+    for (const pane of [gone, kept]) await service.preview(owner, pane, { templateId: "quote-card", formatId: "square" });
+    store.deleteRoom(designRoom.id);
+    await service.forgetPreviews();
+    expect(service.latestPreview(gone)).toBeNull();
+    expect(service.latestPreview(kept)).toEqual({ html: "<p>x</p>", scriptHash: null });
+  });
+
   it("queues a request without a Design pane, raises 'Open a Design pane', and the first pane that opens takes it", async () => {
     const { service, fromPane, notifications, kickoffs, openDesign } = await fixture();
     const created = await service.createRequest(owner, fromPane, { brief: "LinkedIn banner for the 0.3 release", formatIds: ["linkedin-banner"], referenceArtifactIds: [] });
@@ -303,7 +314,7 @@ describe("Design pane request loop", () => {
     expect(notifications.at(-1)).toMatchObject({ action: "raise", key: `design:question:${created.request.id}` });
     await service.answer(owner, created.request.id, "Dark");
     expect(notifications.at(-1)).toEqual({ action: "resolve", key: `design:question:${created.request.id}` });
-    await expect(service.answer(owner, created.request.id, "Again")).rejects.toThrow(/no open question/);
+    await expect(service.answer(owner, created.request.id, "Again")).rejects.toMatchObject({ holdCode: "NOT_WAITING" });
 
     const held = await service.deliver(owner, approvalPane, created.request.id, { assetIds: [asset.id] });
     expect(held.request).toMatchObject({ status: "NEEDS_APPROVAL", resultAssetIds: [asset.id] });

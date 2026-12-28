@@ -19,3 +19,12 @@ export const copilotLaunchSettingsSchema = z.object({
   askOnLaunch: z.boolean().default(false)
 }).strict();
 export type CopilotLaunchSettings = z.infer<typeof copilotLaunchSettingsSchema>;
+
+/** Operator 19/12: who set a copilot run going, shown next to the run state. SPACE_CONTROL is Nous or an agent's Space Control call. */
+export const copilotRunStarterSchema = z.enum(["OPERATOR", "SPACE_CONTROL", "AGENT", "SCHEDULE", "NEW_MAIL", "BRIEF"]);
+export type CopilotRunStarter = z.infer<typeof copilotRunStarterSchema>;
+export const copilotRunStartSchema = z.object({ by: copilotRunStarterSchema, at: z.string() }).strict();
+export type CopilotRunStart = z.infer<typeof copilotRunStartSchema>;
+/** When an idle copilot starts next on its own and why, read from a stored due time; absent when no such time exists. */
+export const copilotNextStartSchema = z.object({ reason: z.enum(["FOLLOW_UP", "JOB_HUNT", "SCHEDULED_POST", "DAILY_SORT"]), at: z.string() }).strict();
+export type CopilotNextStart = z.infer<typeof copilotNextStartSchema>;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { NousDecision, NousOverview, NousPaneBoard as Board, NousPaneBoardAnswerInput, NousPaneBoardPane, NousPaneWaitsOn } from "@space/contracts";
+import { useKeptState } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { EngineerDockLine } from "../engineer-copilot-pane/EngineerDockLine.js";
@@ -9,6 +10,7 @@ import { NOUS_PANE_BOARD_EVENT, requestNousFocus } from "../nous-focus/nous-focu
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import { ChevronDown, ChevronRight, Nous, RefreshCw, Send, Terminal, X } from "../ui-theme/app-icons.js";
 import { useNousUiIds, useNousUiState } from "./nous-ui-state.js";
+import { startVisiblePoll } from "../../use-pane-polling.js";
 
 /**
  * Nous's pane board (operator request 2026-10-19, plan clipboard:Y9cgKVHFaHrr): every open pane by room with its live line
@@ -47,7 +49,7 @@ const needsMe = (pane: NousPaneBoardPane) => pane.summary.needsOperator || pane.
 export function NousPaneBoard({ active, decisions, overview, renderDecision, onSent }: {
   active: boolean; decisions: NousDecision[]; overview: NousOverview | null; renderDecision(decision: NousDecision): ReactNode; onSent?(): void;
 }) {
-  const [board, setBoard] = useState<Board | null>(null);
+  const [board, setBoard] = useKeptState<Board>("paneBoard");
   const [error, setError] = useState<string | null>(null);
   // Both filters stay as the operator left them (nous_msg:40a252b1); a room that closed reads as every room below.
   const [filter, setFilter] = useNousUiState<WaitsFilter>("panes.waitsOn", "ALL", isWaitsFilter);
@@ -57,17 +59,17 @@ export function NousPaneBoard({ active, decisions, overview, renderDecision, onS
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(() => api.nousPaneBoard().then((result) => { setBoard(result.board); setError(null); })
-    .catch((err: unknown) => setError(messageOf(err, "The pane board could not be loaded."))), []);
+    .catch((err: unknown) => setError(messageOf(err, "The pane board could not be loaded."))), [setBoard]);
   useEffect(() => {
     if (!active) return;
     let timer: number | null = null;
     const soon = () => { if (timer === null) timer = window.setTimeout(() => { timer = null; void load(); }, REFETCH_DEBOUNCE_MS); };
     void load();
-    const poll = window.setInterval(() => void load(), POLL_MS);
+    const stopPoll = startVisiblePoll(() => void load(), POLL_MS);
     window.addEventListener(NOUS_PANE_BOARD_EVENT, soon);
     window.addEventListener(NOTIFICATION_STREAM_EVENT, soon);
     return () => {
-      window.clearInterval(poll);
+      stopPoll();
       if (timer !== null) window.clearTimeout(timer);
       window.removeEventListener(NOUS_PANE_BOARD_EVENT, soon);
       window.removeEventListener(NOTIFICATION_STREAM_EVENT, soon);
@@ -214,6 +216,7 @@ function BoardPaneRow({ pane, roomName, check, decisions, renderDecision, onSent
       {check ? (
         <p className="nous-muted nous-board-check">
           <span>{check.checkedAt ? `Nous checked ${formatUserTime(check.checkedAt)}` : "Nous never checked it"}{check.verdict ? ` · ${VERDICTS[check.verdict] ?? check.verdict}` : ""}{check.note ? `: ${check.note}` : ""}</span>
+          {check.changedAt && (!check.checkedAt || check.changedAt > check.checkedAt) ? <span className="is-changed">Changed {formatUserTime(check.changedAt)}, after Nous's check</span> : null}
           <span className={check.overdue ? "is-overdue" : undefined}>{check.overdue ? "Due now" : `Next ${formatUserTime(check.nextCheckAt ?? check.dueAt)}`}</span>
         </p>
       ) : null}

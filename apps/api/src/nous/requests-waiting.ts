@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { durationText } from "./digest.js";
-import { openRequestsOf, type NousOpenRequest } from "./request-done.js";
+import { openRequestsOf, requestMessageIds, type NousOpenRequest } from "./request-done.js";
 import type { NousTurnItem } from "./turn-items.js";
 import { namesRequest, OPEN_REPORTS } from "./work-claims.js";
 
@@ -10,7 +10,7 @@ import { namesRequest, OPEN_REPORTS } from "./work-claims.js";
  * `request-done:open:` notes (Bruno/Bob, 31/10); this only renders them. Operator 31/10 10:47 BKK «Πάντα θα παίρνει νεο agent δεν θα
  * περιμένει ποτέ αλλο agent το πολύ 3 λεπτά!!»: a request whose text waits 3 minutes behind its busy pane goes to a new pane.
  */
-export type WaitingRequest = Pick<NousOpenRequest, "key" | "messageId" | "summary" | "pane" | "openedAt"> & Partial<Pick<NousOpenRequest, "plan" | "tickets" | "release">>;
+export type WaitingRequest = Pick<NousOpenRequest, "key" | "messageId" | "summary" | "pane" | "openedAt"> & Partial<Pick<NousOpenRequest, "messageIds" | "plan" | "tickets" | "release">>;
 /** `work`: its newest report. */
 export interface WaitingPane { label: string; status: string; since: string | null; work?: { status: string; summary: string } | null }
 /** The oldest text waiting for a pane, and every after-turn schedule holding a text for it (its id, prompt text and source request). */
@@ -66,15 +66,15 @@ export function promptsComing(records: Array<{ kind: string; actorId: string; ke
 }
 
 /** A text for the request's pane has waited 3 minutes while that pane works on (or waits at) something else. */
-export function waitsBehindBusyPane(pane: WaitingPane | null, queued: QueuedText | null, now: number, request?: Pick<WaitingRequest, "messageId">): boolean {
+export function waitsBehindBusyPane(pane: WaitingPane | null, queued: QueuedText | null, now: number, request?: Pick<WaitingRequest, "messageId" | "messageIds">): boolean {
   return Boolean(pane && queued && (pane.status === "working" || pane.status === "waiting") && now - Date.parse(queued.at) >= NOUS_OPERATOR_WAIT_MS)
     && !(request && queuedForOthers(request, queued))
     // 5/12 (Eva/Emma on nous_msg:9fcf6cc9, its next step moved to a new pane, Iris, which did the request again): a pane working on this request keeps its own next step.
-    && !(request?.messageId && pane?.work && OPEN_REPORTS.has(pane.work.status) && namesRequest(pane.work.summary, request.messageId));
+    && !(request && pane?.work && OPEN_REPORTS.has(pane.work.status) && requestMessageIds(request).some((id) => namesRequest(pane.work!.summary, id)));
 }
 
 // 30/11 Nous Upgrades/Andy: worked on nous_msg:2c74116f sent straight to it, its queued brief named three other requests, and Nous opened Emma for it too.
-const queuedForOthers = (request: Pick<WaitingRequest, "messageId">, queued: QueuedText | null): boolean => {
+const queuedForOthers = (request: Pick<WaitingRequest, "messageId" | "messageIds">, queued: QueuedText | null): boolean => {
   const texts = queued?.schedules?.map((schedule) => schedule.text) ?? [];
   return Boolean(!queued?.held && texts.length && !requestQueuedOf(request, queued) && texts.every((text) => /nous_msg:[0-9a-f]{8}/.test(text)));
 };
@@ -88,12 +88,12 @@ export const quote = (words: string) => { const line = words.replace(/\s+/g, " "
  * The request's own queued text: a schedule whose prompt text or source carries the request's id (nous_msg:ab12cd34… or its first 8 characters).
  * Any other text queued for that pane is someone else's (13/11: a HOLD note to Bruno/Jack was named as two requests' text and cancelled).
  */
-export function requestScheduleOf(request: Pick<WaitingRequest, "messageId">, queued: QueuedText | null): string | null {
+export function requestScheduleOf(request: Pick<WaitingRequest, "messageId" | "messageIds">, queued: QueuedText | null): string | null {
   return requestQueuedOf(request, queued)?.id ?? null;
 }
-export function requestQueuedOf(request: Pick<WaitingRequest, "messageId">, queued: QueuedText | null): QueuedSchedule | null {
-  const short = request.messageId?.replace(/^nous_msg:/, "").slice(0, 8);
-  return (short && short.length === 8 && queued?.schedules?.find((schedule) => schedule.text.includes(short))) || null;
+export function requestQueuedOf(request: Pick<WaitingRequest, "messageId" | "messageIds">, queued: QueuedText | null): QueuedSchedule | null {
+  const shorts = requestMessageIds(request).map((id) => id.replace(/^nous_msg:/, "").slice(0, 8)).filter((short) => short.length === 8);
+  return queued?.schedules?.find((schedule) => shorts.some((short) => schedule.text.includes(short))) ?? null;
 }
 
 /** The urgent inbox line for a request waiting behind a busy pane; it advises cancelling only the request's own queued text. */
@@ -111,7 +111,10 @@ export function requestWaitLine(request: WaitingRequest, waits: RequestWaits, no
 export function renderRequestsWaiting(requests: WaitingRequest[], waits: RequestWaits, now: number, notDone = 0): string {
   if (!requests.length && !notDone) return "";
   const line = (request: WaitingRequest) => {
-    const head = `- ${request.messageId ? `[${request.messageId}] ` : ""}«${wordsOf(request, waits)}» · ${durationText(now - Date.parse(request.openedAt))} ago`;
+    // 14/12 (DestockPlus): the operator's first words alone hid "both listings submitted", and a turn sent the request to a new pane again.
+    const said = request.messageId ? waits.words(request.messageId) : null;
+    const head = `- ${request.messageId ? `[${request.messageId}] ` : ""}«${wordsOf(request, waits)}»${said && said !== request.summary ? ` · last reported: «${quote(request.summary)}»` : ""}`
+      + ` · ${durationText(now - Date.parse(request.openedAt))} ago`;
     // Goal e803a663: with no pane, the line names its other owner or the next act, never only "no pane".
     if (!request.pane) return `${head} · ${request.plan ? `plan ${request.plan}` : request.tickets?.length ? `waits on ${request.tickets.join(", ")}` : request.release ? `waits on ${request.release}`
       : "no owner: send it to a pane now (space_send_to_pane) and report it PENDING with that pane, or close it with its real outcome (space_open_requests close)"}`;
@@ -133,14 +136,11 @@ export function requestMovedLine(request: WaitingRequest, waits: RequestWaits, t
 }
 
 /**
- * Each minute, per request whose queued text has waited 3 minutes behind a busy pane: Space moves that text to a new pane itself (`move`:
- * operator 16/11 05:42Z «δεν θα περιμενει ποτε!!! αμεσως νεο pane»; FutureGrid waited 80 min behind Dino/Cody while only Nous was told), then
+ * Each minute, per request whose queued text has waited 3 minutes behind a busy pane: with `move` Space moves it to a new pane (operator 16/11);
+ * the wiring passes no `move` since operator 15/12 (Nous judges every act), so the line asks Nous. Then
  * ONE urgent inbox line (soonMs, not the inbox batch) says where it went, or why it could not move and asks Nous to open the pane.
  * shortcut: remembered in memory, so an API restart may bring one more line for a request still waiting; persist it if that shows.
  */
-/** The pane a move opened: the last "Opened 1 pane: … (pane:…)" (a full room first names the panes it closed; notes such as the effort note follow it: 11/12, 4 moves failed). */
-export const openedPaneId = (result: string): string | null => [...result.matchAll(/Opened 1 pane: [^\n]*?\((pane:[^)]+)\)/g)].at(-1)?.[1] ?? null;
-
 export function createRequestWaitAlerts(deps: {
   waits(owner: string): Promise<(RequestWaits & { requests: WaitingRequest[]; now: number }) | null>;
   notice(owner: string, key: string, line: string, items: NousTurnItem[]): Promise<void>;

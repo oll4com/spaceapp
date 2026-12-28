@@ -120,6 +120,12 @@ describe("public sites host and routes", () => {
     expect(conf).toMatch(/if \(!-d \/opt\/spaceapp\/var\/public-sites\/\$site_slug\) \{\s+return 410;/);
     expect(conf).not.toMatch(/server_name[^;]*\*\.sites/); // a wildcard name would win over the slug regex
     expect(conf).toMatch(/server_name "~\^\(\?<site_slug>[^"]*\{0,62\}[^"]*";/); // unquoted, nginx -t fails on the {
+    // The public route forwards only a site's own name, reads only and without cookies.
+    const route = readFileSync(new URL("space-sites-public.conf", confUrl), "utf8").replace(/#.*$/gm, "");
+    expect(route.match(/^\s*server_name .*$/gm)).toEqual([expect.stringContaining("(?<site_slug>[a-z0-9][a-z0-9-]{0,62})\\.example.invalid$")]);
+    expect(route).not.toMatch(/default_server|\$(?:http_)?host\b|spaceapp.example/);
+    for (const line of ["proxy_set_header Host $site_example.invalid;", 'proxy_set_header Cookie "";', "proxy_ssl_name $site_example.invalid;", "proxy_ssl_verify on;", "set_real_ip_from 127.0.0.1;", "limit_req_status 429;", "limit_conn_status 429;"]) expect(route).toContain(line);
+    expect(route).toMatch(/if \(\$request_method !~ "\^\(GET\|HEAD\)\$"\) \{\s+return 405;/);
   });
   it("keeps the routes off the public list; the CLI route checks its pane token", () => {
     for (const route of [...publicPaths]) expect(String(route)).not.toMatch(/public-sites/);

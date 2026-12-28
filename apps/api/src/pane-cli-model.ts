@@ -1,23 +1,24 @@
+import type { DailyPickerCatalog } from "./daily-picker-catalog.js";
+import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { CodexAppServerSocketControlService, CodexAppServerSocketModelOption } from "@space/codex-app-server";
-import { reasoningEffortSchema, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
+import { reasoningEffortSchema, withHoldCode, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
-import {
-  createNativeCliModelCatalog, findNativeCliModel, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel
-} from "./cli-native-model-picker.js";
+import { claudePaneModelFamily, createNativeCliModelCatalog, findNativeCliModel, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel } from "./cli-adapters/model-picker.js";
 import { codexDirectParityCodexHome, isCodexDirectParityRuntime, isDirectOperatorParityRuntime } from "./cli-parity.js";
 import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
 import { findRuntime, type createAgentRuntimeRegistryCache } from "./cli-runtimes.js";
 import { codexPrivateAppServerSocketPath, type CliTerminalManager, type CodexThreadFinder } from "./cli-terminal.js";
 import { cliModelReasoningEffortSchema, canonicalCodexAdvertisedModelId } from "./codex-model-settings.js";
 import { createCodexAzureCatalog } from "./codex-azure-catalog.js";
-import { codexAzureProfileId } from "./codex-azure-profile.js";
+import { isCodexAzureProfile } from "./codex-azure-profile.js";
 import { codexStaleTurnActivity } from "./codex-rollout-diagnostics.js";
 import type { createCodexThreadSettings } from "./codex-thread-settings.js";
 import { findCodexWriterThreads } from "./codex-thread-writer.js";
 import { resolvePaneCodexThreadId } from "./pane-codex-thread.js";
-import { roomTerminalState } from "./room-terminal-screen.js";
+import { roomTerminalState } from "./cli-adapters/screen.js";
+import type { ClaudeNativeTurns } from "./claude-native-turns.js";
 
 /**
  * A CLI pane's model and effort: for native-picker CLIs the advertised catalog with the model and effort read back from the
@@ -37,10 +38,18 @@ export function createPaneCliModel(options: {
   findCodexModelControlThreads?: typeof findCodexWriterThreads;
   /** Where the last good native catalogs survive a restart (createNativeCliModelCatalog `keptPath`). */
   nativeModelCatalogPath?: string;
+  picker?: DailyPickerCatalog;
+  /** Claude's transcript: the model and effort that answered, when the screen no longer shows them. */
+  readClaudeTurns?: (session: PaneCliSession) => Promise<ClaudeNativeTurns | null>;
 }) {
   const { store, cliTerminalManager, cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings } = options;
-  const loadAzureCatalog = createCodexAzureCatalog();
-  const loadNativeCliModels = createNativeCliModelCatalog({ keptPath: options.nativeModelCatalogPath });
+  const loadAzureCatalog = createCodexAzureCatalog(undefined, options.picker?.disabled);
+  const local = createStaleWhileRevalidateCache<CodexAppServerSocketModelOption[]>({ freshMs: options.picker?.scheduled === false ? 86_400_000 : Infinity, errorTtlMs: 15_000 });
+  const refreshCodexCatalog = async (session: PaneCliSession) => {
+    const path = codexPrivateAppServerSocketPath(session);
+    if (await codexSessionSocketProbe(path)) return local.refresh(session.sessionId, () => codexSocketControlFactory(path).listModels());
+  };
+  const loadNativeCliModels = options.picker?.native ?? createNativeCliModelCatalog({ keptPath: options.nativeModelCatalogPath });
   /** `mark` names each step's finish for the status route's slow-step log (cliRouteSteps). */
   const readScreenNativeModelSettings = async (session: PaneCliSession, mark?: (step: string) => void, signal?: AbortSignal): Promise<PaneCliModelSettings> => {
     // Stale snapshot: an expired 10 s cache made every status read wait ~3.5 s for runtime discovery (stable 12/11, 37 reads/hour).
@@ -58,13 +67,21 @@ export function createPaneCliModel(options: {
     ]);
     // A pane is pinned to its model at launch, which need not be the catalog's first entry.
     // Stored ids may be full (`claude-opus-5-5`) while the catalog holds `claude:opus`; a scrolled-away banner left the chip blank (13/12).
-    const stored = session.modelId ? findNativeCliModel(models, session.modelId, session.runtimeId)?.id ?? null : null;
-    const modelId = nativeCliConfirmedModel(screen.text, models, session.runtimeId) ?? stored;
+    const claude = session.runtimeId === "cli:claude";
+    // An unpinned Claude row holds a launch guess (the runtime's "sonnet", the pane's effort), never passed to Claude (18/12: Leo ran Opus high, the chip read Sonnet MED).
+    const storedTrusted = session.modelId && (!claude || claudePaneModelFamily(session.modelId));
+    const stored = storedTrusted ? findNativeCliModel(models, session.modelId!, session.runtimeId)?.id ?? null : null;
+    const onScreen = nativeCliConfirmedModel(screen.text, models, session.runtimeId);
+    const native = !onScreen && claude ? await options.readClaudeTurns?.(session).catch(() => null) ?? null : null;
+    const answered = native?.modelPick?.model ?? native?.modelId;
+    const transcript = answered ? findNativeCliModel(models, answered, session.runtimeId)?.id ?? null : null;
+    const modelId = onScreen ?? transcript ?? stored;
     const model = models.find(entry => entry.id === modelId);
+    const fallbackEffort = transcript ? native?.modelPick?.effort ?? native?.reasoningEffort : stored === modelId ? session.reasoningEffort : null;
     return {
       sessionId: session.sessionId, threadId: null, models, controlMode: "NATIVE",
       current: modelId ? { modelId, reasoningEffort: nativeCliConfirmedReasoning(screen.text, session.runtimeId, model)
-        ?? (stored === modelId && model?.supportedReasoningEfforts.includes(session.reasoningEffort ?? '') ? session.reasoningEffort! : 'unknown') } : null,
+        ?? (fallbackEffort && model?.supportedReasoningEfforts.includes(fallbackEffort) ? fallbackEffort : 'unknown') } : null,
       isTurnActive: roomTerminalState(screen.text) === "RUNNING"
     };
   };
@@ -84,17 +101,18 @@ export function createPaneCliModel(options: {
     const before = await readPaneNativeModelSettings(active);
     let model = before.models.find((entry) => entry.id === input.modelId);
     if (!model || !model.supportedReasoningEfforts.includes(input.reasoningEffort)) {
-      throw new SpaceConflictError("The selected model settings are not advertised by this CLI.");
+      throw withHoldCode(new SpaceConflictError("The selected model settings are not advertised by this CLI."), "MODEL_NOT_LISTED");
     }
     if (active.runtimeId === 'cli:gemini' && model.reasoningOptions?.length) {
+      // format: id-prefix
       const variantId = model.id.replace(/-(minimal|low|medium|high|xhigh|max)$/, `-${input.reasoningEffort}`);
       model = before.models.find(entry => entry.id === variantId) ?? model;
     }
-    if (before.isTurnActive) throw new SpaceConflictError("Wait for this CLI turn to finish before changing models.");
+    if (before.isTurnActive) throw withHoldCode(new SpaceConflictError("Wait for this CLI turn to finish before changing models."), "PANE_BUSY");
     const assertCurrent = async () => {
       const current = await store.getActivePaneCliSession(pane.id);
       if (!current?.isActive || current.sessionId !== active.sessionId || current.status === "EXITED" || current.status === "ERROR") {
-        throw new SpaceConflictError("The CLI session changed during the model switch.");
+        throw withHoldCode(new SpaceConflictError("The CLI session changed during the model switch."), "SESSION_CHANGED");
       }
       await input.assertControl(current);
     };
@@ -129,7 +147,7 @@ export function createPaneCliModel(options: {
     }
     return { before, current, updated };
   };
-  const readPaneCliModelSettings = async (pane: Pane, session: PaneCliSession, traceId: string) => {
+  const readPaneCliModelSettings = async (pane: Pane, session: PaneCliSession, traceId: string, verify = false) => {
     if (!isCodexDirectParityRuntime(session.runtimeId)) {
       throw new SpaceConflictError("Model switching is available only for Codex CLI panes.");
     }
@@ -137,23 +155,25 @@ export function createPaneCliModel(options: {
     const socketPath = codexPrivateAppServerSocketPath(refreshedSession);
     const directAvailable = await codexSessionSocketProbe(socketPath);
     if (!directAvailable) {
-      throw new SpaceFeatureDisabledError(
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "CODEX_SESSION_CONTROL_UNAVAILABLE",
         "Live Codex model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     }
     const directControl = codexSocketControlFactory(socketPath);
     let models: CodexAppServerSocketModelOption[];
     try {
-      models = await directControl.listModels();
+      models = await (verify ? local.refresh : local.get)(refreshedSession.sessionId, () => directControl.listModels());
     } catch {
-      throw new SpaceFeatureDisabledError(
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "CODEX_SESSION_CONTROL_UNAVAILABLE",
         "Live Codex model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     }
-    if (refreshedSession.accountProfileId === codexAzureProfileId && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
+    if (isCodexAzureProfile(refreshedSession.accountProfileId) && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
       models = await loadAzureCatalog(models);
+    } else if (options.picker && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
+      models = models.filter(model => options.picker!.visible(model.id));
     }
     if (!models.length) {
       throw new SpaceFeatureDisabledError("CODEX_MODEL_CATALOG_UNAVAILABLE", "Codex did not advertise any selectable models.");
@@ -162,10 +182,10 @@ export function createPaneCliModel(options: {
     // Its confirmed selection outranks persisted ownership and writer locks.
     // undefined means an older multiplexer; null means a selection is pending.
     const primaryThreadId = await directControl.readCurrentThreadId?.().catch(() => {
-      throw new SpaceFeatureDisabledError(
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "CODEX_SESSION_CONTROL_UNAVAILABLE",
         "Live Codex model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     });
     let threadId = primaryThreadId !== undefined ? primaryThreadId : await resolvePaneCodexThreadId({
       store, session: refreshedSession, traceId, findThreadId: options.findCodexThreadId
@@ -184,10 +204,10 @@ export function createPaneCliModel(options: {
     // report it like an unavailable catalog instead of a server error.
     const nativeSettings = threadId && directControl.readThreadSettings
       ? await directControl.readThreadSettings(threadId).catch(() => {
-          throw new SpaceFeatureDisabledError(
+          throw withHoldCode(new SpaceFeatureDisabledError(
             "CODEX_SESSION_CONTROL_UNAVAILABLE",
             "Live Codex model control is unavailable; the current CLI session was left unchanged."
-          );
+          ), "MODEL_CONTROL_DOWN");
         })
       : null;
     const isSessionOwnedThread = refreshedSession.codexThreadId === threadId;
@@ -239,5 +259,5 @@ export function createPaneCliModel(options: {
       session: refreshedSession
     };
   };
-  return { loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings };
+  return { refreshCodexCatalog, loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings };
 }

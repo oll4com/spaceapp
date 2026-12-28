@@ -1,3 +1,4 @@
+import { gatewayModelDisabled } from "@space/contracts";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { GatewaySettings } from "@space/contracts";
@@ -16,11 +17,12 @@ import { StickyStore } from "../../accounts/sticky-store.js";
 import { requestOrigin } from "../../client-detect.js";
 import { clientRequestId, hashKey, header, readBounded, stickyScope } from "../../proxy-util.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
-import { NOUS_OPERATOR_PROJECT, PACE_CAP, paceCapApplies, permanentFailureCodes, selectAccount, USAGE_LIMIT_REACHED, type SelectionResult, type UpstreamError } from "../../router/balancer.js";
+import { NOUS_OPERATOR_PROJECT, optionalWork, PACE_CAP, paceCapApplies, permanentFailureCodes, selectAccount, USAGE_LIMIT_REACHED, type SelectionResult, type UpstreamError } from "../../router/balancer.js";
 import type { GatewayRouteHelpers } from "../../server.js";
 import { apiBudgetMessage, DAILY_ALLOWANCE_REACHED, MONTHLY_BUDGET_REACHED, type createApiBudgetPacer } from "./api-budget.js";
 import { claudeAccessReturnsAt, claudeCreditsExhausted, isClaudeApiKeyAccount, isClaudeCodeRequest } from "./api-key.js";
 import { buildClaudeUpstreamHeaders, CLAUDE_API_BASE_URL, type ClaudeUpstreamAuth } from "./headers.js";
+import { registerClaudeRecoveryProbe, type RecoveryRepository } from "./recovery-probe.js";
 import { createProjectCooldown } from "./project-cooldown.js";
 import { ClaudeStreamInspector, claudeResponseUsage, readClaudeRateLimitHeaders, type ClaudeUsageTokens } from "./stream.js";
 
@@ -35,6 +37,7 @@ const WEEK_MINUTES = 7 * 24 * 60;
 
 export interface ClaudeProxyOptions {
   pool: AccountPool;
+  recovery?: { repository: RecoveryRepository; pollMs: number };
   /** Panes on an open operator request: never held by the pace cap (admin/priority-panes.ts). */
   priorityPanes?: { has(project: string | null): boolean; list(): string[] };
   logs: RequestLogWriter;
@@ -108,6 +111,10 @@ export function withStaleThinkingDropped(body: Record<string, unknown>): Record<
   return { ...body, thinking: { ...thinking, block_binding: { prefix_mismatch_behavior: "drop_block" } } };
 }
 
+/** Whether the request's history carries thinking blocks, the only ones Anthropic checks against their conversation. */
+const replaysThinking = (body: Record<string, unknown>) => Array.isArray(body.messages) && (body.messages as Array<{ content?: unknown } | null>)
+  .some((message) => Array.isArray(message?.content) && (message.content as Array<{ type?: unknown } | null>).some((block) => block?.type === "thinking" || block?.type === "redacted_thinking"));
+
 /** Claude Code sends a session id header; older clients carry the session in `metadata.user_id`. */
 function stickySource(request: FastifyRequest, body: Record<string, unknown>): { source: string; raw: string } | null {
   const session = header(request, "x-claude-code-session-id");
@@ -119,13 +126,16 @@ function stickySource(request: FastifyRequest, body: Record<string, unknown>): {
   return { source: "metadata.user_id", raw: sessionPart ?? userId };
 }
 
+/** What the pool-at-limit answer says of one account and of several; the recovery probe knows the pool's own stop by it. */
+export const CLAUDE_POOL_AT_LIMIT = ["Claude account in Space Gateway reached its usage limit", "Claude accounts in Space Gateway reached their usage limit"] as const;
+
 /**
  * The answer when every pooled account is at its limit. The balancer's "Try again in 300s" caps the wait at five
  * minutes, which reads as a short hiccup while a 5-hour window can be hours away; Claude Code shows this text as is.
  */
 export function claudePoolLimitMessage(accounts: number, resetsAt: number | null | undefined, nowSeconds: number,
   timeZone?: string): string {
-  const subject = accounts === 1 ? "The Claude account in Space Gateway reached its usage limit" : `All ${accounts} Claude accounts in Space Gateway reached their usage limit`;
+  const subject = accounts === 1 ? `The ${CLAUDE_POOL_AT_LIMIT[0]}` : `All ${accounts} ${CLAUDE_POOL_AT_LIMIT[1]}`;
   if (resetsAt === null || resetsAt === undefined || resetsAt <= nowSeconds) return `${subject}.`;
   const minutes = Math.ceil((resetsAt - nowSeconds) / 60);
   const wait = minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`;
@@ -142,7 +152,8 @@ const CLAUDE_CODE_RETRY_SECONDS = 180;
 
 /** Anthropic clients read `{ type: "error", error: { type, message } }`. */
 function anthropicError(envelope: GatewayErrorEnvelope) {
-  return { type: "error", error: { type: envelope.error.type, message: envelope.error.message, code: envelope.error.code } };
+  const { type, message, code, limit_scope } = envelope.error;
+  return { type: "error", error: { type, message, code, ...(limit_scope ? { limit_scope } : {}) } };
 }
 
 function totalInput(usage: ClaudeUsageTokens): number | null {
@@ -181,7 +192,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
    * Claude Code never reaches the key (`keyAllowed` false): it gets the subscription pool's own limit answer.
    */
   async function pickAccount(settings: GatewaySettings, scope: Set<string> | null, tried: Set<string>, stickyHash: string | null, keyAllowed: boolean, priority = false,
-    keyOnly = false, paceCap = !priority) {
+    keyOnly = false, paceCap = !priority, observeOnly = false, drainWeekCredits = false) {
     const candidates = (await options.pool.accounts()).filter((account) => (!scope || scope.has(account.id)) && !tried.has(account.id));
     // keyOnly: the Space provider's "Claude API key" route, the operator's own choice in the Gateway order, so no subscription and no fallback switch.
     const accounts = keyOnly ? [] : candidates.filter((account) => !isClaudeApiKeyAccount(account));
@@ -198,10 +209,10 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     if (stickyOk && !fillFirst) return { account: accounts.find((candidate) => candidate.id === stickyState.accountId), result: null, pooled, fallback: false };
     // Pace cap ON again (operator 11/12, nous_msg:1dea3f4f): new background work stops at today's share of each account's week (paceCapApplies).
     const result = selectAccount(states, { now: now() / 1000, routingStrategy: settings.routingStrategy, preferEarlierReset: settings.preferEarlierReset, weeklyPace: true,
-      exhaustionFloorPercent: settings.exhaustionFloorPercent, paceCap: paceCap && settings.paceCapEnabled !== false, weekRunway: true,
+      exhaustionFloorPercent: settings.exhaustionFloorPercent, paceCap: paceCap && settings.paceCapEnabled !== false, weekRunway: true, drainWeekCredits,
       fillFirst: fillFirst ? { reserve: pooled < 2 ? null : priority ? "PRIORITY" : "NORMAL", reservePercent: settings.claudeReservePercent, sticky: stickyOk ? stickyState.accountId : null } : null,
       accountNames: Object.fromEntries(accounts.map((candidate) => [candidate.id, candidate.alias ?? candidate.label])) });
-    for (const state of states) options.pool.absorb(state);
+    if (!observeOnly) for (const state of states) options.pool.absorb(state);
     const account = result.account ? accounts.find((candidate) => candidate.id === result.account!.accountId) : undefined;
     // A pace or reserve hold is no shortage (operator 27/10, 17/11): the pay-per-token key never takes the work the subscriptions hold back.
     if (account || (!keyOnly && !settings.claudeApiKeyFallback) || !keyAllowed || result.errorCode === PACE_CAP || result.reserved) return { account, result, pooled, fallback: false };
@@ -252,7 +263,8 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     const effective = effectiveCompression(settings, "CLAUDE");
     const compressionMode = requestCompressionMode(effective, key.compressionOverride, header(request, "x-space-gateway-compression"));
     const origin = requestOrigin(request);
-    const keyAllowed = !isClaudeCodeRequest(request.headers);
+    // x-space-gateway-route CLAUDE_SUBSCRIPTION: the API's background asks (space_web_search, 19/12) run on the Max accounts only, never the paid key.
+    const keyAllowed = !isClaudeCodeRequest(request.headers) && header(request, "x-space-gateway-route") !== "CLAUDE_SUBSCRIPTION";
     const internal = header(request, "x-space-internal-token");
     const keyOnly = header(request, "x-space-gateway-route") === "CLAUDE_API_KEY" && isLoopback(request.socket.remoteAddress)
       && sameToken(internal, options.internalToken ?? null);
@@ -316,7 +328,8 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     let upstreamRequestId: string | null = null;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const { account, result, pooled, fallback }: Awaited<ReturnType<typeof pickAccount>> = retryWith ? { ...retryWith, result: null, pooled: 0 }
-        : await pickAccount(settings, scope, tried, stickyHash, keyAllowed, origin.project === NOUS_OPERATOR_PROJECT, keyOnly, paceCapApplies(origin.project, options.priorityPanes));
+        : await pickAccount(settings, scope, tried, stickyHash, keyAllowed, origin.project === NOUS_OPERATOR_PROJECT, keyOnly, paceCapApplies(origin.project, options.priorityPanes),
+          false, optionalWork(origin.project, options.priorityPanes));
       retryWith = null;
       if (!account) {
         if (attempt === 0 && result) {
@@ -327,7 +340,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
           const status = limited ? 429 : 503;
           const message = budget || result.reserved ? result.errorMessage! : limited ? claudePoolLimitMessage(pooled, result.resetsAt, now() / 1000)
             : result.errorMessage ?? gatewayErrors.noAccounts().error.message;
-          options.logs.add({ ...baseLog(), status: "error", errorCode: result.errorCode ?? "no_accounts", errorMessage: message, latencyMs: now() - startedAt });
+          options.logs.add({ ...baseLog(), status: "error", errorCode: result.reserved ? "POOL_RESERVED" : result.errorCode ?? "no_accounts", errorMessage: message, latencyMs: now() - startedAt });
           // 13/11 09:42 UTC: without x-should-retry Claude Code retried this refusal 10 times over 183 s (a reset 2 h away) before Nous could fail over.
           const waitSeconds = result.resetsAt && result.resetsAt > now() / 1000 ? Math.ceil(result.resetsAt - now() / 1000) : null;
           if (limited) {
@@ -381,8 +394,9 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
           await options.pool.markQuotaExceeded(account, { ...failure.error, resetsAt: claudeAccessReturnsAt(failure.message) ?? failure.error.resetsAt });
         }
         // A client that edits its history (Qoder) would fail every later turn the same way: once more on the same
-        // account, with the stale thinking blocks dropped as the error itself suggests.
-        const dropped = extraBetas.length === 0 && failure.status === 400 && failure.message.includes("bound to a different conversation")
+        // account, with the stale thinking blocks dropped. Anthropic gives that refusal no code of its own, so any 400 of a
+        // request that replays thinking is tried once so; refused again, it goes to the client.
+        const dropped = extraBetas.length === 0 && failure.status === 400 && replaysThinking(outgoing)
           ? withStaleThinkingDropped(outgoing) : null;
         if (dropped) {
           upstreamBody = JSON.stringify(dropped);
@@ -547,7 +561,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
   /** The usable accounts for free calls: subscription accounts first, the API-key account last, only with the fallback on and never for Claude Code. */
   async function usableAccounts(scope: Set<string> | null, request: FastifyRequest): Promise<GatewayAccountRecord[]> {
     const settings = await options.settings();
-    const keyAllowed = settings.claudeApiKeyFallback && !isClaudeCodeRequest(request.headers);
+    const keyAllowed = settings.claudeApiKeyFallback && !isClaudeCodeRequest(request.headers) && header(request, "x-space-gateway-route") !== "CLAUDE_SUBSCRIPTION";
     return (await options.pool.accounts()).filter((account) => (!scope || scope.has(account.id))
       && account.status !== "PAUSED" && account.status !== "DEACTIVATED" && account.status !== "REAUTH_REQUIRED"
       && (keyAllowed || !isClaudeApiKeyAccount(account)))
@@ -601,6 +615,12 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
           method: "GET", signal: AbortSignal.timeout(15_000), headers: buildClaudeUpstreamHeaders(request.headers, credentials.accessToken, "application/json", authFor(account))
         });
         if (upstream.status >= 500) continue;
+        const disabled = (await options.settings()).disabledModels;
+        if (disabled?.length && upstream.ok) {
+          const catalog = await upstream.json() as { data?: {id:string}[] };
+          if (Array.isArray(catalog.data)) catalog.data = catalog.data.filter(row => !gatewayModelDisabled(row.id, disabled));
+          return catalog;
+        }
         return reply.code(upstream.status).header("content-type", upstream.headers.get("content-type") ?? "application/json").send(await upstream.text());
       } catch {
         // Try the next account.
@@ -609,6 +629,10 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     return reply.code(503).send(anthropicError(gatewayError("no_accounts", gatewayErrors.noAccounts().error.message, "api_error")));
   }
 
+  if (options.recovery) registerClaudeRecoveryProbe(app, { ...options.recovery, internalToken: options.internalToken ?? null, now,
+    pick: async (key, paneId) => cooldown.heldUntil(`${key.id}\n${paneId}`) !== null ? undefined : (await pickAccount(await options.settings(),
+      key.accountScopeEnabled ? new Set(key.accountIds) : null, new Set(), null, false, false, false, paceCapApplies(paneId, options.priorityPanes), true,
+      optionalWork(paneId, options.priorityPanes))).account });
   app.post("/v1/messages", messages);
   app.post("/v1/messages/count_tokens", countTokens);
   return { models };

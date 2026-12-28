@@ -4,7 +4,7 @@ export const desktopGroups: { id: DesktopGroup; label: string }[] = [
   { id: "create", label: "Create" },
   { id: "workspace", label: "Workspace" }
 ];
-const adminActions = new Set(["advanced-settings", "server-restart", "add-root-admin-cli", "surface-health", "system-resources", "token-usage", "system-analytics", "system-services", "demo-mode"]);
+const adminActions = new Set(["advanced-settings", "server-restart", "add-root-admin-cli", "surface-health", "system-resources", "token-usage", "system-services", "demo-mode"]);
 export function desktopActionGroup(id: string): DesktopGroup {
   if (id === "surface-rooms" || ["room-focus", "previous-room", "next-room"].includes(id)) return "rooms";
   if (id.startsWith("add-")) return "create";
@@ -19,7 +19,7 @@ export const desktopActionDescriptions: Record<string, string> = {
   "surface-rooms": "Choose a room or organize your workspace.",
   "surface-nous": "The mind of SpaceApp: one conversation over every room, pane, copilot and plan.",
   "surface-notifications": "New mail, questions and alerts from every pane, with read and acknowledge.",
-  "surface-room-agent": "Ask an assistant to coordinate this room.",
+  "surface-room-agent": "See what this room's panes finished or need.",
   "surface-shared-chat": "Several models answer one question, review each other and agree on a Top 3.",
   "surface-media": "Images, recordings, and other media.",
   "surface-streaming": "Manage live broadcasts and overlays.",
@@ -81,7 +81,6 @@ export const desktopActionDescriptions: Record<string, string> = {
   "gateway-pace-cap": "Hold background work at today's share of each account's week in Space Gateway; your own turns always run.",
   "vpn-city": "Rotate to a new egress city for NordVPN or Mullvad.",
   "sign-out": "End your Space login on this browser.",
-  "system-analytics": "Live system telemetry, model performance, CPU & RAM, and CLI sessions.",
   "system-services": "Inspect and control systemd services, background workers, and timers.",
   "demo-mode": "Explore all Space App features with an interactive step-by-step guided tour.",
   "previous-room": "Move to the previous room in the saved order.",

@@ -2,6 +2,7 @@ import { startWebSentry } from "./sentry-bootstrap.js";
 import { SurfaceErrorBoundary } from "./features/SurfaceErrorBoundary.js";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { announceFramePresses } from "./features/frame-press.js";
 import { clearStaleBuildRecoveryGuard, handleStaleBuildLoadError, renderReloadFallback } from "./entry-load-recovery.js";
 import { PUBLIC_SITE_URL, resolveEntryRoute } from "./entry-route.js";
 import { enableStrictCspCompatibility } from "./strict-csp.js";
@@ -19,6 +20,7 @@ window.addEventListener("focus", markWindowIdle);
 window.addEventListener("blur", markWindowIdle);
 document.addEventListener("visibilitychange", markWindowIdle);
 markWindowIdle();
+announceFramePresses();
 
 // Speed audit 21/11: load only the active theme's CSS in parallel with styles.css and appModules instead of 7 serial theme CSS imports.
 const THEME_VARIANT_LOADERS: Record<string, () => Promise<unknown>> = {
@@ -123,10 +125,11 @@ async function mount() {
   await Promise.all([iconPackReady, languagePackReady]);
   if (route === "app") {
     // Uncaught errors reach the server by name and bundle location only (no messages or user content); the desktop app's local log also gets the message, redacted there.
-    const [{ installClientErrorReporter }, { api }] = await Promise.all([
+    const [{ installClientErrorReporter }, { api, setPinPrompt }] = await Promise.all([
       import("./client-error-reporter.js"),
       import("./live-api.js")
     ]);
+    setPinPrompt(async (held) => (await import("./features/vault/pin-dialog.js")).grantWithPin(held));
     installClientErrorReporter({
       // Kept locally even when the server cannot be reached.
       local: (report, message) => (window as unknown as { spaceDesktop?: { reportClientError?: (report: object) => unknown } }).spaceDesktop?.reportClientError?.({ ...report, message }),

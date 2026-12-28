@@ -6,6 +6,7 @@ import {
 import { api } from "../../api.js";
 import { AgentAccountField, useCopilotAccounts } from "../copilot-kit/AgentAccountField.js";
 import { copilotAgentLabel, loadPaneAccountProfileId, type CopilotRuntimeOption } from "../copilot-kit/copilot-runtimes.js";
+import { CopilotStarters } from "../copilot-kit/CopilotCommandBar.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -137,6 +138,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
           <p className="jc-muted">{t(AUTONOMY_TEXT[settings.settings.autonomy].detail)}</p>
           <p className="jc-muted">{t("The copilot never votes, likes or asks for upvotes, never messages people in bulk and only uses your own accounts. Login, two-step codes and CAPTCHAs are handed to you.")}</p>
           <SpaceToggle label={t("Paused")} detail={t("The copilot opens no new work item while paused, and approved posts wait; the browser keeps working.")} checked={settings.settings.paused} disabled={busy} onChange={(checked) => patch(t("Paused"), { paused: checked })} />
+          <CopilotStarters copilot="MARKETING" />
           <SpaceToggle label={t("Release campaigns")} detail={t("A new SpaceApp version proposes its release campaign for you to approve.")} checked={settings.settings.releaseCampaigns} disabled={busy}
             onChange={(checked) => patch(t("Release campaigns"), { releaseCampaigns: checked })} />
           <SpaceToggle label={t("Needs-you notifications")} detail={t("Reviews, questions, proposals and failed publications the copilot waits on.")} checked={settings.settings.notifications.needsYou} disabled={busy}
@@ -171,7 +173,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
             <p className="jc-muted" role="status">
               {launch && !launch.askOnLaunch
                 ? t("New Marketing Copilot panes open with {agent} without asking.", { agent: `${copilotAgentLabel(launch.runtimeId, runtimeOptions.find((option) => option.runtime.id === launch.runtimeId)?.runtime)}${launch.accountProfileId ? ` (${t("{account} account", { account: launch.accountProfileId })})` : ""}` })
-                : t("New Marketing Copilot panes ask which agent to use.")} {t("Change it in Settings → Marketing Copilot.")}
+                : t("New Marketing Copilot panes ask which agent to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

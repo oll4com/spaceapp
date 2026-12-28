@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, needsYou, needsYouAnswerKind, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent } from "@space/contracts";
 import { InMemoryNousPaneChecksRepository, InMemoryPaneReportsRepository } from "@space/db";
-import { askedReportFiles, createPaneReports as createStrictPaneReports, endAlreadyReported, paneProgressSchema, paneReportLine, paneReportsText, planReportLine, questionBody, questionSummary, reportSummary, screenSummary, tailSummary } from "../src/pane-reports.js";
+import { parseRoomQuestion, readRoomQuestion } from "../src/room-question-reader.js";
+import { askedReportFiles, createPaneReports as createStrictPaneReports, DONE_NEEDS_LEFT, endAlreadyReported, paneProgressSchema, paneReportLine, paneReportsText, planReportLine, type PaneProgressInput, questionSummary, reportSummary, screenSummary, tailSummary } from "../src/pane-reports.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
-import { asksOperator } from "../src/nous/hands-only.js";
 import { openCodeDashboardActivity } from "../src/agents-dashboard.js";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { MFA_ASK } from "../src/nous/predictions.js";
 import { needsYouPageOnly } from "../src/needs-you-browser-page.js";
 import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
+import { kindRead } from "./support/text-read-fake.js";
 
 // Pane reports to Nous (plan clipboard:ot6-jLKOWDNC), slice 1: automatic turn-end reports, the world line, space_pane_reports.
 const owner = "user:operator";
@@ -87,10 +88,22 @@ describe("pane reports", () => {
     await reports.report(bruno, andy, { status: "done", summary: "Uploaded artifact:nope00001" });
   });
 
+  it("Φ1.5 (operator 19/12): a done keeps its left[] as the pane gave it, cleaned, [] too; other reports carry none, and the schema asks it of every done", async () => {
+    const { repository, reports } = setup({});
+    await reports.report(bruno, andy, { status: "progress", summary: "Half done" });
+    await reports.report(bruno, andy, { status: "done", summary: "Export done", left: ["  Fix the   failing login test ", "Rerun tsc"] });
+    expect((await repository.list(owner, andy.id, 2)).map((report) => report.left)).toEqual([["Fix the failing login test", "Rerun tsc"], null]);
+    await reports.report(bruno, andy, { status: "done", summary: "All done", left: [] });
+    expect((await repository.list(owner, andy.id, 1))[0]?.left).toEqual([]);
+    expect(paneProgressSchema.safeParse({ status: "done", summary: "x" }).error?.issues[0]).toMatchObject({ path: ["left"], message: DONE_NEEDS_LEFT });
+    expect(paneProgressSchema.safeParse({ status: "waiting", summary: "x", left: ["y"] }).success).toBe(false);
+    expect(paneProgressSchema.parse({ status: "done", summary: "x", left: [] }).left).toEqual([]);
+  });
+
   it("operator nous_msg:9e8947ef (4/12, the CV v9 card with no CV): a needs-you asking to approve a document without it is refused; with --files it goes", async () => {
     const repository = new InMemoryPaneReportsRepository();
     const raise = vi.fn(async () => ({}) as never);
-    const reports = createPaneReports({ repository, now: () => now, lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn() },
+    const reports = createPaneReports({ repository, now: () => now, classify: kindRead("APPROVE_DOCUMENT", "Approve the CV v9 draft"), lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn() },
       store: { getRoom: async () => bruno, getPane: async () => andy, getArtifact: async (id: string) => ({ id, roomId: bruno.id, deletedAt: null }) } as never });
     const ask = { status: "needs-you" as const, summary: "CV v9 draft ready", needs: "Approve the CV v9 draft for Job Copilot?", options: ["Approve", "Changes"], recommended: "Approve", checked: ["Job profile"] };
     await expect(reports.report(bruno, andy, ask)).rejects.toMatchObject({ statusCode: 422, message: expect.stringContaining("--files") });
@@ -115,7 +128,7 @@ describe("pane reports", () => {
   it("a sign-in needs-you whose Google account the tab does not run in is refused before anything is stored (nous_msg:05e5af9f81ec45caa1f50f1b)", async () => {
     const repository = new InMemoryPaneReportsRepository();
     const raise = vi.fn(async () => ({}) as never);
-    const signinCard = vi.fn(async () => "This tab runs in google: a@x.test, not b@x.test: switch the tab to b@x.test first. Nothing raised.");
+    const signinCard = vi.fn(async () => ({ text: "This tab runs in google: a@x.test, not b@x.test: switch the tab to b@x.test first. Nothing raised." }));
     const reports = createPaneReports({ repository, now: () => now, lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn() }, signinCard,
       store: { getRoom: async () => bruno, getPane: async () => andy } as never });
     await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Sign in to b@x.test", target: "tab:page:1", checked: ["bridge: no session"] }))
@@ -138,7 +151,7 @@ describe("pane reports", () => {
     const raise = vi.fn(async (input: unknown) => input as never);
     const reports = createPaneReports({ repository: new InMemoryPaneReportsRepository(), now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never,
       lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) } });
-    await reports.report(bruno, andy, { status: "needs-you", summary: "findbusiness.gr: type here the SMS code just sent to your phone (code only, valid 24 h); I publish listing example.invalid at once", checked: ["Vault: no code"] });
+    await reports.report(bruno, andy, { status: "needs-you", summary: "findbusiness.gr: type here the SMS code just sent to your phone (code only, valid 24 h); I publish listing example.invalid at once", hands: "CODE", checked: ["Vault: no code"] });
     const ask = (raise.mock.calls[0]![0] as { payload: { ask: Record<string, unknown> } }).payload.ask;
     expect(ask).toMatchObject({ code: true, answer: { kind: "PANE" } });
     expect(ask.options).toBeUndefined();
@@ -162,8 +175,15 @@ describe("pane reports", () => {
     // Operator 7/12: hands work on a site goes with its page (filled), never a bare "go verify" card.
     await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Two identity checks (KYC)", needs: "Stripe: Setup guide > Verify your account; Apify: Payouts > Verify identity", checked: ["Stripe: sandbox"] }))
       .rejects.toThrow(/goes with its page/);
-    await reports.report(bruno, andy, { status: "needs-you", summary: "Call the bank", needs: "Ask them to lift the card block" });
-    expect(raise.mock.calls.at(-1)![0]).toMatchObject({ payload: { ask: { question: "Ask them to lift the card block", options: [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"] } } });
+    // Operator 17/12 (Dana's Instant Gaming card): a browser stopped at a sign-in, said only in --why and asked as a Greek question, goes with its page too.
+    await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Προμήθειες Instant Gaming", needs: "Μπορείς να μου δείξεις τις αγορές της καρτέλας Partnership;",
+      why: "Ο διαχειριζόμενος browser σταμάτησε στην επαλήθευση ανθρώπου πριν από τη φόρμα εισόδου.", checked: ["Vault: no login"] })).rejects.toThrow(/goes with its page/);
+    await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Partner report", needs: "Can you sign in?", hands: "SIGN_IN", checked: ["Vault: no login"] })).rejects.toThrow(/goes with its page/);
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Call the bank", needs: "Ask them to lift the card block", hands: "CALL_PRINT" });
+    expect(raise.mock.calls.at(-1)![0]).toMatchObject({ payload: { hands: "CALL_PRINT", ask: { question: "Ask them to lift the card block", options: [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"] } } });
+    // Operator 21/12 (card a45b56, q-20261221-022739-12fa): an ask to run `space-queue approve <ticket>` is Approve / Decline, never "Done, all good".
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Lock change waits", needs: "Γράψε: space-queue approve q-20261221-022739-12fa (πρόταση)", checked: ["queue: AWAITING_APPROVAL"] });
+    expect(raise.mock.calls.at(-1)![0]).toMatchObject({ payload: { queueOp: "approve:q-20261221-022739-12fa", ask: { options: ["Approve", "Decline"], recommended: "Approve", answer: { kind: "PANE" } } } });
     // Going is the operator's own: "Always answer like this" never stores a Go now.
     expect(needsYouAnswerKind(raise.mock.calls[0]![0] as never)).toBeNull();
     raise.mockClear();
@@ -178,7 +198,7 @@ describe("pane reports", () => {
     const resolve = vi.fn(async () => 1);
     const reports = createPaneReports({ repository: new InMemoryPaneReportsRepository(), now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never,
       lastAnswer: async () => null, screen: async () => null, notifications: { raise: raise as never, resolve }, openCard: async () => card as never });
-    await reports.report(bruno, andy, { status: "needs-you", summary: "micro1 AI interview expires 13:22 BKK", needs: "micro1 interview: camera check, ID photo, selfie, start", checked: ["Vault: no login"] });
+    await reports.report(bruno, andy, { status: "needs-you", summary: "micro1 AI interview expires 13:22 BKK", needs: "micro1 interview: camera check, ID photo, selfie, start", target: "tab:page:1", checked: ["Vault: no login"] });
     await reports.report(bruno, andy, { status: "done", summary: "micro1 interview prepared; camera check, ID photo, selfie and start are the operator's" });
     expect(resolve).not.toHaveBeenCalled();
     card!.readAt = new Date(now).toISOString();
@@ -206,11 +226,11 @@ describe("pane reports", () => {
   });
 
   it("a blocked report whose --needs asks for the operator's hands raises the same Needs you card; a blocked one without needs or with needs none does not (nous_msg:e68eed59)", async () => {
-    const raised = async (needs?: string, checked: string[] | null = ["Space Memory: no npm session saved"]) => {
+    const raised = async (needs?: string, checked: string[] | null = ["Space Memory: no npm session saved"], hands?: PaneProgressInput["hands"]) => {
       const raise = vi.fn(async (input: unknown) => input as never);
       const reports = createPaneReports({ repository: new InMemoryPaneReportsRepository(), now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never,
         lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) } });
-      await reports.report(bruno, andy, { status: "blocked", summary: "npm publish waits for the login", ...(needs === undefined ? {} : { needs }), ...(checked ? { checked } : {}) });
+      await reports.report(bruno, andy, { status: "blocked", summary: "npm publish waits for the login", ...(needs === undefined ? {} : { needs }), ...(checked ? { checked } : {}), ...(hands ? { hands } : {}) });
       return raise.mock.calls.map((call) => call[0]);
     };
     // 12/11 REVIEW (Finn, Dana, Jack): the card it raises needs what was checked first, like a needs-you.
@@ -220,16 +240,18 @@ describe("pane reports", () => {
     expect(await raised("Open and approve https://www.npmjs.com/login?next=/login/cli/x")).toMatchObject([{ kind: "NEEDS_YOU", title: "Andy needs you",
       link: { target: "url:https://www.npmjs.com/login?next=/login/cli/x" }, dedupeKey: `agent:needs-you:${andy.id}`,
       payload: { ask: { options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_LATER_TODAY] } } }]);
+    expect(await raised("Approve the login on your phone", ["Vault: no npm token"], "DEVICE_APPROVAL")).toMatchObject([{ kind: "NEEDS_YOU" }]);
+    expect(await raised("Approve the login on your phone")).toEqual([]);
     expect(await raised()).toEqual([]);
-    expect(await raised("none")).toEqual([]);
+    expect(await raised("none", null, "DEVICE_APPROVAL")).toEqual([]);
   });
 
   it("operator 3/12 (nous_msg:9fd4c3ed): a needs-you that only informs is a bottom-right toast (INFO, kept in the Notification Center), never a Needs you card", async () => {
     const repository = new InMemoryPaneReportsRepository();
     const raise = vi.fn(async (input: unknown) => input as never);
     const reports = createPaneReports({ repository, now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never, lastAnswer: async () => null,
-      screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) }, asksOperator });
-    const report = await reports.report(bruno, andy, { status: "needs-you", summary: "Step 2 English profile ready: one-pager + deck numbers with sources; please read", checked: ["plan: sections 1-12"] });
+      screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) } });
+    const report = await reports.report(bruno, andy, { status: "needs-you", summary: "Step 2 English profile ready: one-pager + deck numbers with sources; please read", asks: "NEWS", checked: ["plan: sections 1-12"] });
     expect(report.status).toBe("NEEDS_YOU");
     expect(raise).toHaveBeenCalledTimes(1);
     const toast = raise.mock.calls[0]![0] as NotificationRaiseInput;
@@ -238,12 +260,15 @@ describe("pane reports", () => {
     // Its own options are a decision: still a card.
     await reports.report(bruno, andy, { status: "needs-you", summary: "Deck v3 is ready", options: ["Publish", "Hold"], checked: ["deck: built"] });
     expect(raise.mock.calls[1]![0]).toMatchObject({ kind: "NEEDS_YOU", severity: "ATTENTION" });
+    // Φ1.6: declared hands are an ask whatever the words say.
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Το κουτί στο γραφείο έσβησε", hands: "HARDWARE", checked: ["ping: no answer"] });
+    expect(raise.mock.calls[2]![0]).toMatchObject({ kind: "NEEDS_YOU", payload: { hands: "HARDWARE" } });
   });
 
   it("operator 12/12 (stage 6): an ask that becomes a card says what it is about, why it needs the operator and what each option sets off, or it is refused by field; news and a clearing report are not", async () => {
     const raise = vi.fn(async (input: unknown) => input as never);
     const reports = createStrictPaneReports({ repository: new InMemoryPaneReportsRepository(), now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never, lastAnswer: async () => null,
-      screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) }, asksOperator });
+      screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) } });
     const ask = { status: "needs-you" as const, summary: "The invoice is rendered", needs: "Send the invoice to Acme as it is?", options: ["Send it", "Change it first"], recommended: "Send it", checked: ["mail: no rule for Acme invoices"] };
     const said = { about: "Acme invoice 114 for March hosting, billed to the company account", why: "A send to a client goes out in your name", effects: ["I send it to Acme today", "I wait for your changes"] };
     await expect(reports.report(bruno, andy, ask)).rejects.toMatchObject({ statusCode: 422,
@@ -257,12 +282,17 @@ describe("pane reports", () => {
     const complete = { payload: { why: said.why, brief: { effects: said.effects }, ask: { about: said.about, question: ask.needs, options: ask.options } } };
     await reports.report(bruno, andy, { ...ask, ...said });
     expect(raise.mock.calls[0]![0]).toMatchObject(complete);
+    // Φ5: the options done on the page reach the card's ask; one that is no option is refused.
+    await reports.report(bruno, andy, { ...ask, ...said, onPage: ["Send it"] });
+    expect(raise.mock.calls.pop()![0]).toMatchObject({ payload: { ask: { onPage: ["Send it"] } } });
+    expect(paneProgressSchema.safeParse({ ...ask, ...said, onPage: ["Send it"] }).success).toBe(true);
+    expect(paneProgressSchema.safeParse({ ...ask, ...said, onPage: ["Send"] }).success).toBe(false);
     // A session whose MCP tool was loaded before the fields existed writes them as lines of its report.
     await reports.report(bruno, andy, { ...ask, report: `About: ${said.about}\nWhy you: ${said.why}\nEffects: ${said.effects.join(" | ")}\n\nThe invoice is in Agent Files.` });
     expect(raise.mock.calls[1]![0]).toMatchObject(complete);
     // A blocked report that raises the card is an ask too; news (no card) and a report that clears the ask state nothing.
-    await expect(reports.report(bruno, andy, { status: "blocked", summary: "npm login", needs: "Approve the npm login link in your browser", checked: ["Vault: no npm token"] })).rejects.toThrow(/about \(--about\) is missing/);
-    await reports.report(bruno, andy, { status: "needs-you", summary: "Step 2 English profile ready: one-pager + deck numbers with sources; please read", checked: ["plan: sections 1-12"] });
+    await expect(reports.report(bruno, andy, { status: "blocked", summary: "npm login", needs: "Approve the npm login link in your browser", hands: "SIGN_IN", checked: ["Vault: no npm token"] })).rejects.toThrow(/about \(--about\) is missing/);
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Step 2 English profile ready: one-pager + deck numbers with sources; please read", asks: "NEWS", checked: ["plan: sections 1-12"] });
     expect(raise.mock.calls[2]![0]).toMatchObject({ kind: "REPORT", severity: "INFO" });
     await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Done with it", needs: "none" })).resolves.toMatchObject({ status: "NEEDS_YOU" });
     expect(paneProgressSchema.safeParse({ ...ask, ...said }).success).toBe(true);
@@ -275,7 +305,7 @@ describe("pane reports", () => {
     const resolve = vi.fn(async () => 1);
     const reports = createPaneReports({ repository, now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never, lastAnswer: async () => null,
       screen: async () => null, notifications: { raise, resolve } });
-    await reports.report(bruno, andy, { status: "needs-you", summary: "Pick the colour", needs: "red or blue" });
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Pick the colour", needs: "red or blue", hands: "OPERATOR_ORDER" });
     expect(raise).toHaveBeenCalledTimes(1);
     expect(raise.mock.calls[0]![0]).toMatchObject({ ownerUserId: owner, roomId: bruno.id, paneId: andy.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
       title: "Andy needs you", body: "Pick the colour", link: { roomId: bruno.id, paneId: andy.id }, dedupeKey: `agent:needs-you:${andy.id}`,
@@ -283,8 +313,8 @@ describe("pane reports", () => {
     expect(raise.mock.calls[0]![1]).toEqual({ realert: true });
     expect(raise.mock.calls[0]![0]).toMatchObject({ payload: { ask: { question: "red or blue", answer: { kind: "PANE" } } } });
     // Needs you as questions (plan clipboard:5AQvaoSR-IZa): the options and the recommended one reach the card.
-    await reports.report(bruno, andy, { status: "needs-you", summary: "Pick the colour", needs: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", plan: "clipboard:PHmjUTRmWM6C" });
-    expect(raise.mock.calls[1]![0]).toMatchObject({ payload: { ask: { question: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", answer: { kind: "PANE" } } } });
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Pick the colour", needs: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", plan: "clipboard:PHmjUTRmWM6C", step: 4 });
+    expect(raise.mock.calls[1]![0]).toMatchObject({ payload: { step: 4, ask: { question: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", answer: { kind: "PANE" } } } });
     // Plan clipboard:PHmjUTRmWM6C: the card names the plan its report named, so the plan shows it under "What it needs from you".
     expect([(raise.mock.calls[0]![0] as { payload: { planId?: string } }).payload.planId, (raise.mock.calls[1]![0] as { payload: { planId?: string } }).payload.planId])
       .toEqual([undefined, "clipboard:PHmjUTRmWM6C"]);
@@ -323,7 +353,7 @@ describe("pane reports", () => {
     const reports = createPaneReports({ repository, now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never, lastAnswer: async () => null,
       screen: async () => null, notifications: { raise, resolve }, answeredQuestions });
     await reports.report(bruno, andy, { status: "needs-you", summary: "Workday form for Acme is waiting on three things",
-      needs: "Date of birth for the Workday form\nThe GPA (jobq:gpa000001)\nWhich references to list: former manager or colleague?",
+      needs: "Date of birth for the Workday form\nThe GPA (jobq:gpa000001)\nWhich references to list: former manager or colleague?", hands: "PERSONAL_DATA",
       checked: ["Job memory: no references rule", "Space Memory: no entry on references"] });
     expect(answeredQuestions).toHaveBeenCalledWith(owner, andy.id);
     const card = raise.mock.calls[0]![0] as { body: string; payload: { answeredSince?: string[]; ask: { question: string } } };
@@ -333,7 +363,7 @@ describe("pane reports", () => {
     expect(card.payload.ask.question).toBe("Which references to list: former manager or colleague?");
     expect(card.payload.answeredSince).toEqual(["jobq:birth00001", "jobq:gpa000001"]);
     // An ask whose every item was answered since raises nothing and closes the pane's card.
-    await reports.report(bruno, andy, { status: "needs-you", summary: "Workday form", needs: "Date of birth for the Workday form", checked: ["Job memory: nothing"] });
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Workday form", needs: "Date of birth for the Workday form", hands: "PERSONAL_DATA", checked: ["Job memory: nothing"] });
     expect(raise).toHaveBeenCalledTimes(1);
     expect(resolve).toHaveBeenCalledWith(owner, `agent:needs-you:${andy.id}`, "every item it asked was answered since (jobq:birth00001)");
   });
@@ -432,15 +462,13 @@ describe("pane reports", () => {
     expect(questionSummary("Select a model\nopus\nsonnet", "Model picker")).toBe("Model picker");
   });
 
+  // 19/12: the Room Agent's model reads the question from the whole screen (no screen parsing in code), so nothing of it is cut.
   it("gives the operator a waiting pane's whole question: every option with its description, the recommended one marked (operator 21/11)", async () => {
     const screen = ["☐ Approach", "Which fix should we ship?", "❯ 1. Fix at the root (Recommended)", "     Change the shared code once.",
-      "  2. Patch the caller", "     Smaller, repeated per caller.", "  3. Type something.", "─────────", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\n");
-    const body = ["Which fix should we ship?", "1. Fix at the root (Recommended) — Change the shared code once.", "2. Patch the caller — Smaller, repeated per caller.", "3. Type something."].join("\n");
-    expect(questionBody(screen)).toBe(body);
-    expect(questionBody("Compiling\n> ")).toBeNull();
+      "  2. Patch the caller", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\n");
     const { reports } = setup({}, { [andy.id]: screen });
     const asked = (paneId: string) => finished(paneId, { kind: "QUESTION", severity: "ATTENTION", title: "Andy has a question for you" });
-    expect(await reports.questionText(asked(andy.id))).toBe(body);
+    expect(await reports.questionText(asked(andy.id))).toBe(screen);
     // null only when provably none (not a terminal, nothing on screen); an unreadable screen throws so the sweep keeps the question.
     expect(await reports.questionText(asked("pane:mail0001"))).toBeNull();
     expect(await setup({}).reports.questionText(asked(andy.id))).toBeNull();
@@ -449,19 +477,33 @@ describe("pane reports", () => {
     await expect(broken.questionText(asked(andy.id))).rejects.toThrow("pane host down");
   });
 
-  it("DEV3D-018: a menu's question wrapped in a narrow pane, asked in Greek or without a \"?\" is still the card's question", () => {
-    const menu = (...question: string[]) => ["● Read 20 lines.", "─────────", "☐ Target", ...question, "❯ 1. Dev", "     The dev instance.", "  2. Stable",
-      "─────────", "Chat about this", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\n");
-    const options = ["1. Dev — The dev instance.", "2. Stable"];
-    expect(questionBody(menu("Which instance should the fix", "deploy to first?"))).toBe(["Which instance should the fix deploy to first?", ...options].join("\n"));
-    expect(questionBody(menu("Σε ποιο instance να πάει πρώτα;"))).toBe(["Σε ποιο instance να πάει πρώτα;", ...options].join("\n"));
-    expect(questionBody(menu("Pick the deploy target"))).toBe(["Pick the deploy target", ...options].join("\n"));
-    // Stable 30/11 card 48a24d1e: a wrapped line starting with a digit is still the question, every description line stays.
-    expect(questionBody(["☐ vm_lab_r", "Να σβήσω το vm_lab_r (δίσκοι", "100G + 400G);", "❯ 1. Διαγραφή τώρα (Recommended)", "     Stop + destroy, μαζί και",
-      "     το runner token.", "  2. Μόνο stop", "─────────", "Chat about this"].join("\n")))
-      .toBe(["Να σβήσω το vm_lab_r (δίσκοι 100G + 400G);", "1. Διαγραφή τώρα (Recommended) — Stop + destroy, μαζί και το runner token.", "2. Μόνο stop"].join("\n"));
-    // A numbered list in a turn's output is no menu (no cursor on it), so an answered question stays gone.
-    expect(questionBody("Done:\n1. Fixed the parser\n2. Added a test\n> ")).toBeNull();
+  it("DEV3D-018: a menu's question wrapped in a narrow pane, asked in Greek or without a \"?\" is still the card's question", async () => {
+    // 19/12 card 1e9e29cc: the old parser kept only the last wrapped line; the whole screen now reaches the model, every line of it.
+    const screen = ["☐ Reset", "Ποια δεδομένα εννοείς ότι χάνονται; Σήμερα το terminal και οι μετρητές (", "«0 drafted · 0 sent») μηδενίζουν σε κάθε νέο run.",
+      "❯ 1. [ ] Το terminal/συζήτηση", "     Η οθόνη αδειάζει.", "  2. [ ] Οι μετρητές", "  3. [ ] Type something else"].join("\n");
+    const { reports } = setup({}, { [andy.id]: screen });
+    expect(await reports.questionText(finished(andy.id, { kind: "QUESTION", severity: "ATTENTION", title: "Andy has a question for you" }))).toBe(screen);
+  });
+
+  it("19/12: the model's question card is taken only as the strict JSON asked for, its keys its own menu's", () => {
+    const card = { asks: true, question: "Ποια δεδομένα χάνονται;", context: "", options: [{ key: "1", label: "Το terminal", description: "" }, { key: "2", label: "Οι μετρητές", description: "" }],
+      recommendedKey: null, multiSelect: true, otherKey: "3" };
+    expect(parseRoomQuestion(`Here it is:\n${JSON.stringify(card)}`)).toEqual(card);
+    expect(parseRoomQuestion(JSON.stringify({ ...card, recommendedKey: "4" }))).toBeNull();
+    expect(parseRoomQuestion(JSON.stringify({ ...card, otherKey: "1" }))).toBeNull();
+    expect(parseRoomQuestion(JSON.stringify({ ...card, question: "" }))).toBeNull();
+    expect(parseRoomQuestion(JSON.stringify({ ...card, extra: 1 }))).toBeNull();
+    expect(parseRoomQuestion("no json")).toBeNull();
+    expect(parseRoomQuestion(JSON.stringify({ asks: false, question: "", context: "", options: [], recommendedKey: null, multiSelect: false, otherKey: null }))).toMatchObject({ asks: false });
+  });
+
+  it("22/12: an answer that is not the question card's JSON asks the next model, on the redacted screen", async () => {
+    const card = JSON.stringify({ asks: true, question: "Deploy now?", context: "", options: [], recommendedKey: null, multiSelect: false, otherKey: null });
+    const complete = vi.fn(async (_system: string, _content: string, _trace?: string, accept?: (answer: string) => boolean) => ['{"question": "Deploy now?"}', card].find((answer) => accept?.(answer)) ?? null);
+    const screen = (await setup({}, { [andy.id]: `token=ghp_${"abcdefghijklmnopqrstuvwxyz0123456789"}\nDeploy now?` }).reports.questionText(finished(andy.id, { kind: "QUESTION", severity: "ATTENTION", title: "Andy has a question for you" })))!;
+    expect(await readRoomQuestion({ screen, about: "Shop", task: null, traceId: "event:1" }, complete)).toMatchObject({ question: "Deploy now?" });
+    expect(complete.mock.calls[0]![1]).toContain("Deploy now?");
+    expect(complete.mock.calls[0]![1]).not.toContain("ghp_abc");
   });
 
   it("gives a working pane a heartbeat from its running turn's newest text, else its screen, at most every 10 minutes and only with news", async () => {
@@ -481,12 +523,29 @@ describe("pane reports", () => {
     expect(tailSummary("## Plan\n- step one\n- step two\n- step three")).toBe("step two step three");
   });
 
+  it("gives the monitor a single immediate BLOCKED report for OpenCode no_accounts, including the failed provider and model", async () => {
+    const repository = new InMemoryPaneReportsRepository();
+    const dana = pane("pane:dana0001", "Dana", { terminalRuntimeId: "cli:opencode", modelId: "space-gateway-bedrock/claude-sonnet-4-6" });
+    const detail = openCodeDashboardActivity([{ info: { role: "assistant", time: { created: now - 2000, completed: now - 500 },
+      providerID: "space-gateway-bedrock", modelID: "claude-sonnet-4-6", error: { name: "APIError", data: { message: "No accounts are available in Space Gateway." } } } }])!;
+    const reports = createPaneReports({ repository, now: () => now, paneActivity: async () => detail, lastAnswer: async () => null, screen: async () => null,
+      store: { getRoom: async () => bruno, getPane: async () => dana } as never });
+    const event = finished(dana.id, { kind: "ERROR", title: "Dana stopped with an error" });
+    const blocked = await reports.fromEvent(event);
+    expect(blocked).toMatchObject({ status: "BLOCKED", source: "AUTO", summary: expect.stringContaining("no_accounts for space-gateway-bedrock/claude-sonnet-4-6") });
+    expect(await reports.fromEvent(event)).toBeNull();
+    expect(await reports.runFailed(bruno, dana, { ...detail, since: detail.since! }, blocked)).toBeNull();
+    expect(await repository.list(owner, dana.id)).toHaveLength(1);
+  });
+
   it("reports an OpenCode run that failed 30 minutes ago as BLOCKED with its error, once (2026-10-30 REVIEW: Crypto panes 2.6 h in Run failed)", async () => {
     const repository = new InMemoryPaneReportsRepository();
     let clockMs = now;
-    const reports = createPaneReports({ repository, settleMs: 0, now: () => clockMs, store: {} as never, lastAnswer: async () => null, screen: async () => "" });
+    const quotas: unknown[] = [];
+    const reports = createPaneReports({ repository, settleMs: 0, now: () => clockMs, store: {} as never, lastAnswer: async () => null, screen: async () => "",
+      onReport: (_owner, _report, quota) => quotas.push(quota) });
     const since = new Date(now - 20 * 60_000).toISOString();
-    const failure = { since, error: "Free usage exceeded for opencode/big-pickle" };
+    const failure = { since, error: "Free usage exceeded for opencode/big-pickle", quota: true };
     expect(await reports.runFailed(bruno, andy, failure, null)).toBeNull();
     clockMs += 10 * 60_000;
     const blocked = await reports.runFailed(bruno, andy, failure, null);
@@ -496,6 +555,7 @@ describe("pane reports", () => {
     // A new failure after the report reports again.
     const again = { since: new Date(clockMs - 31 * 60_000).toISOString() };
     expect(await reports.runFailed(bruno, andy, again, { ...blocked!, at: new Date(clockMs - 40 * 60_000).toISOString() })).toMatchObject({ status: "BLOCKED", summary: "Run failed 31 min ago; switch its model or restart it." });
+    expect(quotas).toEqual([true, undefined]);
     expect(openCodeDashboardActivity([{ info: { role: "assistant", time: { created: now }, error: { name: "APIError", data: { message: "Free  usage\nexceeded" } } } }]))
       .toMatchObject({ status: "waiting", reason: "Run failed", error: "Free usage exceeded" });
     expect(openCodeDashboardActivity([{ info: { role: "assistant", time: { created: now }, error: { name: "MessageAbortedError" } } }])).not.toHaveProperty("error");
@@ -562,6 +622,20 @@ describe("pane reports", () => {
     expect(paneReportsText("Bob", [], clock)).toBe("Bob has no reports yet (a CLI pane gets one at the end of every turn).");
   });
 
+  it("review 14/12: a deleted pane's reports stay readable by its id, only for its owner", async () => {
+    const repository = new InMemoryPaneReportsRepository();
+    await repository.add(owner, { roomId: "room:cleo0001", paneId: "pane:gone0001", at: "2026-10-17T17:40:00.000Z", source: "AUTO", status: "TURN_END", summary: "Meta has not answered", body: "Meta has not answered" });
+    const tools = createNousTools({ rooms: async (who: string) => who === owner ? [bruno] : [], listPanes: async () => [andy],
+      paneReports: async (who: string, target: Pane, limit: number) => paneReportsText(target.paneName ?? target.title, await repository.list(who, target.id, limit), clock) } as unknown as NousToolDeps);
+    const ctx = { owner, turnId: "nous_turn:r2", callId: "toolu_g", traceId: "trace:g" };
+    const read = await tools.execute("space_pane_reports", { room: "Bruno", pane: "pane:gone0001" }, ctx);
+    expect(read.ok).toBe(true);
+    expect(read.result).toContain("pane:gone0001 is deleted");
+    expect(read.result).toContain("Full text of the turn end report of 17:40:\nMeta has not answered");
+    expect((await tools.execute("space_pane_reports", { room: "Bruno", pane: "pane:none0001" }, ctx)).result).toContain("No room of yours holds a pane pane:none0001");
+    expect((await tools.execute("space_pane_reports", { room: "Bruno", pane: "pane:gone0001" }, { ...ctx, owner: "user:someone" })).ok).toBe(false);
+  });
+
   it("goal 5acd171d: a turn end right after the pane's own done or failed report repeats it; a newer start, an old done or no own report does not", () => {
     const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
     const report = (status: string, minutes: number, source = "AGENT") => ({ status, source, at: at(minutes) }) as never;
@@ -584,6 +658,14 @@ describe("pane reports", () => {
     expect((await repository.latest(owner)).map((report) => report.summary)).toEqual(["Hygiene sweep"]);
     expect(await repository.finishedSince(owner, "2026-11-16T11:00:00.000Z"))
       .toEqual([{ at: "2026-11-23T10:15:30.000Z", summary: "Daily Nous errors lessons ×7: no code cause", next: null }]);
+  });
+
+  it("operator 18/12: operatorAsksSince counts each needs-you, not a clear (\"none\")", async () => {
+    const needsYouSince = vi.fn(async () => [{ at: "2026-12-18T10:00:00.000Z", summary: "Paste the key", needs: "the Stripe key" },
+      { at: "2026-12-18T10:05:00.000Z", summary: "cleared", needs: "none" }]);
+    const reports = createPaneReports({ repository: { needsYouSince } as never, now: () => Date.now(), lastAnswer: async () => null, screen: async () => null, store: {} as never });
+    expect(await reports.operatorAsksSince(owner, "2026-12-10T00:00:00.000Z")).toEqual([{ at: "2026-12-18T10:00:00.000Z", text: "Paste the key" }]);
+    expect(needsYouSince).toHaveBeenCalledWith(owner, "2026-12-10T00:00:00.000Z");
   });
 
   it("2026-11-25 REVIEW: refuses Start now? / needs-you on completed plans or gone tabs, and offers Check again but predicts Go now on unverified Start now? cards", async () => {

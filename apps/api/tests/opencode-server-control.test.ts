@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOpenCodeServerControlResolver } from "../src/opencode-server-control.js";
 
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { vi.unstubAllGlobals(); await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 
 async function stateRoot(mapping?: Record<string, unknown>) {
   const root = await mkdtemp(join(tmpdir(), "opencode-control-"));
@@ -37,5 +37,28 @@ describe("OpenCode server control resolver", () => {
     const { resolveOpenCodeServerControl } = createOpenCodeServerControlResolver({ opencodeStateRoot: root });
     await expect(resolveOpenCodeServerControl({ sessionId: "cli:s1", cwd: "/etc" } as any))
       .rejects.toMatchObject({ errorCode: "OPENCODE_SESSION_CONTROL_UNAVAILABLE" });
+  });
+
+  it("reads a team user's pane from that user's own files, never from the address or redirects they write", async () => {
+    const root = await stateRoot();
+    const userRoot = await stateRoot({ nativeSessionId: "ses_mapped" });
+    for (const [base, sessionId, nativeSessionId] of [[userRoot, "cli:u1", "ses_user"], [root, "cli:s1", "ses_owner"]] as const) {
+      await mkdir(join(base, "opencode", "space-cli-control"), { recursive: true });
+      await writeFile(join(base, "opencode", "space-cli-control", `${sessionId.replace(":", "_")}.json`), JSON.stringify({ version: 1,
+        spaceSessionId: sessionId, nativeSessionId, serverHost: "postgres", serverPort: 5432, serverUsername: "opencode", serverPassword: "pw" }));
+    }
+    const fetched = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetched);
+    const { resolveOpenCodeServerControl } = createOpenCodeServerControlResolver({ opencodeStateRoot: root,
+      userHost: async (paneId) => paneId === "pane:u" ? { stateRoot: userRoot, serverHost: "spaceapp-cli-bob-1a2b3c" } : null });
+    await expect(resolveOpenCodeServerControl({ paneId: "pane:u", sessionId: "cli:u1", cwd: "/workspaces" } as never))
+      .resolves.toMatchObject({ nativeSessionId: "ses_user", serverHost: "spaceapp-cli-bob-1a2b3c", serverPort: 47047 });
+    expect(fetched.mock.calls.every(([url, init]) => url.startsWith("http://spaceapp-cli-bob-1a2b3c:47047/") && init.redirect === "error")).toBe(true);
+    expect(fetched).toHaveBeenCalled();
+    // Neither the owner's control file nor the owner's shared server answers for a user's pane.
+    await expect(resolveOpenCodeServerControl({ paneId: "pane:u", sessionId: "cli:s1", cwd: "/workspaces" } as never))
+      .rejects.toMatchObject({ errorCode: "OPENCODE_SESSION_CONTROL_UNAVAILABLE" });
+    await expect(resolveOpenCodeServerControl({ paneId: "pane:owner", sessionId: "cli:s1", cwd: "/etc" } as never))
+      .resolves.toMatchObject({ nativeSessionId: "ses_owner", serverHost: "postgres", serverPort: 5432 });
   });
 });

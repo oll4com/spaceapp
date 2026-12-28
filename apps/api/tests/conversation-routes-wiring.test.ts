@@ -12,6 +12,7 @@ vi.mock("../src/live-routes.js", async (orig) => ({ ...await orig<object>(),
   registerLiveRoutes: rec("live", { livePersonalMemory: "live-personal-memory", liveHistory: "live-history" }) }));
 vi.mock("../src/council/wiring.js", async (orig) => ({ ...await orig<object>(), registerCouncil: rec("council", { council: "service" }) }));
 vi.mock("../src/nous/wiring.js", async (orig) => ({ ...await orig<object>(), registerNous: rec("nous", { nous: "wiring" }), nousLessonEmbedder: rec("embedder", "lesson-embedder") }));
+vi.mock("../src/nous/models-catalog.js", async (orig) => ({ ...await orig<object>(), registerNousModelsRoute: rec("nousModels") }));
 vi.mock("../src/cli-agent-files.js", async (orig) => ({ ...await orig<object>(), cliAgentFilesApiBaseUrl: rec("apiBase", "https://api.space.local") }));
 vi.mock("../src/turn-routes.js", async (orig) => ({ ...await orig<object>(), registerTurnRoutes: rec("turns") }));
 vi.mock("../src/event-routes.js", async (orig) => ({ ...await orig<object>(), registerEventRoutes: rec("events") }));
@@ -40,7 +41,7 @@ function wire(input: { telegramManager?: boolean; gateway?: boolean; hostHealth?
     },
     cliRuntimeVisibility: "visibility", roomPaneController: { inspect: async (...args: unknown[]) => { noted.push(["inspect", ...args]); return { sessionId: "s" }; } },
     commandRoomCli: async (...args: unknown[]) => { noted.push(["command", ...args]); return "commanded"; }, assertRoomAccess: "assert-room-access",
-    readDashboardAgents: "read-dashboard-agents", roomAgentService: "room-agent-service", roomAgentTools: "room-agent-tools", roomCoordination: { releaseTrain: "release-train" },
+    readDashboardAgents: "read-dashboard-agents", roomAgentTools: "room-agent-tools", roomCoordination: { releaseTrain: "release-train" },
     roomAgentMonitorRepository: "monitor-repository", controlRepository: "control-repository", controlInvoke: "control-invoke", railCli: "rail-cli", vault: "vault",
     paneBrowserAccounts: "pane-browser-accounts", cliUpdateAllRunner: "update-all", telegramPersistence: "telegram-persistence", telegramSecrets: "telegram-secrets",
     youtubePlaybackStore: { getByPaneId: async (paneId: string) => ({ paneId, updatedAt: 7 }) }, notificationService: "notifications",
@@ -66,7 +67,7 @@ const nous = () => arg("nous") as unknown as Record<string, unknown> & {
 describe("conversation routes wiring (ARCH-001 step 81)", () => {
   it("registers in app.ts's order and sets Nous on nousRef", () => {
     const { result, nousRef } = wire();
-    expect(captured.order).toEqual(["agentPane", "voice", "live", "council", "embedder", "apiBase", "nous", "issueLabelWatch", "voiceAttachments", "turns", "events"]);
+    expect(captured.order).toEqual(["agentPane", "voice", "live", "council", "embedder", "apiBase", "nous", "nousModels", "issueLabelWatch", "voiceAttachments", "turns", "events"]);
     expect(result).toBeUndefined();
     expect(nousRef.current).toEqual({ nous: "wiring" });
   });
@@ -88,10 +89,10 @@ describe("conversation routes wiring (ARCH-001 step 81)", () => {
   it("feeds Live's personal memory to the Council and Live's history and the Council to Nous", () => {
     const { deps } = wire();
     expect(arg("live")).toEqual({ config: deps.config, auth: deps.auth, store: deps.store, roomPaneController: deps.roomPaneController,
-      roomAgentService: "room-agent-service", routeOptions: deps.defaultRouteRateLimitOptions, assertRoomAccess: "assert-room-access", readDashboardAgents: "read-dashboard-agents" });
+      routeOptions: deps.defaultRouteRateLimitOptions, assertRoomAccess: "assert-room-access", readDashboardAgents: "read-dashboard-agents" });
     expect(arg("council")).toEqual({ config: deps.config, auth: deps.auth, store: deps.store, parseBody, parseQuery, routeOptions: deps.defaultRouteRateLimitOptions,
       claudeUsageProvider: "claude-usage", jobApplyRepository: "job-repository", jobApplyService: "jobApplyService-value", livePersonalMemory: "live-personal-memory",
-      canonicalMemory: "canonical-memory", notifications: "notifications" });
+      canonicalMemory: "canonical-memory", notifications: "notifications", gatewayAccounts: expect.any(Function) });
     expect(nous()).toMatchObject({ council: { council: "service" }, liveHistory: "live-history" });
   });
 
@@ -99,7 +100,7 @@ describe("conversation routes wiring (ARCH-001 step 81)", () => {
     const { deps } = wire();
     expect(captured.args.embedder).toEqual([deps.config]);
     expect(captured.args.apiBase).toEqual([deps.config]);
-    expect(nous()).toMatchObject({ config: deps.config, memoryEmbedding: "lesson-embedder", vault: "vault", browser: deps.browserSessionManager,
+    expect(nous()).toMatchObject({ config: deps.config, canonicalMemory: "canonical-memory", memoryEmbedding: "lesson-embedder", vault: "vault", browser: deps.browserSessionManager,
       paneBrowserAccounts: "pane-browser-accounts", cliUpdateAllRunner: "update-all", telegram: { persistence: "telegram-persistence", secrets: "telegram-secrets" },
       autonomous: true, planControllerRunning: false, auth: deps.auth, store: deps.store, parseBody, parseQuery, routeOptions: deps.defaultRouteRateLimitOptions,
       readActivity: "read-dashboard-agents", railCli: "rail-cli", roomTools: "room-agent-tools", releaseTrain: "release-train", notifications: "notifications",

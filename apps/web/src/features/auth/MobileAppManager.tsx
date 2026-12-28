@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, SpaceApiError, type MobileInstanceStatus, type MobilePairingOffer } from "../../api.js";
+import { plainError } from "../../runtime/SpaceRuntime.js";
 import { markPairAfterStepUp, takePairAfterStepUp } from "./mobile-pair-resume.js";
 import { pairingQrPath } from "./pairing-qr.js";
 import { useUiText } from "../ui-language/ui-language.js";
@@ -15,6 +16,8 @@ import { StepUpConfirm } from "./StepUpConfirm.js";
  * A paired phone only reads until it is allowed under Devices. Pair a phone also sets the keys up when there are none (7/11: Set up was a
  * step of its own and a confirmed step-up still met 409 MOBILE_NOT_SET_UP), and a Google step-up comes back here and pairs (mobile-pair-resume).
  */
+const NOUS_APP_URL = "https://oll4.com/nous/download";
+const NOUS_APP_QR = pairingQrPath(NOUS_APP_URL);
 const WRAP = { display: "flex", flexWrap: "wrap", gap: "0.5rem 0.75rem", alignItems: "center" } as const;
 
 export function MobileAppManager({ googleAuthEnabled = true }: { googleAuthEnabled?: boolean } = {}) {
@@ -56,7 +59,7 @@ export function MobileAppManager({ googleAuthEnabled = true }: { googleAuthEnabl
         // The desktop app turns /api/auth/google/start into a plain desktop sign-in that drops stepUp=mobile: the mailed link there.
         // Ask inline (7/11: four Set up clicks answered 401 STEP_UP_REQUIRED and nothing followed), as a request, not an error
         // (8/11: the operator read the red alert in the desktop app as a failed pairing and stopped there).
-        setStepUp({ reason: (failure as Error).message.replace(/^STEP_UP_REQUIRED: /, ""), retry: work, googleUrl: "spaceDesktop" in window || !googleAuthEnabled ? undefined : details.stepUpUrl });
+        setStepUp({ reason: plainError(failure), retry: work, googleUrl: "spaceDesktop" in window || !googleAuthEnabled ? undefined : details.stepUpUrl });
         return;
       }
       if (details?.stepUpUrl) { markPairAfterStepUp(); window.location.assign(details.stepUpUrl); return; }
@@ -67,7 +70,7 @@ export function MobileAppManager({ googleAuthEnabled = true }: { googleAuthEnabl
     }
   }
   const rotate = (compromised: boolean) => run(async () => {
-    const question = compromised ? "Treat the mobile keys as exposed? Every paired phone must pair again." : "Rotate the mobile keys? Paired phones move to the new keys when they next connect.";
+    const question = compromised ? t("Treat the mobile keys as exposed? Every paired phone must pair again.") : t("Rotate the mobile keys? Paired phones move to the new keys when they next connect.");
     // A pairing code shown before names the old keys, which the phone would refuse: it goes with them.
     if (window.confirm(question)) { setStatus(await api.rotateMobileInstance(compromised)); setOffer(null); }
   });
@@ -88,9 +91,9 @@ export function MobileAppManager({ googleAuthEnabled = true }: { googleAuthEnabl
       google={Boolean(stepUp.googleUrl)} beforeGoogle={markPairAfterStepUp}
       onConfirmed={confirmed} onCancel={() => { setStepUp(null); setError(null); }} /> : null}
     {status && !status.configured ? <>
-      <p className="settings-flat-note">No phone paired yet.</p>
+      <p className="settings-flat-note">{t("No phone paired yet.")}</p>
       <div className="settings-flat-actions">
-        <button type="button" className="button" disabled={busy || offer !== null} onClick={() => void run(pair)}>Pair a phone</button>
+        <button type="button" className="button" disabled={busy || offer !== null} data-mobile-action="pair" onClick={() => void run(pair)}>{t("Pair a phone")}</button>
       </div>
     </> : null}
     {status?.configured ? <>
@@ -100,28 +103,38 @@ export function MobileAppManager({ googleAuthEnabled = true }: { googleAuthEnabl
         </SettingsLabel>
       </div>
       <div className="settings-flat-actions">
-        <button type="button" className="button" disabled={busy || offer !== null} onClick={() => void run(pair)}>Pair a phone</button>
-        <button type="button" className="button" disabled={busy} onClick={() => void rotate(false)}>Rotate keys</button>
-        <button type="button" className="button" disabled={busy} onClick={() => void rotate(true)}>Keys exposed</button>
+        <button type="button" className="button" disabled={busy || offer !== null} data-mobile-action="pair" onClick={() => void run(pair)}>{t("Pair a phone")}</button>
+        <button type="button" className="button" disabled={busy} data-mobile-action="rotate" onClick={() => void rotate(false)}>{t("Rotate keys")}</button>
+        <button type="button" className="button" disabled={busy} onClick={() => void rotate(true)}>{t("Keys exposed")}</button>
       </div>
     </> : null}
+    {/* Hidden while a pairing code shows, so the phone never scans the wrong one. */}
+    {!offer ? <div className="settings-flat-row" style={WRAP}>
+      <svg role="img" aria-label={t("Nous app download code")} viewBox={`0 0 ${NOUS_APP_QR.size} ${NOUS_APP_QR.size}`} width={128} height={128} shapeRendering="crispEdges">
+        <rect width={NOUS_APP_QR.size} height={NOUS_APP_QR.size} fill="#ffffff" /><path d={NOUS_APP_QR.path} fill="#000000" />
+      </svg>
+      <span className="settings-flat-row-copy" style={{ flex: "1 1 12rem" }}>
+        <a href={NOUS_APP_URL} target="_blank" rel="noreferrer">{t("Get the Nous app")}</a>
+        <small>{t("Scan this with your phone's camera: the app for Android, or the Home Screen steps for iPhone.")}</small>
+      </span>
+    </div> : null}
     {offer && qr ? <>
       <div data-sensitive-masked="pairing" className="settings-flat-row" style={WRAP}>
         <svg role="img" aria-label="Pairing code" viewBox={`0 0 ${qr.size} ${qr.size}`} width={224} height={224} style={{ maxWidth: "100%", height: "auto" }} shapeRendering="crispEdges">
           <rect width={qr.size} height={qr.size} fill="#ffffff" /><path d={qr.path} fill="#000000" />
         </svg>
         <span className="settings-flat-row-copy" style={{ flex: "1 1 12rem" }}>
-          <small>Scan this with the Nous app and check that it shows the fingerprint {offer.fingerprint}. It works once and expires in {left} s.</small>
+          <small data-seconds-left={left}>{t("Scan this with the Nous app and check that it shows the fingerprint {fingerprint}. It works once and expires in {left} s.", { fingerprint: offer.fingerprint, left })}</small>
         </span>
       </div>
       <div className="settings-flat-actions">
-        <button type="button" className="button" disabled={busy} onClick={() => void cancel()}>Cancel</button>
+        <button type="button" className="button" disabled={busy} onClick={() => void cancel()}>{t("Cancel")}</button>
         {/* Space Link (ADR-014): the same code links another SpaceApp, pasted there in Settings > Account > Linked SpaceApps. */}
         <button type="button" className="button" disabled={busy || !navigator.clipboard} onClick={() => void navigator.clipboard.writeText(offer.qr).then(() => setCopied(true), () => setError(t("The code could not be copied.")))}>
           {t(copied ? "Copied: paste it in the other SpaceApp" : "Copy code for another SpaceApp")}</button>
       </div>
     </> : null}
-    {status?.retiring?.length ? <p className="settings-flat-note">Older keys still answer phones that have not reconnected: {status.retiring.map((key) => `${key.fingerprint} until ${new Date(key.until).toLocaleDateString("en-US")}`).join(", ")}.</p> : null}
-    {error ? <p className="settings-flat-note" role="alert">{error}</p> : null}
+    {status?.retiring?.length ? <p className="settings-flat-note" data-mobile-retiring>{t("Older keys still answer phones that have not reconnected: {keys}.", { keys: status.retiring.map((key) => t("{fingerprint} until {day}", { fingerprint: key.fingerprint, day: new Date(key.until).toLocaleDateString("en-US") })).join(", ") })}</p> : null}
+    {error ? <p className="settings-flat-note" role="alert">{t(error)}</p> : null}
   </section>;
 }

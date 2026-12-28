@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { TaskAcceptance } from "@space/contracts";
+import { pressedBackdrop } from "../ui-controls/backdrop.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
 export function TaskAcceptanceDialog({ current, onSave, onClose }: {
@@ -16,7 +17,7 @@ export function TaskAcceptanceDialog({ current, onSave, onClose }: {
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, []);
   return <dialog ref={dialog} aria-label={t("Result check")} className="attachment-modal-body codex-resume-modal-body"
-    onCancel={event => { event.preventDefault(); onClose(); }}>
+    onCancel={event => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (pressedBackdrop(event)) onClose(); }}>
     <form className="codex-goal-editor" onSubmit={event => {
       event.preventDefault();
       if (expected.length) onSave({ version: 1, checks: [{ id: "expected-text", kind: "TEXT_EQUALS",

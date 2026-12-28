@@ -14,6 +14,8 @@ export interface SmtpOptions {
   plainForTests?: boolean;
 }
 
+const endWhenSilent = (socket: Socket | TLSSocket, timeoutMs: number) => socket.setTimeout(timeoutMs, () => socket.destroy(new Error(`The mail server did not answer within ${timeoutMs / 1000} s.`)));
+
 interface Reply { code: number; text: string }
 function session(socket: Socket | TLSSocket, timeoutMs: number) {
   let buffer = "";
@@ -34,7 +36,7 @@ function session(socket: Socket | TLSSocket, timeoutMs: number) {
   socket.on("data", onData);
   socket.on("error", onError);
   socket.on("close", () => deliver(new Error("The mail server closed the connection.")));
-  socket.setTimeout(timeoutMs, () => socket.destroy(new Error(`The mail server did not answer within ${timeoutMs / 1000} s.`)));
+  endWhenSilent(socket, timeoutMs);
   return {
     read: () => new Promise<Reply>((resolve, reject) => {
       const take = (reply: Reply | Error) => reply instanceof Error ? reject(reply) : resolve(reply);
@@ -55,6 +57,7 @@ async function openSession(options: SmtpOptions): Promise<Session> {
     const socket: Socket | TLSSocket = options.plainForTests ? tcpConnect({ host: options.host, port: options.port }, () => resolve(socket))
       : options.port === 465 ? tlsConnect({ host: options.host, port: 465, servername: options.host }, () => resolve(socket))
         : tcpConnect({ host: options.host, port: 587 }, () => resolve(socket));
+    endWhenSilent(socket, timeoutMs);
     socket.once("error", reject);
   });
   let socket = await open();
@@ -76,7 +79,7 @@ async function openSession(options: SmtpOptions): Promise<Session> {
       if (!/STARTTLS/i.test(ehlo.text)) throw new SmtpError(530, "The mail server offers no STARTTLS on 587.", "STARTTLS");
       await command("STARTTLS", [220], "STARTTLS");
       talk.detach();
-      socket = await new Promise<TLSSocket>((resolve, reject) => { const secure = tlsConnect({ socket, servername: options.host }, () => resolve(secure)); secure.once("error", reject); });
+      socket = await new Promise<TLSSocket>((resolve, reject) => { const secure = tlsConnect({ socket, servername: options.host }, () => resolve(secure)); endWhenSilent(secure, timeoutMs); secure.once("error", reject); });
       talk = session(socket, timeoutMs);
       ehlo = await command(`EHLO ${options.heloName}`, [250], "EHLO");
     }

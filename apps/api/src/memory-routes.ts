@@ -3,10 +3,10 @@ import type { FastifyInstance, RouteShorthandOptions } from "fastify";
 import {
   createImportCandidateInputSchema, createMemoryEntryInputSchema, createSkillProposalInputSchema,
   importCandidateDecisionInputSchema, importCandidateDecisionResultSchema, listImportCandidatesQuerySchema,
-  listMemoryQuerySchema, type MemoryEntry
+  listMemoryQuerySchema, pendingRuleTags, type MemoryEntry
 } from "@space/contracts";
 import {
-  type CanonicalMemoryBridge, type SpaceEventBus, SpaceFeatureDisabledError, type SpaceStore
+  type CanonicalMemoryBridge, type SpaceEventBus, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceStore
 } from "@space/runtime";
 import type { DotMemoryEmbeddings } from "@space/db";
 import type { CanonicalMemorySearch } from "./canonical-memory-search.js";
@@ -196,8 +196,20 @@ export function registerMemoryRoutes(app: FastifyInstance, options: {
       search
     };
   });
+  // One entry from the canonical reader: opening it never waits for the graph.
+  app.get("/api/memory/:id", defaultRouteRateLimitOptions, async (request) => {
+    const { id } = request.params as { id: string };
+    const named = (candidate: MemoryEntry) => candidate.id === id;
+    // Without the canonical vector index, search by meaning answers from the store: what it lists must open too.
+    const entry = (await canonicalMemory.list(listMemoryQuerySchema.parse({}))).find(named)
+      ?? (canonicalSearch ? undefined : (await store.listMemoryEntries()).find(named));
+    if (!entry) throw new SpaceNotFoundError(`Memory entry ${id} was not found.`);
+    return entry;
+  });
   app.post("/api/memory", defaultRouteRateLimitOptions, async (request) => {
-    const input = parseBody(createMemoryEntryInputSchema, request.body);
+    const parsed = parseBody(createMemoryEntryInputSchema, request.body);
+    // Operator 17/12: an agent's rule waits (operator-rule-pending) until Nous's rule review writes it narrow, in the rule format.
+    const input = parsed.tags ? { ...parsed, tags: pendingRuleTags(parsed.tags) } : parsed;
     const entry = await canonicalMemory.save(input, request.requestIdForSpace);
     await memoryGraphService.invalidateCachedSnapshot();
     const [latestEmbeddingSmoke, vectorReadiness] = await Promise.all([

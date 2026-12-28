@@ -42,19 +42,12 @@ export const GATEWAY_API_KEY_PROVIDERS = ["OPENAI_API", "OPENROUTER", "DEEPSEEK"
 export type GatewayApiKeyProvider = (typeof GATEWAY_API_KEY_PROVIDERS)[number];
 /**
  * Operator 7/11 10:53 BKK (nous_msg:c1272a0c, «σε όσα έχουμε λάβει tokens ... να μπαίνουν απευθείας στο spaceapp gateway χωρίς να σε ρωτήσω»):
- * the free and granted key pools a key an agent saves in the Vault joins on its own, by the words of its label. Paid pools (OpenAI, OpenRouter,
- * DeepSeek, Claude) stay a person's choice. The gateway's own key check (pattern, then a request that spends nothing) decides; a wrong match is refused there.
+ * the free and granted key pools a Vault key joins on its own, by the provider named when it is saved (`gatewayProvider`). Paid pools (OpenAI,
+ * OpenRouter, DeepSeek, Claude) stay a person's choice. The gateway's own key check decides; a wrong provider is refused there.
  */
-const GATEWAY_FREE_KEY_LABELS: Array<[GatewayApiKeyProvider, RegExp]> = [["INCEPTION", /\binception\b|\bmercury\b/i], ["JINA", /\bjina\b/i],
-  ["MIXEDBREAD", /\bmixedbread\b|\bmxbai\b/i], ["AGENTROUTER", /\bagent ?router\b/i], ["FREEAI", /\bfree\.ai\b|\bfreeai\b/i], ["AZURE_OPENAI", /\bazure openai\b|\baoai\b/i], ["ZAI", /\bz\.ai\b|\bzai\b|\bzhipu\b/i],
-  ["SILICONFLOW", /\bsilicon ?flow\b/i], ["MISTRAL", /\bmistral\b|\bcodestral\b/i], ["BEDROCK", /\bbedrock\b/i], ["VERTEX", /\bvertex\b/i],
-  ["ADAPTION", /\badaption\b/i], ["AMD_TOKEN_LAB", /\bamd\b|token ?lab/i], ["GROQ", /\bgroq\b/i], ["NVIDIA", /\bnvidia\b|\bnvapi\b/i],
-  ["CLOUDFLARE_AI", /\bcloudflare\b.*\b(?:workers ai|ai)\b/i], ["GOOGLE_AI", /(?<![./~])\bgemini\b|\bai studio\b/i]];
-export const gatewayFreeKeyProviderOf = (label: string): GatewayApiKeyProvider | null => {
-  const matched = GATEWAY_FREE_KEY_LABELS.filter(([, words]) => words.test(label));
-  // One provider only: a label naming two (say "Jina key for the Gemini test") is left to a person.
-  return matched.length === 1 ? matched[0]![0] : null;
-};
+export const GATEWAY_FREE_KEY_PROVIDERS = ["INCEPTION", "JINA", "MIXEDBREAD", "AGENTROUTER", "FREEAI", "AZURE_OPENAI", "ZAI", "SILICONFLOW", "MISTRAL", "BEDROCK", "VERTEX",
+  "ADAPTION", "AMD_TOKEN_LAB", "GROQ", "NVIDIA", "CLOUDFLARE_AI", "GOOGLE_AI"] as const satisfies readonly GatewayApiKeyProvider[];
+export type GatewayFreeKeyProvider = (typeof GATEWAY_FREE_KEY_PROVIDERS)[number];
 
 /** Same states as codex-lb accounts. */
 export const gatewayAccountStatusSchema = z.enum(["ACTIVE", "RATE_LIMITED", "QUOTA_EXCEEDED", "PAUSED", "REAUTH_REQUIRED", "DEACTIVATED"]);
@@ -91,6 +84,7 @@ export function antigravityModelRequiresPaidPlan(model: string | null | undefine
   if (name.startsWith("gemini-4-argon") || name.startsWith("gemini-4-carbon") || name.startsWith("gemini-4-neon")) return true;
   // 4/12: free accounts serve Gemini 4 Hydrogen too (Google retired Gemini 3.8 Flash), so Hydrogen is no longer paid-only.
   if (name.startsWith("gemini-pro") || name.startsWith("gemini-3-pro") || name.startsWith("gemini-3.1-pro") || name.startsWith("nano-banana-pro")) return true;
+  // format: id-prefix
   if (/^claude-(?:opus|sonnet|haiku|fable|mythos)-5\b/.test(name)) return true;
   return false;
 }
@@ -206,7 +200,19 @@ export const gatewayResetGrantSchema = z.object({
   kind: z.enum(["session", "weekly", "fable", "full"]), left: z.number().int().min(0), endsAt: isoSchema.nullable()
 }).strict();
 export type GatewayResetGrant = z.infer<typeof gatewayResetGrantSchema>;
+/**
+ * A provider-wide balance read from the provider's own billing, beside a pool's own estimate (nous_msg:d6183c9a): Azure's sponsorship credit
+ * is shared by every Azure service on the billing profile, so it is never the pool's own "left". stale: the reading missed its daily refresh.
+ */
+export const gatewaySharedCreditSchema = z.object({ left: z.number(), granted: z.number().positive(), currency: z.string().max(10), readAt: z.string().max(40),
+  scope: z.string().max(200), source: z.string().max(200), stale: z.boolean() }).strict();
+export type GatewaySharedCredit = z.infer<typeof gatewaySharedCreditSchema>;
+
+/** The end of the statusReason the Gateway writes on an ACTIVE account Google refuses until it is verified. */
+export const GATEWAY_VERIFY_TAIL = "complete Google's verification.";
+
 export const gatewayAccountSchema = z.object({
+  azureCredit: gatewaySharedCreditSchema.optional(),
   id: gatewayIdSchema,
   provider: gatewayProviderSchema,
   label: z.string().min(1).max(120),
@@ -253,7 +259,7 @@ export const gatewayApiKeyLimitSchema = z.object({
  * slug (gemini, groq, ...). Empty or absent: every provider. A scoped key reaches nothing else, and /pools/space auto skips the rest.
  */
 export const GATEWAY_KEY_PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_-]{1,39}$/;
-const gatewayKeyProvidersSchema = z.array(z.string().trim().regex(GATEWAY_KEY_PROVIDER_PATTERN)).max(100);
+const gatewayKeyProvidersSchema = z.array(z.string().trim().regex(GATEWAY_KEY_PROVIDER_PATTERN));
 
 export const gatewayApiKeySchema = z.object({
   id: gatewayIdSchema,
@@ -261,13 +267,13 @@ export const gatewayApiKeySchema = z.object({
   keyPrefix: z.string().min(4).max(20),
   isActive: z.boolean(),
   trafficClass: gatewayTrafficClassSchema,
-  allowedModels: z.array(z.string().min(1).max(120)).max(100),
+  allowedModels: z.array(z.string().min(1).max(120)),
   allowedProviders: gatewayKeyProvidersSchema.optional(),
   enforcedModel: z.string().max(120).nullable(),
   allowedReasoningEfforts: z.array(gatewayReasoningEffortSchema).max(8),
   enforcedReasoningEffort: gatewayReasoningEffortSchema.nullable(),
   accountScopeEnabled: z.boolean(),
-  accountIds: z.array(gatewayIdSchema).max(500),
+  accountIds: z.array(gatewayIdSchema),
   compressionOverride: gatewayCompressionModeSchema.nullable(),
   /** Overrides the provider's output policy for this key (OFF keeps Space's own jobs out of it); null follows the provider. */
   outputPolicyOverride: gatewayOutputPolicySchema.nullable(),
@@ -280,12 +286,12 @@ export const gatewayApiKeySchema = z.object({
 export const gatewayApiKeyCreateRequestSchema = z.object({
   name: z.string().trim().min(1).max(120),
   trafficClass: gatewayTrafficClassSchema.default("INTERACTIVE"),
-  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100).default([]),
+  allowedModels: z.array(z.string().trim().min(1).max(120)).default([]),
   allowedProviders: gatewayKeyProvidersSchema.default([]),
   enforcedModel: z.string().trim().min(1).max(120).nullable().default(null),
   allowedReasoningEfforts: z.array(gatewayReasoningEffortSchema).max(8).default([]),
   enforcedReasoningEffort: gatewayReasoningEffortSchema.nullable().default(null),
-  accountIds: z.array(gatewayIdSchema).max(500).default([]),
+  accountIds: z.array(gatewayIdSchema).default([]),
   compressionOverride: gatewayCompressionModeSchema.nullable().default(null),
   outputPolicyOverride: gatewayOutputPolicySchema.nullable().default(null),
   limits: z.array(z.object({
@@ -313,12 +319,12 @@ export const gatewayApiKeyUpdateRequestSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   isActive: z.boolean().optional(),
   trafficClass: gatewayTrafficClassSchema.optional(),
-  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
+  allowedModels: z.array(z.string().trim().min(1).max(120)).optional(),
   allowedProviders: gatewayKeyProvidersSchema.optional(),
   enforcedModel: z.string().trim().min(1).max(120).nullable().optional(),
   allowedReasoningEfforts: z.array(gatewayReasoningEffortSchema).max(8).optional(),
   enforcedReasoningEffort: gatewayReasoningEffortSchema.nullable().optional(),
-  accountIds: z.array(gatewayIdSchema).max(500).optional(),
+  accountIds: z.array(gatewayIdSchema).optional(),
   compressionOverride: gatewayCompressionModeSchema.nullable().optional(),
   outputPolicyOverride: gatewayOutputPolicySchema.nullable().optional(),
   limits: z.array(gatewayApiKeyLimitInputSchema).max(20).optional(),
@@ -346,7 +352,7 @@ const nousCloudRouteOrderSchema = z.array(z.enum(NOUS_CLOUD_ROUTES)).min(1).max(
 export const nousCloudPolicySchema = z.object({
   turns: z.object({ operator: nousCloudRouteOrderSchema, background: nousCloudRouteOrderSchema }).partial().strict(),
   /** Models a box may name; others are refused 403 by the box Gateway route ("auto" is the key's own pick and always passes). */
-  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100),
+  allowedModels: z.array(z.string().trim().min(1).max(120)),
   /** Box Live voice through stable (apps/api/src/nous-cloud-live.ts): a US$ cap per account and UTC day; an account not listed has none (operator 27/11: no unasked limit). */
   live: z.object({ usdPerDay: z.record(z.string().regex(/^[a-z0-9]{8,64}$/), z.number().positive().max(10_000)) }).partial().strict()
 }).partial().strict();
@@ -418,7 +424,8 @@ export const gatewaySettingsSchema = z.object({
   lanMode: gatewayLanModeSchema,
   lanHost: z.string().trim().min(7).max(45).nullable(),
   lanPort: z.number().int().min(1024).max(65535).nullable(),
-  lanAllowedSources: z.array(z.string().trim().min(7).max(49)).max(20),
+  lanAllowedSources: z.array(z.string().trim().min(7).max(49)),
+  disabledModels: z.array(z.string().trim().min(1).regex(/^\S+$/)),
   /** Live voice providers turned off here (LIVE_AUDIO_PROVIDERS ids): the Live pane shows them disabled and the API refuses their sessions. */
   disabledLiveProviders: z.array(z.string().trim().min(1).max(40)).max(40),
   /** The limits a new Nous Cloud account key starts with (nousapp.dev admin › Limits); existing keys keep theirs. */
@@ -494,29 +501,43 @@ export const gatewayRequestLogListSchema = z.object({
 /** How a request ended, for filters and error rates. */
 export const gatewayLogStatusCategorySchema = z.enum(["SUCCESS", "RATE_LIMITED", "QUOTA", "CLIENT_CLOSED", "ERROR"]);
 
+/** A request that met a limit, the provider's or the gateway's own (no account with room, pace cap): counted apart from failures. */
+export const gatewayRateLimitCodes = ["rate_limit_exceeded", "usage_limit_reached", "rate_limit_error", "http_429", "no_accounts", "PACE_CAP", "POOL_RESERVED"] as const;
+export const gatewayQuotaCodes = ["insufficient_quota", "usage_not_included", "quota_exceeded"] as const;
+
+export const isRateLimitCode = (code: string | null) => (gatewayRateLimitCodes as readonly string[]).includes(code ?? "");
+
+export function gatewayLogStatusCategory(log: { status: string; errorCode: string | null }): GatewayLogStatusCategory {
+  if (log.status === "success") return "SUCCESS";
+  if (isRateLimitCode(log.errorCode)) return "RATE_LIMITED";
+  if ((gatewayQuotaCodes as readonly string[]).includes(log.errorCode ?? "")) return "QUOTA";
+  if (log.errorCode === "client_closed") return "CLIENT_CLOSED";
+  return "ERROR";
+}
+
 export const gatewayRequestLogFilterSchema = z.object({
   /** Request id, account, key, model, client or error. */
   q: z.string().trim().min(1).max(200).optional(),
   from: isoSchema.optional(),
   to: isoSchema.optional(),
-  accountIds: z.array(gatewayIdSchema).max(100).optional(),
-  apiKeyIds: z.array(gatewayIdSchema).max(100).optional(),
-  models: z.array(z.string().min(1).max(160)).max(100).optional(),
+  accountIds: z.array(gatewayIdSchema).optional(),
+  apiKeyIds: z.array(gatewayIdSchema).optional(),
+  models: z.array(z.string().min(1).max(160)).optional(),
   providers: z.array(gatewayProviderSchema).max(gatewayProviderSchema.options.length).optional(),
   statuses: z.array(gatewayLogStatusCategorySchema).max(5).optional(),
-  clients: z.array(z.string().min(1).max(80)).max(50).optional()
+  clients: z.array(z.string().min(1).max(80)).optional()
 }).strict();
 
 const gatewayFacetSchema = z.object({ value: z.string().max(200), count: z.number().int().min(0) }).strict();
 
 /** The values present in a time range, with counts, for the request log filters. */
 export const gatewayRequestLogFacetsSchema = z.object({
-  models: z.array(gatewayFacetSchema).max(500),
+  models: z.array(gatewayFacetSchema),
   providers: z.array(gatewayFacetSchema),
-  statuses: z.array(gatewayFacetSchema).max(5),
-  accounts: z.array(gatewayFacetSchema).max(1000),
-  apiKeys: z.array(gatewayFacetSchema).max(1000),
-  clients: z.array(gatewayFacetSchema).max(100)
+  statuses: z.array(gatewayFacetSchema),
+  accounts: z.array(gatewayFacetSchema),
+  apiKeys: z.array(gatewayFacetSchema),
+  clients: z.array(gatewayFacetSchema)
 }).strict();
 
 const gatewayTimingSchema = z.object({
@@ -528,10 +549,13 @@ const gatewayTimingSchema = z.object({
 
 /** Request-log totals for one group (a model, an account, a day, ...). Latency counts successful requests only. */
 export const gatewayUsageAggregateSchema = z.object({
-  key: z.string().max(200),
+  key: z.string().max(400),
   requests: z.number().int().min(0),
+  /** Failed requests, without the ones that met a limit (`rateLimited`). */
   errors: z.number().int().min(0),
   rateLimited: z.number().int().min(0),
+  /** Served requests with no price: free models, and models whose price the gateway does not know. */
+  unpriced: z.number().int().min(0),
   inputTokens: z.number().int().min(0),
   cachedInputTokens: z.number().int().min(0),
   cacheCreationTokens: z.number().int().min(0),
@@ -615,7 +639,7 @@ export const gatewayAnthropicBillingDaySchema = z.object({
   gatewayEstimateUsd: z.number().min(0),
   /** The estimate times each model's factor: what the daily COST_USD caps count. */
   gatewayBilledUsd: z.number().min(0),
-  models: z.array(gatewayAnthropicBillingModelSchema).max(50)
+  models: z.array(gatewayAnthropicBillingModelSchema)
 }).strict();
 
 export const gatewayAnthropicBillingReportSchema = z.object({
@@ -721,8 +745,8 @@ export const gatewayReportSchema = z.object({
   from: reportDaySchema,
   to: reportDaySchema,
   days: z.array(gatewayReportRowSchema).max(400),
-  models: z.array(gatewayReportRowSchema).max(500),
-  accounts: z.array(gatewayReportRowSchema).max(1000),
+  models: z.array(gatewayReportRowSchema),
+  accounts: z.array(gatewayReportRowSchema),
   providers: z.array(gatewayReportRowSchema),
   totals: gatewayReportRowSchema,
   /** Space-pool requests one provider refused and another was tried for (one request id logged on both). */
@@ -767,7 +791,8 @@ export const gatewayCompressionStatsSchema = z.object({
 
 export const gatewayDashboardRangeSchema = z.enum(["24h", "7d", "28d"]);
 /** codex-lb latency states: ok, degraded (over a threshold or 5% errors), unavailable (no sample), stale (old sample). */
-export const gatewaySignalStatusSchema = z.enum(["OK", "DEGRADED", "UNAVAILABLE", "STALE"]);
+/** IDLE: switched off, or nothing used it in the measured time; not a fault. */
+export const gatewaySignalStatusSchema = z.enum(["OK", "DEGRADED", "UNAVAILABLE", "STALE", "IDLE"]);
 
 const gatewayErrorSummarySchema = z.object({
   minutes: z.number().int().min(1),
@@ -797,7 +822,7 @@ export const gatewayPoolWindowSchema = z.object({
   resetAt: isoSchema.nullable(),
   /** Projected account-equivalents used by the end of the window at the current pace (codex-lb burn projection). */
   burnAccounts: z.number().min(0).nullable(),
-  accounts: z.array(gatewayPoolAccountSchema).max(1000)
+  accounts: z.array(gatewayPoolAccountSchema)
 }).strict();
 
 export const gatewayPoolSchema = z.object({
@@ -854,14 +879,19 @@ export const gatewayDashboardSchema = z.object({
   errorRate: gatewayErrorSummarySchema,
   errorRate7d: gatewayErrorSummarySchema,
   errorRate5m: gatewayErrorSummarySchema,
-  trend: z.array(z.object({ t: isoSchema, requests: z.number().int().min(0), errors: z.number().int().min(0), tokens: z.number().int().min(0),
-    costUsd: z.number().min(0) }).strict()).max(200),
-  topKeys: z.array(z.object({ apiKeyId: z.string().max(80), name: z.string().max(120), requests: z.number().int().min(0), costUsd: z.number().min(0) }).strict()).max(6),
-  topModels: z.array(z.object({ model: z.string().max(200), requests: z.number().int().min(0), costUsd: z.number().min(0) }).strict()).max(6),
-  latencyByModel: z.array(gatewayLatencyRowSchema).max(20),
-  routes: z.array(gatewayLatencyRowSchema).max(20),
+  trend: z.array(z.object({ t: isoSchema, requests: z.number().int().min(0), errors: z.number().int().min(0), rateLimited: z.number().int().min(0),
+    tokens: z.number().int().min(0), costUsd: z.number().min(0) }).strict()).max(200),
+  /** One row per provider with traffic in the range; `key` is the provider. */
+  providers: z.array(gatewayUsageAggregateSchema),
+  /** What failed in the range, most frequent first: provider, model and error code. */
+  failures: z.array(z.object({ provider: z.string().max(40), model: z.string().max(200), code: z.string().max(120), count: z.number().int().min(1),
+    lastAt: isoSchema.nullable() }).strict()),
+  topKeys: z.array(z.object({ apiKeyId: z.string().max(80), name: z.string().max(120), requests: z.number().int().min(0), tokens: z.number().int().min(0), costUsd: z.number().min(0) }).strict()),
+  topModels: z.array(z.object({ model: z.string().max(200), requests: z.number().int().min(0), tokens: z.number().int().min(0), costUsd: z.number().min(0) }).strict()),
+  latencyByModel: z.array(gatewayLatencyRowSchema),
+  routes: z.array(gatewayLatencyRowSchema),
   pools: z.array(gatewayPoolSchema),
-  live: z.array(gatewayLiveAccountSchema).max(50),
+  live: z.array(gatewayLiveAccountSchema),
   recent: z.array(gatewayRequestLogSchema).max(20)
 }).strict();
 
@@ -997,9 +1027,9 @@ export const gatewayHeadroomSessionSchema = z.object({
   savingsOverTime: z.array(z.object({ t: isoSchema, saved: count, shadowSaved: count, requests: count }).strict()).max(24 * 31),
   prefixCache: gatewayPrefixCacheSchema,
   compressionVsCache: z.object({ savedTokens: count, lostToBustTokens: count, netTokens: z.number().int() }).strict(),
-  agents: z.array(gatewayClientUsageSchema).max(100),
+  agents: z.array(gatewayClientUsageSchema),
   providers: z.array(z.object({ provider: z.string().max(40), requests: count }).strict()),
-  models: z.array(gatewayModelSavingsSchema).max(100),
+  models: z.array(gatewayModelSavingsSchema),
   recent: z.array(gatewayRequestLogSchema).max(25),
   rateLimits: z.array(z.object({ accountId: gatewayIdSchema, label: z.string().max(120), planType: z.string().max(40).nullable(), primary: gatewayUsageWindowSchema,
     secondary: gatewayUsageWindowSchema, resetCredits: count.nullable() }).strict()).max(200),
@@ -1018,10 +1048,10 @@ export const gatewayHeadroomLifetimeSchema = z.object({
   misses: z.object({ ttlExpiry: count, accountSwitch: count, prefixChange: count }).strict(),
   waste: z.array(z.object({ name: z.string().max(40), tokens: count }).strict()).max(20),
   providers: z.array(z.object({ provider: z.string().max(40), requests: count, inputTokens: count, outputTokens: count, savedTokens: count }).strict()),
-  clients: z.array(gatewayClientUsageSchema).max(100),
-  models: z.array(z.object({ model: z.string().max(160), requests: count, inputTokens: count, outputTokens: count, savedTokens: count }).strict()).max(101),
+  clients: z.array(gatewayClientUsageSchema),
+  models: z.array(z.object({ model: z.string().max(160), requests: count, inputTokens: count, outputTokens: count, savedTokens: count }).strict()),
   projects: z.array(z.object({ project: z.string().max(200), requests: count, savedTokens: count, savedUsd: amount, inputTokens: count, inputCostUsd: amount,
-    lastDay: z.string().max(10), savingsPercent: percentValue }).strict()).max(50)
+    lastDay: z.string().max(10), savingsPercent: percentValue }).strict())
 }).strict();
 
 export const gatewayHistorySeriesSchema = z.enum(["daily", "weekly", "monthly"]);
@@ -1038,17 +1068,33 @@ export const gatewayHeadroomHistorySchema = z.object({
   generatedAt: isoSchema,
   lifetime: z.object({ savedTokens: count, savedUsd: amount, activeDays: count, averagePerDay: amount, averagePerWeek: amount, averagePerMonth: amount }).strict(),
   series: z.object({ daily: z.array(gatewayHistoryBucketSchema).max(4000), weekly: z.array(gatewayHistoryBucketSchema).max(600), monthly: z.array(gatewayHistoryBucketSchema).max(150) }).strict(),
-  models: z.array(z.object({ model: z.string().max(160), savedTokens: count, apiCostUsd: amount, savedUsd: amount, costWithoutUsd: amount }).strict()).max(200),
+  models: z.array(z.object({ model: z.string().max(160), savedTokens: count, apiCostUsd: amount, savedUsd: amount, costWithoutUsd: amount }).strict()),
   retention: z.object({ requestLogDays: count, rollups: z.literal("kept") }).strict()
 }).strict();
 
-export const gatewayAccountListSchema = z.object({ data: z.array(gatewayAccountSchema).max(1000) }).strict();
+export const gatewayAccountListSchema = z.object({ data: z.array(gatewayAccountSchema) }).strict();
 /** Every key pool's supported models as the gateway lists them live through its first active key (`models` null, with `error`, when it could not). */
 export const gatewayPoolModelsSchema = z.object({
   data: z.array(z.object({ provider: gatewayProviderSchema, models: z.array(z.string()).nullable(), error: z.string().nullable() }).strict()),
   fetchedAt: isoSchema
 }).strict();
 export type GatewayPoolModels = z.infer<typeof gatewayPoolModelsSchema>;
+/** Each Azure account's per-minute limits per model as Azure stated them on its last answer, and its last 429 (Gateway › Accounts, operator 18/12). */
+export const gatewayAzureLimitsSchema = z.object({
+  data: z.array(z.object({ accountId: z.string().max(200), account: z.string().max(500), model: z.string().max(200),
+    tokensPerMinute: z.number().int().positive().nullable(), requestsPerMinute: z.number().int().positive().nullable(),
+    seenAt: isoSchema, throttledAt: isoSchema.nullable() }).strict())
+}).strict();
+export type GatewayAzureLimits = z.infer<typeof gatewayAzureLimitsSchema>;
+
+// Keyed by the provider id used in native CLI catalogs. Omitted lists leave discovery to the CLI.
+export const gatewayPaneAvailabilitySchema = z.record(z.string(), z.object({
+  available: z.boolean(),
+  allowedModels: z.array(z.string()).optional(),
+  disabledModels: z.array(z.string()).optional(),
+  unavailableModels: z.array(z.string()).optional()
+}));
+export type GatewayPaneAvailability = z.infer<typeof gatewayPaneAvailabilitySchema>;
 /**
  * Startup programs whose granted credits a Space Gateway pool spends: their Nous › Startup programs rows show that pool's supported models.
  * shortcut: keyed by the data panes' program ids; becomes a program field once Nous renames ids or a program spends more than one pool.
@@ -1058,7 +1104,7 @@ export const GATEWAY_PROGRAM_PROVIDERS: Readonly<Record<string, GatewayProvider>
   "mixedbread-starter-credits": "MIXEDBREAD", "agentrouter-free-credits": "AGENTROUTER", "freeai-startup": "FREEAI",
   "make-startups": "MAKE", "nvidia-partner-aws-10k": "BEDROCK", "aws-activate-nousapp": "BEDROCK"
 };
-export const gatewayApiKeyListSchema = z.object({ data: z.array(gatewayApiKeySchema).max(1000) }).strict();
+export const gatewayApiKeyListSchema = z.object({ data: z.array(gatewayApiKeySchema) }).strict();
 
 /**
  * The free tokens and credits each Space Gateway pool spends (operator 7/11, nous_msg:d9b67550: "a record of the free tokens we have and of
@@ -1074,7 +1120,7 @@ export const GATEWAY_FREE_GRANTS: Partial<Record<GatewayProvider, GatewayFreeGra
   INCEPTION: { amount: 100_000_000, unit: "tokens", since: "2026-11-06", program: "inception-labs-free-tokens", note: "Mercury models (chat)" },
   JINA: { amount: 10_000_000, unit: "tokens", since: "2026-11-06", program: "jina-ai-free-tokens", note: "embeddings and rerank" },
   FREEAI: { amount: 15_000_000, unit: "tokens", since: "2026-11-07", program: "freeai-startup", note: "chat; third party that sees prompts" },
-  ADAPTION: { amount: 1_500, unit: "usd", since: "2026-11-06", note: "1,500 credits (1 credit = $1), never expire" },
+  ADAPTION: { amount: 2_481.88, unit: "usd", since: "2026-11-06", note: "2,481.88 credits (1 credit = $1), the 13/12 balance after the 12/12 grant, never expire" },
   AGENTROUTER: { amount: 149.78, unit: "usd", since: "2026-11-06", program: "agentrouter-free-credits", note: "third-party relay that sees prompts" },
   MIXEDBREAD: { amount: 5, unit: "usd", since: "2026-11-06", program: "mixedbread-starter-credits", note: "embeddings" },
   // No separate $200 grant (10/12): the pool spends the $5,000 Microsoft for Startups credit of the whole billing profile and stops at 90% of it
@@ -1096,13 +1142,6 @@ export const GATEWAY_FREE_TIERS: Partial<Record<GatewayProvider, string>> = {
   OPENROUTER: "only the :free models (no credit spent)", ZAI: "free GLM Flash models; paid GLM on the startup credit", SILICONFLOW: "free models only (needs a non-negative balance)",
   OVH: "anonymous access: 2 requests a minute", MISTRAL: "La Plateforme free tier: every model, rate limited (about 1 request a second)"
 };
-/**
- * A provider-wide balance read from the provider's own billing, beside a pool's own estimate (nous_msg:d6183c9a): Azure's sponsorship credit
- * is shared by every Azure service on the billing profile, so it is never the pool's own "left". stale: the reading missed its daily refresh.
- */
-export const gatewaySharedCreditSchema = z.object({ left: z.number(), granted: z.number().positive(), currency: z.string().max(10), readAt: z.string().max(40),
-  scope: z.string().max(200), source: z.string().max(200), stale: z.boolean() }).strict();
-export type GatewaySharedCredit = z.infer<typeof gatewaySharedCreditSchema>;
 export const gatewayFreeLedgerRowSchema = z.object({
   provider: gatewayProviderSchema,
   label: z.string().max(120),
@@ -1122,7 +1161,7 @@ export const gatewayFreeLedgerRowSchema = z.object({
   lastUsedAt: z.string().max(40).nullable(),
   /** ACTIVE accounts serving it now. */
   accounts: z.number().int().nonnegative(),
-  models: z.array(z.string().max(200)).max(200),
+  models: z.array(z.string().max(200)),
   note: z.string().max(300),
   /** The real shared balance from the provider's billing (Azure only), separate from the estimate in left. */
   sharedCredit: gatewaySharedCreditSchema.optional()

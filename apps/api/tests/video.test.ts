@@ -2,11 +2,14 @@
 // bridge (any CLI pane asks, only the Video pane's CLI works), engine jobs with a fake engine (probe, assemble into pinned Media
 // outputs with poster frames), delivery AUTO and under approval, the Marketing callback and the VIDEO notifications.
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
-import type { Event } from "@space/contracts";
+import type { Event, Pane, VideoRequest } from "@space/contracts";
+import Fastify from "fastify";
+import { VIDEO_PANE_PAGE, registerVideoRoutes } from "../src/video/routes.js";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
@@ -16,6 +19,8 @@ import { pngOf } from "./fixtures/design-png.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const roots: string[] = [];
+// Saved files and their upload markers are fsynced: on the host's busy HDD TMPDIR one fsync took 4-20 s (2026-12-19), past the jobs' polling.
+const tmpRoot = existsSync("/dev/shm") ? "/dev/shm" : tmpdir();
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 
 const mp4Bytes = (size = 64) => { const bytes = Buffer.alloc(size); bytes.write("ftypisom", 4, "ascii"); return bytes; };
@@ -43,6 +48,7 @@ function fakeEngine() {
     }
     if (job.op === "fetch") { await writeFile(join(job.workDir, "source-abc.mp4"), mp4Bytes(256)); return { path: join(job.workDir, "source-abc.mp4"), durationSec: 300, width: 3840, height: 2160 }; }
     if (job.op === "tts") { await writeFile(join(job.workDir, "narration.wav"), wavBytes()); return { path: join(job.workDir, "narration.wav"), durationSec: 2.5 }; }
+    if (job.op === "twin") { await writeFile(join(job.workDir, "twin.mp4"), mp4Bytes(128)); return { path: join(job.workDir, "twin.mp4"), durationSec: 9, heygenVideoId: "vid-1", characters: String(job.text).length }; }
     if (job.op === "music_fetch") { await writeFile(join(job.workDir, "music.mp3"), Buffer.concat([Buffer.from("ID3"), Buffer.alloc(61)])); return { path: join(job.workDir, "music.mp3"), durationSec: 180 }; }
     if (job.op === "music_search") return { results: [{ id: "1", title: "Calm", artist: "Ann", url: "https://ccmixter.org/x.mp3", license: "CC BY", attribution: "Calm by Ann (ccMixter, CC BY)" }] };
     if (job.op === "assemble") {
@@ -62,9 +68,11 @@ function fakeEngine() {
 }
 
 async function fixture(options: { kickoff?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "space-video-routes-"));
+  const root = await mkdtemp(join(tmpRoot, "space-video-routes-"));
   roots.push(root);
-  const config = getApiConfig({ SPACE_ARTIFACT_ROOT: root, SPACE_VIDEO_WORK_ROOT: join(root, "video-work"), SPACE_VIDEO_TOOLS_DIR: join(root, "tools"), SPACE_LOG_LEVEL: "silent" });
+  // An empty Space Memory: Nous indexes the host's real one at startup in main-thread slices, and the AI twin job took ~1.03 s on hz, 25-45 ms without it (2026-12-22).
+  const config = getApiConfig({ SPACE_ARTIFACT_ROOT: root, SPACE_VIDEO_WORK_ROOT: join(root, "video-work"), SPACE_VIDEO_TOOLS_DIR: join(root, "tools"), SPACE_LOG_LEVEL: "silent",
+    SPACE_MEMORY_INDEX_PATH: join(root, "space_memory.md"), SPACE_MEMORY_MONTHLY_PATH: join(root, "space_memory_monthly.md") });
   const store = new InMemorySpaceStore();
   const eventBus = new SpaceEventBus();
   const roomEvents: Event[] = [];
@@ -109,6 +117,33 @@ describe("Video pane routes", () => {
       expect(formats).toContainEqual(expect.objectContaining({ id: "youtube-short", networkLabel: "YouTube", maxDurationSec: 180 }));
       expect(formats.some((format) => format.id === "yt-thumb")).toBe(false);
       expect((await app.inject({ method: "GET", url: "/api/video/tools", headers })).json().tools).toMatchObject({ ok: false });
+    } finally { await app.close(); }
+  });
+
+  it("makes the AI twin only once its voice and look are set, from the owner's route, and keeps the MP4 as an OUTPUT asset", async () => {
+    const { app, headers, fake, url, store } = await fixture();
+    try {
+      expect((await app.inject({ method: "POST", url: `${url}/twin`, headers, payload: { text: "Γεια σας" } })).statusCode).toBe(409);
+      expect(fake.jobs).toHaveLength(0);
+      const saved = await app.inject({ method: "PUT", url: `${url}/settings`, headers, payload: { version: 1, settings: { twin: { voice: "Abc123Abc123Abc123Ab", avatarId: "look-1" } } } });
+      expect(saved.json().metadata.settings.twin).toEqual({ voice: "Abc123Abc123Abc123Ab", avatarId: "look-1", avatarEngine: "avatar_iv" });
+      expect((await app.inject({ method: "POST", url: `${url}/twin`, headers, payload: { text: "x".repeat(5001) } })).statusCode).toBe(422);
+      const started = await app.inject({ method: "POST", url: `${url}/twin`, headers, payload: { text: "Γεια σας", aspect: "9:16" } });
+      expect(started.statusCode).toBe(200);
+      let job = started.json().job;
+      for (let i = 0; i < 500 && job.status !== "DONE" && job.status !== "FAILED"; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        job = (await app.inject({ method: "GET", url: `${url}/jobs/${encodeURIComponent(job.id)}`, headers })).json().job;
+      }
+      expect(job).toMatchObject({ status: "DONE", result: { heygenVideoId: "vid-1", characters: 8, asset: { kind: "OUTPUT", label: "AI twin", durationSec: 9, mimeType: "video/mp4" } } });
+      // video:ready: the MP4 is an Agent File the phone may open, and a pushed (ATTENTION) notice names it.
+      expect(store.getArtifact(job.result.asset.artifactId).storageUri.startsWith("space-artifact://agent-files/")).toBe(true);
+      const ready = ((await app.inject({ method: "GET", url: "/api/notifications", headers })).json().notifications as Array<{ kind: string; severity: string; body: string; payload: { artifactId: string } }>)
+        .find((notice) => notice.kind === "VIDEO_TWIN_READY");
+      expect(ready).toMatchObject({ severity: "ATTENTION", payload: { artifactId: job.result.asset.artifactId } });
+      expect(ready!.body).toMatch(/^ai-twin-\d{8}-\d{4}\.mp4 in Agent Files › Media \/ Video/);
+      expect(fake.jobs.at(-1)).toMatchObject({ op: "twin", text: "Γεια σας", voice: "Abc123Abc123Abc123Ab", avatarId: "look-1", avatarEngine: "avatar_iv", aspect: "9:16", heygenVideoId: null });
+      expect((await app.inject({ method: "POST", url: `${url}/twin`, payload: { text: "Hi" } })).statusCode).toBe(401);
     } finally { await app.close(); }
   });
 
@@ -200,7 +235,7 @@ describe("YouTube pane Download", () => {
 
 describe("Video agent bridge", () => {
   it("lets any CLI pane request a video, keeps worker tools to the Video pane, runs jobs and delivers assembled outputs", async () => {
-    const root = await mkdtemp(join(tmpdir(), "space-video-bridge-"));
+    const root = await mkdtemp(join(tmpRoot, "space-video-bridge-"));
     roots.push(root);
     const wrapper = join(root, "codex-vscode-parity");
     await writeFile(wrapper, "#!/bin/sh\nexit 0\n", "utf8");
@@ -413,5 +448,28 @@ describe("Video agent bridge", () => {
     open = false;
     expect(await engine({ ...base, op: "transcribe", engine: "livekit" } as VideoEngineJob)).toMatchObject({ engine: "whisper" });
     expect(recorded).toHaveLength(2);
+  });
+});
+
+describe("Video pane requests page (18/12: every request every 20 s made the pane lag)", () => {
+  it("pages this pane's requests only when the pane asks, keeping older open requests", async () => {
+    const pane = { id: "pane:video00001", mode: "VIDEO" } as unknown as Pane;
+    const request = (id: number, status: string, videoPaneId: string | null = pane.id) => ({ id: `vreq:r${id}`, status, videoPaneId }) as unknown as VideoRequest;
+    // Newest first, as the repository answers: another pane's request, 55 delivered of this pane, one old request still in progress.
+    const requests = [request(0, "DELIVERED", "pane:other0001"), ...Array.from({ length: 55 }, (_, index) => request(index + 1, "DELIVERED")), request(99, "IN_PROGRESS")];
+    const app = Fastify();
+    registerVideoRoutes(app, { listRequests: async () => requests } as never, { store: { getPane: async () => pane } as never, routeOptions: {}, authenticatedOwner: async () => "user:owner",
+      assertPaneAccess: async () => undefined, parseBody: (schema, body) => schema.parse(body), parseQuery: (schema, query) => schema.parse(query), audit: async () => undefined,
+      artifactRoot: "/nonexistent", sourceMaxBytes: 1 });
+    const get = async (query: string) => (await app.inject({ method: "GET", url: `/api/panes/pane%3Avideo00001/video/requests${query}` })).json();
+    try {
+      expect((await get("")).requests).toHaveLength(56);
+      const first = await get("?pages=1");
+      expect(first.requests).toHaveLength(VIDEO_PANE_PAGE + 1);
+      expect(first.requests.at(-1).id).toBe("vreq:r99");
+      expect(first.requests.some((entry: VideoRequest) => entry.videoPaneId === "pane:other0001")).toBe(false);
+      expect(first.hasMore).toBe(true);
+      expect(await get("?pages=2")).toMatchObject({ requests: { length: 56 }, hasMore: false });
+    } finally { await app.close(); }
   });
 });

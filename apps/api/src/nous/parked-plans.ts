@@ -1,5 +1,6 @@
-import { planIsParked, type ClipboardItem, type NousDecision, type PlanParked, type PlanResumeCondition, type PlanWaitsOn, type UpdatePlanProgressRequest } from "@space/contracts";
+import { nousDecisionOptions, planIsParked, planStepSettled, spaceRefText, type ClipboardItem, type NousDecision, type PlanParked, type PlanResumeCondition, type PlanWaitsOn, type UpdatePlanProgressRequest } from "@space/contracts";
 import { durationText } from "./digest.js";
+import { decisionPredictedOptionId } from "./predictions.js";
 
 /**
  * Parked plans resume by themselves (operator 13/11 nous_msg:4080b166, plan clipboard:7S_jA46vDkU9): every 10 minutes Space checks each
@@ -27,25 +28,36 @@ export const THIRD_PARTY_CHECK_MS = 24 * 3_600_000;
 /** From day 2 (the first day the Score charges) a parked plan none of whose open conditions is Nous's to do or check is ordered once to move or be dropped (W50 audit: 32 plans, -462). */
 export const PARKED_MOVE_MS = 24 * 3_600_000;
 
+/** A parked plan's own ask to the operator (refs.planId) unanswered this long is stale: acted on once (W51: ProxdWUf5jYV at 98% sat on 37479e8d, -72). */
+export const STALE_ASK_MS = 48 * 3_600_000;
+
 /**
  * The standing orders' hold-A line for a parked plan (nous_msg:4080b166): its open NOUS/AGENT conditions once per stalled window, else its open
  * THIRD_PARTY ones once a day (4/12 step log: car.gr listings, Lemon.io and offers sat 8-10 days never checked, Parked plans -344), else (only
  * OPERATOR, DATE, PLAN, TICKET... left) once from day 2: move it or ask the operator to drop it. Null when none is due.
  */
-export function parkedNudge(plan: ClipboardItem & { parked: PlanParked }, at: number, stalledMs: number, lastAt: number): { plan: ClipboardItem; line: string } | null {
+export function parkedNudge(plan: ClipboardItem & { parked: PlanParked }, at: number, stalledMs: number, lastAt: number,
+  ask?: Pick<NousDecision, "id" | "title" | "createdAt" | "refs" | "options" | "action">): { plan: ClipboardItem; line: string } | null {
   const open = (who?: string[]) => plan.parked.conditions.filter((entry) => entry.state === "OPEN" && (!who || who.includes(entry.who)));
   const mine = open(["NOUS", "AGENT"]);
   const theirs = mine.length ? [] : open(["THIRD_PARTY"]);
   const own = mine.length ? mine : theirs.length ? theirs : open();
   const moved = parkedSince(plan);
   // shortcut: "once" is once per parked-store entry (pruned after 72 h), so an unmoved plan is ordered again every ~3 days; fine while it keeps costing.
+  // Only others left and its own ask open: it waits on the operator's answer until that is stale, then once more.
+  const asked = !mine.length && !theirs.length && ask ? Date.parse(ask.createdAt) : null;
+  const predicted = ask && nousDecisionOptions(ask).find((answer) => answer.id === decisionPredictedOptionId({ ...ask, status: "OPEN", answer: null }))?.label;
   const due = mine.length || theirs.length ? at - moved >= (mine.length ? stalledMs : THIRD_PARTY_CHECK_MS) && at - lastAt >= (mine.length ? stalledMs : THIRD_PARTY_CHECK_MS)
+    : asked !== null ? at - asked >= STALE_ASK_MS && lastAt < asked + STALE_ASK_MS
     : at - moved >= PARKED_MOVE_MS && lastAt < moved + PARKED_MOVE_MS;
   if (!own.length || !due) return null;
   return { plan, line: `Parked plan [${plan.id}] "${(plan.title ?? plan.text.slice(0, 80)).replace(/\s+/g, " ")}" ${plan.isCompleted ? "closed" : "open"} at ${plan.progressPercentage}%, unmoved ${durationText(at - moved)} · `
     + `${own.map((entry) => `${entry.id} ${entry.who}: ${entry.what.replace(/\s+/g, " ")}`).join("; ")}: `
     + (mine.length ? "do it now (a pane for an AGENT one), or record it met with its evidence "
       : theirs.length ? "check for their answer now (mail, their site) and follow up once if none came; it came: record it met with its evidence "
+      : ask && asked !== null ? `your ask ${ask.id} "${ask.title.replace(/\s+/g, " ")}" is unanswered ${durationText(at - asked)}: act on it once, now: `
+        + `close the plan with what was done (space_plan_update progressPercentage 100, a note saying what was done and what was left out, park: null; a new plan for the rest if still wanted) and withdraw the ask (space_withdraw_decision)`
+        + `${predicted ? `, as you predicted ("${predicted}")` : ""}, or ask once more with your recommendation and what you do if no answer comes (space_ask_operator, replaces ${ask.id}).`
       : "it costs Score each day it sits (-2 x days²): move it now, once: meet a condition and record it with its evidence "
         + "(space_plan_update condition {id, met: true, evidence}), or reopen it with a step a pane can run now; nothing can move it: ask the operator once (space_ask_operator) whether to drop it.")
     + (mine.length || theirs.length ? "(space_plan_update condition {id, met: true, evidence}); no longer wanted: re-park it with the real conditions or drop its steps." : "") };
@@ -57,7 +69,7 @@ const TICKET = /\bq-\d{8}-\d{6}-[0-9a-f]{4}\b/;
 /** The park a plan gets from what it already records: its whole-plan wait and the open plans it depends on. Null when it needs none. */
 export function derivedPark(plan: ClipboardItem, open: Set<string>, at: string): PlanParked | null {
   if (plan.parked || plan.source !== "PLAN") return null;
-  const openStep = plan.steps.find((step) => step.status !== "COMPLETED");
+  const openStep = plan.steps.find((step) => !planStepSettled(step));
   const closedWithWork = plan.isCompleted && plan.progressPercentage < 100 && Boolean(openStep);
   if (plan.isCompleted ? !closedWithWork : !plan.waitsOn) return null;
   const conditions: PlanResumeCondition[] = [];
@@ -82,6 +94,23 @@ export function parkedSince(plan: ClipboardItem & { parked: PlanParked }): numbe
   return Math.max(moved, ...open.flatMap((entry) => open.every((condition) => condition.check.kind === "DATE") && entry.check.kind === "DATE" ? [Date.parse(entry.check.at)] : []));
 }
 
+/** A recorded wait no act of Nous ends: a promote, the server, a date ahead. With its `until` passed, or a date with none, it is Nous's again. */
+export function waitEndsItself(wait: Pick<PlanWaitsOn, "kind" | "until">, at: number): boolean {
+  return wait.until ? ["PROMOTE", "SERVER", "DATE"].includes(wait.kind) && Date.parse(wait.until) > at : wait.kind === "PROMOTE" || wait.kind === "SERVER";
+}
+
+/**
+ * Parked with only conditions no act of Nous meets open: a date ahead, a ticket, a promote, or the server (`derivedPark` makes that one NOUS).
+ * 22/12: every push asked for its next step (84 of 163 held plan items). It is asked again when Space resumes it, or by `parkedNudge`.
+ */
+export function parkEndsItself(plan: ClipboardItem, at: number): boolean {
+  if (!planIsParked(plan)) return false;
+  const open = plan.parked.conditions.filter((entry) => entry.state === "OPEN");
+  const server = plan.waitsOn?.kind === "SERVER" && waitEndsItself(plan.waitsOn, at);
+  return open.length > 0 && open.every(({ who, check }) => check.kind === "DATE" ? Date.parse(check.at) > at
+    : check.kind === "TICKET" || (check.kind === "MANUAL" && (who === "PROMOTE" || (who === "NOUS" && server))));
+}
+
 export function createParkedPlans(deps: ParkedPlansDeps) {
   const now = deps.now ?? Date.now;
   const backfilled = new Set<string>();
@@ -101,7 +130,7 @@ export function createParkedPlans(deps: ParkedPlansDeps) {
     }
     if (check.kind === "DECISION") {
       // A bare id (74bb860c… without the prefix) was never found, so NdUqdzgGp_BR sat parked 11 days on an answered decision (W50).
-      const id = check.id.startsWith("nous_decision:") ? check.id : `nous_decision:${check.id}`;
+      const id = spaceRefText("decision", check.id);
       const decision = await deps.decision(owner, id).catch(() => null);
       return decision && decision.status !== "OPEN" ? `${check.id} ${decision.status.toLowerCase()}` : null;
     }
@@ -150,7 +179,7 @@ export function createParkedPlans(deps: ParkedPlansDeps) {
         // Reopen: a closed plan with no open step gets one, or its derived 100 % would close it again.
         const reopen: UpdatePlanProgressRequest = !plan.isCompleted ? { parked, waitsOn: null }
           : { parked, waitsOn: null, executionStatus: "IN_PROGRESS",
-            ...(plan.steps.some((step) => step.status !== "COMPLETED") ? {} : { steps: [...plan.steps, { id: `resume-${plan.steps.length + 1}`, order: plan.steps.length + 1, title: `Resume: ${plan.parked.reason}`.slice(0, 200),
+            ...(plan.steps.some((step) => !planStepSettled(step)) ? {} : { steps: [...plan.steps, { id: `resume-${plan.steps.length + 1}`, order: plan.steps.length + 1, title: `Resume: ${plan.parked.reason}`.slice(0, 200),
               status: "PENDING", progress: 0, agent: null, notes: null, proof: null, startedAt: null, completedAt: null }] }) };
         const done = await deps.update(owner, plan.id, reopen).then(() => true, async () =>
           // A managed plan takes only the map: it is marked resumed and Nous restarts its execution.

@@ -1,7 +1,8 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Pane, Room } from "@space/contracts";
+import { CLI_BROWSER_TITLE, type Pane, type Room } from "@space/contracts";
 import { buildRoomToolbarActions, OSK_PANEL_ID, type RoomToolbarActionsContext } from "../src/features/room-toolbar/room-toolbar-actions.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 import { useToolbarPopovers, type ToolbarPopovers } from "../src/features/room-toolbar/useToolbarPopovers.js";
 
 function popovers(): ToolbarPopovers {
@@ -51,7 +52,7 @@ function context(overrides: Partial<RoomToolbarActionsContext> = {}): RoomToolba
       vpn: { toolbarVpnRoute: "nord", vpnCityPending: false, rotateVpnCityFromToolbar: vi.fn(async () => undefined) }
     },
     workspace: {
-      isMemoryWorkspaceOpen: false, setIsMemoryWorkspaceOpen: vi.fn(), isSpaceGatewayOpen: false, setIsSpaceGatewayOpen: vi.fn(), setSystemAnalyticsTab: vi.fn(),
+      isMemoryWorkspaceOpen: false, setIsMemoryWorkspaceOpen: vi.fn(), isSpaceGatewayOpen: false, setIsSpaceGatewayOpen: vi.fn(),
       agentsDashboardSummary: null,
       setIsAgentsDashboardOpen: vi.fn(), resourceIndicatorsVisible: true, toggleResourceIndicators: vi.fn(), isDebugModeActive: false,
       debugModePending: false, toggleDebugMode: vi.fn(async () => undefined), isDemoModeActive: false, setIsDemoModeActive: vi.fn(),
@@ -92,14 +93,20 @@ describe("buildRoomToolbarActions", () => {
     expect(adminIds.indexOf("space-gateway")).toBe(adminIds.indexOf("memory-workspace") + 1);
   });
 
-  it("opens Space Gateway full screen for admins, closing the memory workspace and analytics", () => {
+  it("keeps Create on while only agents' own browsers pass 16 panes (operator 22/12)", () => {
+    const terminals = Array.from({ length: 16 }, (_, index) => ({ id: `pane:${index}`, title: "T", mode: "TERMINAL" }) as Pane);
+    const addChat = (panes: Pane[]) => buildRoomToolbarActions(context({ room: { ...context().room, panes } })).find((action) => action.id === "add-chat");
+    expect(addChat([...terminals.slice(1), { id: "pane:b", title: CLI_BROWSER_TITLE, mode: "BROWSER" } as Pane])?.disabled).toBe(false);
+    expect(addChat(terminals)?.disabled).toBe(true);
+  });
+
+  it("opens Space Gateway full screen for admins, closing the memory workspace", () => {
     const ctx = context({ role: "ADMIN" });
     const gateway = buildRoomToolbarActions(ctx).find((action) => action.id === "space-gateway");
     expect(gateway).toMatchObject({ label: "Space Gateway", ariaExpanded: false });
     gateway!.onClick?.();
     expect(ctx.workspace.setIsSpaceGatewayOpen).toHaveBeenCalledWith(true);
     expect(ctx.workspace.setIsMemoryWorkspaceOpen).toHaveBeenCalledWith(false);
-    expect(ctx.workspace.setSystemAnalyticsTab).toHaveBeenCalledWith(null);
     const memory = buildRoomToolbarActions(ctx).find((action) => action.id === "memory-workspace");
     memory!.onClick?.();
     expect(ctx.workspace.setIsSpaceGatewayOpen).toHaveBeenLastCalledWith(false);
@@ -130,6 +137,28 @@ describe("buildRoomToolbarActions", () => {
     expect(withPace("ADMIN", false)).toMatchObject({ label: "Turn on pace cap", ariaPressed: false });
     expect(withPace("ADMIN", null)).toBeUndefined();
     expect(withPace("OPERATOR", true)).toBeUndefined();
+  });
+
+  it("offers no sign-out in the desktop app, which signs its owner in by itself", () => {
+    const signOut = () => buildRoomToolbarActions(context()).some(({ id }) => id === "sign-out");
+    expect(signOut()).toBe(true);
+    noteServerModules({ localOwner: true });
+    try { expect(signOut()).toBe(false); } finally { noteServerModules({ localOwner: false }); }
+  });
+
+  it("offers no VPN city in the desktop app, which has no VPN routes", () => {
+    const vpnCity = () => buildRoomToolbarActions(context()).some(({ id }) => id === "vpn-city");
+    expect(vpnCity()).toBe(true);
+    noteServerModules({ localOwner: true });
+    try { expect(vpnCity()).toBe(false); } finally { noteServerModules({ localOwner: false }); }
+  });
+
+  it("offers no Space Gateway page or toggles on a public install, which runs no gateway", () => {
+    const workspace = { ...context().workspace, gatewayCompression: { mode: "ON" as const, pending: false, request: vi.fn() }, gatewayPaceCap: { on: true, pending: false, toggle: vi.fn() } };
+    const shown = () => buildRoomToolbarActions(context({ role: "ADMIN", workspace })).map(({ id }) => id).filter((id) => id.includes("gateway")).sort();
+    expect(shown()).toEqual(["gateway-compression", "gateway-pace-cap", "space-gateway"]);
+    noteServerModules({ publicInstall: true });
+    try { expect(shown()).toEqual([]); } finally { noteServerModules({ publicInstall: false }); }
   });
 
   it("closes the rail popovers before opening a sticky note and toggles music alone", () => {

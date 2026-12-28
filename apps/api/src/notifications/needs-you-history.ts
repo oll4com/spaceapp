@@ -45,9 +45,11 @@ export function askedBefore(earlier: SpaceNotification, card: Pick<SpaceNotifica
   return was === now || (small.size >= 2 && [...small].filter((word) => large.has(word)).length / small.size >= (small.size >= 4 ? 0.6 : 1));
 }
 
-/** The CLOSED line of a card closed without the operator's answer (Inbox Thread, Done): who and why. */
-export const closedWithoutAnswer = (card: SpaceNotification) =>
-  `Closed without your answer · ${needsYouClosedBy(card)} · ${words(card.payload.resolvedReason) ?? (card.payload.dismissed ? "closed without answering" : "no reason was recorded")}`;
+/** Who closed a card and why. */
+export const closedByWhy = (card: SpaceNotification) =>
+  `${needsYouClosedBy(card)} · ${words(card.payload.resolvedReason) ?? (card.payload.dismissed ? "closed without answering" : "no reason was recorded")}`;
+/** The CLOSED line of a card closed without the operator's answer (Inbox Thread, Done). */
+export const closedWithoutAnswer = (card: SpaceNotification) => `Closed without your answer · ${closedByWhy(card)}`;
 
 /** A refresh changed nothing anyone reads (its time aside): no event, no log line, no re-render. */
 export const sameCard = (before: SpaceNotification, after: SpaceNotification) => before.id === after.id

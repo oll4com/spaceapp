@@ -1,17 +1,18 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  mailActionListQuerySchema, mailComposeInputSchema, mailCopilotEventListQuerySchema, mailCopilotFixRequestSchema, mailCopilotMemoryCreateSchema, mailCopilotMemoryQuerySchema, mailCopilotMemoryUpdateSchema, mailCopilotPaneMetadataSchema,
-  mailCopilotQuestionAnswerSchema, mailCopilotReviewDecideSchema, mailCopilotViewInputSchema, mailRuleDecisionSchema, mailRuleProposalSchema, mailRuleStatusSchema, mailThreadActionSchema, mailThreadsQuerySchema, resolveMailCopilotPaneMetadata,
+  mailActionListQuerySchema, mailAttachmentSchema, mailComposeInputSchema, mailCopilotEventListQuerySchema, mailCopilotFixRequestSchema, mailCopilotMemoryCreateSchema, mailCopilotMemoryQuerySchema, mailCopilotMemoryUpdateSchema, mailCopilotPaneMetadataSchema,
+  mailCopilotQuestionAnswerSchema, mailCopilotReviewDecideSchema, mailCopilotViewInputSchema, mailImapAccountInputSchema, mailRuleDecisionSchema, mailRuleProposalSchema, mailRuleStatusSchema, mailThreadActionSchema, mailThreadsQuerySchema, ownerWorkingTimeZone, resolveMailCopilotPaneMetadata,
   type MailCopilotRun, type Pane
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { classifyAttachment, readBufferText } from "../attachment-readers.js";
 import type { MailCopilotService } from "./service.js";
 import { syncPaneAccounts } from "./sync.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 
 export interface MailCopilotRouteDependencies {
-  store: Pick<SpaceStore, "getPane" | "updateMailCopilotMetadata">;
+  store: Pick<SpaceStore, "getPane" | "getUserSettings" | "updateMailCopilotMetadata">;
   routeOptions: Record<string, unknown>;
   /** Resolves the signed-in owner; throws the API's 401 error when absent. */
   authenticatedOwner(request: FastifyRequest): Promise<string>;
@@ -21,6 +22,8 @@ export interface MailCopilotRouteDependencies {
   audit(request: FastifyRequest, action: string, targetId: string | null, metadata?: Record<string, unknown>): Promise<void>;
   /** Sends the run's kickoff prompt into the pane's CLI (the existing pane CLI input path). */
   kickoff?(pane: Pane, run: MailCopilotRun): Promise<void>;
+  /** This instance runs the pane's daily sort (createMailCopilotSync); without it the header shows no next start. */
+  dailySorts?(pane: Pane): Promise<boolean>;
   now?(): string;
   /** The document reader behind an attachment's `?text=1` (tests give their own: the reader's worker is built JavaScript). */
   readText?: typeof readBufferText;
@@ -31,7 +34,7 @@ const paneIdSchema = z.string().regex(/^pane:[A-Za-z0-9_-]{6,80}$/);
 const emailSchema = z.string().trim().min(3).max(320);
 const threadParamsSchema = z.object({ threadId: z.string().min(1).max(200) }).strict();
 const memoryParamsSchema = z.object({ id: z.string().regex(/^mailmem:[A-Za-z0-9_-]{6,80}$/) }).strict();
-const attachmentParamsSchema = z.object({ messageId: z.string().min(1).max(200), attachmentId: z.string().min(1).max(400) }).strict();
+const attachmentParamsSchema = z.object({ messageId: z.string().min(1).max(200), attachmentId: mailAttachmentSchema.shape.attachmentId }).strict();
 
 /** Operator-facing routes of the Mail Copilot pane: settings, view, and the mailbox of its Google accounts. */
 export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCopilotService, deps: MailCopilotRouteDependencies): void {
@@ -81,14 +84,15 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
   });
 
   // ---- runs, activity, questions, reviews and memory (the rail) --------------------------------
+  const runView = async (owner: string, pane: Pane) => service.runView(owner, pane.id, await deps.dailySorts?.(pane) ? { pane, timeZone: ownerWorkingTimeZone(await deps.store.getUserSettings(owner)) } : undefined);
   app.get("/api/panes/:id/mail-copilot/run", routeOptions, async (request) => {
     const pane = await paneOf(request);
-    return service.runView(await deps.authenticatedOwner(request), pane.id);
+    return runView(await deps.authenticatedOwner(request), pane);
   });
   app.post("/api/panes/:id/mail-copilot/run/start", routeOptions, async (request) => {
     const pane = await paneOf(request);
     const owner = await deps.authenticatedOwner(request);
-    const started = await service.startRun(owner, pane.id, true);
+    const started = await service.startRun(owner, pane.id, requestRunStarter(request));
     let kickoffSent = false;
     if (started.kickoff && deps.kickoff) {
       await deps.kickoff(pane, started.run);
@@ -96,7 +100,7 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
       kickoffSent = true;
     }
     await deps.audit(request, "mail_copilot.run.start", pane.id, { runId: started.run.id, resumed: started.resumed, kickoffSent });
-    return { ...(await service.runView(owner, pane.id)), kickoffSent };
+    return { ...(await runView(owner, pane)), kickoffSent };
   });
   for (const action of ["pause", "stop"] as const) {
     app.post(`/api/panes/:id/mail-copilot/run/${action}`, routeOptions, async (request) => {
@@ -104,7 +108,7 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
       const owner = await deps.authenticatedOwner(request);
       const run = action === "pause" ? await service.pauseRun(owner, pane.id) : await service.stopRun(owner, pane.id);
       await deps.audit(request, `mail_copilot.run.${action}`, pane.id, { runId: run.id });
-      return service.runView(owner, pane.id);
+      return runView(owner, pane);
     });
   }
   // "Check for new mail now": the same sync the background poller runs, for this pane's accounts.
@@ -218,13 +222,35 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
   app.get("/api/mail-copilot/accounts", routeOptions, async (request) => {
     const query = parseQuery(paneQuery.strict(), request.query ?? {});
     const { owner, pane } = await ownerAndPane(request, query.paneId);
-    return { accounts: await service.accounts(owner, pane) };
+    const accounts = await service.accounts(owner, pane);
+    request.log.info({ paneId: query.paneId ?? null, accounts: accounts.map((account) => ({ email: account.email, access: account.access, unread: account.unread, error: account.error })) }, "mail pane accounts");
+    return { accounts };
+  });
+
+  // Read-only IMAP mailboxes (plan clipboard:c9d6Ld3lwEvJ): the password goes in once, sealed, and never comes back.
+  app.get("/api/mail-copilot/imap-accounts", routeOptions, async (request) => ({ accounts: await service.imapAccounts(await deps.authenticatedOwner(request)) }));
+  app.put("/api/mail-copilot/imap-accounts", routeOptions, async (request) => {
+    const owner = await deps.authenticatedOwner(request);
+    const input = parseBody(mailImapAccountInputSchema, request.body ?? {});
+    const account = await service.connectImap(owner, input);
+    await deps.audit(request, "mail_copilot.imap.connect", owner, { email: account.email, host: account.host });
+    return { account };
+  });
+  app.delete("/api/mail-copilot/imap-accounts/:email", routeOptions, async (request) => {
+    const owner = await deps.authenticatedOwner(request);
+    const { email } = parseQuery(z.object({ email: z.string().email().max(320) }).strict(), request.params ?? {});
+    const removed = await service.disconnectImap(owner, email);
+    await deps.audit(request, "mail_copilot.imap.disconnect", owner, { email });
+    return { removed };
   });
 
   app.get("/api/mail-copilot/labels", routeOptions, async (request) => {
     const query = parseQuery(paneQuery.extend({ account: z.union([z.literal("all"), emailSchema]).default("all") }).strict(), request.query ?? {});
     const { owner, pane } = await ownerAndPane(request, query.paneId);
-    return { labels: await service.labels(owner, pane, query.account) };
+    const labels = await service.labels(owner, pane, query.account);
+    // 17/12 "the count never moves": every badge read is in the log with what Gmail and IMAP answered.
+    request.log.info({ paneId: query.paneId ?? null, account: query.account, inboxUnread: labels.find((label) => label.id === "INBOX")?.unread ?? null }, "mail pane labels");
+    return { labels };
   });
 
   app.get("/api/mail-copilot/threads", routeOptions, async (request) => {
@@ -247,7 +273,12 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
     const body = parseBody(mailThreadActionSchema.extend({ paneId: paneIdSchema.optional() }).strict(), request.body ?? {});
     const { paneId, ...input } = body;
     const { owner, pane } = await ownerAndPane(request, paneId);
-    const result = await service.modify(owner, pane, params.threadId, input);
+    const fields = { paneId: paneId ?? null, account: input.account, threadId: params.threadId, action: input.action };
+    const result = await service.modify(owner, pane, params.threadId, input).catch((error: unknown) => {
+      request.log.warn({ ...fields, err: error }, "mail pane action failed");
+      throw error;
+    });
+    request.log.info(fields, "mail pane action");
     await deps.audit(request, "mail_copilot.thread.modify", params.threadId, { account: input.account, action: input.action, paneId: paneId ?? null });
     return { ok: true, ...result };
   });

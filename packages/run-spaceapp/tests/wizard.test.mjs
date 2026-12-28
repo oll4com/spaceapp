@@ -4,7 +4,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
-import { run, readSecret } from "../src/cli.mjs";
+import { run as launch, readSecret } from "../src/cli.mjs";
 import {
   applyConfigRepairs,
   initializeInstallation,
@@ -13,6 +13,9 @@ import {
   SPACEAPP_UPGRADE_POLICY,
   upgradePath
 } from "../src/index.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 const launcherManifest = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
@@ -207,7 +210,7 @@ test("an approved Windows RunOnce continuation runs the install unattended and i
   }, null, 2)}\n`, { mode: 0o600 });
 
   assert.equal(await run(["install", "--no-open"], {
-    env: { SPACEAPP_HOME: root },
+    env: { SPACEAPP_HOME: root, SPACEAPP_FROM_RESUME: "1" },
     platform: "win32",
     stdout: capture().stream,
     stderr: capture().stream,
@@ -226,6 +229,30 @@ test("an approved Windows RunOnce continuation runs the install unattended and i
     (JSON.parse(await readFile(join(root, "config.json"), "utf8"))).version,
     RUNTIME_VERSION
   );
+  await assert.rejects(() => readFile(join(root, "var", "runonce-continuation.json"), "utf8"));
+});
+
+test("a manual install ignores and removes a valid continuation a failed install left (W5)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-wizard-runonce-manual-"));
+  const username = process.env.USER || userInfo().username;
+  const createdAt = Date.now();
+  await mkdir(join(root, "var"), { recursive: true });
+  await writeFile(join(root, "var", "runonce-continuation.json"), `${JSON.stringify({
+    user: username, installRoot: root, targetVersion: RUNTIME_VERSION, nonce: "n".repeat(40), createdAt,
+    expiresAt: createdAt + 24 * 60 * 60 * 1_000,
+    actions: { profile: "medium", accessMode: "isolated", companionsEnabled: false, telemetry: false, noOpen: true }
+  }, null, 2)}\n`, { mode: 0o600 });
+
+  const stderr = capture();
+  assert.equal(await run(["install", "--no-open"], {
+    env: { SPACEAPP_HOME: root },
+    platform: "win32",
+    stdout: capture().stream,
+    stderr: stderr.stream,
+    stdin: Readable.from([]),
+    execute: async () => 0
+  }), 1);
+  assert.match(stderr.value(), /interactive terminal \(TTY\)/i);
   await assert.rejects(() => readFile(join(root, "var", "runonce-continuation.json"), "utf8"));
 });
 
@@ -362,6 +389,54 @@ test("readSecret does not destroy a real TTY stream between sequential wizard pr
   const third = await readSecret(stream, stdout.stream, "Q3? ", { mask: false });
   assert.equal(third, "");
   assert.equal(stream.destroyed, false);
+});
+
+test("update: Enter applies the plan ([Y/n]), as install does", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-update-enter-"));
+  await initializeInstallation(root, { version: "0.1.14", profile: "light" });
+  const stdout = capture();
+  assert.equal(await run(["update"], {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: stdout.stream,
+    stderr: capture().stream,
+    stdin: ttyStdin(""),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    prepareDockerPath: async () => null,
+    request: async () => jsonResponse({ ok: true }),
+    sleep: async () => {},
+    execute: async (spec, io) => { if(spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
+  }), 0);
+  assert.match(stdout.value(), /Apply this plan\? \[Y\/n\]/);
+  assert.equal(JSON.parse(await readFile(join(root, "config.json"), "utf8")).version, RUNTIME_VERSION);
+});
+
+test("install over an old configuration says why auto keeps its profile and that its Docker volumes are missing", async () => {
+  for (const [volumes, missing] of [["", true], ["spaceapp_postgres\n", false]]) {
+    const root = await mkdtemp(join(tmpdir(), "spaceapp-install-old-config-"));
+    await initializeInstallation(root, { version: "0.1.14", profile: "light" });
+    const stdout = capture();
+    const stderr = capture();
+    assert.equal(await run(["install", "--no-open"], {
+      env: { SPACEAPP_HOME: root },
+      platform: "linux",
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+      stdin: ttyStdin(""),
+      inspectResources: async () => ({ cpuCount: 16, totalMemoryBytes: 24 * 1024 ** 3, freeDiskBytes: 12 * 1024 ** 3 }),
+      ensureDocker: async () => ({ code: 0, reexecuted: false }),
+      prepareDockerPath: async () => null,
+      request: async (url) => jsonResponse(url.endsWith("/readyz") ? { ok: true } : { setupRequired: false, expiresAt: null }),
+      sleep: async () => {},
+      execute: async (spec, io) => {
+        if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+        if (spec.args?.[0] === "volume") io.stdout.write(volumes);
+        return 0;
+      }
+    }), 0, stderr.value());
+    assert.match(stdout.value(), /auto \(keeps light from the existing configuration; this computer fits large, add --profile large to change\)/);
+    assert.equal(/WARN Data: Docker has no volumes/.test(stderr.value()), missing);
+  }
 });
 
 test("a successful update marks the checkpoint verified and prunes older checkpoints", async () => {
@@ -578,4 +653,54 @@ test("a database readiness failure cancels the upgrade before pausing writers or
   assert.match(stderr.value(), /database did not become ready.*exit 23/);
   assert.equal(calls.some(c => c.args.includes("pg_dump") || c.args.includes("stop")), false);
   assert.equal(await readFile(join(root, "config.json"), "utf8"), before);
+});
+
+test("install prompts: Apply defaults to Yes after the questions, explain companions and RunOnce, no host-root off Linux", async () => {
+  for (const platform of ["darwin", "win32"]) {
+    const root = await mkdtemp(join(tmpdir(), `spaceapp-wizard-prompts-${platform}-`));
+    const stdout = capture();
+    let ensureCalls = 0;
+    const probes = [];
+    assert.equal(await run(["install", "--no-open"], {
+      env: { SPACEAPP_HOME: root },
+      platform,
+      stdout: stdout.stream,
+      stderr: capture().stream,
+      stdin: ttyStdin("", "", "", "", "", ""),
+      inspectResources: async () => eightGigabyteClassLinuxGuest,
+      ensureDocker: async () => { ensureCalls += 1; return { code: 1, reexecuted: false }; },
+      prepareDockerPath: async () => null,
+      execute: async (spec) => { probes.push(spec); return 0; }
+    }), 1);
+    if (platform === "win32") assert.equal(probes.find(spec => spec.args[0] === "--version")?.timeoutMs, 15_000);
+    assert.equal(ensureCalls, 1, `${platform}: Enter applies the plan`);
+    assert.match(stdout.value(), /Apply this plan\? \[Y\/n\]/);
+    assert.doesNotMatch(stdout.value(), /Which access mode\?|host-root/);
+    assert.match(stdout.value(), /Access mode: isolated/);
+    assert.match(stdout.value(), /Companions are two optional helper containers/);
+    if (platform === "win32") {
+      // The approved plan stores its RunOnce continuation without a 7th question (rc5 Windows 19/12).
+      assert.match(stdout.value(), /finishes this same setup by itself after you sign in again/);
+      assert.doesNotMatch(stdout.value(), /unattended continuation/i);
+      assert.ok(await readFile(join(root, "var", "runonce-continuation.json"), "utf8"));
+    }
+  }
+});
+
+test("--non-interactive never applies a plan without an explicit confirm answer", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-wizard-noninteractive-"));
+  const stdout = capture();
+  assert.equal(await run(["install", "--no-open", "--non-interactive"], {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: stdout.stream,
+    stderr: capture().stream,
+    stdin: ttyStdin(),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    ensureDocker: async () => { throw new Error("must not run"); },
+    prepareDockerPath: async () => null,
+    execute: async () => 0
+  }), 0);
+  assert.match(stdout.value(), /Apply this plan\? \[y\/N\] n \(non-interactive default\)/);
+  assert.match(stdout.value(), /Cancelled\. No changes were made/);
 });

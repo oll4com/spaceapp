@@ -1,5 +1,5 @@
 import { SpaceConflictError, SpaceNotFoundError, TelegramApiError, TelegramBotApiClient, type TelegramPersistence, type TelegramUpdate } from "@space/runtime";
-import type { NousDecision } from "@space/contracts";
+import { nousDecisionOptionIdSchema, type NousDecision } from "@space/contracts";
 import type { NousService } from "./service.js";
 
 /**
@@ -20,9 +20,11 @@ export const NOUS_TELEGRAM_CHUNK = 3_900;
 const sendWhole = async (client: NousTelegramClient, chatId: string, text: string) => {
   for (let at = 0; at < text.length; at += NOUS_TELEGRAM_CHUNK) await client.sendMessage(chatId, text.slice(at, at + NOUS_TELEGRAM_CHUNK));
 };
-const DECISION_TAIL = /Decision (nous_decision:[A-Za-z0-9_-]{6,80})\s*$/;
+const DECISION_LINE = "Decision ";
+const DECISION_TAIL = new RegExp(`${DECISION_LINE}(nous_decision:[A-Za-z0-9_-]{6,80})\\s*$`);
 /** A button's data stays under Telegram's 64 bytes: the decision id without its prefix and one letter (`o<n>`: its n-th option). */
 const BUTTON = /^nd:([A-Za-z0-9_-]{6,80}):(a|d|o[0-5])$/;
+const IN_APP = "Answer it in the Nous app, where you sign it.";
 
 export type NousTelegramClient = Pick<TelegramBotApiClient, "getUpdates" | "sendMessage" | "answerCallbackQuery" | "editMessageText">;
 
@@ -35,6 +37,8 @@ export interface NousTelegramDeps {
   /** The decision an option button names (its options); absent: option buttons say the decision is gone. */
   decision?(owner: string, id: string): Promise<NousDecision | null>;
   clientFactory?(botToken: string): NousTelegramClient;
+  /** A Nous Cloud box (plan wRch_ZXi5o9t Γ1): decisions are answered only in the app, where they are signed; never a "yes" in the chat. */
+  appOnly?: boolean;
   log?: { warn(details: Record<string, unknown>, message: string): void; info?(details: Record<string, unknown>, message: string): void };
   now?: () => number;
 }
@@ -62,12 +66,13 @@ export function createNousTelegram(deps: NousTelegramDeps) {
     if (query) {
       const button = query.data ? BUTTON.exec(query.data) : null;
       if (!button || query.chatId !== chatId) return;
+      if (deps.appOnly) { await client.answerCallbackQuery(query.id, IN_APP).catch(() => undefined); return; }
       const id = `nous_decision:${button[1]}`;
       let notice: string;
       try {
         const option = button[2]!.startsWith("o") ? (await deps.decision?.(owner, id))?.options[Number(button[2]!.slice(1))] : undefined;
         if (button[2]!.startsWith("o") && !option) throw new SpaceNotFoundError("This decision no longer exists.");
-        const answered = await deps.service.answer(owner, id, option ? { answer: "ANSWER", text: option } : { answer: button[2] === "a" ? "APPROVE" : "DECLINE" }, { via: "TELEGRAM" });
+        const answered = await deps.service.answer(owner, id, option ? { answer: "ANSWER", optionId: nousDecisionOptionIdSchema.parse(button[2]) } : { answer: button[2] === "a" ? "APPROVE" : "DECLINE" }, { via: "TELEGRAM" });
         // Technical: a callback notice holds 200 characters (Bot API answerCallbackQuery); the outcome is whole in the dock.
         notice = answered.status === "APPROVED" ? `Approved${answered.outcome ? `: ${answered.outcome.slice(0, 150)}` : "."}` : answered.status === "DECLINED" ? "Declined." : `Answered: ${(option ?? "").slice(0, 150)}`;
       } catch (error) {
@@ -81,6 +86,7 @@ export function createNousTelegram(deps: NousTelegramDeps) {
     const text = message.text.trim();
     if (!text) return;
     const replied = message.replyToText ? DECISION_TAIL.exec(message.replyToText) : null;
+    if (replied && deps.appOnly) { await client.sendMessage(chatId, IN_APP).catch(() => undefined); return; }
     if (replied) {
       // Technical: a decision's answer holds 2,000 characters (nousDecisionSchema.answer); longer words reach Nous whole as the
       // operator's message naming the decision, never cut (plan xCBrZwhCTzmC step 4).
@@ -157,7 +163,7 @@ export function createNousTelegram(deps: NousTelegramDeps) {
     async decisionCard(owner: string, decision: NousDecision, text: string): Promise<string | false> {
       const live = await chat();
       if (!live || (await deps.owner()) !== owner) return false;
-      const tail = `\n\nDecision ${decision.id}`;
+      const tail = `${deps.appOnly ? `\n\n${IN_APP}` : ""}\n\n${DECISION_LINE}${decision.id}`;
       const id = decision.id.replace(/^nous_decision:/, "");
       // A long card goes whole: its earlier parts first, the last one (under Telegram's 4,096) with the id and the buttons.
       const room = NOUS_TELEGRAM_CHUNK - tail.length;
@@ -167,7 +173,7 @@ export function createNousTelegram(deps: NousTelegramDeps) {
       const yesNo = Boolean(decision.action) || !decision.options?.length;
       const keyboard = yesNo ? [[{ text: "Approve", callback_data: `nd:${id}:a` }, { text: "Decline", callback_data: `nd:${id}:d` }]]
         : [...decision.options.map((option, index) => [{ text: option, callback_data: `nd:${id}:o${index}` }]), [{ text: "None of these", callback_data: `nd:${id}:d` }]];
-      const sent = await live.client.sendMessage(live.chatId, `${text.slice(split)}${tail}`, { replyMarkup: { inline_keyboard: keyboard } });
+      const sent = await live.client.sendMessage(live.chatId, `${text.slice(split)}${tail}`, deps.appOnly ? {} : { replyMarkup: { inline_keyboard: keyboard } });
       return sent.messageId;
     },
 

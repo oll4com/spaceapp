@@ -17,6 +17,8 @@ export interface AntigravityAccountInfo {
   planType: string;
   /** Google's "Verify your account" (ineligibleTiers VALIDATION_REQUIRED): the operator must verify the account in a browser. */
   verifyRequired?: string;
+  /** Google's short-lived sign-in continue link for completing account verification in a browser. */
+  validationUrl?: string;
 }
 
 export interface AntigravityGroupUsage {
@@ -78,8 +80,18 @@ export async function loadCodeAssist(accessToken: string, options: { fetchImpl?:
   const tierName = paidId ? paid.name : current.id === "free-tier" ? "free" : current.name;
   const planType = typeof tierName === "string" && tierName.trim() ? tierName.trim().toLowerCase().replace(/\s+/g, "-").slice(0, 40) : "free";
   const verify = (Array.isArray(data.ineligibleTiers) ? data.ineligibleTiers : []).map(obj).find((tier) => tier.reasonCode === "VALIDATION_REQUIRED");
+  const validationUrl = (() => {
+    if (typeof verify?.validationUrl !== "string") return undefined;
+    try {
+      const parsed = new URL(verify.validationUrl);
+      return parsed.protocol === "https:" && parsed.hostname === "accounts.google.com" ? parsed.href : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   return { project: typeof data.cloudaicompanionProject === "string" && data.cloudaicompanionProject ? data.cloudaicompanionProject : null, tierId, planType,
-    ...(verify ? { verifyRequired: String(verify.validationErrorMessage ?? verify.reasonMessage ?? "Verify your account to continue.") } : {}) };
+    ...(verify ? { verifyRequired: String(verify.validationErrorMessage ?? verify.reasonMessage ?? "Verify your account to continue.") } : {}),
+    ...(validationUrl ? { validationUrl } : {}) };
 }
 
 const usedFromRemaining = (fraction: unknown): number | null =>
@@ -104,14 +116,12 @@ export function parseQuotaSummary(data: unknown, userQuota?: unknown, nowMs = Da
     const id = String(bucket?.bucketId ?? ""), window = String(bucket?.window ?? "");
     return window && id.endsWith(`-${window}`) ? id.slice(0, -window.length - 1) : id.replace(/-[^-]*$/, "");
   };
-  const gemini = usage(groups.find((group) => groupKey(group) === "gemini")
-    ?? groups.find((group) => /^gemini models?$/i.test(String(group.displayName ?? "").trim())));
-  const claude = usage(groups.find((group) => /claude|gpt/.test(String(group.displayName ?? "").toLowerCase())
-    || bucketsOf(group).some((bucket) => String(bucket.bucketId ?? "").includes("3p"))));
-  const argon = usage(groups.find((group) => groupKey(group) === "gemini-argon-wtu" || groupKey(group) === "argon")
-    ?? groups.find((group) => /argon/i.test(String(group.displayName ?? "").trim())));
+  const gemini = usage(groups.find((group) => groupKey(group) === "gemini"));
+  const claude = usage(groups.find((group) => groupKey(group) === "3p"));
+  const argon = usage(groups.find((group) => groupKey(group) === "gemini-argon-wtu" || groupKey(group) === "argon"));
   if (gemini.fiveHourUsedPercent === null && gemini.weeklyUsedPercent === null && userQuota) {
     const raw = Array.isArray(obj(userQuota).buckets) ? (obj(userQuota).buckets as unknown[]).map(obj) : [];
+    // format: id-prefix
     const geminiBuckets = raw.filter((b) => /^gemini/i.test(String(b.modelId ?? "")) && usedFromRemaining(b.remainingFraction) !== null);
     const weeklyOnly = claude.fiveHourUsedPercent === null && claude.weeklyUsedPercent !== null;
     const isWeekly = (b: Json) => b.window === "weekly" || weeklyOnly || (typeof b.resetTime === "string" && Date.parse(b.resetTime) - nowMs > 6 * 3_600_000);

@@ -108,7 +108,7 @@ export async function collectCliSessionStats(options: {
       return session ? [{ hostId, session }] : [];
     });
   });
-  const details = await Promise.all(running.slice(0, 500).map(async ({ hostId, session }) => {
+  const details = await Promise.all(running.map(async ({ hostId, session }) => {
     const detachedAt = validIso(session.detachedAt);
     const attachmentCount = session.attachmentCount as number;
     const cleanupEligible = attachmentCount === 0 && detachedAt !== null && nowMs - Date.parse(detachedAt) >= cliCleanupGraceMs;

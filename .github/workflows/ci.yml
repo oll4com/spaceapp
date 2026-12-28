@@ -53,10 +53,11 @@ jobs:
       - name: Install ripgrep and ffmpeg (the file search tests run the real rg, the Nous attachment tests make media with ffmpeg)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep ffmpeg
 
-      - name: Pull the compose file's PostgreSQL image (the *-postgres tests start it with --pull=never and skip without it)
+      - name: Pull the compose file's PostgreSQL image (the *-postgres tests start it with --pull=never; without it most skip and one fails)
         run: |
           pinned=$(grep -oE 'pgvector/pgvector:[^@ ]+@sha256:[0-9a-f]{64}' packages/run-spaceapp/templates/compose.yml)
           docker pull "$pinned" && docker tag "$pinned" "${pinned%@*}"
+          echo "SPACE_TEST_PG_IMAGE=$pinned" >> "$GITHUB_ENV"
 
       - name: Give the runner the connector key folders a public core writes its key to at start (/var/lib/spaceapp/connector; /opt/spaceapp/secrets when a test sets publicDistribution in config, until the export carries Space e49a8d40d5's temp key)
         run: sudo install -d -m 700 -o "$(id -un)" /var/lib/spaceapp/connector /opt/spaceapp/secrets

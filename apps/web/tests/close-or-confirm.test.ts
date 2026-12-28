@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { SpaceApiError } from "../src/api.js";
-import { closeOrConfirm, type CloseConfirm } from "../src/features/marketing-copilot-pane/close-or-confirm.js";
+import { closeOrConfirm, confirmCloseRunningCli, type CloseConfirm } from "../src/features/marketing-copilot-pane/close-or-confirm.js";
 
 const held = () => new SpaceApiError("held", { code: "PANE_WAITS_FOR_OPERATOR", status: 409, details: { needsYou: [{}] } });
 
@@ -25,5 +25,16 @@ describe("closeOrConfirm", () => {
     const close = async (force: boolean) => { if (!force) throw held(); return force; };
     await Promise.all([closeOrConfirm(close, confirm), closeOrConfirm(close, confirm)]);
     expect(most).toBe(1);
+  });
+});
+
+describe("confirmCloseRunningCli", () => {
+  it("asks only for a terminal pane whose CLI works", async () => {
+    const confirm = vi.fn<CloseConfirm>(async () => false);
+    expect(await confirmCloseRunningCli({ mode: "TERMINAL", title: "A" }, false, confirm)).toBe(true);
+    expect(await confirmCloseRunningCli({ mode: "BROWSER", title: "A" }, true, confirm)).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await confirmCloseRunningCli({ mode: "TERMINAL", title: "Codex" }, true, confirm)).toBe(false);
+    expect(confirm.mock.calls[0]?.[0].message).toContain("\"Codex\" is running");
   });
 });

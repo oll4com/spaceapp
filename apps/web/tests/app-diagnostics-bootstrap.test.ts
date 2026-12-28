@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppDiagnosticsStatus } from "@space/contracts";
 import {
+  APP_DIAGNOSTICS_CHANGED_EVENT,
   APP_DIAGNOSTICS_HINT_STORAGE_KEY,
   APP_DIAGNOSTICS_STATE_EVENT,
   appDiagnosticsSessionIsAuthenticated,
@@ -168,6 +169,44 @@ describe("app diagnostics bootstrap", () => {
     expect(window.localStorage.getItem(APP_DIAGNOSTICS_HINT_STORAGE_KEY)).toBeNull();
     bootstrap.stop();
     expect(channel.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the status poll while the tab is hidden and no capture runs, and reads at once when it shows again", async () => {
+    vi.useFakeTimers();
+    const fetchStatus = vi.fn(async () => ({ ...enabledStatus, isEnabled: false, captureId: null, enabledAt: null, enabledByUserId: null }));
+    const bootstrap = createAppDiagnosticsBootstrap({ fetchStatus, channelFactory: () => null, pollIntervalMs: 12_000 });
+    bootstrap.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchStatus).toHaveBeenCalledTimes(1);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchStatus).toHaveBeenCalledTimes(1);
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(fetchStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      bootstrap.stop();
+    }
+  });
+
+  it("reads the status once a minute while no capture runs and at once when Debug is switched", async () => {
+    vi.useFakeTimers();
+    const fetchStatus = vi.fn(async () => ({ ...enabledStatus, isEnabled: false, captureId: null, enabledAt: null, enabledByUserId: null }));
+    const bootstrap = createAppDiagnosticsBootstrap({ fetchStatus, channelFactory: () => null, pollIntervalMs: 12_000 });
+    bootstrap.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(48_000);
+    expect(fetchStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(fetchStatus).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event(APP_DIAGNOSTICS_CHANGED_EVENT));
+    expect(fetchStatus).toHaveBeenCalledTimes(3);
+    bootstrap.stop();
+    window.dispatchEvent(new Event(APP_DIAGNOSTICS_CHANGED_EVENT));
+    expect(fetchStatus).toHaveBeenCalledTimes(3);
   });
 
   it("rejects malformed auth and diagnostics status payloads without @space/contracts runtime Zod", async () => {

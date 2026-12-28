@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { execFile } from "./safe-child-process.js";
 import { claudeCostUsd, costUsd, geminiCostUsd } from "@space/gateway";
@@ -75,7 +76,7 @@ export function gatewayLogEvent(log: GatewayRequestLog, updatedAt: string): Syst
     ttftMs: log.firstTokenMs, durationMs: log.latencyMs, updatedAt,
     route: "GATEWAY", accountKey: log.accountId,
     costUsd: log.costUsd ?? (log.provider === "ANTIGRAVITY" ? geminiCostUsd({ promptTokens: log.inputTokens, cachedTokens: log.cachedInputTokens,
-      outputTokens: log.outputTokens, thoughtsTokens: log.reasoningTokens }, log.model)
+      outputTokens: log.outputTokens, thoughtsTokens: log.reasoningTokens }, log.model, Date.parse(log.requestedAt))
       : log.provider === "CODEX" ? costUsd(log, log.model, log.serviceTier) : null),
     tokensCacheRead: log.cachedInputTokens,
     tokensCacheWrite: log.cacheCreationTokens ?? null
@@ -123,7 +124,7 @@ const claudeUsageSchema = z.object({
   schema: z.literal(2),
   generatedAt: z.string().datetime(),
   profiles: z.array(z.object({ profileId: z.string().max(80), email: z.string().max(200).nullable(),
-    lastSessionIds: z.array(z.string().max(120)).max(500).optional() })).max(200),
+    lastSessionIds: z.array(z.string().max(120)).optional() })).max(200),
   messages: z.array(z.object({
     id: z.string().max(120), at: z.string().datetime(), sessionId: z.string().max(120).nullable(), model: z.string().max(160),
     requestId: z.string().max(120).nullable(), inputTokens: count, cacheReadInputTokens: count, cacheCreationInputTokens: count,
@@ -322,6 +323,11 @@ export function readKimiHistory(): Promise<unknown | null> {
 
 // Promisified: runs in the exec helper, not in a fork of the API (docs/agents/server-cpu.md).
 function runHelper(args: string[]): Promise<unknown | null> {
-  return promisify(execFile)("sudo", ["-n", "-u", SPACE_AGENT_USER, HELPER, ...args],
+  // SpaceApp Native (Phase 4.9): the desktop's supervisor sets SPACE_TOKEN_USAGE_HOME; the helper then reads the user's own CLI
+  // folders as the user (no sudo), and the child inherits that variable and SPACE_TOKEN_USAGE_CACHE.
+  const [command, helperArgs] = process.env.SPACE_TOKEN_USAGE_HOME
+    ? [process.execPath, [fileURLToPath(new URL("../../../scripts/space-cli-token-usage.mjs", import.meta.url)), ...args]]
+    : ["sudo", ["-n", "-u", SPACE_AGENT_USER, HELPER, ...args]];
+  return promisify(execFile)(command, helperArgs,
     { timeout: 180_000, maxBuffer: 128 * 1024 * 1024, encoding: "utf8" }).then(({ stdout }) => JSON.parse(stdout) as unknown).catch(() => null);
 }

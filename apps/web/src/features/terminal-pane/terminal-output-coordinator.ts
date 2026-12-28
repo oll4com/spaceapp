@@ -734,6 +734,14 @@ export function createTerminalOutputCoordinator(options: {
         reportPressure();
       }
     },
+    afterBufferedTail(parsed: () => void) {
+      const tail = buffer.at(-1);
+      if (!tail) return null;
+      const previous = tail.afterWrite;
+      const cb = () => { previous?.(); parsed(); };
+      tail.afterWrite = cb;
+      return () => { if (tail.afterWrite === cb) tail.afterWrite = previous; };
+    },
     maintainPressure,
     async reveal(): Promise<void> {
       await drain();

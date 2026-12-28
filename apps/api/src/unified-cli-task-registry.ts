@@ -6,6 +6,7 @@ import {
   type SpaceStore
 } from "@space/runtime";
 import { CLI_PANE_TYPES, type PaneCliSession, type PaneCliTranscriptChunk } from "@space/contracts";
+import { isCopilotPaneMode } from "./room-pane-commands.js";
 
 /** A pane's CLI task with nothing to resume (it never ran a command): Space Control's restart and reopen start a fresh session instead. */
 export class CliTaskNotResumableError extends SpaceNotFoundError {}
@@ -33,6 +34,9 @@ export interface UnifiedCliTask {
   status?: "active" | "completed";
   isCompleted?: boolean;
   nativeTaskRef?: string | null;
+  roomId?: string;
+  paneClosed?: boolean;
+  openedBy?: "operator" | "nous" | "copilot";
 }
 
 export interface UnifiedCliTaskListResponse {
@@ -67,7 +71,7 @@ const runtimeProviderLabels: Record<string, string> = {
 };
 
 // eslint-disable-next-line no-control-regex -- strips terminal escape sequences, which start with ESC
-const ansiEscapePattern = /\u001b(?:\[[0-?]*[ -/]*[@-~]|[@-_])/g;
+const ansiEscapePattern = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\|$)|[@-_])/g;
 
 function cleanTaskText(value: string, maxLength: number): string {
   return redactMemoryText(value)
@@ -114,7 +118,11 @@ function normalizeTask(record: PaneCliTaskHistoryRecord): UnifiedCliTask {
     rolloutPath: null,
     nativeTaskRef: record.revision.nativeTaskRef ?? null,
     status: isActive ? "active" : "completed",
-    isCompleted: !isActive
+    isCompleted: !isActive,
+    roomId: record.session.roomId,
+    paneClosed: record.paneClosed,
+    // shortcut: anything not opened by Nous or a copilot counts as the operator's (scheduled-task and MCP opens too); record the opener at pane creation if that matters.
+    openedBy: record.openedByNous ? "nous" : isCopilotPaneMode(record.paneMode) || record.engineerWorker ? "copilot" : "operator"
   };
 }
 
@@ -241,6 +249,10 @@ export class UnifiedCliTaskRegistry {
       revision: resolvedRevision,
       session,
       paneTitle: pane.title,
+      paneMode: pane.mode,
+      paneClosed: pane.isClosed,
+      engineerWorker: pane.engineerCopilotMetadata?.role === "WORKER",
+      openedByNous: false, // one-task lookup for resume; only the history list reads the opener
       firstUserMessage,
       preview,
       recencyAt: transcript.at(-1)?.createdAt ?? session.updatedAt

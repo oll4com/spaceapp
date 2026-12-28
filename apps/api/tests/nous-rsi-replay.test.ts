@@ -6,16 +6,17 @@ import { cardCase, decisionCase } from "../src/nous/rsi/eval-cases.js";
 import { incumbentScores, NOUS_REPLAY_BATCH, NOUS_REPLAY_PROMPT_CHARS, parsePredictions, predictPrompt, replayBatches, replayPredict, replayRate, scorePrediction } from "../src/nous/rsi/replay.js";
 
 const owner = "user:operator";
-const decision = (id: string, status: string, recommendation: string, answer: string | null = null, options: string[] = []) => ({ id, ownerUserId: owner, title: `Title ${id}`, category: "EXTERNAL",
-  options, action: null, status, createdAt: "2026-11-01T00:00:00.000Z", answeredAt: "2026-11-03T10:00:00.000Z", recommendation, body: "", answer, refs: {} }) as unknown as NousDecision;
+const decision = (id: string, status: string, recommendation: string, answer: string | null = null, options: string[] = [], optionId?: string) => ({ id, ownerUserId: owner, title: `Title ${id}`, category: "EXTERNAL",
+  options, action: null, status, createdAt: "2026-11-01T00:00:00.000Z", answeredAt: "2026-11-03T10:00:00.000Z", recommendation, body: "", answer, refs: optionId ? { prediction: { optionId, confidence: 80 } } : {} }) as unknown as NousDecision;
 const card = (id: string, text: string) => ({ id, ownerUserId: owner, source: "NOUS", status: "RESOLVED", title: "Card added?", body: "", createdAt: "2026-11-02T00:00:00.000Z",
   updatedAt: "2026-11-02T02:00:00.000Z", payload: { ask: { question: "Add the card?", options: ["Έγινε", "Όχι τώρα"], recommended: "Έγινε" }, answer: { text, at: "2026-11-02T01:00:00.000Z" } } }) as unknown as SpaceNotification;
 
 const decisions = [
-  decision("nous_decision:a", "APPROVED", "Send it. Πρόβλεψη: ναι (90%)"),
-  decision("nous_decision:b", "DECLINED", "Πρόβλεψη: ναι (60%)"),
-  decision("nous_decision:c", "ANSWERED", "Prediction: no (70%)", "όχι, περίμενε"),
-  decision("nous_decision:d", "ANSWERED", "Πρόβλεψη: (α) (80%)", "β", ["(α) τώρα", "(β) αύριο"]),
+  // Stored with the old «Πρόβλεψη» lines in the text and the answer id in refs (Φ1.3 (3b)): the ids are scored, the lines never shown.
+  decision("nous_decision:a", "APPROVED", "Send it. Πρόβλεψη: ναι (90%)", null, [], "approve"),
+  decision("nous_decision:b", "DECLINED", "Πρόβλεψη: ναι (60%)", null, [], "approve"),
+  decision("nous_decision:c", "DECLINED", "Prediction: no (70%)", "όχι, περίμενε", [], "decline"),
+  decision("nous_decision:d", "ANSWERED", "Πρόβλεψη: (α) (80%)", "(β) αύριο", ["(α) τώρα", "(β) αύριο"], "o0"),
   decision("nous_decision:e", "APPROVED", "No prediction here.")
 ];
 const cases = decisions.map((item) => decisionCase(item)!);
@@ -36,12 +37,18 @@ describe("Nous RSI replay prompts", () => {
 
 describe("Nous RSI replay", () => {
   it("scores a prediction with the scorecard's own matchers", () => {
+    // Answer ids; a case stored before them holds "yes", "no" or a label, read only as those exact values.
+    expect(scorePrediction(cases[0]!, "approve")).toBe(true);
     expect(scorePrediction(cases[0]!, "yes")).toBe(true);
-    expect(scorePrediction(cases[0]!, "no")).toBe(false);
-    expect(scorePrediction(cases[2]!, "όχι")).toBe(true);
-    expect(scorePrediction(cases[3]!, "(β)")).toBe(true);
-    expect(scorePrediction(cases[3]!, "(α)")).toBe(false);
+    expect(scorePrediction(cases[0]!, "decline")).toBe(false);
+    expect(scorePrediction(cases[2]!, "decline")).toBe(true);
+    expect(scorePrediction(cases[2]!, "όχι")).toBeNull();
+    expect(scorePrediction(cases[3]!, "o1")).toBe(true);
+    expect(scorePrediction(cases[3]!, "(β) αύριο")).toBe(true);
+    expect(scorePrediction(cases[3]!, "o0")).toBe(false);
+    expect(scorePrediction(cases[3]!, "(β)")).toBeNull();
     const asked = cardCase(card("notification:a", "Έγινε"))!;
+    expect(scorePrediction(asked, "o0")).toBe(true);
     expect(scorePrediction(asked, "Έγινε")).toBe(true);
     expect(scorePrediction(asked, "Όχι τώρα")).toBe(false);
     expect(scorePrediction(asked, null)).toBeNull();

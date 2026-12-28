@@ -13,12 +13,15 @@ const PRIVATE_VALUE_PATTERNS: RegExp[] = [
   new RegExp(`https?://(?:[^\\s/@"'<>]*@)?(?:[A-Za-z0-9-]+\\.)*${INTERNAL_DOMAIN_SUFFIX}${HOST_END}[^\\s"'<>]*|\\bwww\\.(?:[A-Za-z0-9-]+\\.)*${INTERNAL_DOMAIN_SUFFIX}\\b`, "gi"),
   new RegExp(`(?<=^\\s*)(?:[A-Za-z0-9-]+\\.)+${INTERNAL_DOMAIN_SUFFIX}(?=\\s*$)`, "gi"),
   // Provider keys and tokens.
+  // format: secret-redaction
   /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|spacecontrol\.v\d+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   /SPACEAPP-PAIR:[^\s"'<>]+/g,
   // The value after a secret's label ("password: hunter2", "api_key=...").
+  // format: secret-redaction
   /(?<=\b(?:api[_ -]?key|secret|token|password|passwd)\s*[:=]\s*)[^\s,;]+/gi,
   // A one-time code after its label ("Your code is 482913", "OTP: 1234", "κωδικός 556677"); a date or version after "code" is not one.
+  // format: secret-redaction
   /(?<=(?:\b(?:code|otp|passcode|pin)|κωδικ(?:ός|ό|ος|ο)?(?:\s+σας|\s+σου)?)\s*(?:is|:|=|-)?\s*)\d{4,8}\b(?![-/.:]\d)/gi
 ];
 

@@ -1,17 +1,21 @@
+import type { DecisionBinaryFile } from "./files.js";
+import { createHash } from "node:crypto";
+import { rootGuardHost } from "../root-guard.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { registerUserSkillRoutes } from "./user-skills.js";
+import type { NousNote } from "@space/db";
 import { z } from "zod";
-import { nousAwayInputSchema, nousDecisionAnswerInputSchema, nousMessageIdSchema, nousDecisionFeedbackInputSchema, nousDecisionIdSchema, nousGoalCreateInputSchema, nousGoalEditInputSchema, nousGoalHistoryQuerySchema, nousGoalIdSchema, nousGoalsReorderInputSchema, nousRequestStatusSchema, nousReactionInputSchema, nousSendInputSchema, nousSettingsInputSchema, type NousProviderOption, type NousStandingApproval, type NousMessage, type NousDecision } from "@space/contracts";
+import { nousDecisionActionSchema, nousRootActionSchema, NOUS_ROOT_DELETES, nousRootCommandText, type NousDecisionAction, type NousDecisionAnswerInput, nousAwayInputSchema, nousDecisionAnswerInputSchema, nousMessageIdSchema, nousDecisionFeedbackInputSchema, nousDecisionIdSchema, nousGoalCreateInputSchema, nousGoalEditInputSchema, nousGoalHistoryQuerySchema, nousGoalIdSchema, nousGoalsReorderInputSchema, nousRequestStatusSchema, nousReactionInputSchema, nousSendInputSchema, nousSettingsInputSchema, type NousProviderOption, type NousStandingApproval, type NousMessage, type NousDecision } from "@space/contracts";
 import type { NousAwayControl } from "./away.js";
 import type { NousAttachments } from "./attachments.js";
 import type { NousScorecard } from "./progress.js";
 import type { NousRequests } from "./requests.js";
 import type { NousGoalHistory } from "./goal-history.js";
 import type { NousService } from "./service.js";
-import { createNousTurnTrace } from "./turn-trace.js";
+import { createNousTurnTrace } from "./turn-trace.js"; import { laneStats } from "./lane-stats.js";
 import { requestNousClient } from "../request-helpers.js";
 import { registerNousSelftest, type NousSelftestDeps } from "./selftest.js";
-import { acceptLanguages, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { acceptLanguages, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT, isoDateTimeSchema, NOUS_LANE_IDS } from "@space/contracts";
 
 export interface NousRouteDependencies {
   routeOptions: Record<string, unknown>;
@@ -23,10 +27,16 @@ export interface NousRouteDependencies {
   owner(request: FastifyRequest): Promise<string>;
   /** Operator 2/11 15:08 BKK: Nous is on with "May send", so the approvals it covers are Nous's (wiring.ts `coversApproval`). */
   coversApproval?(owner: string): Promise<boolean>;
+  /** The room's open CLI ROOT pane (root-session.ts). */
+  rootPane(roomId: string | undefined): Promise<string>;
   /** A person at the dock, never a proof or automation session: only they answer Nous's critical decisions. */
   assertPerson(request: FastifyRequest): void;
+  /** A signed-in person's answer (irreversible-yes.ts). */
+  answerDecision(request: FastifyRequest, owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
   /** Δ6: the phone deletes a skill note. */
   setNote(owner: string, key: string, text: null): Promise<void>;
+  /** Η1: the phone lists what Nous keeps about the user. */
+  listNotes(owner: string): Promise<NousNote[]>;
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   /** Nous's scorecard against its 2026-10-17 baseline (read only). */
@@ -36,7 +46,7 @@ export interface NousRouteDependencies {
   /** Away mode's Settings switch (plan clipboard:B7eTUHTJYg3X). */
   away?: Pick<NousAwayControl, "fromSettings">;
   /** "Show everything" (operator request 2026-10-21): the texts a decision sends, read whole from the files it names. */
-  decisionFiles(owner: string, id: string): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string }>>;
+  decisionFiles(owner: string, id: string): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; file?: DecisionBinaryFile }>>;
   /** Where Nous works on its own, only a person turns an allowance (May promote, May approve Warm) on. */
   assertAllowanceChange(request: FastifyRequest, owner: string, input: z.infer<typeof nousSettingsInputSchema>): Promise<void>;
   /** Goal 7365014c-c: the stored Always-approve kinds, each with how often it ran by itself in the last 14 days. */
@@ -49,6 +59,8 @@ export interface NousRouteDependencies {
   goalHistory?: NousGoalHistory;
   /** The page's tool steps with their translation into the operator's agent language, where one is ready (step-translations.ts). */
   stepTranslations?(owner: string, messages: NousMessage[], traceId?: string): Promise<NousMessage[]>;
+  /** Preview cards whose browser closed since: the room's live browser, or a closed card (preview-binding.ts). */
+  previewCards?(owner: string, messages: NousMessage[]): Promise<NousMessage[]>;
   /** The marked-outcome path (space_settle_decision's, wiring.ts): an APPROVED decision done with proof or void; any other comes back as it is. */
   settleDecision?(owner: string, id: string, settlement: { state: "DONE" | "VOID"; proof: string | null; reason: string }): Promise<NousDecision | null>;
   /** The Turn trace (plan clipboard:coWUp-NOwDb6 step 4): turns by day and one turn's steps from the step log (turn-trace.ts). */
@@ -68,15 +80,23 @@ const requestsQuery = z.object({ before: nousMessageIdSchema.optional(), limit: 
 const settleSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("DONE"), proof: z.string().trim().min(1), reason: z.string().trim().min(1) }).strict(),
   z.object({ state: z.literal("VOID"), proof: z.string().trim().optional(), reason: z.string().trim().min(1) }).strict()]);
+const rootCommandSchema = z.object({ action: nousRootActionSchema, args: z.array(z.string()).default([]), reason: z.string().trim().min(1).max(500),
+  host: z.string().optional(), roomId: z.string().max(200).optional(), paneId: z.string().max(200).optional() }).strict()
+  .refine(({ action, host }) => host ? action !== "host.root-session" : !(NOUS_ROOT_DELETES as readonly string[]).includes(action), "A delete names its host; a root session is only on this server.");
 const vaultBrokerReinstallSchema = z.object({ reason: z.string().trim().min(1).max(1_000) }).strict();
 
 /** The Nous dock: state, conversation, settings, decisions and the overview. */
 export function registerNousRoutes(app: FastifyInstance, service: NousService, deps: NousRouteDependencies): void {
   const { routeOptions, parseBody, parseQuery } = deps;
   if (deps.selftest) registerNousSelftest(app, { routeOptions, ...deps.selftest });
-  registerUserSkillRoutes(app, { routeOptions, owner: deps.owner, setNote: deps.setNote });
+  registerUserSkillRoutes(app, { routeOptions, owner: deps.owner, setNote: deps.setNote, listNotes: deps.listNotes });
 
-  app.get("/api/nous", routeOptions, async (request) => ({ state: await service.state(await deps.owner(request)) }));
+  // `?draft=1`: only the text being written, which the dock reads twice a second (the whole state is ~28 KB).
+  app.get("/api/nous", routeOptions, async (request) => {
+    const owner = await deps.owner(request);
+    const { draft } = parseQuery(z.object({ draft: z.literal("1").optional() }), request.query);
+    return draft ? { draft: service.draft(owner) } : { state: await service.state(owner) };
+  });
   // The copilot panes' one read of the predicate: reviews and campaigns it covers show as "Nous reviewing", with no badge or Approve.
   app.get("/api/nous/approvals", routeOptions, async (request) => ({ nousReviewing: Boolean(await deps.coversApproval?.(await deps.owner(request)).catch(() => false)) }));
 
@@ -114,11 +134,13 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
     const cursor = new Date().toISOString();
     // The latest page starts at the last Clear conversation; `cleared` and `before` read past it (the rows are never deleted).
     const { messages, hasMore, waiting, clearedAt, readUpTo } = await service.messagePage(owner, limit, before ? { before } : { sinceClear: latest }, acceptLanguages(request.headers["accept-language"]), Boolean(since && latest));
-    const page = deps.stepTranslations ? await deps.stepTranslations(owner, messages, request.requestIdForSpace) : messages;
+    const bound = deps.previewCards ? await deps.previewCards(owner, messages) : messages;
+    const page = deps.stepTranslations ? await deps.stepTranslations(owner, bound, request.requestIdForSpace) : bound;
     // `since` (latest page, the dock's last `cursor`): only the rows written or translated since then; the dock holds the rest (2 MB a poll before, 10/11).
     const cut = latest && since ? Date.parse(since) - SINCE_OVERLAP_MS : null;
     const sent = cut === null ? page : page.filter((message) => Date.parse(message.updatedAt) >= cut
-      || Date.parse(String((message.meta.translation as { at?: unknown } | undefined)?.at)) >= cut);
+      || Date.parse(String((message.meta.translation as { at?: unknown } | undefined)?.at)) >= cut
+      || Date.parse(String((message.meta.previewBound as { at?: unknown } | undefined)?.at)) >= cut);
     const attachableIds = sent.filter((message) => message.kind === "OPERATOR" || message.kind === "ANSWER").map((message) => message.id);
     // `waiting`: the operator's messages still in Nous's queue (no answer yet); the dock marks them queued or being answered. Only the latest page knows.
     // `clearedAt` (latest page only): the dock leaves the decisions asked before the last Clear out of the conversation (operator 2/11).
@@ -273,6 +295,8 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
   app.patch("/api/nous/settings", routeOptions, async (request) => {
     const owner = await deps.owner(request);
     const input = parseBody(nousSettingsInputSchema, request.body);
+    // Turbo outranks every spend rule (turbo.ts): only the operator turns it either way, on every instance.
+    if (input.turboMode !== undefined || input.lanes) deps.assertPerson(request); // Lanes: only the operator turns one on or off (plan clipboard:CHtRG1NBudx_ 8).
     await deps.assertAllowanceChange(request, owner, input);
     await deps.validateModels?.(owner, input);
     return { settings: await service.saveSettings(owner, input) };
@@ -308,7 +332,22 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
         + "as broker.mjs.previous and restarts space-vault-broker.service; if it does not come back, the old one is restored. Agents keep filling under the current delegation; no unlock is needed."
         + (report ? `\n\n${report}` : ""),
       // Audit §4 item 5 (plan USQ6ktIIN_1D): the ledger scores every reinstall; the operator approved each one asked so far.
-      options: ["Yes", "No"], recommendation: `${reason} Prediction: yes (95%).`, refs: { prediction: { answer: "yes", confidence: 95 } }, action: { type: "VAULT_BROKER_REINSTALL" } }) };
+      options: ["Yes", "No"], recommendation: reason, refs: { prediction: { optionId: "approve", confidence: 95 } }, action: { type: "VAULT_BROKER_REINSTALL" } }) };
+  });
+
+  // An agent asks for one root command (space-admin-action root-command, docs/agents/protection-pin.md); only a signed-in ADMIN's press runs it.
+  app.post("/api/nous/decisions/root-command", routeOptions, async (request) => {
+    const { reason, action: name, host, roomId, paneId, ...body } = parseBody(rootCommandSchema, request.body);
+    const args = name === "host.root-session" ? [await deps.rootPane(roomId)] : body.args;
+    const action = parseBody(nousDecisionActionSchema, { type: "ROOT_COMMAND", action: name, args, ...(host ? { host } : {}) }) as Extract<NousDecisionAction, { type: "ROOT_COMMAND" }>;
+    const command = nousRootCommandText(action);
+    // Longer than any run of backticks in the command, so it cannot close its own block.
+    const fence = "`".repeat(Math.max(2, ...[...command.matchAll(/`+/g)].map(([run]) => run.length)) + 1);
+    const id = createHash("sha256").update(JSON.stringify(action)).digest("hex").slice(0, 8);
+    return { decision: await service.ask({ ownerUserId: await deps.owner(request), category: "DESTRUCTIVE", title: `Root command ${id}${host ? ` on ${host}` : ""}: ${command.split("\n")[0]!.slice(0, 120)}`,
+      body: name === "host.root-session" ? `An agent types in the CLI ROOT pane ${args[0]} for 15 minutes, as root and without asking again. You see everything there; closing or restarting that pane stops it.`
+        : `Runs once as root on ${await rootGuardHost(host)}:\n\n${fence}\n${command}\n${fence}`, options: ["Yes", "No"], recommendation: reason,
+      refs: { ...(roomId && paneId ? { roomId, paneId } : {}) }, action }) };
   });
 
   app.get("/api/nous/decisions/:id/files", routeOptions, async (request) => {
@@ -321,7 +360,7 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
     const owner = await deps.owner(request);
     deps.assertPerson(request);
     const { id } = parseQuery(decisionParams, request.params);
-    return { decision: await service.answer(owner, id, parseBody(nousDecisionAnswerInputSchema, request.body)) };
+    return { decision: await deps.answerDecision(request, owner, id, parseBody(nousDecisionAnswerInputSchema, request.body)) };
   });
 
   app.post("/api/nous/decisions/:id/feedback", routeOptions, async (request) => {
@@ -344,6 +383,16 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
   });
 
   // Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the list for the dock; every write from a person only.
+  app.get("/api/nous/lanes/stats", routeOptions, async (request) => {
+    const { since, bucket } = parseQuery(z.object({ since: isoDateTimeSchema, bucket: z.enum(["hour", "day"]) }).strict(), request.query);
+    const owner = await deps.owner(request);
+    return { stats: laneStats(deps.turnTrace ? await deps.turnTrace.facts(owner, since) : [], since, bucket, Date.now()) };
+  });
+  app.get("/api/nous/lanes/log", routeOptions, async (request) => {
+    const query = parseQuery(z.object({ since: isoDateTimeSchema, before: isoDateTimeSchema.optional(), lane: z.enum(NOUS_LANE_IDS).optional(), problems: z.enum(["true"]).optional() }).strict(), request.query);
+    return service.laneLog(await deps.owner(request), { since: query.since, ...(query.before ? { before: query.before } : {}), ...(query.lane ? { lane: query.lane } : {}), problems: query.problems === "true" });
+  });
+  app.get("/api/nous/lanes", routeOptions, async (request) => ({ lanes: await service.lanesView(await deps.owner(request)) }));
   app.get("/api/nous/goals", routeOptions, async (request) => ({ view: await service.goalsView(await deps.owner(request)) }));
   app.post("/api/nous/goals", routeOptions, async (request, reply) => {
     const owner = await deps.owner(request);

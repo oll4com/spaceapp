@@ -8,6 +8,7 @@ import {
 } from "@space/contracts";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import type { FreelanceCopilotService } from "./service.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 
 export interface FreelanceCopilotRouteDependencies {
   store: Pick<SpaceStore, "getPane" | "updateFreelanceCopilotMetadata">;
@@ -71,12 +72,12 @@ export function registerFreelanceCopilotRoutes(app: FastifyInstance, service: Fr
   // ---- runs, briefs, activity and questions (the rail) -------------------------------------------
   app.get("/api/panes/:id/freelance-copilot/run", routeOptions, async (request) => {
     const pane = await paneOf(request);
-    return service.runView(await deps.authenticatedOwner(request), pane);
+    return service.runView(await deps.authenticatedOwner(request), pane, true);
   });
   app.post("/api/panes/:id/freelance-copilot/run/start", routeOptions, async (request) => {
     const pane = await paneOf(request);
     const owner = await deps.authenticatedOwner(request);
-    const started = await service.startRun(owner, pane.id);
+    const started = await service.startRun(owner, pane.id, requestRunStarter(request));
     const searchBrief = await service.backlog(owner, pane, ["PENDING", "TAKEN"]) ? null : await service.createBrief(owner, pane, { text: START_SEARCH_BRIEF });
     let kickoffSent = false;
     if (started.kickoff && deps.kickoff) {
@@ -85,7 +86,7 @@ export function registerFreelanceCopilotRoutes(app: FastifyInstance, service: Fr
       kickoffSent = true;
     }
     await deps.audit(request, "freelance_copilot.run.start", pane.id, { runId: started.run.id, kickoffSent, searchBriefId: searchBrief?.id ?? null });
-    return { ...(await service.runView(owner, pane)), kickoffSent };
+    return { ...(await service.runView(owner, pane, true)), kickoffSent };
   });
   for (const action of ["pause", "stop"] as const) {
     app.post(`/api/panes/:id/freelance-copilot/run/${action}`, routeOptions, async (request) => {
@@ -93,7 +94,7 @@ export function registerFreelanceCopilotRoutes(app: FastifyInstance, service: Fr
       const owner = await deps.authenticatedOwner(request);
       const run = action === "pause" ? await service.pauseRun(owner, pane.id) : await service.stopRun(owner, pane.id);
       await deps.audit(request, `freelance_copilot.run.${action}`, pane.id, { runId: run.id });
-      return service.runView(owner, pane);
+      return service.runView(owner, pane, true);
     });
   }
   app.post("/api/panes/:id/freelance-copilot/briefs", routeOptions, async (request) => {

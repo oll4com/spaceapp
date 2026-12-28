@@ -3,12 +3,14 @@ import { SystemHealthCollector } from "../src/system-health-collector.js";
 import { RecentRequestWindow } from "../src/recent-request-window.js";
 import { InMemorySystemHealthRepository } from "@space/db";
 import { systemHealthSnapshotSchema, systemHealthHistorySchema } from "@space/contracts";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import {
   systemAnalyticsCliSessionsResponseSchema,
   systemAnalyticsModelsResponseSchema,
-  systemAnalyticsOverviewResponseSchema,
   systemAnalyticsProcessesResponseSchema,
   systemAnalyticsResourcesResponseSchema,
   toolbarModelStatsSchema
@@ -98,6 +100,27 @@ afterEach(async () => {
 });
 
 describe("System analytics API", () => {
+  it("reads an Antigravity turn's model from its typed field, never from a model its text names (Φ6 (41))", async () => {
+    const root = await mkdtemp(join(tmpdir(), "space-antigravity-"));
+    try {
+      const turn = join(root, "codex", "space-gemini", "profiles", "2", "home", ".gemini", "antigravity-cli", "brain", "turn-1", ".system_generated", "logs");
+      await mkdir(turn, { recursive: true });
+      const at = new Date(Date.now() - 60_000).toISOString();
+      await writeFile(join(turn, "transcript.jsonl"), [
+        { type: "USER_INPUT", created_at: at, content: "Compare Gemini 2.5 Pro with Claude Opus 4.6" },
+        { type: "PLANNER_RESPONSE", created_at: at, model: "gemini-4-neon-high", content: "Claude Opus 4.6 is older." }
+      ].map((line) => JSON.stringify(line)).join("\n"));
+      const repository = new InMemorySystemAnalyticsRepository();
+      const saved = vi.spyOn(repository, "upsertModelEvents");
+      const analytics = new SystemAnalyticsService({ repository, store: new InMemorySpaceStore(), liveSessions: async () => [], stateRoot: join(root, "state"), codexHome: join(root, "codex") });
+      await analytics.ingestModels();
+      await analytics.dispose();
+      expect(saved.mock.calls.flatMap(([events]) => events).filter((event) => event.turnId === "turn-1").map((event) => event.modelId)).toEqual(["gemini-4-neon-high"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("aggregates retained model and provider tokens within daily, weekly and monthly windows", async () => {
     const { app, repository } = await setup();
     await repository.upsertModelEvents([1, 3, 15, 31].map((daysAgo) => {
@@ -125,7 +148,6 @@ describe("System analytics API", () => {
     const requests = [
       { url: "/api/admin/system-analytics/health", schema: systemHealthSnapshotSchema },
       { url: "/api/admin/system-analytics/health/history?range=30d", schema: systemHealthHistorySchema },
-      { url: "/api/admin/system-analytics/overview?range=1h", schema: systemAnalyticsOverviewResponseSchema },
       { url: "/api/admin/system-analytics/models?range=7d", schema: systemAnalyticsModelsResponseSchema },
       { url: "/api/admin/system-analytics/resources?range=30d", schema: systemAnalyticsResourcesResponseSchema },
       { url: "/api/admin/system-analytics/processes?page=1&pageSize=10&sort=rss", schema: systemAnalyticsProcessesResponseSchema },
@@ -145,7 +167,6 @@ describe("System analytics API", () => {
     const urls = [
       "/api/admin/system-analytics/health",
       "/api/admin/system-analytics/health/history",
-      "/api/admin/system-analytics/overview",
       "/api/admin/system-analytics/models",
       "/api/admin/system-analytics/resources",
       "/api/admin/system-analytics/processes",

@@ -19,9 +19,9 @@ afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-// Midday in the owner's default zone (Asia/Bangkok): quiet hours (23:00-09:00 there) would hold Telegram and push, so these
-// cases failed whenever the suite ran between 16:00 and 02:00 UTC. Only Date is faked, and it advances with real time.
-const atBangkokMidday = () => vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true, now: new Date("2026-10-12T05:00:00.000Z") });
+// Midday in the default zone (UTC since 6561e1f015), outside the 23:00-09:00 quiet hours in both UTC and Asia/Bangkok.
+// Quiet hours hold Telegram and push. Only Date is faked, and it advances with real time.
+const atMidday = () => vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true, now: new Date("2026-10-12T12:00:00.000Z") });
 async function fixture(options: { telegram?: boolean; push?: FcmSender | null; seed?: (store: InMemorySpaceStore, repository: InMemorySpaceNotificationsRepository) => Promise<void> } = {}) {
   const root = await mkdtemp(join(tmpdir(), "space-notifications-"));
   temporaryRoots.push(root);
@@ -85,6 +85,11 @@ describe("Space notifications", () => {
     const { notification: theirs } = await notificationsRepository.raise({ ownerUserId: "user:someone-else", roomId: null, paneId: null, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
       title: "Theirs", body: "Not yours to read", link: {}, dedupeKey: null, payload: {}, telegram: null } as never);
     expect((await app.inject({ method: "GET", url: `/api/notifications/${encodeURIComponent(theirs.id)}/dossier`, headers })).statusCode).toBe(404);
+    // The short id Nous writes (`notification:69323f1d`, 20/12) reads the owner's one card it starts; another user's card stays not found.
+    const shortOf = (id: string) => id.slice(0, "notification:".length + 8);
+    const byShort = await app.inject({ method: "GET", url: `/api/notifications/${encodeURIComponent(shortOf(first.id))}`, headers });
+    expect([byShort.statusCode, byShort.json().notification?.id ?? byShort.body]).toEqual([200, first.id]);
+    expect((await app.inject({ method: "GET", url: `/api/notifications/${encodeURIComponent(shortOf(theirs.id))}`, headers })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/notifications/${first.id}/ack`, headers })).json().notification).toMatchObject({ status: "ACKED", ackedAt: expect.any(String) });
     expect((await app.inject({ method: "GET", url: "/api/notifications/pending", headers })).json().total).toBe(0);
     eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: room.id, paneId: null, turnId: null, workflowId: null, traceId: "trace:watchdog-3", type: "ROOM_WATCHDOG_ALERT",
@@ -190,7 +195,7 @@ describe("Space notifications", () => {
   });
 
   it("sends a test notification and queues Telegram only for what needs the user, per the user's channels, never while notifications are suppressed", async () => {
-    atBangkokMidday();
+    atMidday();
     const { app, headers, notificationsRepository } = await fixture({ telegram: true });
     const test = (await app.inject({ method: "POST", url: "/api/notifications/test", headers })).json().notification;
     expect(test).toMatchObject({ source: "SYSTEM", kind: "TEST", severity: "ATTENTION", title: "Test notification" });
@@ -223,9 +228,8 @@ describe("Space notifications", () => {
       store.updatePane(pane.id, { isClosed: true, status: "CLOSED" });
       eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: room.id, paneId: pane.id, turnId: null, workflowId: null, traceId: "trace:close", type: "PANE_CLOSED",
         message: "Pane closed.", payload: {}, createdAt: new Date().toISOString() }));
-      // 15/11 nous_msg:9f70dbbe: the handoff card resolves, its ask moves to one closed-pane card that stays in Needs you.
+      // 15/11 nous_msg:9f70dbbe: the handoff's ask stays in Needs you as one closed-pane card (22/12: the same card, moved).
       await vi.waitFor(async () => expect((await app.inject({ method: "GET", url: "/api/notifications?status=ALL", headers })).json().notifications).toEqual(expect.arrayContaining([
-        expect.objectContaining({ source: "BROWSER_HANDOFF", status: "RESOLVED" }),
         expect.objectContaining({ source: "NOUS", kind: "NEEDS_HANDS", status: "OPEN", dedupeKey: `nous:closed-pane:${pane.id}` })])));
       expect((await app.inject({ method: "GET", url: "/api/notifications/pending", headers })).json().total).toBe(1);
     } finally {
@@ -291,7 +295,7 @@ describe("Space notifications", () => {
   });
 
   it("pushes an appointment reminder as a calendar alert: its own channel, the appointment as the title, the join link and «Μπες»", async () => {
-    atBangkokMidday();
+    atMidday();
     const repository = new InMemorySpaceNotificationsRepository(undefined, true);
     const sent: Array<Record<string, string>> = [];
     const service = createNotificationService({ repository, eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
@@ -312,7 +316,7 @@ describe("Space notifications", () => {
   });
 
   it("pushes what needs the user to the owner's registered devices, per the push switches, and disables a token FCM no longer knows", async () => {
-    atBangkokMidday();
+    atMidday();
     const sent: Array<{ token: string; data: Record<string, string> }> = [];
     const push: FcmSender = { send: async (token, data) => { sent.push({ token, data }); return token.startsWith("gone") ? "INVALID_TOKEN" : "SENT"; } };
     const { app, headers, notificationsRepository } = await fixture({ push });
@@ -341,7 +345,7 @@ describe("Space notifications", () => {
   });
 
   it("stage 9 (plan clipboard:wPbwNNNHg2q7): a needs-you card's Telegram and push say its subject, where it comes from and its question", async () => {
-    atBangkokMidday();
+    atMidday();
     const repository = new InMemorySpaceNotificationsRepository(undefined, true);
     const telegram = vi.spyOn(repository, "enqueueTelegram");
     const sent: Array<Record<string, string>> = [];

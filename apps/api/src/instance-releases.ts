@@ -41,7 +41,6 @@ export const defaultReleasesOptions: ReleasesOptions = {
 
 const PROMOTION_PREFIX = "Promote dev ";
 const BACKMERGE_SUMMARY = "Back-merge stable main into dev";
-const MAX_PENDING = 200;
 // The API user reads checkouts owned by the operator account.
 const gitEnv = { ...childProcessEnv(), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*" };
 
@@ -73,10 +72,11 @@ async function pendingChanges(stableRepo: string, stableCommit: string | null, d
   if (!log) return { pending: [], count: 0 };
   const changes = log.split("\n").map((line) => {
     const [commit = "", subject = "", committedAt = ""] = line.split("\x1f");
+    // format: git
     const queued = /^Merge queue (q-\d{8}-\d{6}-[0-9a-f]{4}): (.*)$/.exec(subject);
     return { commit: commit.slice(0, 40), ticketId: queued?.[1] ?? null, summary: (queued?.[2] ?? subject).slice(0, 240), committedAt: committedAt.slice(0, 40) };
   }).filter((change) => change.commit && change.summary !== BACKMERGE_SUMMARY);
-  return { pending: changes.slice(0, MAX_PENDING), count: changes.length };
+  return { pending: changes, count: changes.length };
 }
 
 export async function readReleases(options: ReleasesOptions = defaultReleasesOptions): Promise<ReleasesReport> {
@@ -102,7 +102,7 @@ export async function readReleases(options: ReleasesOptions = defaultReleasesOpt
     pending,
     pendingCount: count,
     promotion,
-    hotfixes: stableQueue.active.filter((ticket) => ticket.status === "AWAITING_APPROVAL").slice(0, 50),
+    hotfixes: stableQueue.active.filter((ticket) => ticket.status === "AWAITING_APPROVAL"),
     devQueue
   });
 }
@@ -123,7 +123,7 @@ async function runQueue(options: ReleasesOptions, args: string[], operatorOp?: s
 /** Queues the verified dev commit for stable; the stable queue ships it through the protected pipeline. */
 export async function promoteDev(options: ReleasesOptions = defaultReleasesOptions): Promise<ReleaseActionResponse> {
   if (!options.managedHere) throw new ReleaseActionError("Releases are managed from the stable instance.", 409);
-  // The operator's own Releases click is the operator's ask: the hourly promote limit holds only Nous's own promotes.
+  // The operator's own Releases click is the operator's ask: the 6-hour promote limit holds only Nous's own promotes.
   const output = await runQueue(options, ["promote", "--json", "--urgent"], "promote");
   if (!output.startsWith("{")) {
     return releaseActionResponseSchema.parse({ status: "ALREADY_LIVE", ticketId: null, message: "Stable already runs the latest dev commit." });

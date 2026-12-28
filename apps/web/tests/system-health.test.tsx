@@ -8,6 +8,7 @@ import {
   within,
   waitFor,
 } from "@testing-library/react";
+import { accountRemaining } from "../src/features/system-health/quota-pools.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoHealthSnapshot } from "../src/demo/demo-health.js";
 import { createDemoFixture } from "../src/demo/demo-fixture.js";
@@ -23,7 +24,6 @@ import {
   readHealthThresholds,
   validHealthThresholds,
 } from "../src/features/system-health/health-model.js";
-import { formatResetCountdown } from "../src/features/system-health/HealthTables.js";
 import { getSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 const mocks = vi.hoisted(() => ({
   health: vi.fn(),
@@ -41,8 +41,6 @@ vi.mock("../src/api.js", () => ({
     systemHealth: mocks.health,
     healthPing: mocks.ping,
     systemAnalyticsModels: mocks.models,
-    // The full Token usage & analytics workspace asks whether this server receives install pings (none in tests).
-    systemAnalyticsInstalls: async () => null,
     toolbarUsageAccounts: mocks.accounts,
     toolbarResetCredits: async () => ({ accounts: [], credits: [], checkedAt: new Date().toISOString() }),
     toolbarAntigravityUsageAccounts: mocks.antigravityAccounts,
@@ -50,6 +48,16 @@ vi.mock("../src/api.js", () => ({
     toolbarApiProviderAccounts: mocks.apiProviderAccounts,
     toolbarCliSessions: mocks.sessions,
     codexEnvironment: mocks.environment,
+    // PROBLEMS Π3: the ADMIN rail reads its parts in one call; the mock serves each part from its own mock as the API does.
+    toolbarStatus: async () => {
+      const part = async (read: () => unknown) => { try { return await read(); } catch { return null; } };
+      return {
+        health: await part(() => mocks.health(false)), sessions: await part(() => mocks.sessions()), models: await part(() => mocks.models("10m")),
+        accounts: await part(() => mocks.accounts()), antigravityAccounts: await part(() => mocks.antigravityAccounts()),
+        claudeAccounts: await part(() => mocks.claudeAccounts()), apiProviderAccounts: await part(() => mocks.apiProviderAccounts()),
+        environment: await part(() => mocks.environment()), runtimeSettings: null,
+      };
+    },
     // The Token usage page's Anthropic bill panel (2026-10-18): not configured, as in the demo.
     gatewayAnthropicBilling: async () => ({ status: { configured: false, keyHint: null, savedAt: null, lastSyncAt: null, lastError: null, upstream: [] }, days: [] }),
   },
@@ -217,11 +225,6 @@ describe("codex cooldown calculation", () => {
     const cooldown100h = computeCodexCooldown(accounts100h, null, baseTime);
     expect(cooldown100h?.formatted).toBe("100h");
 
-    // formatResetCountdown minutes under 3 hours, hours/days above
-    expect(formatResetCountdown(reset2h, baseTime)).toBe("Resets in 171m");
-    expect(formatResetCountdown(reset4h, baseTime)).toBe("Resets in 4h 15m");
-    expect(formatResetCountdown(new Date(baseTime + 26 * 3600_000).toISOString(), baseTime)).toBe("Resets in 1d 2h");
-
     // getReactivationCountdown only shows on exhausted accounts and < 3 hours
     expect(getReactivationCountdown({ fiveHourRemainingPercent: 100, fiveHourResetAt: reset2h }, baseTime)).toBeNull();
     expect(getReactivationCountdown({ fiveHourRemainingPercent: 97, fiveHourResetAt: reset2h }, baseTime)).toBeNull();
@@ -360,7 +363,7 @@ describe("shared health UI", () => {
     const terminal = screen.getByRole("textbox", { name: "Active terminal" });
     act(() => window.dispatchEvent(new CustomEvent("space:system-health", { detail: { section: "usage" } })));
     expect((screen.getByRole("combobox", { name: "Resource view" }) as HTMLSelectElement).value).toBe("analytics");
-    await waitFor(() => expect(mocks.models).toHaveBeenCalledWith("24h", "all"));
+    await waitFor(() => expect(mocks.models).toHaveBeenCalledWith("24h", "all", false));
     expect(await screen.findByText("Tokens in / out / reasoning")).toBeTruthy();
     expect(terminal.isConnected).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Close Resources" }));
@@ -424,7 +427,7 @@ describe("shared health UI", () => {
     act(() => window.dispatchEvent(new CustomEvent("space:system-health", { detail: { section: "overview" } })));
     const dialog = screen.getByRole("dialog", { name: "Resources" });
     expect(within(dialog).queryByText("Accounts & quotas")).toBeNull();
-    expect(within(dialog).getByText("CLI sessions")).toBeTruthy();
+    expect(within(dialog).getByText("System")).toBeTruthy();
     act(() => window.dispatchEvent(new CustomEvent("space:system-health", { detail: { section: "ai" } })));
     expect(within(dialog).getByText(/No AI accounts or API keys are connected in this installation yet/)).toBeTruthy();
     expect(within(dialog).queryByRole("tablist", { name: "Account providers" })).toBeNull();
@@ -462,6 +465,23 @@ describe("shared health UI", () => {
       configurable: true,
       value: "visible",
     });
+  });
+  // PROBLEMS Π3 18/12: the ADMIN rail reads every part in one /api/toolbar/status call every 30 s (was ~10 timers, 1,160 calls an hour).
+  it("reads the ADMIN rail's parts in one call every 30 s and pings /healthz every 50 s", async () => {
+    render(<SystemHealth userId="operator" railVisible environment={null} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.health).toHaveBeenCalledTimes(1);
+    expect(mocks.sessions).toHaveBeenCalledTimes(1);
+    expect(mocks.ping).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(26_000); });
+    expect(mocks.health).toHaveBeenCalledTimes(1);
+    expect(mocks.sessions).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    expect(mocks.health).toHaveBeenCalledTimes(2);
+    expect(mocks.sessions).toHaveBeenCalledTimes(2);
+    expect(mocks.ping).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(mocks.ping).toHaveBeenCalledTimes(2);
   });
   it("draws a level gauge only for percentage readings in the rail", async () => {
     render(<SystemHealth userId="operator" railVisible environment={null} />);
@@ -1011,7 +1031,7 @@ describe("shared health UI", () => {
     expect(dialog.querySelectorAll(".toolbar-metric-account-card")).toHaveLength(3);
     for (const label of ["space_owner", "dev", "api"]) expect(within(dialog).getByText(label)).toBeTruthy();
     expect(within(dialog).getAllByText("Week · Fable")).toHaveLength(2);
-    expect(within(dialog).getAllByText("Available", { selector: ".account-availability-pill" })).toHaveLength(2);
+    expect(dialog.querySelectorAll(".account-availability-pill")).toHaveLength(1);
     expect(within(dialog).getByText("Not signed in")).toBeTruthy();
     expect(mocks.claudeAccounts).toHaveBeenCalled();
   });
@@ -1032,10 +1052,10 @@ describe("shared health UI", () => {
     expect(select).toBeTruthy();
     expect(select.classList.contains("resources-detail-select")).toBe(true);
 
-    // Eight views (plan clipboard:sJpyQIBFGszW): Models, Provider routing, Token usage and Connection merged into the others.
+    // Five views (24/12): CLI sessions and Nous Cloud are gone too.
     expect([...select.querySelectorAll("optgroup")].map((group) => group.label)).toEqual(["AI usage", "System"]);
     expect([...select.querySelectorAll("option")].map((option) => option.value)).toEqual(
-      ["ai", "analytics", "sessions", "performance", "processes", "services", "topology", "alerts"]);
+      ["ai", "analytics", "performance", "processes", "services"]);
   });
 
   it("keeps only basic metrics and disables extended per-device disk and network metrics in Performance view", async () => {
@@ -1239,6 +1259,18 @@ describe("shared health UI", () => {
     expect(screen.getByRole("dialog", { name: "Resources" })).toBeTruthy();
   });
 
+  it("averages Account remaining over every provider, so one empty provider alone is not 0% left", () => {
+    const account = (fiveHour: number | null, weekly: number | null) => ({ id: "a", label: "a", email: null, planType: "plus", plan: "Max", tier: "Google AI Pro", status: "CONNECTED",
+      fiveHourRemainingPercent: fiveHour, weeklyRemainingPercent: weekly });
+    const list = (data: unknown[]) => ({ data, checkedAt: "2026-12-24T05:00:00.000Z", isStale: false, error: null }) as never;
+    const source = { accounts: list([account(100, 0)]), claudeAccounts: list([account(80, 60)]), antigravityAccounts: list([]), environment: null, clock: Date.parse("2026-12-24T05:00:00.000Z") };
+    expect(accountRemaining(source)).toMatchObject({ value: 30, sampledAt: "2026-12-24T05:00:00.000Z" });
+    expect(accountRemaining(source)!.detail).toMatch(/^Average of 2 providers\. Claude Max: .*Codex: /);
+    // A provider that reports nothing is named but not counted as empty; no account at all gives no metric.
+    expect(accountRemaining({ ...source, accounts: list([account(null, null)]) })!.value).toBe(60);
+    expect(accountRemaining({ ...source, accounts: list([]), claudeAccounts: list([]) })).toBeNull();
+  });
+
   it("toggles data-resource-rail-expanded and is-expanded class when expander is clicked", async () => {
     vi.useRealTimers();
     mocks.health.mockImplementation(async () => demoHealthSnapshot());
@@ -1316,6 +1348,21 @@ describe("shared health UI", () => {
     expect(screen.getByRole("button", { name: /Show minimized panes bar/ })).toBeTruthy();
 
     view.unmount();
+  });
+
+  it("puts Show room toolbar above the minimized panes toggle, also with resource indicators off", () => {
+    const onShowToolbar = vi.fn();
+    const view = render(
+      <div className="space-shell">
+        <SystemHealth userId="operator" railVisible indicatorsVisible={false} environment={null} onShowToolbar={onShowToolbar}
+          minimizedBarToggle={<button type="button" id="minimized-pane-bar-toggle" />} />
+      </div>
+    );
+    const show = screen.getByRole("button", { name: "Show room toolbar" });
+    expect(view.container.querySelector(".health-indicator-rail")?.firstElementChild).toBe(show);
+    expect(show.nextElementSibling?.id).toBe("minimized-pane-bar-toggle");
+    fireEvent.click(show);
+    expect(onShowToolbar).toHaveBeenCalledTimes(1);
   });
 
   it("does not render health-indicator-rail when railVisible is false even if minimizedBarToggle is provided", () => {

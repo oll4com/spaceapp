@@ -1,8 +1,9 @@
 // Server-side fetch of a user-supplied URL (link previews, Live fetch-url): public destinations only, on every redirect hop.
+import { withHoldCode } from "@space/contracts";
 import { lookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
 const refused = new BlockList();
@@ -18,6 +19,7 @@ export function isPublicAddress(address: string): boolean {
   return version !== 0 && !refused.check(address, version === 4 ? "ipv4" : "ipv6");
 }
 
+// format: url
 const refusedHostnames = /^(?:localhost|.*\.localhost|metadata|metadata\.google\.internal|instance-data)$/;
 
 export class PublicUrlRefusedError extends Error {
@@ -34,7 +36,7 @@ export class PublicUrlRedirectError extends PublicUrlRefusedError {
   }
 }
 
-export interface PublicUrlResponse { url: string; status: number; ok: boolean; headers: IncomingHttpHeaders; text: string; /** The bytes as received (a PDF's text is read from them); optional so text-only stand-ins still fit. */ body?: Buffer }
+export interface PublicUrlResponse { url: string; status: number; ok: boolean; headers: IncomingHttpHeaders; text: string; /** The bytes as received (a PDF's text is read from them); optional so text-only stand-ins still fit. */ body?: Buffer; /** The body passed maxBytes and was cut there. */ truncated?: boolean }
 
 type Resolver = (hostname: string) => Promise<Array<{ address: string; family: number }>>;
 
@@ -50,14 +52,19 @@ export interface PublicUrlFetchOptions {
 
 export async function publicTarget(url: URL, resolver: Resolver, allowAddress: (address: string) => boolean) {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new PublicUrlRefusedError("Only HTTP and HTTPS URLs are supported.");
-  if (url.username || url.password) throw new PublicUrlRefusedError("URLs with credentials are not fetched.");
+  if (url.username || url.password) throw withHoldCode(new PublicUrlRefusedError("URLs with credentials are not fetched."), "PRIVATE_ADDRESS");
   const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (refusedHostnames.test(hostname)) throw new PublicUrlRefusedError("This address is not fetched.");
+  if (refusedHostnames.test(hostname)) throw withHoldCode(new PublicUrlRefusedError("This address is not fetched."), "PRIVATE_ADDRESS");
   const family = isIP(hostname);
   const addresses = family ? [{ address: hostname, family }] : await resolver(hostname);
-  if (!addresses.length || addresses.some(entry => !allowAddress(entry.address))) throw new PublicUrlRefusedError("Private and local addresses are not fetched.");
+  if (!addresses.length || addresses.some(entry => !allowAddress(entry.address))) throw withHoldCode(new PublicUrlRefusedError("Private and local addresses are not fetched."), "PRIVATE_ADDRESS");
   return addresses[0]!;
 }
+
+/** A socket lookup that answers only the address publicTarget checked. */
+export const pinnedLookup = (target: { address: string; family: number }): LookupFunction => (_hostname, options, callback) => options.all
+  ? (callback as unknown as (error: null, addresses: Array<{ address: string; family: number }>) => void)(null, [target])
+  : callback(null, target.address, target.family);
 
 /** GET a URL whose every hop resolves only to public addresses; the connection is pinned to the checked address. */
 export async function fetchPublicUrl(input: string, options: PublicUrlFetchOptions): Promise<PublicUrlResponse> {
@@ -70,12 +77,12 @@ export async function fetchPublicUrl(input: string, options: PublicUrlFetchOptio
   const chain: Array<{ url: string; status: number; setCookie: boolean }> = [];
   for (let hop = 0; ; hop += 1) {
     const target = await publicTarget(url, resolver, allowAddress);
-    const response = await new Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+    const response = await new Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer; truncated?: boolean }>((resolve, refuse) => {
+      // Node reports an expired signal as AbortError or "aborted"; signal.reason is the TimeoutError itself.
+      const reject = (error: Error) => refuse(signal.aborted ? signal.reason : error);
       const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
         method: "GET", signal, headers: options.headers, family: target.family,
-        lookup: (_hostname, lookupOptions, callback) => (lookupOptions as { all?: boolean }).all
-          ? (callback as unknown as (error: null, addresses: Array<{ address: string; family: number }>) => void)(null, [target])
-          : callback(null, target.address, target.family)
+        lookup: pinnedLookup(target)
       }, incoming => {
         const status = incoming.statusCode ?? 0;
         if (status >= 300 && status < 400 && incoming.headers.location) {
@@ -89,13 +96,14 @@ export async function fetchPublicUrl(input: string, options: PublicUrlFetchOptio
         const source = decoder ? incoming.pipe(decoder) : incoming;
         const chunks: Buffer[] = [];
         let size = 0;
+        let truncated: boolean | undefined;
         source.on("data", (chunk: Buffer) => {
-          // shortcut: a page larger than maxBytes is cut, not refused; previews read only its head.
-          if (size + chunk.length >= maxBytes) { chunks.push(chunk.subarray(0, maxBytes - size)); size = maxBytes; incoming.destroy(); decoder?.destroy(); finish(); return; }
+          // shortcut: a page larger than maxBytes is cut, not refused, and says so (truncated); previews read only its head.
+          if (size + chunk.length > maxBytes) { chunks.push(chunk.subarray(0, maxBytes - size)); truncated = true; incoming.destroy(); decoder?.destroy(); finish(); return; }
           chunks.push(chunk); size += chunk.length;
         });
         let done = false;
-        const finish = () => { if (!done) { done = true; resolve({ status, headers: incoming.headers, body: Buffer.concat(chunks) }); } };
+        const finish = () => { if (!done) { done = true; resolve({ status, headers: incoming.headers, body: Buffer.concat(chunks), truncated }); } };
         source.on("end", finish);
         incoming.on("error", error => done ? undefined : reject(error));
         decoder?.on("error", error => done ? undefined : reject(error));
@@ -110,6 +118,6 @@ export async function fetchPublicUrl(input: string, options: PublicUrlFetchOptio
       if (chain.some((entry) => entry.url === url.toString()) || hop >= (options.maxRedirects ?? 5)) throw new PublicUrlRedirectError(chain, url.toString());
       continue;
     }
-    return { url: url.toString(), status: response.status, ok: response.status >= 200 && response.status < 300, headers: response.headers, text: response.body.toString("utf8"), body: response.body };
+    return { url: url.toString(), status: response.status, ok: response.status >= 200 && response.status < 300, headers: response.headers, text: response.body.toString("utf8"), body: response.body, truncated: response.truncated };
   }
 }

@@ -105,7 +105,7 @@ export function registerMarketingCopilotAgentRoutes(app: FastifyInstance, servic
   const askFields = { ask: z.string().trim().min(1).max(300).optional(), options: z.array(z.string().trim().min(1).max(80)).min(2).max(6).optional(), recommended: z.string().trim().min(1).max(80).optional(), ...needsYouAboutWhy };
   handle("post", "report", async ({ owner, pane }, request) => {
     const given = parseBody(z.object({
-      eventId: marketingEventIdSchema, outcome: z.enum(["drafted", "needs_user", "skipped", "done"]), summary: z.string().trim().min(1).max(1000), memoryIds: z.array(marketingMemoryIdSchema).max(20).default([]), ...askFields
+      eventId: marketingEventIdSchema, outcome: z.enum(["drafted", "needs_user", "skipped", "done"]), summary: z.string().trim().min(1).max(1000), memoryIds: z.array(marketingMemoryIdSchema).default([]), ...askFields
     }).strict(), request.body ?? {});
     // Operator 12/12 (stage 6): the ask that becomes a card says what it is about and why it needs the operator.
     const input = statedAsk("MARKETING_COPILOT", given, given.outcome === "needs_user" ? given.ask : undefined, given.summary);

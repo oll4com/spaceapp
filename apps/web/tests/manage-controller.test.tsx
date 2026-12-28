@@ -21,7 +21,7 @@ function context(overrides: Partial<ManageControllerContext> = {}): ManageContro
   return { role: "ADMIN", onReadiness: vi.fn(), onEnvironment: vi.fn(), ...overrides };
 }
 
-const commandContext = { isCodexEnabled: true, anyCliEnabled: true, reclaimMemory: vi.fn(), openSystemAnalytics: vi.fn() };
+const commandContext = { isCodexEnabled: true, anyCliEnabled: true, reclaimMemory: vi.fn() };
 
 describe("useManageController", () => {
   beforeEach(() => {
@@ -133,21 +133,18 @@ describe("useManageController", () => {
     expect(commands.map((command) => command.id)).toEqual([
       "user-management", "setup-connections", "publish-space-release", "restart-server", "restart-all-cli-runtimes",
       "space-cli-maintenance", "codex-lb-speed-control", "cli-session-cleanup", "codex-history-purge",
-      "reclaim-safe-memory", "system-analytics", "system-services", "cli-update-all"
+      "reclaim-safe-memory", "system-services", "cli-update-all"
     ]);
     const byId = new Map(commands.map((command) => [command.id, command]));
     expect(byId.get("codex-lb-speed-control")).toMatchObject({ disabled: true, title: "Enable Codex in Settings", description: "OFF · Enable Codex in Settings." });
     expect(byId.get("cli-session-cleanup")).toMatchObject({ disabled: true, title: "Enable a CLI in Settings" });
 
     const reclaimMemory = vi.fn();
-    const openSystemAnalytics = vi.fn();
-    const live = result.current.buildCommands({ ...commandContext, reclaimMemory, openSystemAnalytics });
+    const live = result.current.buildCommands({ ...commandContext, reclaimMemory });
     const anchor = document.createElement("button");
     result.current.serverActionsButtonRef.current = anchor;
     live.find((command) => command.id === "reclaim-safe-memory")!.onSelect();
-    live.find((command) => command.id === "system-analytics")!.onSelect();
     expect(reclaimMemory).toHaveBeenCalledWith(anchor);
-    expect(openSystemAnalytics).toHaveBeenCalledTimes(1);
 
     const manageEvents: Array<string | undefined> = [];
     const listener = (event: Event) => manageEvents.push((event as CustomEvent<{ action?: string }>).detail.action);

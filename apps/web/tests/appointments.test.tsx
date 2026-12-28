@@ -8,6 +8,7 @@ import { NotificationSettingsCard, parseLeadTimes } from "../src/features/notifi
 import { NousAppointments, searchAppointments } from "../src/features/nous/NousAppointments.js";
 import { applyServerDateTimeSettings, DATE_TIME_SETTINGS_STORAGE_KEY } from "../src/features/date-time-settings/date-time-settings.js";
 import { NOUS_FOCUS_EVENT } from "../src/features/nous-focus/nous-focus-events.js";
+import { NOUS_COMPOSE_EVENT } from "../src/features/nous/nous-done-events.js";
 import { announceAgentLanguage, announceUiLanguage } from "../src/features/ui-language/ui-language.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
@@ -85,8 +86,8 @@ it("lists upcoming appointments by day with their link and source, shows past on
   fireEvent.change(within(form).getByLabelText("Starts time"), { target: { value: "12:00" } });
   // The notes start with the sections the server requires (nous_msg:a6016259).
   const notesBox = within(form).getByLabelText("Notes") as HTMLTextAreaElement;
-  expect(notesBox.value).toBe("WHAT IT IS: \nTIME: \nHOW TO JOIN: \nWHY IT MATTERS: \nWHAT YOU NEED: \nSOURCE: ");
-  const filled = "WHAT IT IS: WIM quick chat\nHOW TO JOIN: Teams, no sign-in\nWHY IT MATTERS: stage 1\nWHAT YOU NEED: CV\nSOURCE: mail";
+  expect(notesBox.value).toBe("WHAT IT IS: \nTIME: \nHOW TO JOIN: \nACCOUNT: \nWHY IT MATTERS: \nWHAT YOU NEED: \nSOURCE: ");
+  const filled = "WHAT IT IS: WIM quick chat\nHOW TO JOIN: Teams\nACCOUNT: no sign-in\nWHY IT MATTERS: stage 1\nWHAT YOU NEED: CV\nSOURCE: mail";
   fireEvent.change(notesBox, { target: { value: filled } });
   fireEvent.click(within(form).getByRole("button", { name: "Add" }));
   await waitFor(() => expect(calls.find((call) => call.method === "POST")?.body).toEqual({ title: "WIM Engineering quick chat", startsAt: "2026-11-04T05:00:00.000Z",
@@ -242,6 +243,14 @@ it("expands a row of Nous's card in place and marks it Completed there without o
   expect(detail.textContent).toContain("Call · Mon, 09/11/2026 21:30–22:00 (Asia/Bangkok)");
   expect(detail.textContent).toContain("Allow a few minutes to check the meeting link and microphone.");
   expect(within(detail).getByRole("link", { name: "https://teams.microsoft.com/meet/346?p=abc" }).getAttribute("href")).toBe("https://teams.microsoft.com/meet/346?p=abc");
+  // Operator 14/12: Send to Nous writes the appointment's id into Nous's field and sends nothing.
+  const composed: string[] = [];
+  const compose = (event: Event) => composed.push((event as CustomEvent<string>).detail);
+  window.addEventListener(NOUS_COMPOSE_EVENT, compose);
+  fireEvent.click(within(detail).getByRole("button", { name: "Send IP Fabric Teams call to Nous" }));
+  window.removeEventListener(NOUS_COMPOSE_EVENT, compose);
+  expect(composed).toEqual(["About appointment appointment:2026-11-09T14:30:00.000Z «IP Fabric Teams call»: "]);
+  expect(calls.some((call) => call.method !== "GET")).toBe(false);
   fireEvent.click(within(detail).getByRole("button", { name: "Mark IP Fabric Teams call completed" }));
   await waitFor(() => expect(calls.find((call) => call.method === "PATCH")).toMatchObject({ url: "/api/appointments/appointment%3A2026-11-09T14%3A30%3A00.000Z", body: { status: "DONE" } }));
   expect(focus).not.toHaveBeenCalled();
@@ -512,8 +521,8 @@ it("opens an appointment's whole record from its row: every section, its links, 
     fireEvent.click(await screen.findByRole("button", { name: "Future Health workshop: open details" }));
     const record = screen.getByRole("article", { name: "Future Health workshop: details" });
     expect(within(record).getByText(/17:00–?\s*\(Asia\/Bangkok\) · 14:00 Asia\/Dubai/)).toBeTruthy();
-    expect([...record.querySelectorAll("dt")].map((item) => item.textContent)).toEqual(["ΤΙ ΕΙΝΑΙ", "ΩΡΑ", "ΕΙΣΟΔΟΣ", "ΓΙΑΤΙ ΑΞΙΖΕΙ", "ΤΙ ΧΡΕΙΑΖΕΣΑΙ", "ΠΗΓΗ", "PREP FILE"]);
-    expect(within(record).getByText(/Λογαριασμός: lab@example.invalid/)).toBeTruthy();
+    expect([...record.querySelectorAll("dt")].map((item) => item.textContent)).toEqual(["ΤΙ ΕΙΝΑΙ", "ΩΡΑ", "ΕΙΣΟΔΟΣ", "Λογαριασμός", "ΓΙΑΤΙ ΑΞΙΖΕΙ", "ΤΙ ΧΡΕΙΑΖΕΣΑΙ", "ΠΗΓΗ", "PREP FILE"]);
+    expect(within(record).getByText(/lab@example.invalid/)).toBeTruthy();
     const links = within(record).getAllByRole("link", { name: "https://hack2skill.com/event/futurehealthchallenge/dashboard/interactions" });
     expect(links.length).toBeGreaterThan(1);
     expect(links.every((link) => link.getAttribute("target") === "_blank")).toBe(true);

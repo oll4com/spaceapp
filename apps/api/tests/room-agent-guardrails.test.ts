@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { classifyPaneApproval } from "../src/room-agent-guardrails.js";
-import { roomApprovalPromptCue, roomPromptFingerprint } from "../src/room-terminal-screen.js";
+import { classifyNousPrompt } from "../src/nous/guardrails.js";
+import { classifyPaneApproval } from "../src/cli-adapters/approval.js";
+import { roomApprovalPromptCue, roomPromptFingerprint } from "../src/cli-adapters/screen.js";
 
 const prompt = (body: string) => `${body}\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No`;
 
@@ -19,6 +20,8 @@ describe("Room Agent approval guardrails", () => {
     ["Edit /opt/spaceapp/scripts/space-progress.mjs", "PROTECTED", "live Space checkout"],
     ["Bash: node /opt/spaceapp/scripts/space-progress.mjs done \"x\"; sed -i s/a/b/ /opt/spaceapp/apps/api/src/app.ts", "PROTECTED", "live Space checkout"],
     ["Bash: bash /opt/spaceapp/scripts/space-plan-ops.sh complete clipboard:abc", "PROTECTED", "live Space checkout"],
+    ["Bash: /opt/spaceapp/bin/space-memory-save --title x; cp patch.ts /opt/spaceapp/apps/api/src/app.ts", "PROTECTED", "live Space checkout"],
+    ["Bash: node /opt/spaceapp/scripts/space-admin-action.mjs promote-stable", "PROTECTED", "live Space checkout"],
     ["Bash: node -e \"import { signRelease } from '/opt/spaceapp/scripts/space-app-studio-build.mjs'\"", "PROTECTED", "live Space checkout"],
     ["Bash: sudo systemctl restart codex-pane-host.service", "PROTECTED", "host service restart"],
     ["Bash: rm -rf build", "DESTRUCTIVE", "recursive delete"],
@@ -29,6 +32,18 @@ describe("Room Agent approval guardrails", () => {
     const verdict = classifyPaneApproval(prompt(body));
     expect(verdict.level).toBe(level);
     expect(verdict.reasons).toContain(reason);
+  });
+
+  it("Nous 18/12 Zoe: an Ask picker's own option is checked on its question, not on git commands run above it", () => {
+    const history = "• Ran git checkout -- apps/web/x.ts && git rebase dev\n  └ done\n• Ran git reset --hard origin/dev\n\n";
+    const picker = `${history}  Ask · Codex picker: τι να κάνω με το CONFLICT;\n\n› 1. ψάξε τη ρίζα\n  2. ημερήσιος κατάλογος\n  3. στείλε στον Dana\n`;
+    expect(classifyPaneApproval(picker, "1")).toEqual({ level: "SAFE", reasons: [] });
+    expect(classifyNousPrompt(picker, undefined, "2")).toBeNull();
+    // The prompt itself still counts: a destructive option, an approval of the command above, a yes, or no answer at all.
+    expect(classifyPaneApproval(picker.replace("ψάξε τη ρίζα", "git reset --hard και ξανά"), "1").level).toBe("DESTRUCTIVE");
+    expect(classifyPaneApproval(`${history}Would you like to run the following command?\n\n  $ git reset --hard\n\n› 1. Yes, proceed\n  2. Run something else`, "2").level).toBe("DESTRUCTIVE");
+    expect(classifyPaneApproval(`${history}  Συνέχεια;\n\n› 1. Yes\n  2. Όχι`, "1").level).toBe("DESTRUCTIVE");
+    expect(classifyPaneApproval(picker).level).toBe("DESTRUCTIVE");
   });
 
   it("queue 2/12: an idle pane's finished report naming Agent Files in prose is no prompt; a tool run or a question about them is", () => {
@@ -88,6 +103,11 @@ describe("Room Agent approval guardrails", () => {
     // Jack 23/11 14:20: the screen cut the command's start, then cd'd into the agent workspace.
     "…/opt/spaceapp/scripts/space-progress.mjs started \"UnboxExpert: regions\" >/dev/null 2>&1; cd /var/lib/spaceapp-user/agent-workspace",
     "Bash: [ \"$new\" != \"$cur\" ] && bash /opt/spaceapp/scripts/space-plan-ops.sh step clipboard:kTV3y2lwO-99 9 COMPLETED",
+    // 13/12 Bob (engproj:WcKqrCAp-Kwo): the memory save and Engineer report on his screen held Nous's answer "A" as a live-checkout change.
+    "Bash: /opt/spaceapp/bin/space-memory-save --title \"Nous Android 0.7.1\" --tags \"nous-app\" --body \"fix ready\"",
+    "Bash: /opt/spaceapp/bin/space-memory-recall \"nous app wireguard\" 2>&1 | head -60",
+    "Bash: node /opt/spaceapp/scripts/space-engineer-copilot-mcp.mjs call space_engineer_ask '{\"question\":\"RELEASE?\"}'",
+    "Bash: node /opt/spaceapp/scripts/space-admin-action.mjs db-query 'SELECT id FROM panes'",
     "Ready to code? Here is the plan: add a pane strip to the dock. Would you like to proceed?"
   ])("lets the Room Agent decide %s", (body) => {
     expect(classifyPaneApproval(prompt(body))).toEqual({ level: "SAFE", reasons: [] });

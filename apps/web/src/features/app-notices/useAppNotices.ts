@@ -7,6 +7,7 @@ import { settlePairAfterStepUp } from "../auth/mobile-pair-resume.js";
 import { runStepUpResume, takeStepUpResume } from "../auth/step-up-resume.js";
 import { STEP_UP_MAIL_KEY } from "../auth/StepUpConfirm.js";
 import { api } from "../../api.js";
+import { plainError } from "../../runtime/SpaceRuntime.js";
 import { takePasswordStepUp } from "../settings/LoginPasswordSettingsCard.js";
 import { openSettingsSection } from "../settings/settings-section-request.js";
 
@@ -112,7 +113,7 @@ export function useAppNotices(): AppNotices {
     void Promise.resolve().then(() => api.stepUpWithMail(token)).then(() => {
       try { window.localStorage.setItem(STEP_UP_MAIL_KEY, String(Date.now())); } catch { /* storage off: the asking tab checks again on focus */ }
       setAccountNotice("Confirmed it is you for 5 minutes. Go back to the tab where you asked: it continues there.");
-    }, (failure: unknown) => setAccountError(failure instanceof Error ? failure.message.replace(/^[A-Z_]+: /, "") : "That link did not work."));
+    }, (failure: unknown) => setAccountError(plainError(failure, "That link did not work.")));
   }, []);
 
   useEffect(() => {

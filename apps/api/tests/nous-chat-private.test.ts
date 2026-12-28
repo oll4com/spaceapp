@@ -14,7 +14,7 @@ describe("Nous and Chat panes", () => {
     const nous = createNousTools({ rooms: async () => [alpha], listPanes: async () => [chat], roomTool } as unknown as NousToolDeps);
     for (const [tool, args] of [["space_read_pane", { room: "Alpha", pane: "Andy" }], ["space_send_to_pane", { room: "Alpha", panes: ["Andy"], text: "hello there" }],
       ["space_answer_pane", { room: "Alpha", pane: "Andy", answer: "yes" }]] as const) {
-      expect(await nous.execute(tool, args, ctx)).toMatchObject({ ok: false, result: expect.stringContaining("private from Nous") });
+      expect(await nous.execute(tool, args, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("private from Nous") });
     }
     expect(roomTool).not.toHaveBeenCalled();
   });

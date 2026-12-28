@@ -21,6 +21,9 @@ import type {
 } from "@space/contracts";
 import { PostgresSpaceStore } from "@space/db";
 import { createBrowserSessionManager } from "./browser-sessions.js";
+import { untilSchemaReady } from "./browser-host-schema-wait.js";
+import { runAdbFill } from "./vault/adb-fill.js";
+import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroker } from "./vault/broker-client.js";
 import { getApiConfig } from "./config.js";
 
 const config = getApiConfig(process.env);
@@ -36,10 +39,12 @@ const store = PostgresSpaceStore.fromConnectionString(config.databaseUrl, {
   tolerantPaneRows: true
 });
 const manager = createBrowserSessionManager({ store, config });
+// H2 Option A: the device fill talks to the broker over the Browser Host's own socket, like the sealed browser fill.
+const adbBroker = sealedFillBroker(createSocketVaultBroker(VAULT_BROKER_HOST_SOCKET_PATH));
 const startedAt = new Date().toISOString();
 // Read once at start: a deploy moves HEAD under a running host, and /readyz must show the commit it actually runs.
 const buildCommit = readBrowserHostBuildCommit();
-const captureRecovery = await manager.recoverCaptureJobs?.();
+const captureRecovery = await untilSchemaReady(async () => manager.recoverCaptureJobs?.());
 if (captureRecovery && (captureRecovery.failedSegments > 0 || captureRecovery.requeuedJobs.length > 0)) {
   process.stderr.write(`Browser Host capture recovery: ${JSON.stringify(captureRecovery)}\n`);
 }
@@ -65,7 +70,7 @@ const handler: BrowserHostRequestHandler = {
     };
   },
   async request(method, params) {
-    switch (method) {
+    switch (method as string) {
       case "startOrRestore":
         return manager.startOrRestore(params.input as unknown as BrowserHostStartInput, params.context as BrowserHostActorContext | undefined);
       case "getActive":
@@ -142,6 +147,8 @@ const handler: BrowserHostRequestHandler = {
       case "passkey":
         return manager.passkey?.(params.pane as Pane, params.input as never) ?? unavailable(method);
       case "vaultFill":
+        // A fill into the Android lab device (operator 15/12) needs no pane browser.
+        if ((params.request as { mode?: unknown } | null)?.mode === "ADB") return runAdbFill(adbBroker, params.request);
         return manager.vaultFill?.(params.pane as Pane, params.request, String(params.traceId ?? "")) ?? unavailable(method);
       case "adoptPaneGoogleProfile": {
         const source = params.source as { ownerUserId?: unknown; roomId?: unknown; paneId?: unknown; profileKey?: unknown; accountId?: unknown } | undefined;
@@ -158,6 +165,14 @@ const handler: BrowserHostRequestHandler = {
         if (typeof identity?.ownerUserId !== "string" || typeof identity.accountId !== "string") throw new BrowserHostError("BROWSER_HOST_BAD_REQUEST", "Google account identity is invalid.");
         return manager.checkGoogleAccount?.({ ownerUserId: identity.ownerUserId, accountId: identity.accountId }, params.launch === true, params.context as BrowserHostActorContext | undefined) ?? unavailable(method);
       }
+      case "verifyStart":
+        return manager.verifyStart?.(params.input as Parameters<NonNullable<typeof manager.verifyStart>>[0], params.context as BrowserHostActorContext | undefined) ?? unavailable(method);
+      case "verifyStatus":
+        return manager.verifyStatus?.(String(params.sessionId)) ?? unavailable(method);
+      case "verifyInput":
+        return manager.verifyInput?.(String(params.sessionId), params.input as BrowserHostRuntimeInput, String(params.traceId), params.context as BrowserHostActorContext | undefined) ?? unavailable(method);
+      case "verifyStop":
+        return manager.verifyStop?.(String(params.sessionId), params.traceId === undefined ? undefined : String(params.traceId), params.context as BrowserHostActorContext | undefined) ?? unavailable(method);
     }
   },
   async startFrameStream(params, onFrame) {

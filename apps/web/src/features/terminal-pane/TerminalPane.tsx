@@ -1,3 +1,5 @@
+import { createFullscreenCodexTail } from "./fullscreen-codex-tail.js";
+import { registerFullscreenPaint } from "./fullscreen-buffered-paint.js";
 import { useManagedPlanExecution } from "./use-managed-plan-execution.js";
 import { LocalCliComposer } from "./LocalCliComposer.js";
 import { routePaneModelSwitch, routePanePlanSelection, usesManagedPlanExecution, startsManagedPlan, isFinishedExecution, type ManagedStageScope } from "./managed-plan-client.js";
@@ -5,20 +7,25 @@ import { holdTerminalReconnectFrame } from "./terminal-reconnect-frame.js";
 import {
   nextTerminalControlReplayBudget,
   terminalControlDenialReplay,
+  terminalControlDenialReplayWindowMs,
   type RecordedTerminalControlMutation,
   type TerminalControlReplayBudget
 } from "./terminal-control-recovery.js";
 import { formatPlanAttachment } from "./plan-attachment.js";
 import { loadCliPhotoHistory, type TerminalUploadPreview } from "./cli-photo-history.js";
-import { claudeFooterLines, claudeFooterModeLabel, cliBuildModeState, returnCliToBuildMode, type ClaudeFooterModeLabel } from "./cli-build-mode.js";
-import { claudeBackgroundAgentRunning } from "./claude-agent-panel.js";
+import { cliBuildModeState, cycleCliToPlanMode, returnCliToBuildMode } from "../../cli-adapters/cli-build-mode.js";
+import { claudeBackgroundAgentRunning } from "../../cli-adapters/claude-agent-panel.js";
+import {
+  CLAUDE_CLI_RUNTIME_ID, CLIPBOARD_FAILURE_OUTPUT_PATTERN, VIDEO_FILE_EXTENSION_PATTERN, claudePermissionMode, cliChangedBeforeShortcut,
+  cliPaneTitle, extractTerminalScreenWorkingTimeMs, isRetryableCliReconnectError, isTerminalScreenRunningText, type ClaudePermissionMode
+} from "../../cli-adapters/terminal-screen.js";
 import type { TerminalActionAvailability } from "./terminal-action-availability.js";
 import { submitCliShortcut } from "./submit-cli-shortcut.js";
 import { CliShortcutsMenu, cliTranscriptCommand } from "./CliShortcutsMenu.js";
 import { CliPlansMenu } from "./CliPlansMenu.js";
 import { shouldPreserveForSnipTool } from "../snip-tool/snip-guard.js";
-import { cliShortcutCommandsForRuntime, resolveCliModeShortcut, OSK_CLI_COMMANDS, OSK_ESC_COMMAND, OSK_ENTER_COMMAND, type OskCliCommand } from "../osk-keyboard/cli-shortcuts.js";
-import { ArrowUp, BrainCircuit, ChevronLeft, ChevronRight, Clipboard, Copy, File as FileIcon, Github, Hash, Images, Keyboard, Loader2, Maximize2, NotebookPen, Square, Terminal as TerminalIcon, Trash2, X } from "../ui-theme/app-icons.js";
+import { cliShortcutCommandsForRuntime, nativeCliCommand, resolveCliModeShortcut, OSK_CLI_COMMANDS, OSK_ESC_COMMAND, OSK_ENTER_COMMAND, type OskCliCommand } from "../osk-keyboard/cli-shortcuts.js";
+import { ArrowUp, ChevronLeft, ChevronRight, Clipboard, Copy, File as FileIcon, Github, Hash, Images, Keyboard, Loader2, Maximize2, NotebookPen, Square, Terminal as TerminalIcon, Trash2, X } from "../ui-theme/app-icons.js";
 import { useTouchContextMenu } from "../ui-theme/use-touch-context-menu.js";
 import { detectKeyboardLayoutMismatch, toggleKeyboardLayout, type LayoutMismatchDetection } from "../agent-pane/greek-layout-converter.js";
 import { createTerminalResizeTrace } from "./terminal-resize-trace.js";
@@ -27,7 +34,8 @@ import {
   isComposerLayoutIconVisible,
   isComposerSuggestionBarVisible,
   playLayoutSuggestionBeep,
-  useKeyboardAutocorrectSettings
+  useKeyboardAutocorrectSettings,
+  isLayoutDirectionEnabled
 } from "../keyboard-autocorrect/keyboard-autocorrect-settings.js";
 import { PromptVariableAutocomplete } from "../prompt-variables/PromptVariableAutocomplete.js";
 import { PromptVariablesMenu } from "../prompt-variables/PromptVariablesMenu.js";
@@ -47,7 +55,7 @@ import { CliAccountPicker } from "../cli-accounts/CliAccountPicker.js";
 import { CodexAccountPicker } from "../cli-accounts/CodexAccountPicker.js";
 import { cliAccountProfileForPane, lateListAccountProfileId, NEW_PANE_WINDOW_MS } from "../cli-accounts/cli-account-default.js";
 import { hasCliAccountProfiles, readLastCliAccountProfileId, readLastCodexModel, takeNewPaneAccount, writeLastCliAccountProfileId, writeLastCodexModel } from "../cli-accounts/cli-account-memory.js";
-import { CODEX_AZURE_PROFILE_ID, CODEX_GATEWAY_PROFILE_ID } from "../cli-accounts/cli-account-availability.js";
+import { CODEX_AZURE_PROFILE_ID, CODEX_GATEWAY_PROFILE_ID, codexModelProvider, isCodexPinnedProfileId } from "../cli-accounts/cli-account-availability.js";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { IDisposable, Terminal as XtermTerminal } from "@xterm/xterm";
@@ -91,6 +99,7 @@ import {
   isNonMutatingTerminalProtocolResponse,
   type TerminalInputSegment
 } from "./terminal-input-tokenizer.js";
+import { CliLoginAlert } from "./CliLoginAlert.js";
 import { createOsc52ClipboardScanner } from "./terminal-osc52-clipboard.js";
 import {
   createTerminalOutputCoordinator,
@@ -104,7 +113,7 @@ import {
   shouldParkHiddenWarmSocket,
   shouldRefreshModelSettingsFromOutput
 } from "./hidden-warm-socket.js";
-import { DEMO_LOCAL_REPLY, getSpaceRuntime, getSpaceRuntimeKind, terminalGateway, type PlatformGateway } from "../../runtime/SpaceRuntime.js";
+import { DEMO_LOCAL_REPLY, getSpaceRuntime, getSpaceRuntimeKind, pinDialog, terminalGateway, type PlatformGateway } from "../../runtime/SpaceRuntime.js";
 import { DEFAULT_CLI_IMAGE_PREVIEW_LIMIT, normalizeCliImagePreviewLimit } from "../../cli-upload-settings.js";
 import { isCliRuntimeTerminalLaunchable } from "../../cli-runtime-presentation.js";
 import { recordLifecycleDebugEvent } from "../../lifecycle-debug.js";
@@ -145,12 +154,13 @@ import {
   extractTranscriptLines,
   seedTerminalPreviewLines,
   appendTerminalPreviewChunk
-} from "./terminal-preview-service.js";
+} from "../../cli-adapters/terminal-preview-service.js";
 
 export { isNonMutatingTerminalProtocolResponse };
 
-import { reasoningEffortBadge, reasoningEffortLabel } from "../codex-model-picker/reasoning-effort.js";
+import { ModelCatalogDisclosure } from "../codex-model-picker/ModelCatalogDisclosure.js";
 import { AgentFileLinkLayer, AgentFileLinkStore } from "./AgentFileLinks.js";
+import { CLI_PANE_STATUS_FALLBACK_POLL_MS, startPaneStatusPoll } from "./cli-pane-status-poll.js";
 
 const LazyCodexModelPicker = lazy(() =>
   import("../codex-model-picker/CodexModelPicker.js").then((module) => ({ default: module.CodexModelPicker }))
@@ -372,7 +382,6 @@ export interface TerminalSessionMetadata {
 
 const DEFAULT_CLI_RUNTIME_ID = "cli:codex";
 const ROOT_CLI_RUNTIME_ID = "cli:root";
-const CLAUDE_CLI_RUNTIME_ID = "cli:claude";
 const OPENCODE_CLI_RUNTIME_ID = "cli:opencode";
 const GEMINI_CLI_RUNTIME_ID = "cli:gemini";
 const isCliModelSettingsRuntime = (runtimeId: string | null | undefined): boolean =>
@@ -401,8 +410,6 @@ const WAKE_REVISIT_RECHECK_MS = 60_000;
 const CLAUDE_STOP_BACKGROUND_AGENTS_SEQUENCE = "\u0018\u000b";
 const BACKGROUND_AGENT_STOP_CONFIRM_GAP_MS = 500;
 const BACKGROUND_AGENT_STOP_LABEL = "Stop background agents (click twice)";
-const CLIPBOARD_FAILURE_OUTPUT_PATTERN =
-  /Failed to paste image:|clipboard unavailable: Unknown error while interacting with the clipboard:|X11 server connection timed out because it was unreachable/i;
 const CLIPBOARD_FAILURE_REPORT_WINDOW_MS = 20_000;
 const CLIPBOARD_FAILURE_SUPPRESS_AFTER_UPLOAD_MS = 10_000;
 const CLIPBOARD_STALL_TIMEOUT_MS = 3_500;
@@ -416,6 +423,7 @@ const CLI_RECONNECT_DELAYS_MS = [250, 1000, 2000, 5000, 10000] as const;
 const CLI_RECONNECT_JITTER_MS = 100;
 const CLI_TURN_ACTIVITY_POLL_MS = 900;
 const CLI_FALLBACK_RUN_IDLE_MS = 8_000;
+const CLI_FALLBACK_RUN_CONFIRM_MS = 1_000;
 const CLI_MODEL_SETTINGS_REFRESH_DELAY_MS = 400;
 // A fresh OpenCode pane can take a few seconds before the CLI's own model is
 // readable (native footer / runtime server); keep re-reading long enough that
@@ -818,41 +826,6 @@ function cliControlDenialTelemetryReason(code: string): CliTerminalClientEventIn
   return "UNKNOWN";
 }
 
-export function isRetryableCliReconnectError(error: unknown): boolean {
-  if (error instanceof SpaceApiError) {
-    return (
-      error.status === 0 ||
-      error.status === 429 ||
-      error.status >= 500 ||
-      error.code === "REQUEST_TIMEOUT" ||
-      error.code === "UPSTREAM_UNAVAILABLE" ||
-      error.code === "CLI_SOCKET_ERROR"
-    );
-  }
-  if (error instanceof TypeError) return true;
-  if (typeof DOMException !== "undefined" && error instanceof DOMException) {
-    return error.name === "AbortError" || error.name === "TimeoutError" || error.name === "NetworkError";
-  }
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    return (
-      msg.includes("fetch") ||
-      msg.includes("network") ||
-      msg.includes("timeout") ||
-      msg.includes("timed out") ||
-      msg.includes("upstream") ||
-      msg.includes("502") ||
-      msg.includes("503") ||
-      msg.includes("504") ||
-      msg.includes("econnrefused") ||
-      msg.includes("econnreset") ||
-      msg.includes("epipe") ||
-      msg.includes("html error page")
-    );
-  }
-  return false;
-}
-
 export function buildTerminalCliSessionRequest(
   pane: Pick<Pane, "reasoningEffort" | "cwd">,
   runtimeId: string,
@@ -911,14 +884,12 @@ export function createTerminalReconnectCoordinator() {
       const flight = Promise.race([
         request(),
         new Promise<never>((_, reject) => {
-          flightTimeout = setTimeout(() => {
-            reject(
-              new SpaceApiError("Terminal session request flight timed out", {
-                code: "REQUEST_TIMEOUT",
-                status: 0
-              })
-            );
-          }, 10_000);
+          const arm = () => { flightTimeout = setTimeout(expire, 10_000); };
+          // Typing the protection PIN is not a hung request: timing out would start again and ask a second time.
+          const expire = () => pinDialog.open ? void pinDialog.open.then(arm, arm) : reject(
+            new SpaceApiError("Terminal session request flight timed out", { code: "REQUEST_TIMEOUT", status: 0 })
+          );
+          arm();
         })
       ]).finally(() => {
         if (flightTimeout !== null) clearTimeout(flightTimeout);
@@ -1077,7 +1048,6 @@ function readStoredCliDebugMode(): boolean {
 }
 
 const SUPPORTED_CLIPBOARD_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-const VIDEO_FILE_EXTENSION_PATTERN = /\.(?:avi|m4v|mkv|mov|mp4|mpeg|mpg|ogv|webm)$/i;
 
 function imageExtension(mimeType: string): string {
   if (mimeType === "image/jpeg") return "jpg";
@@ -1521,131 +1491,11 @@ function terminalCurrentScreenText(terminal: XtermTerminal): string {
   return terminalBufferText(buffer, firstLine, lastLine);
 }
 
-// Claude Code status: a spinner line "✻ Razzmatazzing… (12s · thinking with xhigh effort)" while a turn
-// runs, and a permission footer that gains "esc to interrupt" (truncated to "esc to …" or "esc t…" in narrow panes).
-// Finished turns read "✻ Baked for 35s · done 10:01 AM", which must not count as running.
-const CLAUDE_SPINNER_LINE_PATTERN = /^\s*[✢✳✶✻✽*·]\s+[A-Z][\w-]*…(?:\s+\(\s*((?:\d+h\s*)?(?:\d+m\s*)?\d+s)\b[^\n]*)?\s*$/m;
-const CLAUDE_FOOTER_LINE_PATTERN = /\(shift\+tab to cycle\)|\? for shortcuts|← for agents/i;
-const CLAUDE_FOOTER_INTERRUPT_PATTERN = /esc t(?:o(?: (?:interrupt|…)|…)|…)/i;
-
-function claudeScreenRunningState(screenText: string): boolean | null {
-  if (CLAUDE_SPINNER_LINE_PATTERN.test(screenText)) return true;
-  // The background agent panel sits below the footer and can push it out of the last lines.
-  const footer = claudeFooterLines(screenText).slice(-4);
-  if (!footer.some((line) => CLAUDE_FOOTER_LINE_PATTERN.test(line) || claudeFooterModeLabel(line))) return null;
-  return footer.some((line) => CLAUDE_FOOTER_INTERRUPT_PATTERN.test(line));
-}
-
 // The bottom of the screen holds the CLI's input box. TUIs wrap it with real line breaks, so
 // labels are matched with whitespace removed.
 function visibleTerminalPromptText(terminal: XtermTerminal | null): string {
   if (!terminal) return "";
   return terminalCurrentScreenText(terminal).split("\n").slice(-12).join("").replace(/\s+/g, "");
-}
-
-export function isTerminalScreenRunningText(screenText: string, runtimeId?: string | null): boolean {
-  if (!screenText) return false;
-  if (runtimeId === CLAUDE_CLI_RUNTIME_ID) {
-    const claudeRunning = claudeScreenRunningState(screenText);
-    if (claudeRunning !== null) return claudeRunning;
-  }
-  const hasIdlePrompt = /(?:ask (?:codex|opencode|gemini|claude)?(?:\s+to do)?\s+anything|ask anything|send a message)/i.test(screenText);
-  if (hasIdlePrompt) return false;
-  const cleanScreen = screenText.replace(/waiting for background terminal[^\n]*(?:esc(?:ape)? to interrupt|\/ps to view|\/stop to close)[^\n]*/gi, "")
-    // Oh My Pi's idle prompt hint ("⇧⇥ to change thinking effort") is not a thinking turn.
-    .replace(/to change thinking effort/gi, "");
-  // Qwen and Qoder keep their "Type your message" placeholder visible while a turn runs.
-  if (/type (?:your )?message/i.test(screenText) && !/esc(?:ape)?\s+to\s+(?:interrupt|cancel)/i.test(cleanScreen)) return false;
-  return (
-    // Oh My Pi's status line starts with a spinner and the elapsed time while it works (" ⠹ 7s > GPT-6 Sol >"), π when idle.
-    /^\s*[\u2800-\u28ff]\s+(?:\d+[hms]\s*)+>/m.test(cleanScreen) ||
-    /esc(?:ape)?\s+(?:to\s+)?(?:interrupt|cancel|stop)|\bthinking\b|(?:[\u2800-\u28ff•●*o-]\s*working\b|\bworking\s*(?:[(·•]\s*\d+[a-z]*|[.…]))|ctrl\+c to (?:interrupt|stop)|running\s+(?:background\s+)?(?:command|task|subagent|process|test|script|build)[.…]?/i.test(cleanScreen) ||
-    /(?:^|\n)\s*[•●*o-]?\s*\[(?:\d{1,2}:\d{2}:\d{2}(?:\s*[ap]m)?|task-[a-z0-9_-]+|\d+)\]\s+[^\n]+?\brunning(?:\s*\([^)]*\))?\s*$/im.test(cleanScreen)
-  );
-}
-
-function parseDurationStringToMs(timeStr: string): number {
-  let totalMs = 0;
-  const hVal = /(\d+(?:\.\d+)?)\s*h/i.exec(timeStr)?.[1];
-  const mVal = /(\d+(?:\.\d+)?)\s*m/i.exec(timeStr)?.[1];
-  const sVal = /(\d+(?:\.\d+)?)\s*s/i.exec(timeStr)?.[1];
-  if (hVal) totalMs += parseFloat(hVal) * 3600 * 1000;
-  if (mVal) totalMs += parseFloat(mVal) * 60 * 1000;
-  if (sVal) totalMs += parseFloat(sVal) * 1000;
-  return Math.round(totalMs);
-}
-
-export function extractTerminalScreenWorkingTimeMs(screenText: string, runtimeId?: string | null): number | null {
-  if (!screenText) return null;
-  if (runtimeId === CLAUDE_CLI_RUNTIME_ID) {
-    // The spinner also carries "thought for Ns", which is only the thinking part of the turn.
-    const claudeElapsed = CLAUDE_SPINNER_LINE_PATTERN.exec(screenText)?.[1];
-    const ms = claudeElapsed ? parseDurationStringToMs(claudeElapsed) : 0;
-    return ms > 0 ? ms : null;
-  }
-  const match = /(?:working|waiting for background terminal)\s*\(\s*([0-9hms\s]+?)(?:[•·,]|\s+esc|\))/i.exec(screenText);
-  if (match?.[1]) {
-    const ms = parseDurationStringToMs(match[1]);
-    if (ms > 0) return ms;
-  }
-  const thoughtMatches = Array.from(screenText.matchAll(/(?:thought\s+for|thinking\s*(?:for|\())\s*([0-9hms\s.]+?)(?:[•·,]|\s*\([^\n)]*\)|\s*tokens|\)|\n|$)/gi));
-  if (thoughtMatches.length > 0) {
-    const lastThought = thoughtMatches[thoughtMatches.length - 1];
-    if (lastThought?.[1]) {
-      const ms = parseDurationStringToMs(lastThought[1]);
-      if (ms > 0) return ms;
-    }
-  }
-  return null;
-}
-
-type ClaudePermissionMode = "default mode" | "accept edits on" | "plan mode on" | "bypass permissions on" | "auto mode on";
-const CLAUDE_PLAN_MODE_SHIFT_TABS: Record<ClaudePermissionMode, number> = {
-  "default mode": 2,
-  "accept edits on": 1,
-  "plan mode on": 0,
-  "bypass permissions on": 4,
-  "auto mode on": 3
-};
-
-const CLAUDE_FOOTER_MODES: Record<ClaudeFooterModeLabel, ClaudePermissionMode> = {
-  "accept edits": "accept edits on",
-  "plan mode": "plan mode on",
-  "bypass permissions": "bypass permissions on",
-  "auto mode": "auto mode on",
-  "manual mode": "default mode"
-};
-
-function claudePermissionMode(screenText: string): ClaudePermissionMode | null {
-  const footerLines = claudeFooterLines(screenText)
-    .map((line) => line.toLowerCase())
-    .slice(-4);
-  const modes: ClaudePermissionMode[] = ["accept edits on", "plan mode on", "bypass permissions on", "auto mode on"];
-  const candidates: Array<{ mode: ClaudePermissionMode; lineIndex: number; columnIndex: number }> = [];
-  footerLines.forEach((line, lineIndex) => {
-    // The mode label is enough while background shells or a narrow pane drop the footer hints.
-    const label = claudeFooterModeLabel(line);
-    if (label) candidates.push({ mode: CLAUDE_FOOTER_MODES[label], lineIndex, columnIndex: line.indexOf(label) });
-    const nearbyFooter = footerLines
-      .slice(Math.max(0, lineIndex - 1), Math.min(footerLines.length, lineIndex + 2))
-      .join(" ");
-    if (nearbyFooter.includes("shift+tab to cycle") && nearbyFooter.includes("for agents")) {
-      for (const mode of modes) {
-        const columnIndex = line.lastIndexOf(mode);
-        if (columnIndex >= 0) candidates.push({ mode, lineIndex, columnIndex });
-      }
-    }
-    const defaultColumnIndex = line.lastIndexOf("? for shortcuts");
-    if (defaultColumnIndex >= 0 && nearbyFooter.includes("for agents")) {
-      candidates.push({ mode: "default mode", lineIndex, columnIndex: defaultColumnIndex });
-    }
-  });
-  return candidates.sort((left, right) => right.lineIndex - left.lineIndex || right.columnIndex - left.columnIndex)[0]?.mode ?? null;
-}
-
-export function claudePlanModeShiftTabCount(screenText: string): number | null {
-  const currentMode = claudePermissionMode(screenText);
-  return currentMode ? CLAUDE_PLAN_MODE_SHIFT_TABS[currentMode] : null;
 }
 
 // SGR mouse reports: Claude Code tracks every pointer move, and a move is neither a prompt edit nor a reason to take focus.
@@ -1761,11 +1611,13 @@ export interface ResolveTerminalPasteModeOptions {
   lineCount: number;
   charCount: number;
   bracketedPasteSupported: boolean;
+  isCodex?: boolean;
 }
 
 export function resolveTerminalPasteMode(options: ResolveTerminalPasteModeOptions): "raw" | "bracketed" | "file" {
   if (options.isLoginPurpose) return "raw";
-  if (!options.hasNewlines) return "raw";
+  // Codex reads raw pasted text as a typing burst and turns an Enter within ~120 ms of it into a newline.
+  if (!options.hasNewlines) return options.isCodex ? "bracketed" : "raw";
   const isLarge = options.lineCount > 30 || options.charCount > 4000;
   if (!isLarge && options.bracketedPasteSupported) {
     return "bracketed";
@@ -1944,8 +1796,7 @@ export const TerminalPane = memo(function TerminalPane({
       return;
     }
     const detection = detectKeyboardLayoutMismatch(text);
-    const isLangSupported = (detection.direction === "toGreek" && autocorrectSettings.supportedLanguages.includes("el")) ||
-      (detection.direction === "toQwerty" && autocorrectSettings.supportedLanguages.includes("en"));
+    const isLangSupported = isLayoutDirectionEnabled(autocorrectSettings.supportedLanguages, detection.direction);
     if (detection.hasMismatch && detection.confidence >= 0.85 && isLangSupported) {
       setTerminalLayoutSuggestion(detection);
     } else {
@@ -2148,9 +1999,10 @@ export const TerminalPane = memo(function TerminalPane({
   const [fallbackRunActive, setFallbackRunActive] = useState(false);
   const fallbackRunIdleTimerRef = useRef<number | null>(null);
   const [terminalScreenRunning, setTerminalScreenRunning] = useState(false);
-  // Claude Code keeps working in background agents after its main turn ends and its prompt takes new
-  // input. The pane is working, but there is no turn to interrupt and the composer stays usable.
+  // Claude Code keeps working in background agents after its main turn ends and its prompt takes new input: the pane
+  // is working, with no turn to interrupt. A background shell alone is not work, it mostly waits (operator 24/12).
   const [backgroundAgentsRunning, setBackgroundAgentsRunning] = useState(false);
+  const backgroundAgentsIdleTimerRef = useRef<number | null>(null);
   const [terminalScreenWorkingMs, setTerminalScreenWorkingMs] = useState<number | null>(null);
   const [terminalPlanMode, setTerminalPlanMode] = useState<TerminalActionAvailability["planMode"]>(null);
   const [promptSeenSessionId, setPromptSeenSessionId] = useState<string | null>(null);
@@ -2164,6 +2016,7 @@ export const TerminalPane = memo(function TerminalPane({
   useEffect(() => () => {
     if (terminalScreenActiveTimerRef.current !== null) window.clearTimeout(terminalScreenActiveTimerRef.current);
     if (stopCooldownTimerRef.current !== null) window.clearTimeout(stopCooldownTimerRef.current);
+    if (backgroundAgentsIdleTimerRef.current !== null) window.clearTimeout(backgroundAgentsIdleTimerRef.current);
   }, []);
   const terminalScreenRunningRef = useRef(false);
   terminalScreenRunningRef.current = terminalScreenRunning;
@@ -2174,7 +2027,17 @@ export const TerminalPane = memo(function TerminalPane({
     const screenText = terminalCurrentScreenText(terminal);
     const runtimeId = sessionResponseRef.current?.session.runtimeId ?? null;
     const isRunning = isTerminalScreenRunningText(screenText, runtimeId);
-    setBackgroundAgentsRunning(runtimeId === CLAUDE_CLI_RUNTIME_ID && claudeBackgroundAgentRunning(terminal));
+    if (runtimeId === CLAUDE_CLI_RUNTIME_ID && claudeBackgroundAgentRunning(terminal)) {
+      if (backgroundAgentsIdleTimerRef.current !== null) window.clearTimeout(backgroundAgentsIdleTimerRef.current);
+      backgroundAgentsIdleTimerRef.current = null;
+      setBackgroundAgentsRunning(true);
+    } else if (backgroundAgentsIdleTimerRef.current === null) {
+      // A resize (maximize) redraw scans half-drawn frames; Stop turns into Send only after the idle screen holds.
+      backgroundAgentsIdleTimerRef.current = window.setTimeout(() => {
+        backgroundAgentsIdleTimerRef.current = null;
+        setBackgroundAgentsRunning(false);
+      }, CLI_FALLBACK_RUN_CONFIRM_MS);
+    }
     const screenWorkingMs = extractTerminalScreenWorkingTimeMs(screenText, runtimeId);
     if (lastScannedScreenTextRef.current !== null && screenText !== lastScannedScreenTextRef.current) {
       setTerminalScreenActive(true);
@@ -2209,9 +2072,8 @@ export const TerminalPane = memo(function TerminalPane({
       const wasRunning = terminalScreenRunningRef.current;
       terminalScreenRunningRef.current = isRunning;
       setTerminalScreenRunning(isRunning);
-      if (wasRunning && !isRunning && fallbackRunRef.current) {
-        finishFallbackRun(fallbackRunRef.current.runKey);
-      }
+      // One idle scan can be a half-drawn frame, so the idle timer confirms before END.
+      if (wasRunning && !isRunning && fallbackRunRef.current) resetFallbackRunIdleTimer(CLI_FALLBACK_RUN_CONFIRM_MS);
     }
   }, []);
 
@@ -2288,11 +2150,13 @@ export const TerminalPane = memo(function TerminalPane({
       roomId: pane.roomId,
       paneId: pane.id,
       runKey: run.runKey,
-      status
+      // A socket reconnect or unmount mid-turn is not a finished turn: no END while the screen still runs.
+      // shortcut: that turn then shows no END when it really ends; re-arm the watcher after reconnect if that is reported.
+      status: status === "COMPLETED" && terminalScreenRunningRef.current ? "FAILED" : status
     });
   }
 
-  function resetFallbackRunIdleTimer() {
+  function resetFallbackRunIdleTimer(delayMs = CLI_FALLBACK_RUN_IDLE_MS) {
     const run = fallbackRunRef.current;
     if (!run) return;
     if (fallbackRunIdleTimerRef.current !== null) {
@@ -2306,7 +2170,7 @@ export const TerminalPane = memo(function TerminalPane({
         return;
       }
       finishFallbackRun(run.runKey);
-    }, CLI_FALLBACK_RUN_IDLE_MS);
+    }, delayMs);
   }
 
   function armFallbackRunWatcher(runKey: string) {
@@ -2373,9 +2237,15 @@ export const TerminalPane = memo(function TerminalPane({
   const observerControlUpgradePendingRef = useRef(false);
   const pendingTerminalInputsRef = useRef<PendingTerminalInput[]>([]);
   const lastTerminalControlMutationRef = useRef<{ socket: WebSocket; record: RecordedTerminalControlMutation } | null>(null);
+  // Unlike the replay record, heartbeats and resizes never clear this: it only gates the red "control changed" bar.
+  const lastTerminalInputSentRef = useRef<{ socket: WebSocket; atMs: number } | null>(null);
   const terminalControlReplayBudgetRef = useRef<TerminalControlReplayBudget>({ attempts: 0, windowStartedAtMs: 0 });
   const sessionResponseRef = useRef<PaneCliSessionResponse | null>(null);
   const autoAttachAttemptRef = useRef<string | null>(null);
+  // 18/12 Oscar: a start that hit an API restart (502) left the pane empty for good; network/5xx failures retry with backoff.
+  const autoStartErrorRef = useRef<unknown>(null);
+  const autoStartRetryRef = useRef({ attempt: 0, timer: 0 });
+  const [autoStartRetryTick, setAutoStartRetryTick] = useState(0);
   const pasteShortcutFallbackRef = useRef<number | null>(null);
   // Clip Tool images upload one after another, so several pasted at once arrive in the order they were taken.
   const clipImageUploadsRef = useRef<Promise<void>>(Promise.resolve());
@@ -2420,6 +2290,7 @@ export const TerminalPane = memo(function TerminalPane({
   isVisibleRef.current = isVisible;
   const wasAtBottomRef = useRef(true);
   const isWritingChunkRef = useRef(false);
+  const fullscreenCodexTailRef = useRef<ReturnType<typeof createFullscreenCodexTail> | null>(null);
   const terminalInstanceIdRef = useRef(`term-instance:${crypto.randomUUID()}`);
   const terminalGeometryCoordinatorRef = useRef<ReturnType<typeof createTerminalGeometryCoordinator> | null>(null);
   const terminalOutputCoordinatorRef = useRef<ReturnType<typeof createTerminalOutputCoordinator> | null>(null);
@@ -3249,29 +3120,26 @@ export const TerminalPane = memo(function TerminalPane({
   useEffect(() => {
     if (!activeTurnMarker || !isTurnActivityPollingSession || !sessionResponse?.session.isActive) return;
     let disposed = false;
-    let timer: number | null = null;
     const discoveryDeadlineMs = Date.now() + CLI_TURN_ACTIVITY_DISCOVERY_GRACE_MS;
-    const schedulePoll = () => {
-      timer = window.setTimeout(() => void poll(), CLI_TURN_ACTIVITY_POLL_MS);
-    };
+    // Close reads only while the turn is being discovered; then the server pushes changes (CLI_PANE_STATUS_CHANGED, operator 18/12).
+    const nextPollMs = () => Date.now() < discoveryDeadlineMs ? CLI_TURN_ACTIVITY_POLL_MS : CLI_PANE_STATUS_FALLBACK_POLL_MS;
 
-    const poll = async () => {
+    const poll = async (): Promise<number | null> => {
       try {
         const activity = await api.cliTurnActivity(pane.id, activeTurnMarker);
-        if (disposed || activity.marker !== activeTurnMarker) return;
+        if (disposed || activity.marker !== activeTurnMarker) return null;
         if (activity.status === "PENDING") {
           if (Date.now() >= discoveryDeadlineMs && !terminalScreenRunningRef.current) {
             setActiveCliTurn((current) => (current?.marker === activeTurnMarker ? null : current));
             clearStoredActiveCliTurn(pane.id);
-            return;
+            return null;
           }
           const nextTurn = { marker: activeTurnMarker, status: "PENDING" as const };
           setActiveCliTurn((current) =>
             current?.marker === activeTurnMarker ? nextTurn : current
           );
           storeActiveCliTurn(pane.id, sessionResponse.session.sessionId, nextTurn);
-          schedulePoll();
-          return;
+          return nextPollMs();
         }
         if (activity.status === "RUNNING") {
           const status: ActiveCliTurn["status"] = activity.status;
@@ -3280,12 +3148,10 @@ export const TerminalPane = memo(function TerminalPane({
             current?.marker === activeTurnMarker ? nextTurn : current
           );
           storeActiveCliTurn(pane.id, sessionResponse.session.sessionId, nextTurn);
-          schedulePoll();
-          return;
+          return nextPollMs();
         }
         if (activity.status === "UNAVAILABLE" && (Date.now() < discoveryDeadlineMs || terminalScreenRunningRef.current)) {
-          schedulePoll();
-          return;
+          return nextPollMs();
         }
         publishPaneRunLifecycle({
           roomId: pane.roomId,
@@ -3295,26 +3161,23 @@ export const TerminalPane = memo(function TerminalPane({
         });
         setActiveCliTurn((current) => (current?.marker === activeTurnMarker ? null : current));
         clearStoredActiveCliTurn(pane.id);
+        return null;
       } catch {
-        if (!disposed) schedulePoll();
+        return disposed ? null : CLI_TURN_ACTIVITY_POLL_MS;
       }
     };
 
-    void poll();
+    const stopPolling = startPaneStatusPoll(pane.id, poll);
     return () => {
       disposed = true;
-      if (timer !== null) window.clearTimeout(timer);
+      stopPolling();
     };
   }, [activeTurnMarker, isTurnActivityPollingSession, pane.id, pane.roomId, sessionResponse?.session.isActive, sessionResponse?.session.sessionId]);
 
   useEffect(() => {
     if (!activeTurnMarker || !isOpenCodeCliSession || !sessionResponse?.session.isActive) return;
     let disposed = false;
-    let timer: number | null = null;
     const discoveryDeadlineMs = Date.now() + CLI_TURN_ACTIVITY_DISCOVERY_GRACE_MS;
-    const schedulePoll = (delayMs = CLI_TURN_ACTIVITY_POLL_MS) => {
-      timer = window.setTimeout(() => void poll(), delayMs);
-    };
     const finish = (status: "COMPLETED" | "FAILED") => {
       publishPaneRunLifecycle({
         roomId: pane.roomId,
@@ -3328,31 +3191,29 @@ export const TerminalPane = memo(function TerminalPane({
       setActiveCliTurn((current) => (current?.marker === activeTurnMarker ? null : current));
       clearStoredActiveCliTurn(pane.id);
     };
-    const poll = async () => {
+    const poll = async (): Promise<number | null> => {
       await refreshModelSettings(sessionResponse.session.sessionId);
-      if (disposed) return;
+      if (disposed) return null;
       if (modelSettingsRef.current?.isTurnActive) {
         openCodeObservedRunningMarkerRef.current = activeTurnMarker;
         const nextTurn = { marker: activeTurnMarker, status: "RUNNING" as const };
         setActiveCliTurn((current) => current?.marker === activeTurnMarker ? nextTurn : current);
         storeActiveCliTurn(pane.id, sessionResponse.session.sessionId, nextTurn);
-        schedulePoll();
-        return;
+        // The server watches a running OpenCode turn and pushes its end (CLI_PANE_STATUS_CHANGED, operator 18/12).
+        return Date.now() < discoveryDeadlineMs ? CLI_TURN_ACTIVITY_POLL_MS : CLI_PANE_STATUS_FALLBACK_POLL_MS;
       }
       if (openCodeObservedRunningMarkerRef.current === activeTurnMarker) {
         finish("COMPLETED");
-        return;
+        return null;
       }
-      if (Date.now() < discoveryDeadlineMs) {
-        schedulePoll(250);
-        return;
-      }
+      if (Date.now() < discoveryDeadlineMs) return 250;
       finish("FAILED");
+      return null;
     };
-    void poll();
+    const stopPolling = startPaneStatusPoll(pane.id, poll);
     return () => {
       disposed = true;
-      if (timer !== null) window.clearTimeout(timer);
+      stopPolling();
     };
   }, [activeTurnMarker, isOpenCodeCliSession, pane.id, pane.roomId, sessionResponse?.session.isActive, sessionResponse?.session.sessionId]);
 
@@ -3635,6 +3496,8 @@ export const TerminalPane = memo(function TerminalPane({
     if (pane.id.startsWith("pane:optimistic-") || observerOnly || loading || pending || isTerminalLoginSession) return;
     const current = sessionResponseRef.current;
     if (current?.websocket && terminalStatus !== "closed") return;
+    // 23/12 (operator approved): a new pane still waiting for its account list is being started by its own bootstrap, not asleep.
+    if (!current && serverNow() - new Date(pane.createdAt).getTime() <= NEW_PANE_WINDOW_MS) return;
     // The first check of a visit decides the revisit, so the rest of the visit asks nothing new.
     const revisit = wakeNewVisitRef.current && Date.now() - wakeAskedAtRef.current >= WAKE_REVISIT_RECHECK_MS;
     wakeNewVisitRef.current = false;
@@ -3859,10 +3722,10 @@ export const TerminalPane = memo(function TerminalPane({
       setUploadPreviewsOpen(false);
       uploadPreviewsButtonRef.current?.focus();
     };
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [uploadPreviewsOpen, selectedUploadPreviewId]);
@@ -3963,7 +3826,9 @@ export const TerminalPane = memo(function TerminalPane({
     autoAttachAttemptRef.current = attemptKey;
     void autoAttachRunningSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, pane.id, pending, selectedRuntime?.id, selectedRuntime?.status, sessionResponse]);
+  }, [loading, pane.id, pending, selectedRuntime?.id, selectedRuntime?.status, sessionResponse, autoStartRetryTick]);
+
+  useEffect(() => () => window.clearTimeout(autoStartRetryRef.current.timer), []);
 
   useEffect(() => {
     if (transcriptRef.current) {
@@ -4087,6 +3952,7 @@ export const TerminalPane = memo(function TerminalPane({
         const totalY = nextTouchY - touchStartY;
         if (Math.hypot(totalX, totalY) < 8 || Math.abs(totalX) > Math.abs(totalY)) return;
         verticalGesture = true;
+        fullscreenCodexTailRef.current?.cancel();
       }
       const deltaY = lastTouchY - nextTouchY;
       lastTouchY = nextTouchY;
@@ -4338,6 +4204,18 @@ export const TerminalPane = memo(function TerminalPane({
       }
     });
     terminalOutputCoordinatorRef.current = outputCoordinator;
+    const arrowTail = terminalSessionResponse.session.runtimeId === DEFAULT_CLI_RUNTIME_ID
+      ? createFullscreenCodexTail(terminalHost, () => {
+          const buffer = terminal?.buffer.active;
+          return !!buffer && wasAtBottomRef.current && buffer.viewportY === buffer.baseY;
+        }, () => {
+          terminal?.scrollToBottom();
+          wasAtBottomRef.current = true;
+          syncTerminalViewportEvidence(terminalHost, terminal);
+        }) : null;
+    fullscreenCodexTailRef.current = arrowTail;
+    const unregisterFullscreenPaint = registerFullscreenPaint(pane.id,
+      () => fullscreenLayoutRef.current && initialReplayBuffered ? terminal : null, outputCoordinator.afterBufferedTail, arrowTail?.prepare);
     const geometryCoordinator = createTerminalGeometryCoordinator({
       onTrace: resizeTrace.trace,
       ownerDocument: terminalHost.ownerDocument,
@@ -4501,6 +4379,8 @@ export const TerminalPane = memo(function TerminalPane({
     });
     terminalGeometryCoordinatorRef.current = geometryCoordinator;
     const syncOutputVisibility = async () => {
+      arrowTail?.visibility(isVisibleRef.current);
+      const restoreArrowTail = arrowTail?.restore;
       const eligible =
         !disposed &&
         initialReplayBuffered &&
@@ -4552,6 +4432,7 @@ export const TerminalPane = memo(function TerminalPane({
             });
           }
         }
+        restoreArrowTail?.();
         // Initial page refreshes can reveal a live pane with a stale xterm
         // canvas even though no host resize event was emitted. Repair that first
         // reveal; a resident terminal keeps its geometry and only needs fitting
@@ -5411,21 +5292,27 @@ export const TerminalPane = memo(function TerminalPane({
           const deniedLeaseId = terminalControlRef.current.leaseId;
           terminalControlRequestPendingRef.current = false;
           observerControlUpgradePendingRef.current = false;
-          if (message.code === "CLI_CONTROL_REQUIRED" || message.code === "CLI_LEASE_STALE") {
-            // Denials have no input correlation and may reject a heartbeat.
-            // Never infer that the last input is safe to replay.
-            setConnectionAlert({
-              tone: "bad",
-              message: "Terminal control changed. Check the prompt before sending again."
-            });
+          const recoverable = message.code === "CLI_CONTROL_REQUIRED" || message.code === "CLI_LEASE_STALE";
+          if (recoverable) {
             setTerminalControl({
               state: terminalControlRef.current.clientMode === "OBSERVER" ? "OBSERVER" : "AVAILABLE",
               leaseId: null,
               holderLeaseId: null,
               expiresAt: null
             });
+            // Input queued behind the denied request would otherwise wait for the next key.
+            if (pendingTerminalInputsRef.current.length) ensureTerminalControl(true);
           }
-          replayDeniedTerminalInput(message.code, socket, deniedLeaseId);
+          // Red bar only when this socket sent input with the denied lease and it was not re-sent (operator-approved 19/12
+          // and 20/12: a takeover/request denial on pane open, with no input sent, showed it while nothing was lost).
+          const lastInput = lastTerminalInputSentRef.current;
+          const inputMayBeLost = lastInput?.socket === socket && Date.now() - lastInput.atMs <= terminalControlDenialReplayWindowMs;
+          if (!replayDeniedTerminalInput(message.code, socket, deniedLeaseId) && recoverable && inputMayBeLost) {
+            setConnectionAlert({
+              tone: "bad",
+              message: "Terminal control changed. Check the prompt before sending again."
+            });
+          }
           reportCliLifecycleEvent(
             "CONTROL_DENIED",
             "DENIED",
@@ -5787,6 +5674,9 @@ export const TerminalPane = memo(function TerminalPane({
 
     return () => {
       disposed = true;
+      arrowTail?.cancel();
+      fullscreenCodexTailRef.current = null;
+      unregisterFullscreenPaint();
       terminalTextareaRef.current = null;
       finishFallbackRun();
       if (inputTokenizerFlushTimer !== null) {
@@ -6082,6 +5972,7 @@ export const TerminalPane = memo(function TerminalPane({
         reconnectFrameRef.current = options.automaticReconnect && isVisibleRef.current && !paneMinimizedRef.current &&
           nextSession.session.sessionId === sessionResponseRef.current?.session.sessionId && xtermHostRef.current
           ? holdTerminalReconnectFrame(xtermHostRef.current) : null;
+        autoStartErrorRef.current = null;
         setSessionResponse(nextSession);
         recordLifecycleDebugEvent({
           type: "session_sync",
@@ -6148,6 +6039,7 @@ export const TerminalPane = memo(function TerminalPane({
             paneMode: pane.mode
           });
         } else {
+          autoStartErrorRef.current = err;
           setError(err instanceof Error ? err.message : "CLI session failed to start");
         }
         return null;
@@ -6157,7 +6049,10 @@ export const TerminalPane = memo(function TerminalPane({
     }).catch((err: unknown) => {
       // 14/11: the 10 s flight timeout rejected past every `void requestCliSession(...)` as an unhandled rejection.
       console.warn("CLI session request failed", err);
-      if (!options.automaticReconnect) setError(err instanceof Error ? err.message : "CLI session failed to start");
+      if (!options.automaticReconnect) {
+        autoStartErrorRef.current = err;
+        setError(err instanceof Error ? err.message : "CLI session failed to start");
+      }
       return null;
     });
   }
@@ -6264,7 +6159,22 @@ export const TerminalPane = memo(function TerminalPane({
     }, TERMINAL_SOCKET_PROBE_TIMEOUT_MS);
   }
 
+  function scheduleAutoStartRetry() {
+    const err = autoStartErrorRef.current;
+    const retry = autoStartRetryRef.current;
+    if (sessionResponseRef.current || !isRetryableCliReconnectError(err) || (err instanceof SpaceApiError && err.status === 429)) {
+      retry.attempt = 0;
+      return;
+    }
+    window.clearTimeout(retry.timer);
+    retry.timer = window.setTimeout(() => {
+      autoAttachAttemptRef.current = null;
+      setAutoStartRetryTick((tick) => tick + 1);
+    }, Math.min(2_000 * 2 ** retry.attempt++, 30_000));
+  }
+
   async function autoAttachRunningSession() {
+    autoStartErrorRef.current = null;
     try {
       const pendingResumeIntent = takeCliResumeIntent(pane.id);
       if (pendingResumeIntent !== null) {
@@ -6318,13 +6228,14 @@ export const TerminalPane = memo(function TerminalPane({
           if ((runtimeId === "cli:copilot" || runtimeId === "cli:cursor" || runtimeId === "cli:kimi") && readLastAutoAccountMode(runtimeId) && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT") {
             setAutoAccountMode(true);
             await requestCliSession({ accountMode: "AUTO" });
-          } else if (selectedRuntime?.id === DEFAULT_CLI_RUNTIME_ID && (!pane.modelId || (readLastCliAccountProfileId("cli:codex") === CODEX_AZURE_PROFILE_ID
+          } else if (selectedRuntime?.id === DEFAULT_CLI_RUNTIME_ID && (!pane.modelId || ((readLastCliAccountProfileId("cli:codex") === CODEX_AZURE_PROFILE_ID || isCodexPinnedProfileId(readLastCliAccountProfileId("cli:codex")))
             && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT"))) {
             // A new Codex pane opens on the provider and model this device last chose, even when Add panes gave it a model (12/12: those opened on Space Gateway);
             // an Azure that no longer starts falls back to Space Gateway. An optimistic pane starts nothing (null): 12/12 that null wiped the Azure choice before the real pane came.
-            const azure = readLastCliAccountProfileId("cli:codex") === CODEX_AZURE_PROFILE_ID;
-            const started = await requestCliSession({ ...(azure ? { accountProfileId: CODEX_AZURE_PROFILE_ID } : {}),
-              ...readLastCodexModel(azure ? CODEX_AZURE_PROFILE_ID : CODEX_GATEWAY_PROFILE_ID) });
+            const last = readLastCliAccountProfileId("cli:codex");
+            const azure = last === CODEX_AZURE_PROFILE_ID || isCodexPinnedProfileId(last) ? last : null;
+            const started = await requestCliSession({ ...(azure ? { accountProfileId: azure } : {}),
+              ...readLastCodexModel(codexModelProvider(azure ?? CODEX_GATEWAY_PROFILE_ID)) });
             if (!started && azure && !pane.id.startsWith("pane:optimistic-")) {
               writeLastCliAccountProfileId("cli:codex", CODEX_GATEWAY_PROFILE_ID);
               await requestCliSession({ ...readLastCodexModel(CODEX_GATEWAY_PROFILE_ID) });
@@ -6332,15 +6243,21 @@ export const TerminalPane = memo(function TerminalPane({
           } else {
             await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
           }
+        } else if ((await api.recoveryCliTask(pane.id).catch((err: unknown) => { autoStartErrorRef.current = err; return null; }))?.threads.length === 0) {
+          // Operator-approved 17/12 («Ναι σε όλα»): an old pane that never ran a CLI (no session, no task) starts one instead of staying empty.
+          await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
         } else {
           reportTerminalBootstrapped();
           settleTerminalPrefill();
         }
       }
     } catch (err) {
+      autoStartErrorRef.current = err;
       setError(err instanceof Error ? err.message : "Active CLI session failed to load");
       reportTerminalBootstrapped();
       settleTerminalPrefill();
+    } finally {
+      scheduleAutoStartRetry();
     }
   }
 
@@ -6374,6 +6291,12 @@ export const TerminalPane = memo(function TerminalPane({
         nextSession = active;
       } else {
         const taskId = recoveryTaskId ?? rememberedTaskId;
+        if (!taskId && !active && selectedRuntime) {
+          // A pane that never ran a CLI has nothing to resume (17/12 Ops/Cody stayed empty): Reconnect starts one.
+          setPending(false);
+          await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
+          return;
+        }
         if (!taskId) {
           throw new SpaceApiError("No resumable CLI task was found for this pane.", {
             status: 404,
@@ -6866,6 +6789,7 @@ export const TerminalPane = memo(function TerminalPane({
       })
     );
     if (control.protocolVersion === 2 && source !== "terminal protocol response") {
+      lastTerminalInputSentRef.current = { socket, atMs: Date.now() };
       lastTerminalControlMutationRef.current = {
         socket,
         record: { data: terminalData, source, display, preserveNotice, options, leaseId: control.leaseId, sentAtMs: Date.now() }
@@ -7000,6 +6924,7 @@ export const TerminalPane = memo(function TerminalPane({
   async function runCliShortcut(command: OskCliCommand) {
     if (shortcutPendingRef.current) return;
     if (command.id === "scroll_top" || command.action === "scroll_top") {
+      fullscreenCodexTailRef.current?.cancel();
       const terminal = terminalRef.current;
       if (terminal) {
         terminal.scrollToTop();
@@ -7075,18 +7000,19 @@ export const TerminalPane = memo(function TerminalPane({
           if (!sendTerminalInput("\u0015", "Clear Hermes planning prefix")) throw new Error("Planning prefix could not be cleared.");
         }
         if (terminalPromptDraftRef.current.text.trim() && !claudeModeCycle) throw new Error("Send or clear the current CLI draft before changing modes.");
+        const modeTarget = {
+          screen: () => terminalRef.current ? terminalCurrentScreenText(terminalRef.current) : "",
+          isCurrent,
+          write: (text: string) => sendTerminalInput(text, "CLI mode", "visible", false, { trackDraft: false }),
+          submit: (text: string) => submitCliShortcut({ ...command, text, enter: true }, {
+            isCurrent, runtimeId: identity.runtimeId, prepare: async () => {},
+            write: value => sendTerminalInput(value, "CLI mode"),
+            enter: () => sendTerminalInput("\r", "CLI mode enter")
+          }),
+          sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+        };
         if (command.action === "build") {
-          await returnCliToBuildMode(identity.runtimeId, {
-            screen: () => terminalRef.current ? terminalCurrentScreenText(terminalRef.current) : "",
-            isCurrent,
-            write: text => sendTerminalInput(text, "CLI Build mode", "visible", false, { trackDraft: false }),
-            submit: text => submitCliShortcut({ ...command, text, enter: true }, {
-              isCurrent, runtimeId: identity.runtimeId, prepare: async () => {},
-              write: value => sendTerminalInput(value, "CLI Build mode"),
-              enter: () => sendTerminalInput("\r", "CLI Build mode enter")
-            }),
-            sleep: ms => new Promise(resolve => setTimeout(resolve, ms))
-          });
+          await returnCliToBuildMode(identity.runtimeId, modeTarget);
           setNotice("Build mode is ready. Send a task to continue.");
           return;
         }
@@ -7097,18 +7023,24 @@ export const TerminalPane = memo(function TerminalPane({
           await new Promise<void>(resolve => setTimeout(resolve, 250));
           if (!isCurrent()) throw new Error("CLI connection or room changed. Shortcut cancelled.");
         }
+        if (command.action === "plan" && !native.enter && identity.runtimeId !== "cli:hermes") {
+          await cycleCliToPlanMode(identity.runtimeId, native.text, modeTarget);
+          return;
+        }
         if (!native.enter) {
           if (!sendTerminalInput(native.text, "CLI mode shortcut", "visible", false, { trackDraft: identity.runtimeId === "cli:hermes" && command.action === "plan" })) throw new Error("CLI mode key could not be sent.");
           return;
         }
-        await submitCliShortcut({ ...command, text: native.text, enter: true }, {
-          isCurrent, runtimeId: identity.runtimeId, prepare: async () => {},
-          write: text => sendTerminalInput(text, "CLI mode shortcut"),
-          enter: () => sendTerminalInput("\r", "CLI mode shortcut enter")
-        });
+        // Oh My Pi's /plan turns a paused Plan off, so leave it first.
+        if (command.action === "plan" && cliBuildModeState(identity.runtimeId, modeTarget.screen()) === "other") await returnCliToBuildMode(identity.runtimeId, modeTarget);
+        await modeTarget.submit(native.text);
         return;
       }
-      await submitCliShortcut(command, {
+      const native = nativeCliCommand(command, identity.runtimeId);
+      if (!native) throw new Error("This CLI does not have this command.");
+      const isKey = native.enter === false;
+      if (isKey && terminalPromptDraftRef.current.text.trim()) throw new Error("Send or clear the current CLI draft before using this shortcut.");
+      await submitCliShortcut(native, {
         isCurrent,
         runtimeId: identity.runtimeId,
         prepare: async () => {
@@ -7133,7 +7065,7 @@ export const TerminalPane = memo(function TerminalPane({
             }
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            if (message.includes("CLI changed before the shortcut could be sent")) {
+            if (cliChangedBeforeShortcut(message)) {
               throw error;
             }
             // All CLI shortcuts must remain usable. Low switch is best-effort: transient
@@ -7142,7 +7074,7 @@ export const TerminalPane = memo(function TerminalPane({
             return;
           }
         },
-        write: (text) => sendTerminalInput(text, "CLI shortcut"),
+        write: (text) => sendTerminalInput(text, "CLI shortcut", "visible", false, { trackDraft: !isKey }),
         enter: () => sendTerminalSubmit("\r", "CLI shortcut enter", {
           turnMarker: isRunCapableCliSession(identity) ? createCliTurnMarker() : undefined
         })
@@ -7165,7 +7097,7 @@ export const TerminalPane = memo(function TerminalPane({
     const session = sessionResponseRef.current?.session;
     const planTitle = plan.title?.trim();
 
-    // Routing returns before every legacy path for Codex, including failed starts.
+    // A managed start must never also submit the plan as a prompt, even on failure.
     await routePanePlanSelection(session?.runtimeId, async () => {
       try {
         await managedPlan.start(plan);
@@ -7312,7 +7244,7 @@ export const TerminalPane = memo(function TerminalPane({
     }
   }
 
-  // Only the non-managed path clears typed text before sending; Codex (and Claude for a staged plan) starts a managed plan instead.
+  // The preview must warn about clearing the draft only for a plain send.
   function planSendClearsDraft(plan: ClipboardItem): boolean {
     return !startsManagedPlan(sessionResponseRef.current?.session.runtimeId, plan) && Boolean(terminalPromptDraftRef.current.text.trim());
   }
@@ -7412,14 +7344,14 @@ export const TerminalPane = memo(function TerminalPane({
 
   // A lease denial re-queues the input this socket just sent with that lease
   // (once per helper budget) instead of dropping it; the grant flush resends it.
-  function replayDeniedTerminalInput(code: string, socket: WebSocket, deniedLeaseId: string | null) {
+  function replayDeniedTerminalInput(code: string, socket: WebSocket, deniedLeaseId: string | null): boolean {
     const recorded = lastTerminalControlMutationRef.current;
     const record = recorded?.socket === socket && recorded.record.leaseId === deniedLeaseId ? recorded.record : null;
     const nowMs = Date.now();
     const replayBudget = terminalControlReplayBudgetRef.current;
-    if (!record || terminalControlDenialReplay({ code, record, nowMs, replayBudget }) !== "REPLAY") return;
+    if (!record || terminalControlDenialReplay({ code, record, nowMs, replayBudget }) !== "REPLAY") return false;
     const queuedBytes = pendingTerminalInputsRef.current.reduce((total, pendingInput) => total + pendingInput.data.length, 0);
-    if (!terminalPendingInputAdmission({ length: pendingTerminalInputsRef.current.length, queuedBytes }, record.data.length)) return;
+    if (!terminalPendingInputAdmission({ length: pendingTerminalInputsRef.current.length, queuedBytes }, record.data.length)) return false;
     lastTerminalControlMutationRef.current = null;
     terminalControlReplayBudgetRef.current = nextTerminalControlReplayBudget(replayBudget, nowMs);
     pendingTerminalInputsRef.current.push({
@@ -7432,6 +7364,7 @@ export const TerminalPane = memo(function TerminalPane({
     });
     setNotice(TERMINAL_CONTROL_REPLAY_NOTICE);
     ensureTerminalControl(true);
+    return true;
   }
 
   function flushPendingTerminalInputs() {
@@ -7832,7 +7765,8 @@ export const TerminalPane = memo(function TerminalPane({
       hasNewlines,
       lineCount,
       charCount: text.length,
-      bracketedPasteSupported
+      bracketedPasteSupported,
+      isCodex: isCodexCliSession
     });
 
     if (mode === "raw") {
@@ -7856,7 +7790,7 @@ export const TerminalPane = memo(function TerminalPane({
       clearClipboardPasteAttempt();
       updateClipboardDebug(
         sent ? "good" : "bad",
-        sent ? "multiline bracketed paste sent" : "multiline bracketed paste failed",
+        sent ? "bracketed paste sent" : "bracketed paste failed",
         `${source}: lines=${lineCount}; chars=${text.length}; bracketed=true; ${routingSummary ?? ""}.`
       );
       return sent;
@@ -8821,7 +8755,7 @@ export const TerminalPane = memo(function TerminalPane({
     <>
     <section
       className={dragActive ? "terminal-pane drag-active" : "terminal-pane"}
-      aria-label={`CLI pane ${pane.title.replace(/^Terminal\b/i, "CLI")}`}
+      aria-label={`CLI pane ${cliPaneTitle(pane.title)}`}
       data-terminal-status={terminalStatus}
       data-terminal-loading={loading ? "true" : "false"}
       data-terminal-action-pending={pending ? "true" : "false"}
@@ -8893,9 +8827,8 @@ export const TerminalPane = memo(function TerminalPane({
         </div>
       ) : null}
       {selectedRuntime && !isCliRuntimeTerminalLaunchable(selectedRuntime) ? (
-        <div className="terminal-alert" role="status">
-          {selectedRuntime.statusReason}
-        </div>
+        <CliLoginAlert pane={pane} runtime={selectedRuntime} onSession={restoreActiveSession} onError={setError}
+          canLogIn={!observerOnly && !loading && (!sessionResponse?.session.isActive || terminalStatus === "closed")} />
       ) : null}
       {showClipboardDebugPanel && clipboardDebug ? (
         <div className={["terminal-alert", clipboardDebug.severity === "bad" ? "bad" : "", clipboardDebug.severity === "good" ? "good" : ""].filter(Boolean).join(" ")} role={clipboardDebug.severity === "bad" ? "alert" : "status"}>
@@ -9158,7 +9091,8 @@ export const TerminalPane = memo(function TerminalPane({
             paneTitle={pane.title}
             azureConfigured={modelSettings ? modelSettings.codexAzureConfigured : null}
             // Without live model settings the session's own provider keeps the picker usable (12/12: a pane stuck on Azure had both pickers off).
-            providerId={modelSettings?.codexProvider ?? (sessionResponse?.session.isActive
+            // A pinned ChatGPT account or Azure resource is the session's profile; Codex itself only names the provider.
+            providerId={isCodexPinnedProfileId(sessionResponse?.session.accountProfileId) ? sessionResponse!.session.accountProfileId! : modelSettings?.codexProvider ?? (sessionResponse?.session.isActive
               ? sessionResponse.session.accountProfileId === CODEX_AZURE_PROFILE_ID ? CODEX_AZURE_PROFILE_ID : CODEX_GATEWAY_PROFILE_ID : undefined)}
             disabled={pending || observerOnly || !terminalControlUsable || hasManagedPlan ||
               Boolean(modelSettings && modelSettings.sessionId !== sessionResponse?.session.sessionId)}
@@ -9169,8 +9103,8 @@ export const TerminalPane = memo(function TerminalPane({
               if (modelSettings?.codexProvider && modelSettings.current) writeLastCodexModel(modelSettings.codexProvider, modelSettings.current);
               writeLastCliAccountProfileId("cli:codex", id);
               void requestCliSession({ expectedSessionId: sessionId, accountProfileId: id === CODEX_GATEWAY_PROFILE_ID ? null : id,
-                ...readLastCodexModel(id), forceRestart: true }).then((started) => {
-                if (started?.session.modelId) writeLastCodexModel(id, { modelId: started.session.modelId, reasoningEffort: started.session.reasoningEffort });
+                ...readLastCodexModel(codexModelProvider(id)), forceRestart: true }).then((started) => {
+                if (started?.session.modelId) writeLastCodexModel(codexModelProvider(id), { modelId: started.session.modelId, reasoningEffort: started.session.reasoningEffort });
               });
             }}
           />
@@ -9196,7 +9130,7 @@ export const TerminalPane = memo(function TerminalPane({
           }}
         >
           {sessionResponse?.websocket ? (
-            <div ref={xtermHostRef} className="terminal-xterm" aria-label={`Live CLI pane ${pane.title.replace(/^Terminal\b/i, "CLI")}`} />
+            <div ref={xtermHostRef} className="terminal-xterm" aria-label={`Live CLI pane ${cliPaneTitle(pane.title)}`} />
           ) : loading ? (
             <div className="terminal-empty">
               <Loader2 aria-hidden="true" />
@@ -9320,52 +9254,43 @@ export const TerminalPane = memo(function TerminalPane({
                   canControlManaged={terminalControlUsable} onManagedOverride={managedPlan.override} onManagedControl={managedPlan.control} onManagedRefresh={managedPlan.refresh} />
               ) : null}
               {voiceInput.settings.terminalVoiceButton ? (
-                <VoiceInputButton label={pane.title.replace(/^Terminal\b/i, "CLI")} active={voiceOwned && voiceInput.status === "recording"} disabled={voiceDisabled} onClick={toggleTerminalVoiceCapture} onPrewarm={voiceInput.prewarm} />
+                <VoiceInputButton label={cliPaneTitle(pane.title)} active={voiceOwned && voiceInput.status === "recording"} disabled={voiceDisabled} onClick={toggleTerminalVoiceCapture} onPrewarm={voiceInput.prewarm} />
               ) : null}
               {voiceInput.settings.terminalVoiceButton && voiceInput.settings.engine === "relay" ? <VoiceModelQuickPick /> : null}
-              {isCliModelSettingsSession && voiceInput.settings.terminalModelPicker ? modelSettings ? (
-                <Suspense fallback={modelPickerLoadingFallback}>
-                  <LazyCodexModelPicker
-                    key={modelSettings.sessionId}
-                    compact
-                    allowSelectionWithoutCurrent
-                    groupNativeProviders={selectedRuntime?.id === OPENCODE_CLI_RUNTIME_ID || selectedRuntime?.id === "cli:omp"}
-                    settings={modelSettings}
-                    selectionScope={hasManagedPlan && managedPlan.execution ? JSON.stringify([pane.id, modelSettings.sessionId, managedPlan.execution.id, managedPlan.execution.snapshot.stages[managedPlan.execution.activeStageIndex]?.id]) : undefined}
-                    showLabel
-                    disabled={terminalStatus !== "attached" || !terminalControlUsable ||
-                      (!hasManagedPlan && modelSettings.controlMode === "NATIVE" && (isTurnRunning || Boolean(terminalPromptDraft.trim())))}
-                    disabledReason={terminalStatus !== "attached"
-                      ? "Available once the CLI is attached."
-                      : !terminalControlUsable
-                        ? "Another window controls this CLI."
-                        : !hasManagedPlan && modelSettings.controlMode === "NATIVE" && isTurnRunning
-                          ? "Available when the current turn finishes."
-                          : !hasManagedPlan && modelSettings.controlMode === "NATIVE" && terminalPromptDraft.trim()
-                            ? "Send or clear the typed prompt to change the model."
-                            : null}
-                    onRefreshCatalog={async () => {
-                      const sessionId = sessionResponseRef.current?.session.sessionId;
-                      if (sessionId) await refreshModelSettings(sessionId);
-                    }}
-                    onSwitch={(modelId, effort, providerId) => handleModelSwitch(modelId, effort, providerId, false, managedModelClickScope)}
-                  />
-                </Suspense>
-              ) : (
-                <div className="terminal-model-picker">
-                  <button type="button"
-                    className={`terminal-model-chip${pane.reasoningEffort ? " has-reasoning" : ""}`}
-                    data-effort={pane.reasoningEffort ? pane.reasoningEffort.toLowerCase() : undefined}
-                    aria-label={modelSettingsError ? "Retry model settings" : "Loading models"}
-                    title={modelSettingsError ?? (pane.reasoningEffort ? `Loading models… (${reasoningEffortLabel(pane.reasoningEffort)})` : "Loading models…")}
-                    disabled={!modelSettingsError || terminalStatus !== "attached"}
-                    onClick={() => {
-                      const sessionId = sessionResponseRef.current?.session.sessionId;
-                      if (sessionId) { setModelSettingsError(null); void refreshModelSettings(sessionId); }
-                    }}>
-                    <BrainCircuit aria-hidden="true" />
-                  </button>
-                </div>
+              {isCliModelSettingsSession && voiceInput.settings.terminalModelPicker ? (
+                <ModelCatalogDisclosure key={sessionResponse?.session.sessionId} attached={terminalStatus === "attached"} error={modelSettingsError} effort={pane.reasoningEffort ?? null}
+                  retry={async () => { const id = sessionResponseRef.current?.session.sessionId; if (id) await refreshModelSettings(id); }}>
+                  {modelSettings ? menuState => (
+                    <Suspense fallback={modelPickerLoadingFallback}>
+                      <LazyCodexModelPicker
+                        key={modelSettings.sessionId}
+                        menuState={menuState}
+                        compact
+                        allowSelectionWithoutCurrent
+                        groupNativeProviders={selectedRuntime?.id === OPENCODE_CLI_RUNTIME_ID || selectedRuntime?.id === "cli:omp"}
+                        settings={modelSettings}
+                        selectionScope={hasManagedPlan && managedPlan.execution ? JSON.stringify([pane.id, modelSettings.sessionId, managedPlan.execution.id, managedPlan.execution.snapshot.stages[managedPlan.execution.activeStageIndex]?.id]) : undefined}
+                        showLabel
+                        disabled={terminalStatus !== "attached" || !terminalControlUsable ||
+                          (!hasManagedPlan && modelSettings.controlMode === "NATIVE" && (isTurnRunning || Boolean(terminalPromptDraft.trim())))}
+                        disabledReason={terminalStatus !== "attached"
+                          ? "Available once the CLI is attached."
+                          : !terminalControlUsable
+                            ? "Another window controls this CLI."
+                            : !hasManagedPlan && modelSettings.controlMode === "NATIVE" && isTurnRunning
+                              ? "Available when the current turn finishes."
+                              : !hasManagedPlan && modelSettings.controlMode === "NATIVE" && terminalPromptDraft.trim()
+                                ? "Send or clear the typed prompt to change the model."
+                                : null}
+                        onRefreshCatalog={async () => {
+                          const sessionId = sessionResponseRef.current?.session.sessionId;
+                          if (sessionId) await refreshModelSettings(sessionId);
+                        }}
+                        onSwitch={(modelId, effort, providerId) => handleModelSwitch(modelId, effort, providerId, false, managedModelClickScope)}
+                      />
+                    </Suspense>
+                  ) : null}
+                </ModelCatalogDisclosure>
               ) : null}
               {/* With the local draft open its own send sits beside the draft; this one stays only to Stop or send typed terminal text. */}
               {isFloatingTurnControlSession && voiceInput.settings.terminalTurnControl && (!localComposerOpen || turnControlState !== "idle" || stopsBackgroundAgents || turnControlStopping) ? (

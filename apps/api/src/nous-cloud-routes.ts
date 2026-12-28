@@ -136,10 +136,13 @@ export function nousCloudView(raw: unknown, days: number, nowMs = Date.now()): N
 export class NousCloudUnavailableError extends Error {}
 
 /** Reads oll4.com with the shared key; the key file missing means this instance is not set up for it. */
-export async function readNousCloud(days: number, fetchImpl: typeof fetch = fetch, keyFile = KEY_FILE): Promise<NousCloudReport> {
+export async function readNousCloud(days: number, fetchImpl: typeof fetch = fetch, keyFile = KEY_FILE, retryMs = 2_000): Promise<NousCloudReport> {
   const key = (await readFile(keyFile, "utf8").catch(() => "")).trim();
   if (!key) throw new NousCloudUnavailableError("Nous Cloud stats key is not configured on this instance.");
-  const response = await fetchImpl(`${STATS_URL}?days=${days}`, { headers: { "X-Oll4-Key": key }, signal: AbortSignal.timeout(15_000) });
+  const get = () => fetchImpl(`${STATS_URL}?days=${days}`, { headers: { "X-Oll4-Key": key }, signal: AbortSignal.timeout(15_000) });
+  let response = await get();
+  // 14/12 05:26Z: one passing 503 failed space_ops_nous_cloud while the calls before and after read fine, so a gateway error is tried once more.
+  if ([502, 503, 504].includes(response.status)) response = await new Promise((done) => setTimeout(done, retryMs)).then(get);
   if (!response.ok) throw new NousCloudUnavailableError(`oll4.com cloud-stats answered ${response.status}.`);
   return nousCloudView(await response.json(), days);
 }
@@ -154,6 +157,7 @@ const PROVISION_PREFIX = "/api/nous-cloud/accounts";
 const GATEWAY_ROUTES = [["POST", "messages"], ["POST", "chat/completions"], ["POST", "responses"], ["GET", "models"]] as const;
 /** The box's Gemini step (Antigravity) in the Gemini API's own shape, which OpenCode's google provider speaks (operator 28/11: Claude, then Antigravity). */
 const GEMINI_PREFIX = "/api/nous-cloud/gateway/v1beta";
+// format: url
 const GEMINI_CALL = /^([a-z0-9][a-z0-9.-]{0,80}):(generateContent|streamGenerateContent)$/;
 /** A box's Gmail token requests (its Nous Cloud app's phone accounts): the web client's secret stays on this server. */
 export const NOUS_CLOUD_GOOGLE_TOKEN_PATH = "/api/nous-cloud/gateway/google/token";

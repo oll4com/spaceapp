@@ -38,7 +38,8 @@ export const SPACE_GATEWAY_MIGRATIONS = [
   "0450_nous_cloud_keys_free_pools.sql",
   "0451_gateway_bedrock_daily_cap.sql",
   "0457_gateway_pace_cap_enabled.sql",
-  "0465_azure_request_cost_backfill.sql"
+  "0465_azure_request_cost_backfill.sql",
+  "0473_gateway_azure_response_model.sql", "0474_gateway_azure_tool_evidence.sql", "0475_gateway_disabled_models.sql"
 ] as const;
 
 /** Space files that also change Space's own tables: only their gateway statements are applied (each must still match the file). */
@@ -58,10 +59,11 @@ export async function loadNgwMigrations() {
 }
 
 /** Space's history table and rule: an applied id is never run again; each migration in its own transaction. */
-export async function migrateNgw(client: Pick<pg.Client, "query">, onApplied?: (filename: string) => void): Promise<{ applied: string[] }> {
+export async function migrateNgw(client: Pick<pg.Client, "query">, onApplied?: (filename: string) => void,
+  migrations?: readonly { id: string; filename: string; sql: string }[]): Promise<{ applied: string[] }> {
   await client.query("CREATE TABLE IF NOT EXISTS space_schema_migrations (id text PRIMARY KEY, filename text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())");
   const applied: string[] = [];
-  for (const migration of await loadNgwMigrations()) {
+  for (const migration of migrations ?? await loadNgwMigrations()) {
     if ((await client.query("SELECT 1 FROM space_schema_migrations WHERE id = $1", [migration.id])).rowCount) continue;
     await client.query("BEGIN");
     try {

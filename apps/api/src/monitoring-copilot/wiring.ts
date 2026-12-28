@@ -13,6 +13,7 @@ import type { NotificationService } from "../notifications/service.js";
 import { createMonitoringCollector, type MonitoringCollector } from "./collector.js";
 import { memoryHealthProblems, type MemoryHealthOptions } from "./memory-health.js";
 import { createNousLogHealth } from "./nous-log-health.js";
+import { createQuotaHealth, type QuotaHealthDeps } from "./quota-health.js";
 import { registerMonitoringCopilotRoutes, type MonitoringCopilotRouteDependencies } from "./routes.js";
 import { createMonitoringCopilotService, MONITORING_KICKOFF, type MonitoringCopilotService } from "./service.js";
 
@@ -37,6 +38,8 @@ export interface MonitoringCopilotWiring extends Omit<MonitoringCopilotRouteDepe
   memoryHealth?: MemoryHealthOptions;
   /** config.browserEvidenceArtifactRoot: the Nous step log sits beside it (nous/wiring.ts), read with memoryHealth on every watch pass. */
   artifactRoot?: string;
+  /** The Quotas page's readers, checked for accounts that give no data. */
+  quotaHealth?: QuotaHealthDeps;
   /** Tests replace the CLI kickoff. */
   kickoff?: (pane: Pane) => Promise<void>;
   /** The pane's terminal as the Room Agent reads it: a kickoff is typed only at an empty prompt. */
@@ -76,12 +79,16 @@ export function registerMonitoringCopilot(app: FastifyInstance, deps: Monitoring
       await submitCliPrompt(terminal, session.sessionId, MONITORING_KICKOFF, traceId, `${traceId}:kickoff`, { paneId: session.paneId });
     });
   });
+  const admins = async () => ((await store.listUsersWithRoomCounts?.()) ?? []).filter((user) => user.role === "ADMIN").map((user) => user.id);
+  const quotaHealth = deps.quotaHealth && createQuotaHealth(deps.quotaHealth);
   const service = createMonitoringCopilotService({
     sentry: { issues: async () => { const token = sentryToken("SPACE_SENTRY_READ_TOKEN_FILE"); return token ? sentryUnresolvedIssues(token) : null; } },
     ...(deps.memoryHealth ? { memoryHealth: () => memoryHealthProblems(deps.memoryHealth!) } : {}),
     ...(deps.memoryHealth && deps.artifactRoot ? { nousHealth: createNousLogHealth({ root: join(dirname(deps.artifactRoot), "nous-step-log"),
       nous: async (owner) => { const nous = nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}); return { enabled: nous.enabled, tickMinutes: nous.standingOrders.tickMinutes }; } }) } : {}),
-    admins: async () => ((await store.listUsersWithRoomCounts?.()) ?? []).filter((user) => user.role === "ADMIN").map((user) => user.id), log: deps.log,
+    // The installation's accounts are an ADMIN's to see.
+    ...(quotaHealth ? { quotaHealth: async (owner: string) => (await admins()).includes(owner) ? quotaHealth() : [] } : {}),
+    admins, log: deps.log,
     repository, store, notifications: deps.notifications, collector: deps.collector ?? createMonitoringCollector({ network: deps.collectorConfig?.network }), collectorConfig: deps.collectorConfig,
     askOwnHosts: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).askOwnHostChanges,
     ...(deps.reopen ? { reopen: { reopen: (owner: string, pane: Pane) => deps.reopen!(pane, owner), ...(deps.notice ? { notice: deps.notice } : {}) } } : {}),

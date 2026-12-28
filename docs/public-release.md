@@ -34,7 +34,7 @@ Before requesting Environment approval, the workflow:
 2. runs `npm ci`, `npm audit --audit-level=high`, `npm run test:public`,
    `npm run check`, `npm run build`, and the npm package dry run;
 3. builds `core`, `cli`, and `browser` for both `linux/amd64` and
-   `linux/arm64`;
+   `linux/arm64`, each on a native runner;
 4. enforces image-size budgets;
 5. blocks every fixable Medium, High, or Critical Trivy finding;
 6. stores complete JSON reports, including upstream-unfixed findings, as
@@ -53,8 +53,10 @@ Existing artifacts are never overwritten.
 
 The workflow then:
 
-1. publishes exact-version `core`, `cli`, and `browser` GHCR manifests from
-   the archived sanitized source;
+1. builds `core`, `cli`, and `browser` from the archived sanitized source on a
+   native runner per architecture, pushes them to GHCR without a tag, and joins
+   them under the exact version only after all six exist (its own Environment
+   approval);
 2. includes `linux/amd64`, `linux/arm64`, BuildKit SBOM, and maximum
    provenance attestations for every image;
 3. verifies both architectures and, for every platform image, an SBOM and a

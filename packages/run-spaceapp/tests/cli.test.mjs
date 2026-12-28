@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createServer } from "node:net";
 import { Readable, Writable } from "node:stream";
 import test, { mock } from "node:test";
-import { executeCommand, RESTORE_UNCHANGED_EXIT, run } from "../src/cli.mjs";
+import { executeCommand, RESTORE_UNCHANGED_EXIT, run as launch } from "../src/cli.mjs";
 import { ensureDockerAvailable } from "../src/prerequisites.mjs";
 import {
   addWorkspace,
@@ -12,10 +13,14 @@ import {
   composeProjectName,
   initializeInstallation,
   loadConfig,
+  portAvailable,
   saveConfig,
   writeCredential,
   writeRuntimeFiles
 } from "../src/index.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 const launcherManifest = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
@@ -131,7 +136,9 @@ function ttyStdin(...answers) {
 }
 
 const FRESH_APPROVALS = ["", "", "", "", "", "y"];
-const FRESH_APPROVALS_WINDOWS = ["", "", "", "", "", "y", ""];
+// Windows and macOS have no access-mode question; Windows adds the RunOnce question after the plan.
+const FRESH_APPROVALS_WINDOWS = ["", "", "", "", "y", ""];
+const FRESH_APPROVALS_MAC = ["", "", "", "", "y"];
 // Stops a test from reaching the live install-ping endpoint (2026-12-01 leaks), whatever its telemetry answer.
 const offlineRequest = async (url) => { throw new Error(`offline test: no request to ${url}`); };
 
@@ -306,6 +313,7 @@ test("install waits for readiness, rotates an unclaimed token, and prints exact 
     sleep: async () => {},
     execute: async (spec, io) => {
       if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+      if (spec.args?.[0] === "volume") io.stdout.write("spaceapp_postgres\n");
       const action = spec.args.at(-1) === "pull"
         ? "pull"
         : spec.args.includes("--remove-orphans")
@@ -331,11 +339,11 @@ test("install waits for readiness, rotates an unclaimed token, and prints exact 
   assert.ok(events.indexOf("request:http://127.0.0.1:4911/api/setup/status") < events.indexOf("execute:rotate"));
   assert.match(
     stdout.value(),
-    new RegExp(`One-time setup token: ${installedToken}\\nPaste it into the "One-time setup token" field`)
+    new RegExp(`One-time setup token: ${installedToken}\\nThe page that opens fills it in; if it does not, paste it into the "One-time setup token" field`)
   );
   assert.match(
     stdout.value(),
-    /If it expires, run: npx --yes run-spaceapp@latest owner rotate-setup-token/
+    /If it expires, run: npx(?:\.cmd)? --yes run-spaceapp@latest owner rotate-setup-token/
   );
   assert.ok(stdout.value().lastIndexOf(installedToken) > stdout.value().lastIndexOf("SpaceApp is ready"));
   assert.equal(stderr.value(), "");
@@ -456,7 +464,7 @@ test("install explains recovery when the database accepts a token that cannot be
   assert.match(stderr.value(), /accepted a new setup token.*could not be saved locally/is);
   assert.match(
     stderr.value(),
-    /npx --yes run-spaceapp@latest owner rotate-setup-token/i
+    /npx(?:\.cmd)? --yes run-spaceapp@latest owner rotate-setup-token/i
   );
 });
 
@@ -650,9 +658,6 @@ test("install accepts the usable memory reported by an 8 GB-class Linux guest", 
       argument.endsWith("compose.host-access.yml") ? "compose.host-access.yml" : argument
     )
   ]), [
-    ["docker", "docker", "--version"].slice(1),
-    ["docker", "compose", "version"],
-    ["docker", "info"],
     ["docker", "compose.host-access.yml", "pull"],
     ["docker", "-d", "--remove-orphans"],
     ["docker", "scripts/rotate-owner-setup-token.mjs", "--stdin"],
@@ -737,7 +742,7 @@ test("host-root install is rejected on non-Linux hosts before Docker or installa
         platform,
         stdout: capture().stream,
         stderr: capture().stream,
-        stdin: ttyStdin(...(platform === "win32" ? FRESH_APPROVALS_WINDOWS : FRESH_APPROVALS)),
+        stdin: ttyStdin(...(platform === "win32" ? FRESH_APPROVALS_WINDOWS : FRESH_APPROVALS_MAC)),
         prepareDockerPath: async () => {
           calls.prepareDockerPath += 1;
         },
@@ -1025,6 +1030,7 @@ test("Windows launcher .2 upgrades a 0.1.10 standard install to runtime .2 light
   const composeBefore = await readFile(join(root, "compose.yml"), "utf8");
   const projectBefore = composeProjectName(root);
   const calls = [];
+  const powershellOperations = [];
   const stagedStateRoots = new Set();
   const stdout = capture();
   const options = {
@@ -1045,6 +1051,7 @@ test("Windows launcher .2 upgrades a 0.1.10 standard install to runtime .2 light
     sleep: async () => {},
     execute: async (spec, io) => {
       if(spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
+      if (spec.operation) { powershellOperations.push(spec.operation); return 1; }
       calls.push(spec);
       const envFileIndex = spec.args.indexOf("--env-file");
       if (envFileIndex !== -1) {
@@ -1066,6 +1073,10 @@ test("Windows launcher .2 upgrades a 0.1.10 standard install to runtime .2 light
   };
 
   assert.equal(await run(["install", "--profile", "light", "--no-open"], options), 0);
+  // A successful Windows install clears a RunOnce resume an earlier run left (rc5 Windows 19/12).
+  assert.deepEqual(powershellOperations, ["unregister-spaceapp-resume"]);
+  // The plan's approval stored a RunOnce continuation; the finished install consumed it, so a later rerun asks again.
+  await assert.rejects(() => readFile(join(root, "var", "runonce-continuation.json"), "utf8"));
 
   const upgradedConfig = JSON.parse(await readFile(join(root, "config.json"), "utf8"));
   assert.equal(upgradedConfig.version, RUNTIME_VERSION);
@@ -1425,6 +1436,29 @@ test("diagnostic command errors never prevent failed-install rollback", async ()
   assert.match(stderr.value(), /could not collect logs diagnostics.*transport closed/i);
 });
 
+test("install states the download size of only the images its profile pulls, before the pull", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-size-"));
+  const out = capture();
+  const manifests = [];
+  let pulled = false;
+  const request = async (url, options) => {
+    if (url.includes("/v2/")) {
+      manifests.push(url);
+      assert.equal(pulled, false);
+      return { status: 200, ok: true, headers: new Headers(), json: async () => ({ config: { digest: `c${manifests.length}`, size: 1e8 }, layers: [] }) };
+    }
+    return readyUnclaimedRequest(url, options);
+  };
+  assert.equal(await run(["install", "--profile", "small"], {
+    env: { SPACEAPP_HOME: root }, platform: "darwin", stdout: out.stream, stderr: capture().stream,
+    stdin: ttyStdin(...FRESH_APPROVALS_MAC), inspectResources: async () => eightGigabyteClassLinuxGuest,
+    request, sleep: async () => {},
+    execute: async (spec) => { if (spec.args?.at(-1) === "pull") pulled = true; return 0; }
+  }), 0);
+  assert.match(out.value(), /Downloading 3 images, about 0\.3 GB/);
+  assert.ok(!manifests.some((url) => url.includes("spaceapp-browser") || url.includes("temporal")));
+});
+
 test("install honors an explicit standard profile and uses the native browser opener", async () => {
   for (const [platform, opener] of [
     ["linux", ["xdg-open", "http://127.0.0.1:4911"]],
@@ -1438,7 +1472,7 @@ test("install honors an explicit standard profile and uses the native browser op
       platform,
       stdout: capture().stream,
       stderr: capture().stream,
-      stdin: ttyStdin(...(platform === "win32" ? FRESH_APPROVALS_WINDOWS : FRESH_APPROVALS)),
+      stdin: ttyStdin(...(platform === "win32" ? FRESH_APPROVALS_WINDOWS : FRESH_APPROVALS_MAC)),
       inspectResources: async () => eightGigabyteClassLinuxGuest,
       request: readyUnclaimedRequest,
       sleep: async () => {},
@@ -1456,7 +1490,9 @@ test("install honors an explicit standard profile and uses the native browser op
     const pullCall = calls.find((call) => call.includes("pull"));
     const profileIndex = pullCall.indexOf("--profile");
     assert.equal(pullCall[profileIndex + 1], "standard");
-    assert.deepEqual(calls.at(-1), opener);
+    // The browser opens the setup page with the token in the fragment, so nothing is copied from the terminal.
+    const token = (await readFile(join(root, "secrets", "setup-token"), "utf8")).trim();
+    assert.deepEqual(calls.at(-1), [...opener.slice(0, -1), `${opener.at(-1)}/#setup-token=${token}`]);
   }
 });
 
@@ -1707,6 +1743,36 @@ test("install stops before image pulls below the 2 GB class", async () => {
   assert.equal(calls.some((call) => call.args.includes("up")), false);
 });
 
+test("portAvailable sees a port another program listens on, and the same port once it is freed", async () => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  assert.equal(await portAvailable(port, "127.0.0.1"), false);
+  await new Promise((resolve) => server.close(resolve));
+  assert.equal(await portAvailable(port, "127.0.0.1"), true);
+});
+
+test("a fresh install whose port is taken stops before image pulls and names the port", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-port-"));
+  const stderr = capture();
+  const calls = [];
+  const asked = [];
+  assert.equal(await run(["install", "--no-open"], {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: capture().stream,
+    stderr: stderr.stream,
+    request: offlineRequest,
+    stdin: ttyStdin(...FRESH_APPROVALS),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    portFree: async (port, host) => { asked.push([port, host]); return false; },
+    execute: async (spec) => { calls.push(spec); return 0; }
+  }), 1);
+  assert.deepEqual(asked, [[4911, "127.0.0.1"]]);
+  assert.match(stderr.value(), /Port 4911 on 127\.0\.0\.1 is already in use by another program/);
+  assert.equal(calls.some((call) => call.args?.includes("pull")), false);
+});
+
 test("credentials reject argv values and accept only stdin", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-credential-"));
   const stdout = capture();
@@ -1853,7 +1919,7 @@ test("Docker-backed commands explain exit 127 instead of failing silently", asyn
     execute: async () => 127
   }), 127);
   assert.match(stderr.value(), /could not find the Docker CLI/i);
-  assert.match(stderr.value(), /npx --yes run-spaceapp@latest install/);
+  assert.match(stderr.value(), /npx(?:\.cmd)? --yes run-spaceapp@latest install/);
 });
 
 test("doctor probes Docker CLI, Compose, and Engine once and distinguishes a stopped engine", async () => {
@@ -1872,13 +1938,13 @@ test("doctor probes Docker CLI, Compose, and Engine once and distinguishes a sto
     execute: async (spec, io) => {
       if(spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
       calls.push(spec);
-      return spec.args[0] === "info" ? 1 : 0;
+      return spec.args?.[0] === "info" ? 1 : 0;
     }
   };
   await run(["init"], { ...options, execute: async (spec, io) => { if(spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; } });
 
   assert.equal(await run(["doctor"], options), 1);
-  assert.deepEqual(calls.map((spec) => spec.args), [
+  assert.deepEqual(calls.filter((spec) => spec.command === "docker").map((spec) => spec.args), [
     ["--version"],
     ["compose", "version"],
     ["info"]
@@ -1887,6 +1953,8 @@ test("doctor probes Docker CLI, Compose, and Engine once and distinguishes a sto
   assert.match(stdout.value(), /PASS Docker Compose: available/);
   assert.match(stderr.value(), /FAIL Docker Engine: installed but not running or inaccessible/);
   assert.doesNotMatch(stderr.value(), /Docker Engine: missing/);
+  assert.match(stderr.value(), /WARN Windows: a restart is pending/);
+  assert.match(stderr.value(), /WARN Setup: SpaceApp setup is scheduled to continue/);
 });
 
 test("uninstall reports progress, retained state, global CLI removal, and idempotent success", async () => {
@@ -1906,6 +1974,7 @@ test("uninstall reports progress, retained state, global CLI removal, and idempo
 
   assert.equal(await run(["uninstall"], { ...options, stdin: ttyStdin("y") }), 0);
   assert.equal(await run(["uninstall"], { ...options, stdin: ttyStdin("y") }), 0);
+  await assert.rejects(run(["uninstall"], { ...options, stdin: Readable.from([]) }), /No changes were made/, "without a terminal it is an error, never exit 0");
   assert.match(stdout.value(), /Stopping and removing SpaceApp containers and network/);
   assert.match(stdout.value(), /Data, configuration, secrets, and backups remain/);
   assert.match(stdout.value(), /npm uninstall -g run-spaceapp/);
@@ -1934,7 +2003,7 @@ test("uninstall reports Docker failures and confirms what was not removed", asyn
   }), 127);
   assert.match(stderr.value(), /Uninstall could not remove the runtime/);
   assert.match(stderr.value(), /could not find the Docker CLI/);
-  assert.match(stdout.value(), /global SpaceApp CLI remains installed/);
+  assert.match(stdout.value(), /global SpaceApp CLI, if installed, is not removed/);
 });
 
 test("confirmed purge reports removed volumes and retained host files", async () => {
@@ -1956,8 +2025,15 @@ test("confirmed purge reports removed volumes and retained host files", async ()
     stdin: Readable.from(["DELETE\n"])
   }), 0);
   assert.match(stdout.value(), /Docker volumes removed/);
-  assert.match(stdout.value(), /Host configuration and backups remain/);
+  assert.ok(stdout.value().includes(`Still on disk at ${root}: secrets (provider API keys`));
+  assert.match(stdout.value(), /old configuration \(config\.purged\.json\)/);
+  assert.match(stdout.value(), /delete that folder yourself/);
+  assert.ok((await stat(join(root, "secrets", "session-secret"))).isFile(), "the purge keeps the secrets it names");
   assert.match(stdout.value(), /npm uninstall -g run-spaceapp/);
+  // W3 (Windows rc8): no config.json stays behind to make a later older install ask for DOWNGRADE.
+  await assert.rejects(stat(join(root, "config.json")), { code: "ENOENT" });
+  assert.ok((await stat(join(root, "config.purged.json"))).isFile());
+  assert.equal(await run(["uninstall", "--purge-data"], { ...options, stdin: Readable.from(["DELETE\n"]) }), 0, "a second purge without config.json still succeeds");
 });
 
 test("purge after a rolled-back first install without config.json removes the project's containers and volumes", async () => {
@@ -2126,6 +2202,44 @@ test("restore creates a safety backup, stops app writers, restores offline, and 
   assert.deepEqual(calls[5].slice(-3), ["up", "-d", "--remove-orphans"]);
 });
 
+test("a second restore takes the same backup, never the pre-restore one, which comes back by its id", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-restore-twice-"));
+  const stdout = capture();
+  const id = (n) => `spaceapp-backup-20260723T1${n}0000000Z`;
+  const restored = [];
+  let made = 0;
+  let restoreCode = 0;
+  const stderr = capture();
+  const options = {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdout: stdout.stream,
+    stderr: stderr.stream,
+    execute: async (spec, io) => {
+      if (spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
+      if (spec.args?.includes("scripts/portable-backup.mjs")) await mkdir(join(root, "backups", id(++made)));
+      if (!spec.args?.includes("scripts/portable-restore.mjs")) return 0;
+      restored.push(spec.args[spec.args.indexOf("--backup-id") + 1]);
+      return restoreCode;
+    }
+  };
+  const restore = (...args) => run(["restore", ...args], { ...options, stdin: Readable.from(["RESTORE\n"]) });
+  await run(["init"], { ...options, stdin: ttyStdin("y") });
+  await mkdir(join(root, "backups", id(0)));
+  restoreCode = 47;
+  assert.equal(await restore(), 47);
+  assert.match(stderr.value(), new RegExp(`to try again, run "[^"]+ restore ${id(0)}"`));
+  restoreCode = 0;
+  assert.equal(await restore(), 0);
+  assert.match(stdout.value(), new RegExp(`with the backup ${id(0)}: `));
+  assert.match(stdout.value(), new RegExp(`Restored ${id(0)}\\. .* restore ${id(2)}"`));
+  assert.equal(await restore(id(2)), 0);
+  assert.deepEqual(restored, [id(0), id(0), id(2)]);
+  await assert.rejects(restore(id(9)), /No backup spaceapp-backup-/);
+  await assert.rejects(restore("../secrets"), /Usage: .* restore \[backup-id\]/);
+  assert.equal(made, 3);
+});
+
 test("restore leaves app writers stopped when the data restore fails", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-restore-failure-"));
   const stdout = capture();
@@ -2158,7 +2272,7 @@ test("restore leaves app writers stopped when the data restore fails", async () 
   ]);
   // A restore that may be partial keeps SpaceApp stopped and says how to go on (1.1.8, 1.1.7 known issue restore-left-stopped).
   assert.match(stderr.value(), /failed and SpaceApp stays stopped/);
-  assert.match(stderr.value(), /run "npx --yes run-spaceapp@[a-z]+ up"/);
+  assert.match(stderr.value(), /run "npx(?:\.cmd)? --yes run-spaceapp@[a-z]+ up"/);
   assert.match(stderr.value(), /kept in the backup spaceapp-backup-/);
 });
 
@@ -2266,5 +2380,20 @@ test("doctor names the browser's --no-sandbox from the running app's health with
     const stderr = capture();
     assert.equal(await run(["doctor"], options(state, stdout, stderr)), 0);
     assert.match(state === "NO_SANDBOX" ? stderr.value() : stdout.value(), line);
+  }
+});
+
+test("a repair keeps --local-images in the Windows resume it may schedule (W2, Windows rc8)", async () => {
+  for (const localImages of [true, false]) {
+    const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-repair-local-images-"));
+    const options = { env: { SPACEAPP_HOME: root }, platform: "linux", stdout: capture().stream, stderr: capture().stream, stdin: ttyStdin("y"),
+      prepareDockerPath: async () => null, execute: async () => 0 };
+    await run(["init"], options);
+    let installArgs = null;
+    // ensureDocker stops the repair right after it got the resume's arguments.
+    const code = await run([...localImages ? ["--local-images"] : [], "repair"], { ...options, platform: "win32", arch: "x64", stdin: ttyStdin("y"),
+      ensureDocker: async (input) => { installArgs = input.installArgs; return { code: 1, reexecuted: false }; } });
+    assert.equal(code, 1);
+    assert.equal(installArgs?.localImages, localImages);
   }
 });

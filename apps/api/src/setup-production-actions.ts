@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SetupFeatureId, SetupPlan, SetupTask, UserSettings } from "@space/contracts";
-import type { SetupActionAdapter, SetupActionInspection, SpaceStore } from "@space/runtime";
+import { SetupQuotaLimitedError, type SetupActionAdapter, type SetupActionInspection, type SpaceStore } from "@space/runtime";
 import type { SetupConnectionsService } from "./setup-connections.js";
 import { readAuthenticatedInstallationHandoff, readSetupAssistantProof, writeInstallationUpgradeProof } from "./installation-handoff.js";
 import { planSetupSettings, setupLiveDefaults } from "./setup-settings.js";
@@ -51,10 +51,10 @@ export function setupSettingsMatch(current: UserSettings, expected: ReturnType<t
   const live = expected.livePane;
   if (live && (current.livePane.provider !== live.provider || current.livePane.voiceModel !== live.voiceModel ||
     current.livePane.voice !== live.voice)) return false;
+  // A fresh install has no saved desktopWidgets yet (the web no longer seeds them, Mac rc6 19/12).
+  const widgets = (current.desktopWidgets ?? {}) as Record<string, unknown>;
   for (const [id, widget] of Object.entries(expected.desktopWidgets ?? {})) {
-    if ((current.desktopWidgets as Record<string, unknown>)[id] &&
-      JSON.stringify((current.desktopWidgets as Record<string, unknown>)[id]) !== JSON.stringify(widget)) return false;
-    if (!(current.desktopWidgets as Record<string, unknown>)[id]) return false;
+    if (!widgets[id] || JSON.stringify(widgets[id]) !== JSON.stringify(widget)) return false;
   }
   return true;
 }
@@ -155,6 +155,7 @@ export function createProductionSetupActionAdapter(context: Context): SetupActio
       apply: async () => {
         // The OpenCode check renews the free model's tool-call proof where the installation manages that model.
         const result = await connections.verify("cli:opencode");
+        if (result.liveVerificationState === "QUOTA_LIMITED") throw new SetupQuotaLimitedError("The free model's usage limit is reached.");
         if (result.functionalState !== "FUNCTIONAL" || result.liveVerificationState !== "VERIFIED") {
           throw new Error("The signed free OpenCode installation did not pass its runtime check.");
         }

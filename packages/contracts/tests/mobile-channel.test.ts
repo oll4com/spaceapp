@@ -7,6 +7,7 @@ import {
   verifyMobileRotation, type MobilePairQr, type MobileRotationStatement
 } from "../src/mobile-channel.js";
 import { MobileNoiseHandshake, noiseKeyPair } from "../src/mobile-noise.js";
+import { VAULT_PIN_GRANT_HEADER } from "../src/vault.js";
 import { vaultBase64url } from "../src/vault-crypto.js";
 
 const b64 = (length: number, fill = 7) => vaultBase64url.encode(new Uint8Array(length).fill(fill));
@@ -30,7 +31,7 @@ describe("the pairing QR", () => {
     expect(() => decodeMobilePairQr(rawQr({ ...qr(), k: b64(31) }), 1)).toThrow();
     expect(() => decodeMobilePairQr(rawQr({ ...qr(), extra: 1 }), 1)).toThrow();
     expect(() => decodeMobilePairQr(rawQr({ ...qr(), u: [], r: null }), 1)).toThrow();
-    expect(() => decodeMobilePairQr(encodeMobilePairQr(qr()), 2_000_000_000)).toThrow("expired");
+    expect(() => decodeMobilePairQr(encodeMobilePairQr(qr()), 2_000_000_000)).toThrow(expect.objectContaining({ code: "PAIR_CODE_EXPIRED" }));
     expect(() => decodeMobilePairQr("spaceapp://pair?x=1", 1)).toThrow("Not a SpaceApp pairing code");
   });
 });
@@ -165,7 +166,8 @@ describe("what a phone may reach", () => {
     const all = ["read", "act", "decide", "admin", ...linkGrantScopeSchema.options];
     for (const [method, pattern] of [["PUT", "/api/user-settings"], ["GET", "/api/space-vault/items"], ["POST", "/api/admin/releases/hotfixes/:ticketId/approve"],
       ["GET", "/api/auth/devices"], ["POST", "/api/mobile/pairing"], ["POST", "/api/control/v1/execute"], ["DELETE", "/api/artifacts/:id"],
-      ["GET", "/api/artifacts/:id/download"], ["POST", "/api/nous/decisions/vault-broker-reinstall"], ["GET", "/api/nous/messages/:id"],
+      ["GET", "/api/artifacts/:id/download"], ["POST", "/api/nous/decisions/vault-broker-reinstall"], ["POST", "/api/nous/decisions/root-command"],
+      ["POST", "/api/nous/root-session"], ["GET", "/api/nous/messages/:id"],
       // Space Link (Λ9): a phone reads the status and takes back, never gives back, sees addresses or changes links.
       ["POST", "/api/auth/devices/live/give-back"], ["GET", "/api/auth/devices/live"], ["GET", "/api/instance-links"], ["POST", "/api/instance-links"]] as const) {
       expect(mobileRouteAllows(all, method, pattern), `${method} ${pattern}`).toBeNull();
@@ -226,6 +228,13 @@ describe("what a phone may reach", () => {
     expect(mobileBodyProblem("startAsWas", {})).toBeNull();
     expect(mobileBodyProblem("startAsWas", { targetUrl: "https://example.com" })).toMatch(/starts as it was/);
   });
+  it("lets the phone make the AI twin video only as the person with decide, and read its job; nothing else of the Video pane", () => {
+    expect(MOBILE_ROUTE_SCOPES["POST /api/panes/:id/video/twin"]).toEqual({ scope: "decide", person: true });
+    expect(mobileRouteAllows(["read", "act"], "POST", "/api/panes/:id/video/twin")).toBeNull();
+    for (const route of ["GET /api/panes/:id/video/jobs/:jobId", "GET /api/panes/:id/video/settings"]) expect(MOBILE_ROUTE_SCOPES[route], route).toEqual({ scope: "read" });
+    expect(MOBILE_ROUTE_SCOPES["POST /api/panes/:id/video/files/:artifactId/agent-file"], "the twin MP4 already is an Agent File").toBeUndefined();
+    for (const route of ["PUT /api/panes/:id/video/settings", "POST /api/panes/:id/video/requests", "POST /api/panes/:id/video/music/fetch"]) expect(MOBILE_ROUTE_SCOPES[route], route).toBeUndefined();
+  });
   // Go to pane (operator 15/11 nous_msg:8f6f7226): the phone reads one pane's screen through Space Control, no other section.
   it("lets the phone read one pane's screen text and nothing else of Space Control", () => {
     expect(MOBILE_ROUTE_SCOPES["POST /api/control/v1/inspect"]).toEqual({ scope: "read", body: "paneContent" });
@@ -240,8 +249,10 @@ describe("what a phone may reach", () => {
     expect(mobileBodyProblem("settingsEnabledAndTabs", { mediaPresets: [{ label: "Jazz", url: "https://youtu.be/4xDzrJKXOOY" }] })).toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { liveVoice: { provider: "google", model: "gemini-3.1-flash-live-preview", voice: "Kore" } })).toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { autonomy: "observe" })).toBeNull();
-    expect(mobileBodyProblem("settingsEnabledAndTabs", { enabled: true, mayPromote: true })).toMatch(/only enabled, dockTabs, mediaPresets, liveVoice, autonomy and characterMode/);
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { enabled: true, mayPromote: true })).toMatch(/only enabled, dockTabs, mediaPresets, liveVoice, autonomy, characterMode and turboMode/);
     expect(mobileBodyProblem("settingsEnabledAndTabs", { characterMode: "friendly" })).toBeNull();
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { turboMode: true })).toBeNull();
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { turboMode: true, turboSince: "2026-12-18T00:00:00Z" })).not.toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { cloudMode: "simple" })).not.toBeNull();
     expect(mobileBodyProblem("languageOnly", { uiLanguage: "th", agentLanguage: "el" })).toBeNull();
     for (const body of [{ agentLanguage: "th", nous: { enabled: true } }, { dateTime: { timeZone: "UTC" } }, { voice: {} }, [], null]) {
@@ -325,10 +336,18 @@ describe("MASVS L2 core gaps (plan clipboard:kTV3y2lwO-99 step 7)", () => {
 // Plan clipboard:zqVWdClsx_pA step 7 security review: a new link route must never open sign-in, pairing, grants, Vault items, user settings,
 // Nous's allowances or this operator's own decisions, and no rule gives decide (ADR-014 v2 "Never" list).
 it("the link's routes never reach auth, pairing, the Vault, user settings or the operator's decisions", () => {
-  const never = /^\w+ \/api\/(?:auth\/(?!me$)|mobile\/|vault|user-settings|nous\/settings|nous\/decisions|admin\/(?:releases|deploy-queue\/(?:promote|approve)))/;
+  const never = /^\w+ \/api\/(?:auth\/(?!me$)|mobile\/|(?:space-)?vault|user-settings|nous\/settings|nous\/decisions|admin\/(?:releases|deploy-queue\/(?:promote|approve)))/;
   expect(Object.keys(LINK_ROUTE_SCOPES).filter((key) => never.test(key))).toEqual([]);
   expect(Object.values(LINK_ROUTE_SCOPES).filter((rule) => rule.scope === "decide")).toEqual([]);
   expect(never.test("POST /api/auth/devices/:id/scopes") && never.test("GET /api/vault/items") && !never.test("GET /api/auth/me")).toBe(true);
+});
+
+it("of the Vault a phone reaches only the protection PIN's window, with decide, and carries its grant", () => {
+  const vault = Object.entries(MOBILE_ROUTE_SCOPES).filter(([key]) => key.includes("vault"));
+  expect(vault.map(([key]) => key)).toEqual(["GET /api/space-vault/broker", "POST /api/space-vault/pin/challenge", "POST /api/space-vault/pin/verify"]);
+  for (const [, rule] of vault) expect(rule).toEqual({ scope: "decide", person: true });
+  const frame = { type: "req", header: { id: 1, m: "POST", p: "/api/nous/decisions/x/answer", h: { [VAULT_PIN_GRANT_HEADER]: "g".repeat(16_000) } }, body: new Uint8Array(0) } as const;
+  expect(decodeMobileFrame(encodeMobileFrame(frame))).toEqual(frame);
 });
 
 // The Nous app's Appointments tab (plan clipboard:ZLZgTYU1O-RD): a phone reads the list and changes only an appointment's status.

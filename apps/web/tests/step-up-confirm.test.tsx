@@ -61,7 +61,7 @@ describe("StepUpConfirm", () => {
   });
 
   it("keeps the password behind a link, and names a refused password without its code", async () => {
-    apiMock.stepUpWithPassword.mockRejectedValueOnce(new Error("STEP_UP_FAILED: That is not your SpaceApp password."));
+    apiMock.stepUpWithPassword.mockRejectedValueOnce(Object.assign(new Error("STEP_UP_FAILED: That is not your SpaceApp password."), { plainMessage: "That is not your SpaceApp password." }));
     apiMock.stepUpWithPassword.mockResolvedValueOnce({ steppedUp: true, until: new Date().toISOString() });
     const onConfirmed = vi.fn();
     render(<StepUpConfirm reason="Confirm it is you." google beforeGoogle={vi.fn()} onConfirmed={onConfirmed} passwordLabel="I know my current password" />);

@@ -3,7 +3,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyPendingMigrations } from "../src/migration-runner.js";
 import { loadMigrations } from "../src/migrations.js";
-import { PostgresSpaceStore } from "../src/space-store.js";
+import { PostgresSpaceStore, type PgPoolLike } from "../src/space-store.js";
 import { disposablePostgresUnavailableReason, startDisposablePostgres, type DisposablePostgres } from "./support/disposable-postgres.js";
 
 const unavailable = disposablePostgresUnavailableReason();
@@ -48,5 +48,29 @@ describe.skipIf(unavailable !== null)(`Pane move carries its attention${unavaila
     expect(cards).toEqual({ "notification:plancard1": `${to.id} ${to.id}`, "notification:panecard1": `${to.id} ${to.id}`, "notification:otherone1": `${from.id} ${from.id}` });
     const threads = Object.fromEntries((await pool.query("SELECT id, refs->>'roomId' AS room FROM space_inbox_threads")).rows.map((r) => [r.id, r.room]));
     expect(threads).toEqual({ "thread:plan": to.id, "thread:other": from.id });
+  });
+
+  it("retries a move that deadlocked while its room references moved (18/12 12:17 answered 500) and commits it once", async () => {
+    let deadlocks = 0;
+    // The first UPDATE of the pane's CLI rows fails as PostgreSQL's deadlock victim would; the transaction rolls back for real.
+    const flaky: PgPoolLike = {
+      query: (sql, values) => pool.query(sql, values as unknown[]) as never,
+      connect: async () => {
+        const client = await pool.connect();
+        return { query: async (sql: string, values?: unknown[]) => {
+          if (sql.startsWith("UPDATE pane_cli_sessions SET room_id") && deadlocks++ === 0) throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+          return client.query(sql, values) as never;
+        }, release: (destroy?: boolean | Error) => client.release(destroy) };
+      }
+    };
+    const store = new PostgresSpaceStore(flaky);
+    const from = await store.createRoom({ kind: "AGENT_PROOF", name: "AGENT_PROOF deadlock from", initialPaneCount: 0 });
+    const to = await store.createRoom({ kind: "AGENT_PROOF", name: "AGENT_PROOF deadlock to", initialPaneCount: 0 });
+    const pane = await store.createPane({ roomId: from.id, title: "Jack", mode: "TERMINAL" }, "trace:pmd01");
+
+    await expect(store.movePane(pane.id, { targetRoomId: to.id }, "trace:pmd02")).resolves.toMatchObject({ sourceRoomId: from.id, targetRoomId: to.id });
+    expect(deadlocks).toBe(2);
+    expect((await pool.query("SELECT count(*)::int AS n FROM events WHERE trace_id = 'trace:pmd02'")).rows[0]).toEqual({ n: 2 });
+    await expect(store.getPane(pane.id)).resolves.toMatchObject({ roomId: to.id });
   });
 });

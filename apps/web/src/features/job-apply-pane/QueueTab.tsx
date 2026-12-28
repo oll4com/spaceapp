@@ -7,8 +7,10 @@ import { Compass, ExternalLink, Plus, RefreshCw } from "../ui-theme/app-icons.js
 
 export const STATUS_ORDER: JobApplicationStatus[] = ["NEEDS_USER", "FILLING", "QUEUED", "SUBMITTED", "VERIFIED", "FAILED"];
 export const STATUS_LABEL: Record<JobApplicationStatus, string> = {
-  QUEUED: "Queued", FILLING: "Filling", NEEDS_USER: "Needs you", SUBMITTED: "Submitted", VERIFIED: "Verified", FAILED: "Failed"
+  QUEUED: "Queued", FILLING: "Started", NEEDS_USER: "Needs you", SUBMITTED: "Submitted", VERIFIED: "Verified", FAILED: "Failed"
 };
+/** Rows drawn at a time: thousands of rows froze the pane on every refresh; "Show more" draws the next page. */
+export const QUEUE_PAGE_ROWS = 100;
 const SITE_LABEL: Record<JobApplication["ats"], string> = { linkedin: "LinkedIn", greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", workday: "Workday", indeed: "Indeed", other: "Other" };
 
 export function relativeTime(iso: string, now = Date.now(), language: UiLanguage = "en"): string {
@@ -59,7 +61,7 @@ function DiscoverPanel({ paneId, onQueued }: { paneId: string; onQueued(): void 
     setBusy(true);
     setError(null);
     try {
-      const tokenList = tokens.split(/[\s,]+/).map((token) => token.trim().toLowerCase()).filter(Boolean).slice(0, 40);
+      const tokenList = tokens.split(/[\s,]+/).map((token) => token.trim().toLowerCase()).filter(Boolean);
       setResult(await api.discoverJobApplyPostings(paneId, { query: query.trim() || undefined, tokens: tokenList, remote, limit: 100 }));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("Search failed."));
@@ -104,7 +106,7 @@ function DiscoverPanel({ paneId, onQueued }: { paneId: string; onQueued(): void 
         <div className="jc-actions">
           <button type="submit" className="jc-button primary" disabled={busy}><Compass aria-hidden="true" /> {busy ? t("Searching…") : t("Search boards")}</button>
           {fresh.length > 0 ? <button type="button" className="jc-button" disabled={busy} onClick={() => void queue(fresh.slice(0, 10))}>{t("Queue top {count}", { count: Math.min(10, fresh.length) })}</button> : null}
-          <span className="jc-muted">{t("Remembered board tokens (SITE memories tagged board-token) are scanned too.")}</span>
+          <span className="jc-muted">{t("Remembered board tokens (SITE memories tagged board-token) and the boards of tracked applications are scanned too.")}</span>
         </div>
       </form>
       {error ? <p className="jc-message" role="alert">{error}</p> : null}
@@ -157,6 +159,7 @@ export function QueueTab({ applications, campaignStartedAt = null, paneId, selec
   const [csvOpen, setCsvOpen] = useState(false);
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [csv, setCsv] = useState("");
+  const [pages, setPages] = useState(1);
   const sourceOf = useCallback((application: JobApplication) => isImportedJobApplication(application) ? "IMPORTED"
     : campaignStartedAt && application.createdAt < campaignStartedAt ? "ARCHIVED" : "SPACE", [campaignStartedAt]);
   const importedCount = useMemo(() => applications.filter((application) => sourceOf(application) === "IMPORTED").length, [applications, sourceOf]);
@@ -168,6 +171,12 @@ export function QueueTab({ applications, campaignStartedAt = null, paneId, selec
     return result;
   }, [sourced]);
   const visible = useMemo(() => sourced.filter((application) => filter === "ALL" || application.status === filter), [sourced, filter]);
+  const shown = useMemo(() => {
+    const page = visible.slice(0, pages * QUEUE_PAGE_ROWS);
+    // The selected row stays drawn past the page, so it can still be seen and unselected here.
+    const selected = selectedId && !page.some((application) => application.id === selectedId) ? visible.find((application) => application.id === selectedId) : undefined;
+    return selected ? [...page, selected] : page;
+  }, [visible, pages, selectedId]);
   const pending = useMemo(() => postingsFromText(draft), [draft]);
 
   async function addPostings() {
@@ -258,14 +267,14 @@ export function QueueTab({ applications, campaignStartedAt = null, paneId, selec
             ...(importedCount > 0 ? [["IMPORTED", "Imported", importedCount, "History from your earlier campaign tracker; Space did not send these"] as const] : []),
             ...(archivedCount > 0 ? [["ARCHIVED", "Archived", archivedCount, "Applications from before the last reset; kept as history"] as const] : []),
             ["ALL", "All sources", applications.length, "Space, archived and imported applications"]] as const).map(([value, label, count, title]) => (
-            <button key={value} type="button" aria-pressed={source === value} title={t(title)} className={`jc-chip${source === value ? " selected" : ""}`} onClick={() => setSource(value)}>{t(label)} {count}</button>
+            <button key={value} type="button" aria-pressed={source === value} title={t(title)} className={`jc-chip${source === value ? " selected" : ""}`} onClick={() => { setSource(value); setPages(1); }}>{t(label)} {count}</button>
           ))}
         </div>
       ) : null}
       <div className="jc-chips" role="tablist" aria-label={t("Filter by status")}>
-        <button type="button" role="tab" aria-selected={filter === "ALL"} className={`jc-chip${filter === "ALL" ? " selected" : ""}`} onClick={() => setFilter("ALL")}>{t("All")} {sourced.length}</button>
+        <button type="button" role="tab" aria-selected={filter === "ALL"} className={`jc-chip${filter === "ALL" ? " selected" : ""}`} onClick={() => { setFilter("ALL"); setPages(1); }}>{t("All")} {sourced.length}</button>
         {STATUS_ORDER.map((status) => (
-          <button key={status} type="button" role="tab" aria-selected={filter === status} className={`jc-chip status-${status.toLowerCase()}${filter === status ? " selected" : ""}`} onClick={() => setFilter(status)}>
+          <button key={status} type="button" role="tab" aria-selected={filter === status} className={`jc-chip status-${status.toLowerCase()}${filter === status ? " selected" : ""}`} onClick={() => { setFilter(status); setPages(1); }}>
             {t(STATUS_LABEL[status])} {counts.get(status) ?? 0}
           </button>
         ))}
@@ -278,7 +287,7 @@ export function QueueTab({ applications, campaignStartedAt = null, paneId, selec
               : sourced.length === 0 && source === "SPACE" ? t("Rows from your earlier tracker are under Imported.") : t("Pick another filter.")}</span>
           </li>
         ) : null}
-        {visible.map((application) => {
+        {shown.map((application) => {
           const imported = isImportedJobApplication(application);
           // An imported row's own URL is synthetic; its earlier tracker id usually names the real posting.
           const link = imported ? importedJobPostingUrl(application) : application.url;
@@ -306,6 +315,7 @@ export function QueueTab({ applications, campaignStartedAt = null, paneId, selec
           );
         })}
       </ul>
+      {visible.length > pages * QUEUE_PAGE_ROWS ? <button type="button" className="jc-button ghost" onClick={() => setPages((count) => count + 1)}>{t("Show more")}</button> : null}
     </div>
   );
 }

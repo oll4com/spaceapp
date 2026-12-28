@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { paneSchema, roomSchema, type Pane } from "@space/contracts";
 import { AgentsDashboard, isRedundantPreview, readStoredRoomFilter } from "../src/features/agents-dashboard/AgentsDashboard.js";
+import { forgetRoomAgents } from "../src/features/agents-dashboard/room-agents.js";
 import { compareAgentEntries, dashboardElapsed, dashboardStatus, isDashboardAgent, dashboardProject, getAgentsIndicatorBorder, markAgentsSeen, resolveAgentStatus } from "../src/features/agents-dashboard/dashboard-model.js";
 
 const { panes } = vi.hoisted(() => ({ panes: vi.fn() }));
@@ -12,6 +13,7 @@ function pane(id: string, patch: Partial<Pane> = {}): Pane {
   return paneSchema.parse({ id: `pane:test-${id.replaceAll(" ", "-")}`, roomId: room.id, title: id, mode: "TERMINAL", status: "IDLE", providerId: null, modelId: null, terminalRuntimeId: "cli:codex", cwd: "/work/space", order: 0, columnSpan: 1, isMaximized: false, isMinimized: false, isClosed: false, split: { parentId: null, direction: null, size: null }, createdAt: at, updatedAt: at, ...patch });
 }
 beforeEach(() => {
+  forgetRoomAgents();
   try { window.localStorage?.clear(); } catch {}
   panes.mockReset();
   HTMLDialogElement.prototype.show = function () { this.open = true; };
@@ -370,16 +372,16 @@ describe("agents dashboard", () => {
     expect(screen.getByRole("button", { name: "Done 0" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Idle 2" })).toBeTruthy();
   });
-  it("polls faster while open, refreshes stale data on open and on demand", async () => {
+  it("polls every 30 s closed and 5 s open, refreshes stale data on open and on demand", async () => {
     vi.useFakeTimers();
     panes.mockResolvedValue({ data: [pane("agent")], activity: {} });
     const props = { rooms: [room], completions: {}, onOpenPane: vi.fn(), onClose: vi.fn() };
     const view = render(<AgentsDashboard {...props} open={false} />);
     await act(async () => {});
     expect(panes).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
     expect(panes).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(panes).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
     view.rerender(<AgentsDashboard {...props} open />);

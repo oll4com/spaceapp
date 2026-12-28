@@ -45,6 +45,9 @@ describe("Space web API request handling", () => {
       .toBe("/api/events/stream?roomId=room%3Alive&replayLimit=50");
     expect(api.eventStreamUrl({ replayLimit: 200 }))
       .toBe("/api/events/stream?replayLimit=200");
+    expect(api.eventStreamUrl({ roomId: "room:live", replayLimit: 50, afterId: "event:last-seen" }))
+      .toBe("/api/events/stream?roomId=room%3Alive&replayLimit=50&afterId=event%3Alast-seen");
+    expect(api.eventStreamUrl({ replayLimit: 200, afterId: undefined })).toBe("/api/events/stream?replayLimit=200");
   });
 
   it("uses protected durable setup check resources and a credentialed SSE cursor", async () => {
@@ -1071,6 +1074,18 @@ describe("Space web API request handling", () => {
     }));
     expect(fetchMock).toHaveBeenNthCalledWith(5, "/api/clipboard-items", expect.objectContaining({ method: "DELETE" }));
     expect(JSON.stringify(fetchMock.mock.calls)).not.toContain("ownerUserId");
+  });
+
+  it("fills a clipboard poll's left-out rows from the page it holds", async () => {
+    const page = (data: unknown[]) => new Response(JSON.stringify({ data, pagination: { page: 1, pageSize: 100, totalItems: 2, totalPages: 1 } }), { headers: { "Content-Type": "application/json" } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(page([{ hash: "h1", item: { id: "clipboard:one", text: "one" } }, { hash: "h2", item: { id: "clipboard:two", text: "two" } }]))
+      .mockResolvedValueOnce(page([{ hash: "h3", item: { id: "clipboard:two", text: "two, edited" } }, { hash: "h1" }]));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await import("../src/live-api.js");
+    expect((await api.clipboardItems({ page: 1, pageSize: 100 }, true)).data.map((item) => item.text)).toEqual(["one", "two"]);
+    expect((await api.clipboardItems({ page: 1, pageSize: 100 }, true)).data.map((item) => item.text)).toEqual(["two, edited", "one"]);
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/api/clipboard-items?page=1&pageSize=100&have=", "/api/clipboard-items?page=1&pageSize=100&have=h1.h2"]);
   });
 
   it("encodes bounded memory graph and issue queries", async () => {

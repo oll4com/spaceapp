@@ -257,6 +257,29 @@ export const vaultUseClaimsSchema = z.object({
 export const vaultUseCapabilitySchema = signed(vaultUseClaimsSchema);
 export type VaultUseClaims = z.infer<typeof vaultUseClaimsSchema>;
 
+/** The protection PIN (plan clipboard:5YphHIZpETUW): what the operator's browser seals to the broker, and the one-use grant it buys. */
+export const vaultPinActionSchema = z.string().regex(/^[a-z][a-z0-9.-]{1,79}$/);
+export const vaultPinTargetsSchema = z.array(z.string().min(1).max(500)).min(1);
+/** OFF: never asks. SHADOW: records what would ask. ON: a protected request waits for the PIN. */
+export const vaultPinModeSchema = z.enum(["OFF", "SHADOW", "ON"]);
+export type VaultPinMode = z.infer<typeof vaultPinModeSchema>;
+/** A sealed PIN with this action and the wanted mode as its only target changes the mode itself. */
+export const VAULT_PIN_MODE_ACTION = "pin.mode";
+/** Carries a grant (base64url JSON) with the repeated request. */
+export const VAULT_PIN_GRANT_HEADER = "x-space-pin-grant";
+const pinDigits = z.string().regex(/^[0-9]{6}$/);
+export const vaultPinPayloadSchema = z.discriminatedUnion("purpose", [
+  z.object({ purpose: z.literal("SET"), challenge: b64url(43, 43), pin: pinDigits, oldPin: pinDigits.optional() }).strict(),
+  z.object({ purpose: z.literal("GRANT"), challenge: b64url(43, 43), pin: pinDigits, action: vaultPinActionSchema, targets: vaultPinTargetsSchema }).strict()
+]);
+export type VaultPinPayload = z.infer<typeof vaultPinPayloadSchema>;
+export const vaultPinGrantClaimsSchema = z.object({
+  v: z.literal(1), kind: z.literal("PIN_GRANT"), ownerUserId: ownerSchema, vaultId: vaultIdSchema, action: vaultPinActionSchema, targets: vaultPinTargetsSchema,
+  nonce: b64url(22, 64), issuedAt: isoDate, expiresAt: isoDate
+}).strict();
+export const vaultPinGrantSchema = signed(vaultPinGrantClaimsSchema);
+export type VaultPinGrantClaims = z.infer<typeof vaultPinGrantClaimsSchema>;
+
 const code = z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/);
 /** A CDP method ("Runtime.callFunctionOn") or UNKNOWN / UNKNOWN_DOCUMENT: what made a page dirty before a Vault fill (28/10). */
 export const vaultDirtiedBySchema = z.string().regex(/^[A-Z][A-Za-z_]{0,30}(\.[A-Za-z]{1,40})?$/);
@@ -299,14 +322,32 @@ export const VAULT_GENERATE_ROLES = ["NEW_PASSWORD", "CONFIRM_PASSWORD"] as cons
 export const vaultAgentEmptyRequestSchema = z.object({}).strict();
 /** The browser pane in the caller's room to fill; default: the caller's own browser, else the room's first browser pane. */
 const targetPaneId = z.string().regex(/^pane:[A-Za-z0-9_-]{6,80}$/).optional();
+/** The tab to fill (space_browser_tabs), made active first in the pane's turn: a subagent's own tab in a shared browser (operator 14/12). */
+const pageId = z.string().min(1).max(200).optional();
+/** Devices the Vault types into over adb instead of a browser page (operator 15/12: phone tests run on the public-host emulator). */
+export const VAULT_ADB_SERIALS = ["emulator-5554"] as const;
+/**
+ * The only Vault items a device fill types (merge-queue security review 15/12): agents drive the emulator and can read what it
+ * shows, so only the lab Google account's logins go there, never another delegated Google login. Checked by the API and the Browser Host.
+ */
+export const VAULT_ADB_HANDLES: readonly string[] = ["vault_item:Jn-90OXSHmAX-hrUV5orRw", "vault_item:wgibgv116tKmkK77ex-2jQ"];
+/** A device fill's capability names this pane and frame (no browser pane carries them); the broker then signs only VAULT_ADB_HANDLES. */
+export const VAULT_ADB_PANE = "android-lab";
+export const VAULT_ADB_FRAME = "adb";
+/** The only site a device fill serves: the lab Google account's sign-in. */
+export const VAULT_ADB_ORIGIN = "https://accounts.google.com";
+/** A device's focused field instead of a browser page: one field per fill, the one the agent focused. */
+const target = z.object({ kind: z.literal("android-lab"), serial: z.enum(VAULT_ADB_SERIALS) }).strict().optional();
 export const vaultAgentFillRequestSchema = z.object({
-  handle: vaultItemIdSchema, fields: z.array(z.enum(["USERNAME", "PASSWORD"])).min(1).max(2), submit: z.boolean().default(false), targetPaneId
+  handle: vaultItemIdSchema, fields: z.array(z.enum(["USERNAME", "PASSWORD"])).min(1).max(2), submit: z.boolean().default(false), targetPaneId, pageId, target
 }).strict();
 /** A card at a checkout: the broker fills number, expiry, CVC and name in the page and its payment frames, never presses Pay. */
-export const vaultAgentCardFillRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId }).strict();
-export const vaultAgentTotpRequestSchema = z.object({ handle: vaultItemIdSchema, submit: z.boolean().default(false), targetPaneId }).strict();
+export const vaultAgentCardFillRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId, pageId }).strict();
+export const vaultAgentTotpRequestSchema = z.object({ handle: vaultItemIdSchema, submit: z.boolean().default(false), targetPaneId, pageId, target }).strict();
 /** The authenticator key of an existing item, read by the Browser Host from the setup QR in the pane's page; the agent never sees it. */
-export const vaultAgentOtpSaveRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId }).strict();
+export const vaultAgentOtpSaveRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId, pageId }).strict();
+/** The browser pane and tab fields of an agent's page call, for requests defined elsewhere (vault-handoff.ts key-capture). */
+export const vaultAgentPageTarget = { targetPaneId, pageId };
 /** Generate a password inside the fill path and fill it; the agent learns only the handle of the (PENDING) item. */
 export const vaultAgentGenerateRequestSchema = z.object({
   purpose: z.enum(["NEW_ACCOUNT", "CHANGE_PASSWORD"]),
@@ -322,7 +363,8 @@ export const vaultAgentGenerateRequestSchema = z.object({
   policy: vaultGeneratePolicySchema.optional(),
   /** The operator's explicit order for a reset at a site whose stored sign-in works (nous_msg:fe72e061): its Nous message id, audited. */
   operatorOrder: z.string().regex(/^nous_msg:[A-Za-z0-9_-]{6,80}$/).optional(),
-  targetPaneId
+  targetPaneId,
+  pageId
 }).strict().superRefine((request, context) => {
   if (request.purpose === "CHANGE_PASSWORD" && !request.handle) context.addIssue({ code: "custom", message: "CHANGE_PASSWORD needs the item handle.", path: ["handle"] });
   if (request.purpose === "NEW_ACCOUNT" && (request.handle || !request.label)) context.addIssue({ code: "custom", message: "NEW_ACCOUNT needs a label and no handle.", path: ["label"] });
@@ -459,7 +501,8 @@ export const vaultInboxKeySetRequestSchema = vaultInboxKeyRequestSchema.extend({
 // "key-reveal": showing a kept password or key in the dock (operator request 2026-11-12), so a session cookie alone reads none.
 // "link-sync": the Vault copied to a linked SpaceApp's broker (plan clipboard:TcX66vjNuZDv step 2); its body names no epoch, so it
 // lasts until a password change replaces the unlock key (the toggle is then turned off and on again).
-export const VAULT_OPERATOR_SIGNED_KINDS = ["inbox", "password", "recovery", "item-delete", "key-reveal", "link-sync"] as const;
+// "pin-set", "pin-reset": the first protection PIN and a forgotten one; the broker checks both, each bound to its one-time challenge.
+export const VAULT_OPERATOR_SIGNED_KINDS = ["inbox", "password", "recovery", "item-delete", "key-reveal", "link-sync", "pin-set", "pin-reset"] as const;
 export type VaultOperatorSignedKind = (typeof VAULT_OPERATOR_SIGNED_KINDS)[number];
 /** The bytes the unlock key signs: the kind, owner and vault, and the request body without its signature, as canonical JSON. */
 export function vaultOperatorRequestMessage(kind: VaultOperatorSignedKind, input: { ownerUserId: string; vaultId: string } & Record<string, unknown>): Uint8Array {

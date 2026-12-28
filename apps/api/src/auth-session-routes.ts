@@ -1,5 +1,6 @@
 import type {} from "./request-context.js";
 import type { FastifyInstance, RouteShorthandOptions } from "fastify";
+import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { UserRoleCache } from "./admin-user-routes.js";
 import {
@@ -15,6 +16,7 @@ import {
 import type { SpaceApiConfig } from "./config.js";
 import { sendApiError } from "./http-errors.js";
 import { ownerSetupStatus } from "./setup-routes.js";
+import { localAuthSecret } from "./local-auth.js";
 
 /**
  * The signed-in session: who the caller is (refreshing the role from the database and re-signing the
@@ -67,17 +69,19 @@ export function registerAuthSessionRoutes(app: FastifyInstance, options: {
       user,
       isAuthenticated: Boolean(user),
       isSetupRequired: setupStatus.setupRequired,
-      googleAuthEnabled: Boolean(auth.googleClientId), optionalModules: [...config.optionalModules],
+      googleAuthEnabled: Boolean(auth.googleClientId), optionalModules: [...config.optionalModules], publicInstall: config.publicDistribution,
+      ...(localAuthSecret(process.env) ? { localOwner: true } : {}),
+      ...(user && config.publicDistribution ? { installRoot: SPACE_INSTALL_ROOT } : {}),
       settings
     };
   });
 
-  // The user owner-scoped records (clipboard, Nous, Agent Files) land on for this session, resolved the way those routes do (upsertUser,
-  // e-mail first; it writes nothing for an unchanged row). /api/auth/me cannot show it: it names the session id. `space-admin-action whoami`
-  // reads it so the access check fails when a stable broker session lands on another row again (12/11: user:dev-operator).
+  // Ο χρήστης όπου γράφονται οι εγγραφές αυτής της session: πρώτα με το email, χωρίς διάκριση πεζών-κεφαλαίων, αλλιώς το id της session.
+  // Μόνο ανάγνωση. Το ελέγχει το `space-admin-action whoami`, για να φαίνεται broker session σε λάθος γραμμή (12/11: user:dev-operator).
   app.get("/api/auth/owner", defaultRouteRateLimitOptions, async (request, reply) => {
     if (!request.user) return sendApiError(reply, 401, "UNAUTHENTICATED", "Authentication is required.");
-    return { ownerId: (await store.upsertUser(request.user)).id };
+    const { id, email } = request.user;
+    return { ownerId: (await store.getControlActor(email, email))?.id ?? id };
   });
 
   app.get("/api/auth/csrf", defaultRouteRateLimitOptions, async (request, reply) => {

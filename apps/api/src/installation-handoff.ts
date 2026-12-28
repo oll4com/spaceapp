@@ -17,6 +17,9 @@ async function readRegularFile(path: string, maxBytes: number): Promise<string |
   } catch { return null; }
 }
 
+export const INSTALLER_ACTIONS = "Completed installer assistant actions: ";
+/** The whole line run-spaceapp signs after a real tool call. */
+const ASSISTANT_CHECKED = "Assistant status: completed a live account-free tool call before Docker setup.";
 export type InstallationNotes = { platform: string; hardwareProfile: string; completedActions: string[] };
 
 /**
@@ -56,10 +59,10 @@ async function readSignedHandoff(memoryRoot: string | undefined, installationSec
 /** Only allowlisted installer facts: platform, hardware profile and the installer actions its assistant completed. */
 function installationNotes(memory: string, completed: boolean): InstallationNotes | null {
   const lines = memory.split(/\r?\n/);
-  const platform = lines.find(line => /^Platform: (linux|darwin|win32)$/.test(line))?.slice(10);
+  const platform = ["linux", "darwin", "win32"].find(value => lines.includes(`Platform: ${value}`));
   // The installer's profiles (run-spaceapp INSTALL_PROFILES); "full" was never one of them (review 2026-10-21 #10).
-  const hardwareProfile = lines.find(line => /^Hardware profile: (small|medium|large|light|standard)$/.test(line))?.slice(18);
-  const actions = completed ? lines.find(line => line.startsWith("Completed installer assistant actions: "))?.slice(39).split(", ") ?? [] : [];
+  const hardwareProfile = ["small", "medium", "large", "light", "standard"].find(value => lines.includes(`Hardware profile: ${value}`));
+  const actions = completed ? lines.find(line => line.startsWith(INSTALLER_ACTIONS))?.slice(INSTALLER_ACTIONS.length).split(", ") ?? [] : [];
   const completedActions = ["CHECK_PREREQUISITES", "START_DOCKER"].filter(action => actions.includes(action));
   return platform && hardwareProfile ? { platform, hardwareProfile, completedActions } : null;
 }
@@ -73,7 +76,7 @@ export async function readAuthenticatedInstallationHandoff(
   const lines = signed.memory.split(/\r?\n/);
   if (!lines.includes(`Verified free model: ${signed.modelId}`) ||
       // The installer's assistant counts only after a real tool call (operator rule 2026-10-11), never a text answer.
-      !lines.includes("Assistant status: completed a live account-free tool call before Docker setup.")) return null;
+      !lines.includes(ASSISTANT_CHECKED)) return null;
   try {
     let catalog: SetupFreeModelCatalog | undefined;
     if (signed.catalogDigest) {

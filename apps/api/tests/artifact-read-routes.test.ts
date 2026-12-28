@@ -1,12 +1,14 @@
 import Fastify from "fastify";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
+import { mkdtemp, mkdir, open, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { InMemorySpaceStore } from "@space/runtime";
 import { registerArtifactReadRoutes } from "../src/artifact-read-routes.js";
 import { FilesystemError } from "../src/filesystem-error.js";
 import { withPngMetadata } from "../src/design/images.js";
+import { imageThumbnail } from "../src/image-thumbnail.js";
 import { pngOf } from "./fixtures/design-png.js";
 
 let app: ReturnType<typeof Fastify>;
@@ -55,6 +57,13 @@ it("keeps active content as a sandboxed attachment and rejects symlink reads", a
   await writeFile(join(root, "sentinel.txt"), "sentinel");
   await symlink(join(root, "sentinel.txt"), join(root, "browser-evidence", "fixture", "active.html"));
   expect((await app.inject(url)).statusCode).toBe(403);
+});
+
+it("lets the browser cache video files too: the Media dock re-read every tile's ranges (PROBLEMS Π6)", async () => {
+  const file = artifact("clip.mp4", "video/mp4");
+  await writeFile(join(root, "browser-evidence", "fixture", "clip.mp4"), "mp4");
+  const response = await app.inject(`/api/artifacts/${encodeURIComponent(file.id)}/file`);
+  expect(response.headers["cache-control"]).toBe("private, max-age=86400, stale-while-revalidate=604800");
 });
 
 it("lets the browser cache image files, whose bytes never change", async () => {
@@ -197,4 +206,67 @@ it("answers the Details dialog: an image's measured size and the metadata a desi
   expect((await app.inject(`/api/artifacts/${encodeURIComponent(made.id)}/metadata`)).json().artifact).toMatchObject({ paneId: "pane_design", metadata: { source: "DESIGN", requestId: "dreq_1" } });
   store.deleteArtifact(png.id);
   expect((await app.inject(`/api/artifacts/${encodeURIComponent(png.id)}/metadata`)).statusCode).toBeGreaterThanOrEqual(400);
+});
+
+it("gives an Agent File image's small JPEG with ?thumb=1, turned by its EXIF and on white, or an error, never the whole file", async () => {
+  const directory = join(root, "agent-files", "room_fixture", "pane_fixture", "session_fixture", "2026-10-03");
+  await mkdir(directory, { recursive: true });
+  const thumb = async (name: string, mimeType: string, bytes: Buffer | string) => {
+    const file = artifact(name, mimeType, true);
+    await writeFile(join(directory, name), bytes);
+    return app.inject(`/api/artifacts/${encodeURIComponent(file.id)}/preview?thumb=1`);
+  };
+  const canvas = createCanvas(1600, 800);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#00f";
+  context.fillRect(800, 0, 800, 800);
+  const pixels = async (body: Buffer) => {
+    const image = await loadImage(body);
+    const drawn = createCanvas(image.width, image.height).getContext("2d");
+    drawn.drawImage(image, 0, 0);
+    const at = (x: number, y: number) => [...drawn.getImageData(x, y, 1, 1).data].slice(0, 3).map((value) => Math.round(value / 255));
+    return { size: [image.width, image.height], first: at(5, 5), last: at(image.width - 5, image.height - 5) };
+  };
+
+  const png = await thumb("logo.png", "image/png", canvas.toBuffer("image/png"));
+  expect([png.statusCode, png.headers["content-type"], png.headers["cache-control"]]).toEqual([200, "image/jpeg", "private, max-age=86400, stale-while-revalidate=604800"]);
+  expect(png.headers["content-disposition"]).toContain('inline; filename="logo.jpg"');
+  expect(await pixels(png.rawPayload)).toEqual({ size: [640, 320], first: [1, 1, 1], last: [0, 0, 1] });
+
+  const jpeg = canvas.toBuffer("image/jpeg");
+  const exif = Buffer.concat([Buffer.from([0xff, 0xe1, 0, 34]), Buffer.from("Exif\0\0II*\0", "latin1"), Buffer.from("08000000010012010300010000000600000000000000", "hex")]);
+  const turned = await thumb("phone.jpg", "image/jpeg", Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]));
+  expect((await pixels(turned.rawPayload)).size).toEqual([320, 640]);
+
+  // A Nous Cloud box or the desktop app has no ffmpeg: the same picture from Skia, within the API process's own smaller limit.
+  const without = async (name: string, gone = () => false, ffmpeg = join(root, "no-ffmpeg")) => {
+    const handle = await open(join(directory, name));
+    try { return await imageThumbnail(handle, join(directory, name), gone, ffmpeg); } finally { await handle.close(); }
+  };
+  expect(await pixels((await without("logo.png"))!)).toEqual({ size: [640, 320], first: [1, 1, 1], last: [0, 0, 1] });
+  expect((await pixels((await without("phone.jpg"))!)).size).toEqual([320, 640]);
+  await writeFile(join(directory, "large.png"), createCanvas(5000, 4000).toBuffer("image/png"));
+  expect(await without("large.png")).toBeNull();
+  // An ffmpeg that fails, or ends well without a picture, gives no thumbnail; a tile that left the screen costs no decoding.
+  expect([await without("logo.png", undefined, "/bin/false"), await without("logo.png", undefined, "/bin/true"), await without("logo.png", () => true)]).toEqual([null, null, null]);
+  // More than run at once: each waits its turn, and failures give theirs back.
+  const many = await Promise.all(Array.from({ length: 12 }, (_, index) => without("logo.png", () => index % 2 === 0)));
+  expect(many.map(Boolean)).toEqual(many.map((_, index) => index % 2 === 1));
+
+  for (const [name, mimeType, bytes] of [["broken.png", "image/png", "not a picture"], ["cut.png", "image/png", pngOf(20, 20).subarray(0, 40)],
+    ["huge.png", "image/png", pngOf(20_000, 20_000)], ["photo.heic", "image/heic", "ftypheic"], ["note.txt", "text/plain", "content"]] as const) {
+    const refused = await thumb(name, mimeType, bytes);
+    expect([name, refused.statusCode, refused.json().error?.code ?? refused.json().code]).toEqual([name, 422, "THUMBNAIL_UNAVAILABLE"]);
+  }
+});
+
+it("checks a thumbnail like the preview: no other artifact, no deleted one", async () => {
+  const other = artifact("photo.png", "image/png");
+  const deleted = artifact("gone.png", "image/png", true);
+  deleted.deletedAt = "2026-12-24T00:00:00.000Z";
+  vi.spyOn(store, "getArtifact").mockImplementation((id) => (id === deleted.id ? deleted : other));
+  for (const file of [other, deleted]) {
+    const answer = await app.inject(`/api/artifacts/${encodeURIComponent(file.id)}/preview?thumb=1`);
+    expect(answer.body).toContain(`Agent File ${file.id} was not found.`);
+  }
 });

@@ -6,7 +6,8 @@ import type { NousPaneBoardSettings, Pane, Room, SpaceNotification } from "@spac
 import { nousPaneBoardSettingsSchema } from "@space/contracts";
 import { InMemoryNousPaneSummariesRepository, type PaneReport } from "@space/db";
 import { describe, expect, it, vi } from "vitest";
-import { boardPanes, createPaneBoard, fallbackSummary, panePrompt, parseSummaryAnswer, summaryPrompt, type PaneBoardSnapshot } from "../src/nous/pane-board.js";
+import { boardPanes, createPaneBoard, fallbackSummary, panePrompt, parseSummaryAnswer, summaryPrompt, type PaneBoardDeps, type PaneBoardSnapshot } from "../src/nous/pane-board.js";
+import { CLOSEOUT_NEXT } from "../src/nous/save-request.js";
 
 const owner = "user:operator";
 const room = (id: string, name: string, order: number, kind = "WORKSPACE") => ({ id, name, kind, order, ownerUserId: owner, archivedAt: null }) as unknown as Room;
@@ -35,7 +36,7 @@ function world() {
   return { snapshot, andy, bob, carl };
 }
 
-function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (prompt: string) => string; run?: boolean; active?: boolean } = {}) {
+function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (prompt: string) => string; run?: boolean; active?: boolean; closeouts?: PaneBoardDeps["closeouts"] } = {}) {
   const { snapshot, andy, bob, carl } = world();
   let now = Date.parse("2026-10-19T10:05:00.000Z");
   const repository = new InMemoryNousPaneSummariesRepository();
@@ -46,19 +47,33 @@ function setup(options: { settings?: Partial<NousPaneBoardSettings>; answer?: (p
   });
   const run = vi.fn(async (input: { model: string; prompt: string; traceId?: string }) => { prompts.push(input.prompt); return answer(input.prompt); });
   const published: Array<string | null> = [];
+  const warn = vi.fn();
   const board = createPaneBoard({
     repository, now: () => now,
     settings: async () => nousPaneBoardSettingsSchema.parse(options.settings ?? {}),
     active: async () => options.active ?? true,
     collect: async () => snapshot,
     ...(options.run === false ? {} : { run }),
+    ...(options.closeouts ? { closeouts: options.closeouts } : {}),
     publish: (_owner, _room, paneId) => published.push(paneId),
-    log: { warn: () => undefined }
+    log: { warn }
   });
-  return { board, run, prompts, repository, snapshot, andy, bob, carl, published, advance: (ms: number) => { now += ms; } };
+  return { board, run, prompts, repository, snapshot, andy, bob, carl, published, warn, advance: (ms: number) => { now += ms; } };
 }
 
 describe("Nous pane board summaries", () => {
+  it("operator 15/12 (B): shows each pane's closeout skip and the act that moves it, from one standing-orders read", async () => {
+    const closeouts = vi.fn<NonNullable<PaneBoardDeps["closeouts"]>>(async () => []);
+    const { board, andy, bob } = setup({ run: false, closeouts });
+    closeouts.mockResolvedValue([{ pane: andy, state: "working", since: null, idleMinutes: null, save: "", closable: false, skip: "busy" },
+      { pane: bob, state: "waiting", since: null, idleMinutes: 3, save: "", closable: true, skip: null }]);
+    const panes = (await board.board(owner)).rooms.flatMap((entry) => entry.panes);
+    expect(closeouts).toHaveBeenCalledTimes(1);
+    expect(panes.find((entry) => entry.paneId === andy.id)?.closeout).toEqual({ skip: "busy", next: CLOSEOUT_NEXT.busy });
+    expect(panes.find((entry) => entry.paneId === bob.id)?.closeout).toEqual({ skip: null, next: null });
+    expect(panes.find((entry) => entry.paneId === "pane:carl0001")?.closeout).toBeUndefined();
+  });
+
   it("summarizes every pane in one call, then makes no call while nothing changes", async () => {
     const { board, run, prompts, advance, published } = setup();
     expect(await board.tick(owner)).toEqual({ called: true, summarized: 3, paused: null });
@@ -117,7 +132,7 @@ describe("Nous pane board summaries", () => {
       await board.tick(owner);
     }
     expect(run).toHaveBeenCalledTimes(10);
-    snapshot.reports[0] = report(andy.id, "late", "2026-10-19T12:30:00.000Z", { summary: "Waiting for the promote." });
+    snapshot.reports[0] = report(andy.id, "late", "2026-10-19T12:30:00.000Z", { status: "WAITING", ticket: "q-20261019-123000-a1b2", summary: "Waiting for the promote." });
     snapshot.rooms[0]!.sample!.activity[andy.id] = "idle";
     advance(6 * 60_000);
     expect(await board.tick(owner)).toEqual({ called: false, summarized: 0, paused: "DAILY_CAP" });
@@ -142,10 +157,13 @@ describe("Nous pane board summaries", () => {
     expect(view.callsToday).toBe(2);
   });
 
-  it("after a quota refusal makes no call for 30 minutes (Space's lines stand in), but Refresh still runs", async () => {
+  it.each([
+    ["a quota refusal", "Claude Code has no available tokens/quota right now: the account quota is exhausted."],
+    ["Space Gateway's pace hold", "API Error: Request rejected (429)   Space Gateway is holding background work: every account used today's share of its week"]
+  ])("after %s (the worker's code QUOTA) makes no call for 30 minutes (Space's lines stand in), but Refresh still runs", async (_kind, refusal) => {
     let quota = true;
-    const { board, run, snapshot, andy, advance } = setup({ answer: (prompt) => {
-      if (quota) throw new Error("Claude Code has no available tokens/quota right now: the account quota is exhausted.");
+    const { board, run, snapshot, andy, advance, warn } = setup({ answer: (prompt) => {
+      if (quota) throw Object.assign(new Error(refusal), { code: "QUOTA" });
       return JSON.stringify([...prompt.matchAll(/"paneId":"(pane:[^"]+)"/g)].map((match) => ({ paneId: match[1], line: "model line", waitsOn: "NONE", needsOperator: false })));
     } });
     expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: "UNAVAILABLE" }));
@@ -156,11 +174,23 @@ describe("Nous pane board summaries", () => {
     expect((await board.board(owner)).rooms[1]!.panes[0]!.summary).toEqual(expect.objectContaining({ line: "Still building.", source: "FALLBACK" }));
     expect(await board.tick(owner, { force: "ALL" })).toEqual(expect.objectContaining({ called: true }));
     expect(run).toHaveBeenCalledTimes(2);
-    quota = false;
-    advance(30 * 60_000);
-    snapshot.reports[0] = report(andy.id, "q2", "2026-10-19T10:50:00.000Z", { summary: "Built." });
-    expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: null }));
+    // 17/12: the hold's probe 35 min on is refused again, but only the hold's first refusal warns.
+    advance(36 * 60_000);
+    snapshot.reports[0] = report(andy.id, "q1b", "2026-10-19T10:45:00.000Z", { summary: "Still building, later." });
+    expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: "UNAVAILABLE" }));
     expect(run).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    quota = false;
+    advance(36 * 60_000);
+    snapshot.reports[0] = report(andy.id, "q2", "2026-10-19T11:30:00.000Z", { summary: "Built." });
+    expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: null }));
+    expect(run).toHaveBeenCalledTimes(4);
+    // A run answered, so the next hold warns again.
+    quota = true;
+    snapshot.reports[0] = report(andy.id, "q3", "2026-10-19T11:40:00.000Z", { summary: "Testing." });
+    advance(6 * 60_000);
+    await board.tick(owner);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it("makes no call without the model or with Nous off, and the board still shows every pane", async () => {
@@ -202,6 +232,8 @@ describe("Nous pane board pieces", () => {
     expect(fallbackSummary({ ...base, state: "idle", report: null, check: null, notifications: [card] }, 0)).toEqual(expect.objectContaining({ line: "Idle", waitsOn: "OPERATOR", needsOperator: true }));
     expect(fallbackSummary({ ...base, state: "idle", report: null, check: { paneId: andy.id, roomId: "r", checkedAt: "", verdict: "WAITING_DATE", note: null, nextCheckAt: "2026-10-20T08:00:00.000Z" } }, 0))
       .toEqual(expect.objectContaining({ waitsOn: "DATE", until: "2026-10-20T08:00:00.000Z", needsOperator: false }));
+    expect(fallbackSummary({ ...base, state: "idle", report: null, check: { paneId: andy.id, roomId: "r", checkedAt: "", verdict: "WAITING_OTHER", note: null, nextCheckAt: "2026-10-20T08:00:00.000Z" } }, 0))
+      .toEqual(expect.objectContaining({ waitsOn: "THIRD_PARTY", needsOperator: false, until: null }));
     expect(fallbackSummary({ ...base, state: "working", report: snapshot.reports[0]!, check: null }, 0)).toEqual(expect.objectContaining({ line: "Step 3 done.", waitsOn: "NONE" }));
     expect(panePrompt({ pane: andy, state: "waiting", report: snapshot.reports[0]! })).toEqual({ question: "Waiting for input", options: [] });
     expect(panePrompt({ pane: andy, state: "working", report: snapshot.reports[1]! })).toBeNull();
@@ -229,6 +261,14 @@ describe("Nous pane board pieces", () => {
     expect(boardPanes(snapshot, { showClosed: false }).find((entry) => entry.pane.id === andy.id)!.state).toBe("idle");
     room.sample = { ...room.sample!, details: { ...room.sample!.details, [andy.id]: { status: "waiting", reason: "Usage limit" } } } as never;
     expect(boardPanes(snapshot, { showClosed: false }).find((entry) => entry.pane.id === andy.id)!.state).toBe("waiting");
+  });
+
+  it("counts another pane's card whose page this browser holds, as the close guard does (engproj:F9T9IimUw5Y5)", () => {
+    const { snapshot, andy } = world();
+    const card = { id: "notification:webauthn", paneId: "pane:bob", source: "AGENT", severity: "ATTENTION", title: "npm WebAuthn", status: "OPEN",
+      payload: { browserPage: { paneId: andy.id, roomId: andy.roomId, target: "tab:A" } } } as unknown as SpaceNotification;
+    snapshot.notifications = [card];
+    expect(boardPanes(snapshot, { showClosed: false }).find((entry) => entry.pane.id === andy.id)!.notifications.map((item) => item.id)).toEqual(["notification:webauthn"]);
   });
 
   it("keeps INFO notices (new mail, a learned rule) off the board: only what waits for the operator (operator request 2026-10-21)", () => {

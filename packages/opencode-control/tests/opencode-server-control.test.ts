@@ -290,7 +290,7 @@ describe("an OpenCode server that answers with its web UI", () => {
 describe("opencode-control against an OpenCode 2 server", () => {
   // Shapes recorded from OpenCode 2.0.31 (2026-10-16): /api routes, HTTP Basic with the fixed user name "opencode".
   let server: ReturnType<typeof createServer>;
-  let busy = false;
+  let activeMap: unknown = {};
   // A directory's MCP servers as 2.0.32 lists them on its first calls: none yet, then pending, then connected.
   const mcpListings: unknown[][] = [[], [{ name: "space_dispatcher", status: { status: "pending" } }], [{ name: "space_dispatcher", status: { status: "connected" } }]];
   const calls: Array<{ method: string; path: string; body?: unknown }> = [];
@@ -314,7 +314,7 @@ describe("opencode-control against an OpenCode 2 server", () => {
         if (request.headers.authorization !== `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`) return json(401, { _tag: "UnauthorizedError" });
         const route = `${request.method} ${url.pathname}`;
         if (route === "GET /api/info") return json(200, { version: "2.0.31", pid: 1 });
-        if (route === "GET /api/session/active") return json(200, { data: busy ? { ses_v2turn: { type: "running" } } : {} });
+        if (route === "GET /api/session/active") return json(200, { data: activeMap });
         if (route === "POST /api/session") return json(200, { data: { id: "ses_v2new", title: "t" } });
         if (route === "GET /api/mcp") return json(200, { location: { directory: "/work" }, data: mcpListings.length > 1 ? mcpListings.shift() : mcpListings[0] });
         if (route === "GET /api/session/ses_v2turn") return json(200, { data: { id: "ses_v2turn", title: "Native title", time: { updated: 7 }, model: { id: "big-pickle", providerID: "opencode", variant: "default" } } });
@@ -373,15 +373,25 @@ describe("opencode-control against an OpenCode 2 server", () => {
     expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ title: "Renamed" });
   });
 
+  it("never treats a malformed successful active-session response as permission to switch models", async () => {
+    try {
+      for (const malformed of [undefined, null, [], false, "idle"]) {
+        activeMap = malformed;
+        expect(await readOpenCodeSessionTurnActive(control, "ses_v2turn")).toBeNull();
+        expect(await fetchOpenCodeSessionIsTurnActive(control, "ses_v2turn")).toBe(false);
+      }
+    } finally { activeMap = {}; }
+  });
+
   it("reads models, agents, the running state and interrupts", async () => {
     const models = await fetchOpenCodeSessionModels(control, "/work");
     expect(models.map((model) => [model.modelId, model.variants])).toEqual([["big-pickle", []], ["deepseek-v4.1-flash-free", ["low", "max"]]]);
     expect(calls.find((call) => call.path.startsWith("/api/model"))?.path).toBe("/api/model?location%5Bdirectory%5D=%2Fwork");
     expect(await fetchOpenCodeAgentNames(control, "/work")).toEqual(["build", "plan"]);
     expect(await readOpenCodeSessionTurnActive(control, "ses_v2turn")).toBe(false);
-    busy = true;
+    activeMap = { ses_v2turn: { type: "running" } };
     expect(await readOpenCodeSessionTurnActive(control, "ses_v2turn")).toBe(true);
-    busy = false;
+    activeMap = {};
     expect(await abortOpenCodeSession(control, "ses_v2turn")).toBe(true);
     await switchOpenCodeSessionModel(control, "ses_v2turn", "opencode", "deepseek-v4.1-flash-free", "low", ["low", "max"]);
     expect(calls.findLast((call) => call.path === "/api/session/ses_v2turn/model")?.body).toEqual({ model: { id: "deepseek-v4.1-flash-free", providerID: "opencode", variant: "low" } });
@@ -404,5 +414,8 @@ describe("opencode-control against an OpenCode 2 server", () => {
     const [, answer] = openCodeV2MessagesAsV1([{ id: "u", type: "user", text: "x", time: { created: 1 } },
       { id: "a", type: "assistant", time: { created: 2 }, finish: "error", error: { type: "aborted", message: "Step interrupted" }, content: [] }]);
     expect(answer.info.error).toEqual({ name: "MessageAbortedError", data: { message: "Step interrupted" } });
+    const [refused] = openCodeV2MessagesAsV1([{ id: "b", type: "assistant", time: { created: 3 }, content: [],
+      error: { type: "provider.quota", status: 402, message: "Spent.", response: { body: JSON.stringify({ error: { code: "credit_spent" } }) } } }]);
+    expect(refused!.info.error).toEqual({ name: "provider.quota", data: { message: "Spent.", code: "credit_spent" } });
   });
 });

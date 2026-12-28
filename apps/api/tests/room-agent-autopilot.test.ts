@@ -3,7 +3,7 @@ import type { Pane } from "@space/contracts";
 import { InMemoryRoomAgentMonitorRepository } from "@space/db";
 import { AUTOPILOT_CONTINUE_PROMPT, CONTINUE_RETRY_MS, createRoomAgentAutopilot, NOUS_PROMPT_WINDOW_MS, NOUS_WAIT_WINDOW_MS, parseAutopilotDecision, promptExcerpt } from "../src/room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
-import { roomTerminalState } from "../src/room-terminal-screen.js";
+import { roomTerminalState } from "../src/cli-adapters/screen.js";
 
 const at = "2026-10-13T05:00:00.000Z";
 const pane = { id: "pane:bob-term", roomId: "room:auto0001", title: "Claude", paneName: "Bob", mode: "TERMINAL", terminalRuntimeId: "cli:claude",
@@ -23,7 +23,7 @@ async function setup(reply: string | null, text = screen("Bash: npm test -w @spa
   let now = 1_000_000;
   const autopilot = createRoomAgentAutopilot({ repository, getPane: async () => pane, inspect, answer, complete, onEvent, now: () => now, hourlyLimit: 2 });
   const waiting = () => repository.addEvent({ roomId: pane.roomId, paneId: pane.id, paneName: "Bob", kind: "WAITING", severity: "ATTENTION",
-    title: "Bob is waiting: Permission prompt", detail: null });
+    title: "Bob is waiting: Permission prompt", detail: null, permissionPrompt: true });
   return { repository, inspect, answer, complete, onEvent, autopilot, waiting, advance: (ms: number) => { now += ms; } };
 }
 
@@ -136,7 +136,7 @@ describe("Room Agent autopilot", () => {
     let runtime = "cli:claude";
     const autopilot = createRoomAgentAutopilot({ repository, getPane: async () => ({ ...pane, terminalRuntimeId: runtime }) as Pane, inspect: async () => observation(screen("Bash: npm test")),
       answer, complete: async () => '{"action":"ANSWER","answer":"1","submit":false,"reason":"Runs its tests"}', deferTo: async () => true, now: () => Date.now() + offset });
-    const event = await repository.addEvent({ roomId: pane.roomId, paneId: pane.id, paneName: "Bob", kind: "WAITING", severity: "ATTENTION", title: "Bob is waiting: Permission prompt", detail: null });
+    const event = await repository.addEvent({ roomId: pane.roomId, paneId: pane.id, paneName: "Bob", kind: "WAITING", severity: "ATTENTION", title: "Bob is waiting: Permission prompt", detail: null, permissionPrompt: true });
     expect(await autopilot.handle(event)).toBeNull();
     offset = NOUS_PROMPT_WINDOW_MS;
     runtime = "cli:codex";
@@ -182,7 +182,7 @@ describe("Room Agent autopilot", () => {
     c.advance(CONTINUE_RETRY_MS);
     expect((await c.autopilot.handle(drafted))?.decision).toBe("Needs you: the Room Agent could not find the pane's empty prompt to continue the task.");
     c.inspect.mockResolvedValue(observation("✻ Brewing… (esc to interrupt)", { state: "RUNNING" }));
-    expect((await c.autopilot.handle(await stuck()))?.decision).toBe("The pane continued on its own.");
+    expect((await c.autopilot.handle(await stuck()))).toMatchObject({ decision: "The pane continued on its own.", outcome: "PANE_CONTINUED" });
     await c.repository.setAutopilotEnabled(pane.roomId, false);
     expect((await c.autopilot.handle(await stuck()))?.decision).toBe("Needs you: tell the pane to continue, or turn on auto-answer so the Room Agent does it.");
     expect(c.answer).toHaveBeenCalledTimes(3);
@@ -242,23 +242,17 @@ describe("Room Agent autopilot", () => {
     expect(c.answer).toHaveBeenCalledTimes(1);
   });
 
-  it("coordinates an overlap with a Room Agent turn, retries while the Room Agent is busy and asks the operator when auto-answer is off", async () => {
+  it("sends an overlap to the operator without a model, and leaves it open while Nous takes it (operator decision 2026-12-23)", async () => {
     const repository = new InMemoryRoomAgentMonitorRepository();
-    let busy = true;
-    const coordinate = vi.fn(async () => !busy);
-    const autopilot = createRoomAgentAutopilot({ repository, getPane: async () => pane, inspect: vi.fn(), answer: vi.fn(), complete: vi.fn(), coordinate });
-    const overlap = () => repository.addEvent({ roomId: pane.roomId, paneId: null, paneName: null, kind: "OVERLAP", severity: "ATTENTION",
+    const complete = vi.fn();
+    let nous = true;
+    const autopilot = createRoomAgentAutopilot({ repository, getPane: async () => pane, inspect: vi.fn(), answer: vi.fn(), complete, deferTo: async () => nous });
+    const event = await repository.addEvent({ roomId: pane.roomId, paneId: null, paneName: null, kind: "OVERLAP", severity: "ATTENTION",
       title: "Bob and Dana change the same files", detail: "Shared files: a.ts." });
-    const event = await overlap();
     expect(await autopilot.handle(event)).toBeNull();
-    expect((await repository.getEvent(event.eventId))?.status).toBe("OPEN");
-    busy = false;
+    nous = false;
     await autopilot.sweep([pane.roomId]);
-    expect(await repository.getEvent(event.eventId)).toMatchObject({ status: "HANDLED", decision: "The Room Agent is coordinating these panes." });
-    expect(coordinate).toHaveBeenCalledWith(expect.objectContaining({ eventId: event.eventId }));
-
-    await repository.setAutopilotEnabled(pane.roomId, false);
-    expect(await autopilot.handle(await overlap())).toMatchObject({ status: "ESCALATED", decision: expect.stringContaining("Needs you: coordinate these panes") });
-    expect(coordinate).toHaveBeenCalledTimes(2);
+    expect(await repository.getEvent(event.eventId)).toMatchObject({ status: "ESCALATED", decision: "Needs you: coordinate these panes." });
+    expect(complete).not.toHaveBeenCalled();
   });
 });

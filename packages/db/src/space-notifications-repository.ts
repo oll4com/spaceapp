@@ -9,6 +9,8 @@ import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 const movesForward = (from: NotificationStatus, to: NotificationStatus) => from === "OPEN" || (from === "READ" && to !== "READ");
 
 export interface PushDeviceRecord { token: string; platform: "ANDROID"; appVersion: string | null; level: PushLevel; lastSeenAt: string }
+/** What a card that moves to another key takes on; its id, status and times stay. */
+export type NotificationMove = Pick<SpaceNotification, "roomId" | "paneId" | "source" | "kind" | "title" | "body" | "link" | "dedupeKey" | "payload">;
 export interface SpaceNotificationsRepository {
   /** Inserts, or refreshes the open notification with the same dedupe key; `created` says which. */
   /** `reopen`: refreshing an open or read record makes it unread again (a re-alert). */
@@ -24,10 +26,14 @@ export interface SpaceNotificationsRepository {
   addPayload(owner: string, id: string, payload: Record<string, unknown>, closed?: boolean): Promise<SpaceNotification | null>;
   /** Needs you plan step 11: a waiting record's words written again (payload merged), status, times and order unchanged, no alert; null otherwise. */
   rewrite(owner: string, id: string, change: { title: string; body: string; payload: Record<string, unknown> }): Promise<SpaceNotification | null>;
+  /** Moves a waiting card to another key in place; null when it no longer waits or a waiting card holds that key. */
+  move(owner: string, id: string, change: NotificationMove): Promise<SpaceNotification | null>;
   /** `only`: one card's Mark read (the row's check), stamped as Mark all read would. */
   readAll(owner: string, only?: string): Promise<number>;
   /** Stage 7: the newest closed (ACKED/RESOLVED) card of a subject: its key, a card that folded the key in, or one of its source and kind on the same link target. */
   earlierCard?(owner: string, subject: { dedupeKey: string | null; source: NotificationSource; kind: string; target: string | null }): Promise<SpaceNotification | null>;
+  /** A short id as Nous writes it (`notification:69323f1d`): the owner's one card whose id starts with it; null for none or several. */
+  byShortId?(owner: string, shortId: string): Promise<SpaceNotification | null>;
   /** Resolves the open notifications carrying a dedupe key (a question answered, a thread handled). */
   resolveByDedupeKey(owner: string, dedupeKey: string): Promise<number>;
   /** Every owner's open or read (not yet resolved) notifications of one source, newest first, at most 500. */
@@ -119,6 +125,10 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
   }
   async get(owner: string, id: string) { const item = this.items.get(id); return item && item.ownerUserId === owner ? { ...item } : null; }
+  async byShortId(owner: string, shortId: string) {
+    const found = [...this.items.values()].filter((item) => item.ownerUserId === owner && item.id.startsWith(shortId));
+    return found.length === 1 ? { ...found[0]! } : null;
+  }
   async list(owner: string, query: NotificationListQuery) {
     // shortcut: the in-memory store has no panes, so NEEDS_YOU keeps a closed pane's requests here (Postgres leaves them out).
     const matches = (item: SpaceNotification) => query.status === "ALL" || (query.status === "OPEN" ? item.status === "OPEN"
@@ -128,7 +138,8 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
       && (!query.excludeSource || item.source !== query.excludeSource)
       && (!query.kind || item.kind === query.kind) && (!query.dedupeKey || item.dedupeKey === query.dedupeKey) && (!query.paneId || item.paneId === query.paneId)
       && (!query.onPane || item.paneId !== null) && (!query.aboveInfo || item.severity !== "INFO") && (!query.payloadHas || item.payload[query.payloadHas] != null)
-      && (!query.before || item.createdAt < query.before) && (!query.since || item.createdAt >= query.since)).sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, query.limit).map((item) => ({ ...item }));
+      && (!query.before || item.createdAt < query.before) && (!query.since || item.createdAt >= query.since)
+      && (!query.updatedSince || item.updatedAt >= query.updatedSince)).sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, query.limit).map((item) => ({ ...item }));
   }
   async pending(owner: string) { return pendingOf([...this.items.values()].filter((item) => item.ownerUserId === owner)); }
   async setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>) {
@@ -154,6 +165,14 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
     this.items.set(id, next);
     return { ...next };
   }
+  async move(owner: string, id: string, change: NotificationMove) {
+    const item = this.items.get(id);
+    if (!item || item.ownerUserId !== owner || (item.status !== "OPEN" && item.status !== "READ")) return null;
+    if ([...this.items.values()].some((other) => other.id !== id && other.ownerUserId === owner && other.dedupeKey === change.dedupeKey && (other.status === "OPEN" || other.status === "READ"))) return null;
+    const next = { ...item, ...change, title: clip(change.title, 200), body: clip(change.body, 2000), updatedAt: this.now() };
+    this.items.set(id, next);
+    return { ...next };
+  }
   async readAll(owner: string, only?: string) {
     let count = 0;
     const at = this.now();
@@ -175,7 +194,7 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
   }
   async unresolvedBySource(source: NotificationSource) {
     return [...this.items.values()].filter((item) => item.source === source && (item.status === "OPEN" || item.status === "READ"))
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, 500);
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
   async prune(before: string) {
     let count = 0;
@@ -247,6 +266,11 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
     const result = await this.pool.query<Row>(`SELECT ${columns} FROM space_notifications WHERE owner_user_id = $1 AND id = $2`, [owner, id]);
     return result.rows[0] ? fromRow(result.rows[0]) : null;
   }
+  async byShortId(owner: string, shortId: string) {
+    // left(), not LIKE: an id's `_` would be a LIKE wildcard. Two rows mean the short id names no one card.
+    const result = await this.pool.query<Row>(`SELECT ${columns} FROM space_notifications WHERE owner_user_id = $1 AND left(id, length($2)) = $2 LIMIT 2`, [owner, shortId]);
+    return result.rows.length === 1 ? fromRow(result.rows[0]!) : null;
+  }
   async list(owner: string, query: NotificationListQuery) {
     // NEEDS_YOU is `needsYou` in SQL (the same kinds pattern) on panes that still exist, open or closed (operator 8/12: a closed pane's card is
     // never lost; it reopens the pane): one carried away is resolved (`nous:plan:<id>`/`nous:closed-pane:<id>` show on their own); a copilot
@@ -261,10 +285,11 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
       AND ($7::text IS NULL OR kind = $7) AND ($8::text IS NULL OR dedupe_key = $8) AND (NOT $9::boolean OR status IN ('OPEN', 'READ'))
       AND ($10::text IS NULL OR pane_id = $10) AND (NOT $11::boolean OR pane_id IS NOT NULL) AND (NOT $12::boolean OR severity <> 'INFO')
       AND ($13::text IS NULL OR payload->>$13 IS NOT NULL) AND ($14::text IS NULL OR source <> $14) AND ($15::timestamptz IS NULL OR created_at >= $15)
+      AND ($17::timestamptz IS NULL OR updated_at >= $17)
       ORDER BY created_at DESC, id DESC LIMIT $5`,
       [owner, query.status === "OPEN" ? "OPEN" : null, query.source ?? null, query.before ?? null, query.limit, query.status === "NEEDS_YOU" ? NEEDS_YOU_KINDS.source : null, query.kind ?? null, query.dedupeKey ?? null,
         query.status === "WAITING", query.paneId ?? null, query.onPane === true, query.aboveInfo === true, query.payloadHas ?? null, query.excludeSource ?? null, query.since ?? null,
-        new Date(Date.now() - NEEDS_YOU_BACK_REPLY_MS).toISOString()]);
+        new Date(Date.now() - NEEDS_YOU_BACK_REPLY_MS).toISOString(), query.updatedSince ?? null]);
     return result.rows.map(fromRow);
   }
   async pending(owner: string) {
@@ -295,6 +320,14 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
   async rewrite(owner: string, id: string, change: { title: string; body: string; payload: Record<string, unknown> }) {
     const result = await this.pool.query<Row>(`UPDATE space_notifications SET title = $3, body = $4, payload = payload || $5::jsonb, updated_at = now()
       WHERE owner_user_id = $1 AND id = $2 AND status IN ('OPEN', 'READ') RETURNING ${columns}`, [owner, id, clip(change.title, 200), clip(change.body, 2000), JSON.stringify(change.payload)]);
+    return result.rows[0] ? fromRow(result.rows[0]) : null;
+  }
+  async move(owner: string, id: string, change: NotificationMove) {
+    const result = await this.pool.query<Row>(`UPDATE space_notifications SET room_id = (SELECT id FROM rooms WHERE id = $3), pane_id = (SELECT id FROM panes WHERE id = $4), source = $5, kind = $6,
+        title = $7, body = $8, link = $9::jsonb, dedupe_key = $10, payload = $11::jsonb, updated_at = now()
+      WHERE owner_user_id = $1 AND id = $2 AND status IN ('OPEN', 'READ')
+        AND NOT EXISTS (SELECT 1 FROM space_notifications other WHERE other.owner_user_id = $1 AND other.dedupe_key = $10 AND other.status IN ('OPEN', 'READ') AND other.id <> $2) RETURNING ${columns}`,
+      [owner, id, change.roomId, change.paneId, change.source, change.kind, clip(change.title, 200), clip(change.body, 2000), JSON.stringify(change.link), change.dedupeKey, JSON.stringify(change.payload)]);
     return result.rows[0] ? fromRow(result.rows[0]) : null;
   }
   async readAll(owner: string, only?: string) {
@@ -358,7 +391,7 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
   }
   async pushTokens(owner: string, levels?: readonly PushLevel[]) {
     const result = await this.pool.query<{ token: string }>(
-      "SELECT token FROM space_push_devices WHERE user_id = $1 AND disabled_at IS NULL AND ($2::text[] IS NULL OR level = ANY($2)) ORDER BY last_seen_at DESC LIMIT 20", [owner, levels ?? null]);
+      "SELECT token FROM space_push_devices WHERE user_id = $1 AND disabled_at IS NULL AND ($2::text[] IS NULL OR level = ANY($2)) ORDER BY last_seen_at DESC", [owner, levels ?? null]);
     return result.rows.map((row) => row.token);
   }
   async pushDevices(owner: string) {

@@ -118,6 +118,58 @@ describe("release trains", () => {
     expect((await releaseTrainLines(await listReleaseTrains(repo), async () => true)).join("\n")).toContain("(an older candidate: does not count)");
   });
 
+  it("publishes a Nous app APK only after the device-proof gate passed on the approved candidate; public-host counts (plan wRch_ZXi5o9t A1, nous_decision:9eba5a9de0db49ae901d328a)", async () => {
+    const repo = new InMemoryControlRepository();
+    const nous = (input: Record<string, unknown>) => op({ product: "nous-app", ...input });
+    await changeReleaseTrain(repo, nous({ op: "open", version: "0.7.2" }), agent(jack));
+    await changeReleaseTrain(repo, nous({ op: "candidate", sourceSha: "b5e2d1c0aa" }), self(jack));
+    await changeReleaseTrain(repo, nous({ op: "approve" }), { ...agent(null), operatorApproved: true });
+    const lab = { acceptanceSha256: "a".repeat(64), allCasesPass: true, freshInstall: true, ciGreen: false, versionVerified: true, rollbackKeepsData: true, warm: "NONE", previousVersion: "0.7.1" };
+    const cases = { signIn: true, chat: true, gmailConsent: true, photo: true, youtube: true, notification: true, decisionApproval: true, firstAnswerUnder10s: true };
+    const device = "public-host emulator, Android 15";
+    await expect(changeReleaseTrain(repo, nous({ op: "publishing" }), self(jack))).rejects.toThrow("has no device-proof gate yet");
+    const { youtube: _missing, ...withoutYoutube } = cases;
+    expect(() => nous({ op: "lab", sourceSha: "b5e2d1c0aa", lab: { ...lab, realPhone: { device, cases: withoutYoutube, report: "r" } } })).toThrow();
+    let train = await changeReleaseTrain(repo, nous({ op: "lab", sourceSha: "b5e2d1c0aa", lab: { ...lab, realPhone: { device, cases: { ...cases, youtube: false }, report: "reports/x" } } }), self(jack));
+    expect((await releaseTrainLines([train], async () => true)).join("\n")).toContain(`device proof ${device}: FAIL youtube`);
+    await expect(changeReleaseTrain(repo, nous({ op: "publishing" }), self(jack))).rejects.toThrow(`device-proof gate failed on ${device}: youtube`);
+    train = await changeReleaseTrain(repo, nous({ op: "lab", sourceSha: "b5e2d1c0aa", lab: { ...lab, realPhone: { device, cases, report: "reports/x" } } }), self(jack));
+    expect((await releaseTrainLines([train], async () => true)).join("\n")).toContain(`device proof ${device}: all cases PASS`);
+    // A proof for an older candidate does not count: the gate needs the same sourceSha.
+    await changeReleaseTrain(repo, nous({ op: "candidate", sourceSha: "c6f3e2d1bb" }), self(jack));
+    await changeReleaseTrain(repo, nous({ op: "approve" }), { ...agent(null), operatorApproved: true });
+    await expect(changeReleaseTrain(repo, nous({ op: "publishing" }), self(jack))).rejects.toThrow("has no device-proof gate yet");
+    await changeReleaseTrain(repo, nous({ op: "lab", sourceSha: "c6f3e2d1bb", lab: { ...lab, realPhone: { device, cases, report: "reports/x" } } }), self(jack));
+    expect(await changeReleaseTrain(repo, nous({ op: "publishing" }), self(jack))).toMatchObject({ status: "PUBLISHING" });
+  });
+
+  it("counts a case as skipped only on a recent message the operator wrote to Nous, and shows it (nous_msg:c8ef04f25e7a4c6d8672eeb4)", async () => {
+    const repo = new InMemoryControlRepository();
+    const nous = (input: Record<string, unknown>) => op({ product: "nous-app", ...input });
+    await changeReleaseTrain(repo, nous({ op: "open", version: "0.7.8" }), agent(jack));
+    await changeReleaseTrain(repo, nous({ op: "candidate", sourceSha: "135bb6329b" }), self(jack));
+    await changeReleaseTrain(repo, nous({ op: "approve" }), { ...agent(null), operatorApproved: true });
+    const row = (id: string, person = true, ageMs = 0) => ({ id, person, createdAt: new Date(Date.now() - ageMs).toISOString() });
+    const messages = async (owner: string) => owner === "user:operator" ? [row("nous_msg:skip0001"), row("nous_msg:robot001", false), row("nous_msg:old00001", true, 49 * 3_600_000)] : [];
+    const captain = { ...self(jack), orders: { owner: "user:operator", messages } };
+    const lab = (gmailConsent: unknown, chat = true) => nous({ op: "lab", sourceSha: "135bb6329b", lab: { acceptanceSha256: "a".repeat(64), allCasesPass: false, freshInstall: true, ciGreen: false,
+      versionVerified: false, rollbackKeepsData: true, warm: "NONE", previousVersion: "0.7.7", realPhone: { device: "public-host", report: "reports/x",
+        cases: { signIn: true, chat, gmailConsent, photo: true, youtube: true, notification: true, decisionApproval: true, firstAnswerUnder10s: true } } } });
+
+    expect(() => lab("SKIPPED")).toThrow();
+    for (const id of ["nous_msg:unknown1", "nous_msg:robot001", "nous_msg:old00001"]) await expect(changeReleaseTrain(repo, lab(id), captain)).rejects.toThrow("is not a message the operator wrote");
+    await expect(changeReleaseTrain(repo, lab("nous_msg:skip0001"), self(jack))).rejects.toThrow("is not a message the operator wrote");
+    await expect(changeReleaseTrain(repo, lab("nous_msg:skip0001"), { ...captain, orders: { owner: "user:other", messages } })).rejects.toThrow("is not a message the operator wrote");
+
+    // A skip covers its own case only: another failed case still stops the release.
+    let train = await changeReleaseTrain(repo, lab("nous_msg:skip0001", false), captain);
+    expect((await releaseTrainLines([train], async () => true)).join("\n")).toContain("FAIL chat, SKIPPED by the operator gmailConsent (nous_msg:skip0001)");
+    await expect(changeReleaseTrain(repo, nous({ op: "publishing" }), captain)).rejects.toThrow("device-proof gate failed on public-host: chat.");
+    train = await changeReleaseTrain(repo, lab("nous_msg:skip0001"), captain);
+    expect((await releaseTrainLines([train], async () => true)).join("\n")).toContain("every other case PASS, SKIPPED by the operator gmailConsent (nous_msg:skip0001)");
+    expect(await changeReleaseTrain(repo, nous({ op: "publishing" }), captain)).toMatchObject({ status: "PUBLISHING" });
+  });
+
   // 1.2.0 (10/11): the captain pane closed, so no one could record the lab proof or publish.
   it("lets Nous or the Room Agent, never a pane for itself, name a new captain and keeps contributors, candidate and approval", async () => {
     const repo = new InMemoryControlRepository();

@@ -49,6 +49,7 @@ test("public Dockerfile provides native multi-arch core, browser, and redistribu
   assert.match(dockerfile, /await r\.json\(\)/);
   assert.match(dockerfile, /body\.ok !== true/);
   assert.match(dockerfile, /rotate-owner-setup-token\.mjs/);
+  assert.match(dockerfile, /SPACE_BROWSER_SESSIONS_XVFB_ENABLED=false/, "the browser image has no Xvfb");
   assert.match(dockerfile, /@opencode\/cli@2\.0\.32/);
   assert.doesNotMatch(dockerfile, /@openai\/codex|@google\/gemini-cli|@anthropic-ai\/claude-code|run-deepseek-cli/);
   const installer = await readFile(join(root, "deploy/docker/provider-install.mjs"), "utf8");
@@ -80,6 +81,8 @@ test("CLI image removes the npm download cache in the same layer as bundled CLI 
     normalizedCliStage,
     /RUN apt-get update[\s\S]*npm install[\s\S]*@opencode\/cli@2\.0\.32[\s\S]*&& npm cache clean --force/
   );
+  // npm keeps every x64 build of OpenCode (musl, baseline): three unused binaries, about 300 MB of download.
+  assert.match(normalizedCliStage, /@opencode\/cli@2\.0\.32\s+&& rm -rf \/usr\/local\/lib\/node_modules\/@opencode\/cli\/node_modules/);
   // Pilot F18: agents check their work with python3; the apt lists leave in the same layer.
   assert.match(normalizedCliStage, /apt-get install -y --no-install-recommends python3-minimal\s+&& rm -rf \/var\/lib\/apt\/lists\/\*/);
 });
@@ -105,7 +108,7 @@ test("runtime images patch fixable vulnerabilities in npm's bundled dependencies
 
   assert.match(
     normalizedRuntimeStage,
-    /npm pack --ignore-scripts --no-audit --no-fund --pack-destination \/tmp\/npm-security-patches brace-expansion@5\.0\.12 tar@7\.5\.24 ip-address@10\.7\.4 undici@6\.29\.1 postcss-selector-parser@7\.1\.6 glob@13\.0\.7/
+    /npm pack --ignore-scripts --no-audit --no-fund --pack-destination \/tmp\/npm-security-patches brace-expansion@5\.0\.12 tar@7\.5\.24 ip-address@10\.7\.4 undici@6\.29\.1 postcss-selector-parser@7\.1\.8 glob@13\.0\.7/
   );
   assert.match(
     normalizedRuntimeStage,
@@ -121,7 +124,7 @@ test("runtime images patch fixable vulnerabilities in npm's bundled dependencies
   );
   assert.match(
     normalizedRuntimeStage,
-    /tar -xzf \/tmp\/npm-security-patches\/postcss-selector-parser-7\.1\.6\.tgz -C \/usr\/local\/lib\/node_modules\/npm\/node_modules\/postcss-selector-parser --strip-components=1/
+    /tar -xzf \/tmp\/npm-security-patches\/postcss-selector-parser-7\.1\.8\.tgz -C \/usr\/local\/lib\/node_modules\/npm\/node_modules\/postcss-selector-parser --strip-components=1/
   );
   // glob 13.0.7 fixes CVE-2026-118773 inside npm's own ^13 range (2026-12-03).
   assert.match(
@@ -210,6 +213,10 @@ test("container entrypoints load secrets and keep CLI root only for explicit hos
   assert.match(core, /install -o spaceapp -g spaceapp -m 0400/);
   assert.match(core, /export SPACE_SETUP_TOKEN_FILE/);
   assert.match(core, /gosu spaceapp/);
+  // SEC-014: the 0644 container secrets sit in a folder only root and the spaceapp group enter; the supervisor drops users.
+  assert.match(core, /install -d -o root -g spaceapp -m 0750 \/run\/secrets\n/);
+  assert.match(core, /install -d -o root -g spaceapp -m 0750 \/run\/spaceapp-secrets\n/);
+  assert.match(core, /\nexec node deploy\/docker\/core-supervisor\.mjs\n/);
   assert.match(
     cli,
     /if \[ "\$\{SPACEAPP_CLI_HOST_ROOT_ACCESS:-false\}" = "true" \]; then\s+exec gosu root:spaceapp node packages\/cli-host\/dist\/main\.js\s+fi/
@@ -243,17 +250,19 @@ test("an OpenCode pane still starts when the first-run free-model check fails; c
   const launch = wrapper.slice(wrapper.lastIndexOf('if [ "$runtime_name" = "opencode" ]; then'));
   assert.match(launch, /\*\) if ! node \/app\/deploy\/docker\/opencode-first-run\.mjs; then\s+echo "[^"]*OpenCode starts anyway[^"]*" >&2\s+fi ;;/);
   const smoke = wrapper.match(/credential-smoke\)[\s\S]*?;;/)?.[0] || "";
-  assert.match(smoke, /^\s+node \/app\/deploy\/docker\/opencode-first-run\.mjs$/m);
+  // Every failure but the used-up free allowance (75) still leaves with its own code.
+  assert.match(smoke, /opencode-first-run\.mjs \|\| status=\$\?\n(?:\s+#.*\n)?\s+if \[ "\$status" -eq 75 \]; then .*exit 0; fi\n\s+\[ "\$status" -eq 0 \] \|\| exit "\$status"$/m);
   assert.match(wrapper, /^set -euo pipefail$/m);
 });
 
-test("the core image carries the Python the SQLite worker needs (1.1.8)", async () => {
+test("the core image carries Python 3.12 with sqlite3 (1.1.8), and the SQLite worker runs on the API's Node (1.3.0)", async () => {
   const dockerfile = await readFile(join(root, "Dockerfile"), "utf8");
   const stages = Object.fromEntries(dockerfile.split(/^(?=FROM )/m).map((stage) => [stage.match(/^FROM \S+ AS (\S+)/)?.[1], stage]));
   const core = stages.core.replace(/\\\n/g, " ");
   assert.match(core, /apt-get install -y --no-install-recommends python3\s+&& rm -rf \/var\/lib\/apt\/lists\/\*/);
   assert.match(stages.core, /import sqlite3, sys; assert sys\.version_info >= \(3, 12\)/);
-  assert.ok((await readFile(join(root, "apps", "api", "src", "databases", "sqlite-adapter.ts"), "utf8")).includes("python3"));
+  // 1.3.0: the worker moved to node:sqlite under the API's own Node; the Python stays until an image change takes it out.
+  assert.match(await readFile(join(root, "apps", "api", "src", "databases", "sqlite-adapter.ts"), "utf8"), /spawn\(process\.execPath, \[WORKER_SCRIPT\]/);
 });
 
 test("core never runs OpenCode itself", async () => {
@@ -269,19 +278,15 @@ test("core never runs OpenCode itself", async () => {
   const direct = /spawn\("opencode"|"\/usr\/local\/bin\/opencode"|\["credential-smoke"\]|\[definition\.credentialObservationAction\]/;
   const found = execFileSync("grep", ["-rlE", direct.source, "--include=*.ts", "--exclude-dir=__tests__", src], { encoding: "utf8" })
     .trim().split("\n").map((path) => path.slice(src.length + 1)).sort();
-  assert.deepEqual(found, ["cli-runtimes.ts", "cli-terminal.ts", "opencode-model-bench.ts", "room-agent-model-resolver.ts", "setup-assistant.ts", "setup-room-agent-check.ts"]);
+  assert.deepEqual(found, ["cli-runtimes.ts", "cli-terminal.ts", "setup-assistant.ts", "setup-room-agent-check.ts"]);
   // Each one takes the public credential host's path when there is one.
   const app = await read("app.ts");
   assert.match(app, /const publicCredentialHost = createPublicCredentialHost\(config\);\n  const runOpenCode = publicCredentialHost\?\.openCodeText \?\? runOpenCodeText;/);
   assert.match(app, /new CliTerminalManager\(\{[^}]*?credentialHost: publicCredentialHost,/);
   assert.match(app, /checkCredential: \(runtime\) => checkCliRuntimeCredential\(runtime, publicCredentialHost\?\.execute\)/);
   assert.match(app, /observeCredential: \(runtime\) => observeCliRuntimeCredential\(runtime, publicCredentialHost\?\.execute\)/);
-  // ARCH-001 step 88 moved the model bench into system-analytics-wiring.ts; app.ts hands it the credential host.
-  assert.match(await read("system-analytics-wiring.ts"), /new OpencodeModelBenchService\(\{\n    execVerbose: publicCredentialHost\n      \? \(provider\) => publicCredentialHost\.openCodeModels\(provider\)/);
-  assert.match(app, /createSystemAnalyticsServices\(\{[^}]*publicCredentialHost \}\)/);
-  assert.match(app, /createOpenCodeTextModel\(\{ run: runOpenCode \}\)/);
   assert.match(app, /completeRoomAgentPrompt\(\{[^}]*\brunOpenCode[,\s]/);
-  assert.doesNotMatch(app, /createOpenCodeTextModel\(\)|checkCliRuntimeCredential\(runtime\)|observeCliRuntimeCredential\(runtime\)/);
+  assert.doesNotMatch(app, /checkCliRuntimeCredential\(runtime\)|observeCliRuntimeCredential\(runtime\)/);
   assert.match(await read("cli-terminal.ts"), /this\.options\.credentialHost\n\s+\? await this\.options\.credentialHost\.execute\(runtime\.detectedCommandPath, \["credential-smoke"\]/);
   // First Setup (1.1.8): the setup assistant and the Room Agent check take the credential host's OpenCode before their own.
   const setupWiring = await read("setup-wiring.ts");
@@ -352,6 +357,38 @@ test("memory-names moves legacy gemini_history memory once and keeps the old nam
   }
 });
 
+test("web-relay-state copies the 1.3.0 relay identity once and leaves the old folder for a rollback (SEC-014)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spaceapp-web-relay-"));
+  try {
+    const { chmod, mkdir } = await import("node:fs/promises");
+    const [bin, old, state] = ["bin", "old", "state"].map((name) => join(dir, name));
+    await mkdir(bin);
+    await mkdir(old);
+    // Stand-in for root's install: notes the owner it was asked for, then copies as the caller.
+    await writeFile(join(bin, "install"), `#!/bin/bash\nargs=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) echo "$2" >> "${dir}/owners"; shift 2;; *) args+=("$1"); shift;; esac; done\nPATH="${process.env.PATH}" exec install "\${args[@]}"\n`);
+    await chmod(join(bin, "install"), 0o755);
+    const run = () => execFileSync("sh", [join(root, "deploy", "docker", "web-relay-state.sh"), old, state], { env: { PATH: `${bin}:${process.env.PATH}` } });
+    await writeFile(join(old, "identity.pem"), "old-identity");
+    await writeFile(join(old, "cert.pem"), "old-cert");
+    run();
+    assert.equal(await readFile(join(state, "identity.pem"), "utf8"), "old-identity");
+    assert.equal(await readFile(join(state, "cert.pem"), "utf8"), "old-cert");
+    assert.deepEqual([...new Set((await readFile(join(dir, "owners"), "utf8")).trim().split("\n"))], ["10002"]);
+    await writeFile(join(state, "cert.pem"), "renewed-cert");
+    run();
+    assert.equal(await readFile(join(state, "cert.pem"), "utf8"), "renewed-cert");
+    assert.equal(await readFile(join(old, "identity.pem"), "utf8"), "old-identity");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  // The web proxy cannot enter spaceapp-data, so its folder is a volume of its own.
+  const compose = await readFile(join(root, "packages", "run-spaceapp", "templates", "compose.yml"), "utf8");
+  // A rollback runs the 1.3.0 image, which needs the variable, with this compose file: it names the old folder, the new image its own.
+  assert.match(compose, /SPACE_WEB_RELAY_STATE_DIR: \/var\/lib\/spaceapp\/web-relay\n/);
+  assert.match(await readFile(join(root, "deploy", "docker", "core-entrypoint.sh"), "utf8"), /^export SPACE_WEB_RELAY_STATE_DIR=\/var\/lib\/spaceapp-web$/m);
+  assert.match(compose, /- spaceapp-web:\/var\/lib\/spaceapp-web\n/);
+});
+
 test("core seeds generic starter memory only when mutable owner memory is absent", async () => {
   const core = await readFile(join(root, "deploy", "docker", "core-entrypoint.sh"), "utf8");
   const starter = await readFile(join(root, "starter-memory", "space_memory.md"), "utf8");
@@ -372,7 +409,15 @@ test("runtime images carry no TypeScript compiler (TypeScript 7's Go binary brou
   assert.match(build, /npm prune --omit=dev\s+&& rm -rf node_modules\/typescript node_modules\/@typescript\s/);
 });
 
-test("core supervisor starts the web proxy without Space credentials and the api with them (INT5-C-F5)", async () => {
+// Stand-in for the image's gosu: names the user it was asked for, then runs the service as the caller.
+async function standInGosu(dir) {
+  const { chmod, mkdir } = await import("node:fs/promises");
+  await mkdir(join(dir, "bin"), { recursive: true });
+  await writeFile(join(dir, "bin", "gosu"), '#!/bin/sh\nexport GOSU_USER="$1"\nshift\nexec "$@"\n');
+  await chmod(join(dir, "bin", "gosu"), 0o755);
+}
+
+test("core supervisor starts the web proxy as uid 10002 without Space credentials and the api as spaceapp with them (INT5-C-F5, SEC-014)", async () => {
   // The image's policy module: packages/runtime builds it into dist (export from Space dev after 6b0a6cebe9).
   assert.match(await readFile(join(root, "packages", "runtime", "src", "child-process-env.ts"), "utf8"), /export function childProcessEnv\(/);
   const dir = await mkdtemp(join(tmpdir(), "spaceapp-supervisor-"));
@@ -386,8 +431,9 @@ test("core supervisor starts the web proxy without Space credentials and the api
     await mkdir(join(dir, "packages", "runtime", "dist"), { recursive: true });
     await writeFile(join(dir, "packages", "runtime", "dist", "child-process-env.js"),
       'export const childProcessEnv = () => ({ PATH: process.env.PATH, FILTERED: "1" });\n');
+    await standInGosu(dir);
     const service = (name) => `import { writeFileSync } from "node:fs";\n` +
-      `writeFileSync(${JSON.stringify(join(dir, `${name}.json`))}, JSON.stringify({ secret: process.env.SPACE_SESSION_SECRET ?? null, filtered: process.env.FILTERED ?? null }));\n` +
+      `writeFileSync(${JSON.stringify(join(dir, `${name}.json`))}, JSON.stringify({ user: process.env.GOSU_USER ?? null, secret: process.env.SPACE_SESSION_SECRET ?? null, filtered: process.env.FILTERED ?? null }));\n` +
       "setInterval(() => {}, 1000);\n";
     for (const [name, path] of [["api", "apps/api/dist/server.js"], ["web", "apps/web/server.mjs"]]) {
       await mkdir(dirname(join(dir, path)), { recursive: true });
@@ -396,7 +442,7 @@ test("core supervisor starts the web proxy without Space credentials and the api
     await writeFile(join(dir, "package.json"), '{ "type": "module" }\n');
     const supervisor = spawn(process.execPath, ["deploy/docker/core-supervisor.mjs"], {
       cwd: dir, stdio: "ignore",
-      env: { PATH: process.env.PATH, SPACE_SESSION_SECRET: "fixture-session-secret", SPACEAPP_WORKFLOWS_ENABLED: "false" }
+      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, SPACE_SESSION_SECRET: "fixture-session-secret", SPACEAPP_WORKFLOWS_ENABLED: "false" }
     });
     const exited = new Promise((done) => supervisor.once("exit", done));
     const read = async (name) => JSON.parse(await readFile(join(dir, `${name}.json`), "utf8"));
@@ -406,8 +452,8 @@ test("core supervisor starts the web proxy without Space credentials and the api
     }
     supervisor.kill("SIGTERM");
     assert.equal(await exited, 0);
-    assert.deepEqual(await read("api"), { secret: "fixture-session-secret", filtered: null });
-    assert.deepEqual(await read("web"), { secret: null, filtered: "1" });
+    assert.deepEqual(await read("api"), { user: "spaceapp", secret: "fixture-session-secret", filtered: null });
+    assert.deepEqual(await read("web"), { user: "10002:10002", secret: null, filtered: "1" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -419,7 +465,7 @@ test("core entrypoint runs migrations without the session secret and hands it to
     const { chmod, cp, mkdir } = await import("node:fs/promises");
     await mkdir(join(dir, "deploy", "docker"), { recursive: true });
     await cp(join(root, "deploy", "docker", "core-entrypoint.sh"), join(dir, "deploy", "docker", "core-entrypoint.sh"));
-    await writeFile(join(dir, "deploy", "docker", "memory-names.sh"), "exit 0\n");
+    for (const helper of ["memory-names.sh", "web-relay-state.sh"]) await writeFile(join(dir, "deploy", "docker", helper), "exit 0\n");
     // Stand-ins: install writes nothing, gosu drops its user, each node step records which credentials it saw.
     await mkdir(join(dir, "bin"));
     for (const [name, body] of [["install", "exit 0"], ["gosu", 'shift\nexec "$@"']]) {
@@ -465,6 +511,7 @@ test("core supervisor gives the worker the database URL without the session secr
     await mkdir(join(dir, "packages", "runtime", "dist"), { recursive: true });
     await writeFile(join(dir, "packages", "runtime", "dist", "child-process-env.js"), "export const childProcessEnv = () => ({ PATH: process.env.PATH });\n");
     const services = [["api", "apps/api/dist/server.js"], ["worker", "apps/worker/dist/worker.js"], ["web", "apps/web/server.mjs"]];
+    await standInGosu(dir);
     for (const [name, path] of services) {
       await mkdir(dirname(join(dir, path)), { recursive: true });
       await writeFile(join(dir, path), `import { writeFileSync } from "node:fs";\n` +
@@ -474,7 +521,7 @@ test("core supervisor gives the worker the database URL without the session secr
     await writeFile(join(dir, "package.json"), '{ "type": "module" }\n');
     const supervisor = spawn(process.execPath, ["deploy/docker/core-supervisor.mjs"], {
       cwd: dir, stdio: "ignore",
-      env: { PATH: process.env.PATH, SPACE_DATABASE_URL: "postgres://fixture", SPACE_SESSION_SECRET: "fixture-session-secret", SPACE_AGENT_TOKEN_SECRET: "fixture-agent-secret" }
+      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, SPACE_DATABASE_URL: "postgres://fixture", SPACE_SESSION_SECRET: "fixture-session-secret", SPACE_AGENT_TOKEN_SECRET: "fixture-agent-secret" }
     });
     const exited = new Promise((done) => supervisor.once("exit", done));
     const read = async (name) => JSON.parse(await readFile(join(dir, `${name}.json`), "utf8"));
@@ -522,7 +569,9 @@ test("1.2.0: every script agent-bootstrap.ts names, and every script the API and
   assert.deepEqual(wanted.filter((path) => !inImage(path)), []);
   // SPACE_INSTALL_ROOT is /opt/spaceapp on a public install; both images point its scripts folder at /app/scripts.
   const hostPaths = await readFile(join(root, "packages/contracts/src/host-paths.ts"), "utf8").catch(() => "");
-  if (hostPaths) assert.match(hostPaths, /SPACE_INSTALL_ROOT = "\/opt\/spaceapp"/);
+  // 1.3.0: SPACE_HOST_INSTALL_ROOT can move it (SpaceApp Native); the images do not set it, so Linux keeps /opt/spaceapp.
+  if (hostPaths) assert.match(hostPaths, /SPACE_INSTALL_ROOT = (?:fromEnv\("SPACE_HOST_INSTALL_ROOT", )?"\/opt\/spaceapp"/);
+  assert.doesNotMatch(dockerfile, /SPACE_HOST_INSTALL_ROOT/);
   const stage = (name) => dockerfile.match(new RegExp(`FROM runtime-base AS ${name}([\\s\\S]*?)(?=\\nFROM |\\s*$)`))?.[1] || "";
   assert.match(stage("core"), /^RUN ln -s \/app\/scripts \/opt\/spaceapp\/scripts$/m);
   // The CLI image's /opt/spaceapp is /etc (the panes' session folder), so its scripts folder is /etc/scripts.

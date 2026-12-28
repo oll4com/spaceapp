@@ -1,3 +1,5 @@
+import { readManagedCatalog, verifiedPickerCatalog } from "./gateway/managed-codex-catalog.js";
+import type { DailyPickerCatalog } from "./daily-picker-catalog.js";
 import type {} from "./request-context.js";
 import { type CliAccountBalancer, isCliBalancedRuntimeId } from "./cli-account-balancer.js";
 import type {} from "@fastify/websocket";
@@ -12,11 +14,12 @@ import {
 import { type OpenCodeServerControl, parseOpenCodeCompositeModelId } from "@space/opencode-control";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { loadClaudeNativeTurns } from "./claude-native-turns.js";
-import type { OpenCodeCurrentSource } from "./cli-opencode-model-picker.js";
+import type { OpenCodeCurrentSource } from "./cli-adapters/opencode/model-picker.js";
 import type { CliPaneReopener } from "./cli-pane-reopen.js";
 import { codexDirectParityCodexHome, isCodexDirectParityRuntime, isOpenCodeDirectParityRuntime } from "./cli-parity.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
 import { activeCliSessionObserverRuntime, type createAgentRuntimeRegistryCache, findRuntime } from "./cli-runtimes.js";
+import type { CliPaneStatusWatch } from "./cli-pane-status-watch.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import {
   canonicalCodexAdvertisedModelId, cliModelReasoningEffortSchema, CodexRuntimeModelSettingsUnconfirmedError
@@ -200,6 +203,8 @@ export function registerPaneCliTerminalRoutes(app: FastifyInstance, options: {
         await assertPaneCliRuntimeEnabled(candidate);
         return candidate;
       });
+      // openConnection rejects a bad ticket before it awaits the pane (Sentry API-2T).
+      pane.catch((error: unknown) => request.log.warn({ err: error, paneId: params.id }, "CLI terminal pane check failed."));
       cliTerminalManager.handleSocket(socket, {
         paneId: params.id,
         pane,
@@ -307,16 +312,16 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
     pane: Pane; active: PaneCliSession; modelId: string; reasoningEffort: string; traceId: string;
     assertControl: (current: PaneCliSession) => Promise<void>;
   }) => Promise<{ before: PaneCliModelSettings; current: { modelId: string; reasoningEffort: string }; updated: PaneCliSession }>;
-  readPaneCliModelSettings: (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{
+  readPaneCliModelSettings: (pane: Pane, session: PaneCliSession, traceId: string, verify?: boolean) => Promise<{
     settings: {
       sessionId: string; threadId: string | null; current: { modelId: string; reasoningEffort: string } | null;
-      models: CodexAppServerSocketModelOption[]; controlMode: "DIRECT"; isTurnActive: boolean;
+      models: CodexAppServerSocketModelOption[]; controlMode: "DIRECT"; isTurnActive: boolean; codexProvider?: string; codexAzureConfigured?: boolean;
     };
     activity: CodexCliTurnActivity; directControl: CodexAppServerSocketControlService; primaryThreadId: string | null | undefined;
     controlCwd: string | null; session: PaneCliSession;
   }>;
   resolveOpenCodeServerControl: (session: PaneCliSession) => Promise<OpenCodeServerControl>;
-  readPaneOpenCodeModelSettings: (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{
+  readPaneOpenCodeModelSettings: (pane: Pane, session: PaneCliSession, traceId: string, verify?: boolean) => Promise<{
     settings: Omit<PaneCliModelSettings, "threadId" | "controlMode" | "currentSource"> & {
       currentSource?: OpenCodeCurrentSource; threadId: null; controlMode: "OPENCODE";
     };
@@ -332,7 +337,12 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
   assertRootAdmin: (request: FastifyRequest, runtimeId: string | null | undefined) => void;
   assertPaneCliRuntimeEnabled: (pane: Pane) => Promise<void>;
   routeOptions: Pick<RouteShorthandOptions, "config">;
+  /** Pushes turn activity and OpenCode turn-state changes to the room stream instead of each page polling them. */
+  paneStatusWatch?: CliPaneStatusWatch;
+  /** The daily managed catalog the model picker shows. */
+  picker?: Pick<DailyPickerCatalog, "managed" | "acceptManaged">;
 }) {
+  const { paneStatusWatch, picker } = options;
   const { config, store, cliRuntimeRegistryCache, cliTerminalManager, assertCliHttpMutationControl,
     waitForCodexThreadSettings, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings,
     resolveOpenCodeServerControl, readPaneOpenCodeModelSettings, applyOpenCodePaneSelection, roomOpenCodeTasks,
@@ -387,6 +397,14 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
           : isOpenCodeDirectParityRuntime(active.runtimeId)
           ? (await readPaneOpenCodeModelSettings(pane, active, request.requestIdForSpace)).settings
           : (await readPaneCliModelSettings(pane, active, request.requestIdForSpace)).settings;
+        if (paneStatusWatch && isOpenCodeDirectParityRuntime(active.runtimeId)) {
+          // OpenCode's turn state lives only in its model settings; watch it while a turn runs.
+          const key = `${pane.id}:opencode-turn:${active.sessionId}`;
+          const turnReading = (isTurnActive: boolean) => ({ fingerprint: String(isTurnActive), settled: !isTurnActive });
+          paneStatusWatch.observe(key, pane, turnReading(settings.isTurnActive));
+          if (settings.isTurnActive) paneStatusWatch.watch(key, pane, async () =>
+            turnReading((await readPaneOpenCodeModelSettings(pane, active, "req:cli-pane-status-watch")).settings.isTurnActive));
+        }
         return paneCliModelSettingsStatusSchema.parse({ status: "AVAILABLE", settings });
       } catch (error) {
         if (error instanceof SpaceConflictError) {
@@ -452,7 +470,7 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
     }
 
     if (isOpenCodeDirectParityRuntime(active.runtimeId)) {
-      const before = await readPaneOpenCodeModelSettings(pane, active, request.requestIdForSpace);
+      const before = await readPaneOpenCodeModelSettings(pane, active, request.requestIdForSpace, true);
       const parsedRef = parseOpenCodeCompositeModelId(input.modelId);
       const advertised = before.settings.models.some((model) => model.id === input.modelId);
       if (!parsedRef || !advertised) {
@@ -528,8 +546,12 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
         throw new SpaceConflictError("The CLI session changed before the model switch could be applied.");
       }
       await assertCliHttpMutationControl(request, currentSession);
-      const before = await readPaneCliModelSettings(pane, active, request.requestIdForSpace);
-      const selectedModel = before.settings.models.find((model) => model.id === input.modelId);
+      const before = await readPaneCliModelSettings(pane, active, request.requestIdForSpace, true);
+      const live = before.settings.codexProvider === "space-gateway" && before.settings.codexAzureConfigured ? await readManagedCatalog() : null;
+      if (live?.status === "unavailable") request.log.warn({ reason: live.reason }, "Live managed Codex catalog unavailable; using the picker's daily catalog.");
+      const routed = await verifiedPickerCatalog(live, picker);
+      if (routed?.status === "unavailable") throw new SpaceConflictError("Space Gateway could not verify its live model catalog.");
+      const selectedModel = (routed?.status === "managed" ? routed.models : before.settings.models).find((model) => model.id === input.modelId);
       if (!selectedModel || !selectedModel.supportedReasoningEfforts.includes(input.reasoningEffort)) {
         throw new SpaceConflictError("The selected model and reasoning effort are not advertised by this Codex runtime.");
       }
@@ -639,7 +661,16 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
       return paneCliTurnActivityResponseSchema.parse({ marker: query.marker, status: "UNAVAILABLE", turnId: null });
     }
     assertRootAdmin(request, active.runtimeId);
-    return paneCliTurnActivityResponseSchema.parse(await cliTerminalManager.getTurnActivity(active.sessionId, query.marker));
+    const activity = paneCliTurnActivityResponseSchema.parse(await cliTerminalManager.getTurnActivity(active.sessionId, query.marker));
+    if (paneStatusWatch) {
+      // PENDING and RUNNING may still change; COMPLETED, FAILED and UNAVAILABLE end the server's watch (the page's fallback poll restarts it).
+      const key = `${pane.id}:turn:${query.marker}`;
+      const turnReading = (status: string) => ({ fingerprint: status, settled: status !== "PENDING" && status !== "RUNNING" });
+      paneStatusWatch.observe(key, pane, turnReading(activity.status));
+      if (!turnReading(activity.status).settled) paneStatusWatch.watch(key, pane, async () =>
+        turnReading((await cliTerminalManager.getTurnActivity(active.sessionId, query.marker)).status));
+    }
+    return activity;
   });
   const paneWorkingTimeResponseSchema = z.object({
     paneId: idSchema,
@@ -666,5 +697,9 @@ export function registerPaneCliModelRoutes(app: FastifyInstance, options: {
     const params = parseQuery(idParamSchema, request.params);
     const pane = await getPaneById(store, params.id);
     return paneWorkingTimeResponseSchema.parse(await paneWorkingTime.read(pane));
+  });
+  app.get("/api/panes/:id/timeline", defaultRouteRateLimitOptions, async (request) => {
+    const params = parseQuery(idParamSchema, request.params);
+    return { paneId: params.id, tasks: await paneWorkingTime.timeline(await getPaneById(store, params.id)) };
   });
 }

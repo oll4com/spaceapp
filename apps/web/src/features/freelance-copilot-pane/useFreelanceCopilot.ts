@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRuntimeRegistry, BrowserHandoffRequest, FreelanceCopilotPaneMetadata, FreelanceEvent, FreelanceFunnel, FreelanceLead, FreelanceRunView, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { withRefreshTimeout } from "../copilot-kit/refresh-timeout.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { subscribeFreelanceCopilotLiveEvents } from "./live-events.js";
@@ -36,10 +37,15 @@ export function useFreelanceCopilotData(pane: Pane, enabled: boolean): Freelance
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
+  const lastJson = useRef("");
   // The refresh keeps one identity; it reads the language when an error happens.
   const language = useUiLanguage();
   const languageRef = useRef(language);
   languageRef.current = language;
+
+  // Not shown from the kept copy: the settings (an edit would save old ones back), a handoff and what waits for the operator (it may be over).
+  const show = useCallback(({ run, events, leads, funnel }: Pick<FreelanceCopilotData, "run" | "events" | "leads" | "funnel">) => { setRun(run && { ...run, pending: [] }); setEvents(events); setLeads(leads); setFunnel(funnel); }, []);
+  const { keep } = useKeptAnswer(`freelance:${pane.id}`, enabled, show);
 
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
@@ -53,12 +59,18 @@ export function useFreelanceCopilotData(pane: Pane, enabled: boolean): Freelance
           api.freelanceFunnel().catch(() => null),
           api.browserHandoff(pane.id).catch(() => null)
         ]), "Freelance Copilot");
-        setSettings(settingsResponse.metadata);
-        if (runResponse) setRun(runResponse);
-        if (eventsResponse) setEvents(eventsResponse.events);
-        if (leadsResponse) setLeads(leadsResponse.leads);
-        if (funnelResponse) setFunnel(funnelResponse);
-        setHandoff(handoffResponse?.handoff ?? null);
+        // The poll and every live event refetch everything; an unchanged answer keeps the old objects, so the pane does not redraw.
+        const json = JSON.stringify([settingsResponse, runResponse, eventsResponse, leadsResponse, funnelResponse, handoffResponse]);
+        if (json !== lastJson.current) {
+          lastJson.current = json;
+          setSettings(settingsResponse.metadata);
+          if (runResponse) setRun(runResponse);
+          if (eventsResponse) setEvents(eventsResponse.events);
+          if (leadsResponse) setLeads(leadsResponse.leads);
+          if (funnelResponse) setFunnel(funnelResponse);
+          setHandoff(handoffResponse?.handoff ?? null);
+          if (runResponse && eventsResponse && leadsResponse && funnelResponse) keep({ run: runResponse, events: eventsResponse.events, leads: leadsResponse.leads, funnel: funnelResponse });
+        }
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "Freelance Copilot data could not be loaded."));
@@ -68,7 +80,7 @@ export function useFreelanceCopilotData(pane: Pane, enabled: boolean): Freelance
       }
     })();
     return inFlight.current;
-  }, [pane.id]);
+  }, [keep, pane.id]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -90,6 +102,9 @@ export function useFreelanceCopilotData(pane: Pane, enabled: boolean): Freelance
 
   usePanePolling(() => refresh(), 30_000, enabled, true, pane.id);
 
-  return useMemo(() => ({ settings, runtimes, run, events, leads, funnel, handoff, loading, error, refresh, setSettings, setRun }),
-    [settings, runtimes, run, events, leads, funnel, handoff, loading, error, refresh]);
+  // Local edits bypass the poll, so the next answer must apply even if it equals the previous one.
+  const setLocalSettings = useCallback((next: FreelanceCopilotPaneMetadata) => { lastJson.current = ""; setSettings(next); }, []);
+  const setLocalRun = useCallback((next: FreelanceRunView) => { lastJson.current = ""; setRun(next); }, []);
+  return useMemo(() => ({ settings, runtimes, run, events, leads, funnel, handoff, loading, error, refresh, setSettings: setLocalSettings, setRun: setLocalRun }),
+    [settings, runtimes, run, events, leads, funnel, handoff, loading, error, refresh, setLocalSettings, setLocalRun]);
 }

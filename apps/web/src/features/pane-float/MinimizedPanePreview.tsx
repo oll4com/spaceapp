@@ -2,11 +2,12 @@ import { useEffect, useState, type ReactNode, type Ref } from "react";
 import type { Pane, Turn } from "@space/contracts";
 import { CircleAlert, Loader2, Maximize2 } from "../ui-theme/app-icons.js";
 import { setPaneDragData } from "../pane-drag/pane-drag.js";
+import { lineTone } from "../../cli-adapters/preview-line-tone.js";
 import {
   getTerminalPreviewSummary,
   subscribeTerminalPreview,
   type TerminalPreviewSummary
-} from "../terminal-pane/terminal-preview-service.js";
+} from "../../cli-adapters/terminal-preview-service.js";
 
 /** A spinner line older than this no longer counts as "working" on its own. */
 const ACTIVITY_FRESH_MS = 6_000;
@@ -22,17 +23,6 @@ const STATUS_LABELS: Record<MinimizedPaneStatus, string> = {
   done: "Done",
   idle: "Idle"
 };
-
-type LineTone = "error" | "success" | "step" | "result" | "input" | undefined;
-
-function lineTone(line: string): LineTone {
-  if (/✗|✘|\b(?:error|failed|exception)\b/i.test(line)) return "error";
-  if (/✓|✔|\b(?:passed|succeeded|success)\b/i.test(line)) return "success";
-  if (/^\s*[●•⏺]/.test(line)) return "step";
-  if (/^\s*[└⎿↳]/.test(line)) return "result";
-  if (/^\s*[>❯›$]\s/.test(line)) return "input";
-  return undefined;
-}
 
 export function formatPreviewAge(lastUpdated: number, now: number): string | null {
   if (!lastUpdated) return null;

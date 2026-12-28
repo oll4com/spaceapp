@@ -47,11 +47,22 @@ describe("Nous user skills", () => {
   it("lets the phone delete a skill (Δ6), and only a skill note", async () => {
     const calls: Array<[string, string, null]> = [];
     const app = Fastify();
-    registerUserSkillRoutes(app, { routeOptions: {}, owner: async () => owner, setNote: async (...args) => { calls.push(args); } });
+    registerUserSkillRoutes(app, { routeOptions: {}, owner: async () => owner, setNote: async (...args) => { calls.push(args); }, listNotes: async () => [] });
     expect((await app.inject({ method: "DELETE", url: "/api/nous/skills/book-a-table" })).statusCode).toBe(204);
     expect((await app.inject({ method: "DELETE", url: "/api/nous/skills/..%2Fplan-map" })).statusCode).toBeGreaterThanOrEqual(400);
     expect(calls).toEqual([[owner, "skills-book-a-table", null]]);
     expect(MOBILE_ROUTE_SCOPES["DELETE /api/nous/skills/:name"]).toEqual({ scope: "act" });
+    await app.close();
+  });
+
+  it("lists the user's skills and saved messages newest first, never Nous's own state (Η1)", async () => {
+    const note = (key: string, day: string) => ({ key, text: key, updatedAt: `2026-12-${day}T00:00:00.000Z` });
+    const app = Fastify();
+    registerUserSkillRoutes(app, { routeOptions: {}, owner: async () => owner, setNote: async () => undefined, listNotes: async (id) => id === owner
+      ? [note("skills-book-a-table", "01"), note("token-state:x", "02"), note("lessons-1031-a", "03"), note("skillset-notes", "04"), note("operator-message-0a", "05")] : [] });
+    const { entries } = (await app.inject({ method: "GET", url: "/api/nous/memory" })).json();
+    expect(entries.map((entry: { key: string }) => entry.key)).toEqual(["operator-message-0a", "skills-book-a-table"]);
+    expect(MOBILE_ROUTE_SCOPES["GET /api/nous/memory"]).toEqual({ scope: "read" });
     await app.close();
   });
 

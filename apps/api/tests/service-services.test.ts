@@ -26,6 +26,16 @@ describe("system services listing", () => {
     });
   });
 
+  it("lists no units on a Docker install without systemctl, and still fails on any other error", async () => {
+    const failWith = (code: string) => mockExecFile.mockImplementation((...args: unknown[]) => {
+      (args.at(-1) as (error: Error) => void)(Object.assign(new Error("spawn"), { code }));
+    });
+    failWith("ENOENT");
+    expect((await runSystemServicesCollector()).units).toEqual([]);
+    failWith("EACCES");
+    await expect(runSystemServicesCollector()).rejects.toMatchObject({ code: "EACCES" });
+  });
+
   it("allowlists the expected Space and memory unit prefixes", () => {
     expect(SPACE_SERVICE_UNIT_PREFIXES).toEqual([
       "space-",
@@ -67,6 +77,15 @@ describe("system services listing", () => {
             "UnitFileState=static"
           ].join("\n")
         });
+      })
+      .mockImplementationOnce((_command, _args, _options, callback) => {
+        callback(null, {
+          stdout: [
+            "NRestarts=2\nId=space-api.service\nInactiveExitTimestamp=@1784023200",
+            "NRestarts=0\nId=space-cli-vpn-network.service\nInactiveExitTimestamp=",
+            "Id=space-memory-maintenance.timer\nInactiveExitTimestamp=@1784023200"
+          ].join("\n\n")
+        });
       });
 
     const result = await runSystemServicesCollector();
@@ -92,8 +111,12 @@ describe("system services listing", () => {
       type: "service",
       activeState: "active",
       subState: "running",
-      unitFileState: "enabled"
+      unitFileState: "enabled",
+      lastStartedAt: "2026-07-14T10:00:00.000Z",
+      automaticRestarts: 2
     });
+    expect(result.units.find((unit) => unit.unit === "space-cli-vpn-network.service")?.lastStartedAt).toBeNull();
+    expect(mockExecFile.mock.calls[3]?.[1]).not.toContain("unrelated.service");
     const timerUnit = result.units.find((unit) => unit.unit === "space-memory-maintenance.timer");
     expect(timerUnit).toMatchObject({
       type: "timer",

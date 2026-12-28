@@ -54,6 +54,7 @@ describe("Fullscreen and Maximize Red Border", () => {
     render(<MediaDock activeRoom={testRoom} />);
 
     const button = await screen.findByRole("button", { name: "Open media fullscreen" });
+    expect(button.querySelector("svg")?.dataset.appIcon).toBe("DockExpand");
     expect(button.classList.contains("dock-fullscreen-toggle")).toBe(true);
     expect(button.classList.contains("is-active")).toBe(false);
     expect(button.getAttribute("aria-pressed")).toBe("false");
@@ -72,7 +73,7 @@ describe("Fullscreen and Maximize Red Border", () => {
     expect(restoredButton.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("defines active red border CSS in styles.css and modern-theme.css", () => {
+  it("defines the active accent border CSS in styles.css and modern-theme.css", () => {
     const classicCss = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
     const modernCss = readFileSync(resolve(__dirname, "../src/features/ui-theme/modern-theme.css"), "utf8");
 

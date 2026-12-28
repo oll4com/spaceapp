@@ -2,11 +2,13 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MaintenanceAutopilotRun, MaintenanceAutopilotStatus } from "@space/contracts";
+import { DATE_TIME_SETTINGS_STORAGE_KEY } from "../src/features/date-time-settings/date-time-settings.js";
+import { maintenanceStatusLine } from "../src/features/admin-operations/admin-operation-utils.js";
 import { MaintenanceHub, type MaintenanceHubClient } from "../src/features/admin-operations/MaintenanceHub.js";
 import { ServerActionsMenu, type ServerActionCommand } from "../src/features/server-actions/ServerActionsMenu.js";
 import { ServerCog, Trash2, Wrench } from "../src/features/ui-theme/app-icons.js";
 
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); window.localStorage.clear(); vi.useRealTimers(); });
 
 const schedule = { enabled: false, hour: 4, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", nextRunAt: null };
 
@@ -83,19 +85,33 @@ describe("MaintenanceHub", () => {
     expect(api.updateMaintenanceAutopilotSchedule).toHaveBeenLastCalledWith({ enabled: true, hour: 2, timeZone: schedule.timeZone });
   });
 
-  it("links to the detailed check when a run needs attention and shows start errors", async () => {
+  it("opens the tool of each step that needs attention and shows start errors", async () => {
     const api = client(status({ lastRun: run("PARTIAL", ["DONE", "WARNING", "DONE", "FAILED"]) }));
     api.startMaintenanceAutopilot.mockRejectedValueOnce(new Error("Maintenance is already running."));
     const openTool = vi.fn();
     render(<MaintenanceHub client={api} onOpenTool={openTool} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open check & repair details" }));
-    expect(openTool).toHaveBeenCalledWith("space-cli-maintenance");
+    fireEvent.click(await screen.findByRole("button", { name: "Open Free memory" }));
+    expect(openTool).toHaveBeenLastCalledWith("reclaim-safe-memory");
+    fireEvent.click(screen.getByRole("button", { name: "Open Update & repair" }));
+    expect(openTool).toHaveBeenLastCalledWith("cli-update-all");
+    expect(screen.queryByRole("button", { name: "Open Clean up storage" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Run maintenance" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Maintenance is already running.");
   });
 });
 
 describe("Manage maintenance section", () => {
+  it("sums up the last result and the next nightly run for the card", () => {
+    expect(maintenanceStatusLine(status())).toBe("Not run yet · nightly run off");
+    expect(maintenanceStatusLine(status({ currentRun: run("RUNNING", ["RUNNING", "PENDING", "PENDING", "PENDING"]) }))).toBe("Running now");
+    const nightly = status({ schedule: { ...schedule, enabled: true, nextRunAt: "2026-10-12T04:00:00.000Z" }, lastRun: run("PARTIAL", ["DONE", "WARNING", "DONE", "DONE"]) });
+    expect(maintenanceStatusLine(nightly)).toMatch(/^Last run .+: needs attention · next .+/);
+    const bangkok = { ...nightly, schedule: { ...nightly.schedule, timeZone: "Asia/Bangkok" } };
+    expect(maintenanceStatusLine(bangkok)).toMatch(/next Mon 11:00 \(Asia\/Bangkok\)$/);
+    window.localStorage.setItem(DATE_TIME_SETTINGS_STORAGE_KEY, JSON.stringify({ timeZone: "Asia/Bangkok" }));
+    expect(maintenanceStatusLine(bangkok)).toMatch(/next Mon 11:00$/);
+  });
+
   it("shows one-tap maintenance above the individual tools and opens a tool from it", () => {
     const selectCleanup = vi.fn();
     const actions: ServerActionCommand[] = [

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { MailActionRecord, MailCopilotEvent, MailCopilotMemory, MailCopilotMemoryQuery, MailCopilotRun, MailCopilotSyncState, MailRule } from "@space/contracts";
+import type { FreelanceMailboxConfig, MailActionRecord, MailCopilotEvent, MailCopilotMemory, MailCopilotMemoryQuery, MailCopilotRun, MailCopilotSyncState, MailRule } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 
 // Mail Copilot's own storage: memory with full-text recall, the activity feed that doubles as the agent's
@@ -12,6 +12,8 @@ export const newMailRunId = () => `mailrun:${randomBytes(9).toString("base64url"
 export type MailMemoryCreate = Omit<MailCopilotMemory, "id" | "uses" | "lastUsedAt" | "createdAt" | "updatedAt">;
 export type MailMemoryPatch = Partial<Pick<MailCopilotMemory, "kind" | "key" | "text" | "tags" | "confidence" | "pinned">>;
 export type MailEventCreate = Omit<MailCopilotEvent, "id" | "createdAt">;
+/** A read-only IMAP mailbox of the copilot (plan clipboard:c9d6Ld3lwEvJ); the password stays sealed. */
+export interface MailImapAccountRecord { accountEmail: string; config: FreelanceMailboxConfig; passwordSealed: string }
 export interface MailEventFilter { paneId?: string | null; threadId?: string | null; accountEmail?: string | null; types?: string[]; status?: string[]; since?: string | null; /** No limit: every matching event. */ limit?: number }
 export type MailRunPatch = Partial<Pick<MailCopilotRun, "status" | "counters" | "currentEventId" | "kickoffSentAt" | "pausedAt" | "stoppedAt" | "lastActivityAt">>;
 export type MailRuleCreate = Omit<MailRule, "id" | "createdAt" | "updatedAt" | "appliedCount" | "lastAppliedAt" | "decidedAt">;
@@ -34,12 +36,16 @@ export interface MailCopilotRepository {
   touchMemories(owner: string, ids: string[]): Promise<void>;
   createEvent(input: MailEventCreate): Promise<MailCopilotEvent>;
   listEvents(owner: string, filter: MailEventFilter): Promise<MailCopilotEvent[]>;
+  /** QUESTION and REVIEW_REQUESTED events (of the pane, or every pane for null) no ANSWERED or REVIEW_DECIDED names by id, newest first. */
+  listOpenPrompts(owner: string, paneId: string | null): Promise<MailCopilotEvent[]>;
   getEvent(owner: string, id: string): Promise<MailCopilotEvent | null>;
-  /** Atomically takes the next work item for the pane: the operator's hand-offs (FIX_REQUESTED) first, then the oldest PENDING one (or one TAKEN longer than `staleMs` ago). */
+  /** Atomically takes the next work item for the pane: one it already holds unreported, once more (its answer may have been lost; only once, so an item held on purpose never blocks the queue), then the operator's hand-offs (FIX_REQUESTED) first, then new mail before the backlog, then the oldest PENDING one (or one TAKEN longer than `staleMs` ago). */
   takeNextItem(owner: string, paneId: string, staleMs: number): Promise<MailCopilotEvent | null>;
   countPendingItems(owner: string): Promise<number>;
   setItemStatus(owner: string, id: string, status: "PENDING" | "TAKEN" | "DONE"): Promise<MailCopilotEvent | null>;
   getActiveRun(paneId: string): Promise<MailCopilotRun | null>;
+  /** The pane's runs that were active at or after `since` (not stopped before it): the header's last-24-hours totals. */
+  listRunsSince(paneId: string, since: string): Promise<MailCopilotRun[]>;
   createRun(input: { ownerUserId: string; paneId: string; status: "RUNNING" | "PAUSED" }): Promise<MailCopilotRun>;
   updateRun(owner: string, id: string, patch: MailRunPatch): Promise<MailCopilotRun | null>;
   listRules(owner: string, filter?: { status?: MailRule["status"][]; accountEmail?: string | null }): Promise<MailRule[]>;
@@ -48,6 +54,9 @@ export interface MailCopilotRepository {
   updateRule(owner: string, id: string, patch: MailRulePatch): Promise<MailRule | null>;
   getSyncState(owner: string, accountEmail: string): Promise<MailCopilotSyncState | null>;
   setSyncState(owner: string, accountEmail: string, patch: MailSyncPatch): Promise<MailCopilotSyncState>;
+  listImapAccounts(owner: string): Promise<MailImapAccountRecord[]>;
+  setImapAccount(owner: string, record: MailImapAccountRecord): Promise<void>;
+  deleteImapAccount(owner: string, accountEmail: string): Promise<boolean>;
   /** The per-account log of what was done to mail (operator, copilot, Space). */
   recordAction(input: MailActionCreate): Promise<MailActionRecord>;
   listActions(owner: string, filter: MailActionFilter): Promise<MailActionRecord[]>;
@@ -123,13 +132,21 @@ export class InMemoryMailCopilotRepository implements MailCopilotRepository {
       && (!filter.since || event.createdAt > filter.since))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id)).slice(0, filter.limit).map((event) => ({ ...event }));
   }
+  async listOpenPrompts(owner: string, paneId: string | null) {
+    const events = await this.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED", "REVIEW_REQUESTED", "REVIEW_DECIDED"] });
+    const done = new Set(events.filter((event) => event.type === "ANSWERED" || event.type === "REVIEW_DECIDED").map((event) => String(event.payload.questionId ?? event.payload.reviewId ?? "")));
+    return events.filter((event) => (event.type === "QUESTION" && !done.has(String(event.payload.questionId))) || (event.type === "REVIEW_REQUESTED" && !done.has(String(event.payload.reviewId))));
+  }
   async getEvent(owner: string, id: string) { const event = this.events.find((entry) => entry.id === id && entry.ownerUserId === owner); return event ? { ...event } : null; }
   async takeNextItem(owner: string, paneId: string, staleMs: number) {
     const at = this.now();
     const stale = new Date(Date.parse(at) - staleMs).toISOString();
-    const ready = (event: MailCopilotEvent) => event.ownerUserId === owner && (event.status === "PENDING" || (event.status === "TAKEN" && String(event.payload.takenAt ?? "") < stale));
-    const fix = this.events.findIndex((event) => ready(event) && event.type === "FIX_REQUESTED");
-    const index = fix >= 0 ? fix : this.events.findIndex(ready);
+    const held = (event: MailCopilotEvent) => event.ownerUserId === owner && event.status === "TAKEN" && event.payload.takenByPaneId === paneId && event.payload.prevTakenByPaneId !== paneId;
+    const ready = (event: MailCopilotEvent) => event.ownerUserId === owner && (event.status === "PENDING" || held(event) || (event.status === "TAKEN" && String(event.payload.takenAt ?? "") < stale));
+    const mine = this.events.findIndex(held);
+    const fix = mine >= 0 ? mine : this.events.findIndex((event) => ready(event) && event.type === "FIX_REQUESTED");
+    const fresh = fix >= 0 ? fix : this.events.findIndex((event) => ready(event) && event.type === "MAIL_RECEIVED");
+    const index = fresh >= 0 ? fresh : this.events.findIndex(ready);
     if (index < 0) return null;
     const taken = { ...this.events[index]!, status: "TAKEN" as const, payload: { ...this.events[index]!.payload, takenAt: at, takenByPaneId: paneId,
       prevTakenAt: this.events[index]!.payload.takenAt ?? null, prevTakenByPaneId: this.events[index]!.payload.takenByPaneId ?? null } };
@@ -144,6 +161,7 @@ export class InMemoryMailCopilotRepository implements MailCopilotRepository {
     return { ...this.events[index]! };
   }
   async getActiveRun(paneId: string) { const run = [...this.runs.values()].find((entry) => entry.paneId === paneId && entry.status !== "STOPPED"); return run ? { ...run } : null; }
+  async listRunsSince(paneId: string, since: string) { return [...this.runs.values()].filter((run) => run.paneId === paneId && (!run.stoppedAt || run.stoppedAt >= since)).map((run) => ({ ...run })); }
   async createRun(input: { ownerUserId: string; paneId: string; status: "RUNNING" | "PAUSED" }) {
     const at = this.now();
     const run: MailCopilotRun = { id: newMailRunId(), ownerUserId: input.ownerUserId, paneId: input.paneId, status: input.status, counters: { ...emptyCounters }, currentEventId: null, kickoffSentAt: null,
@@ -186,6 +204,10 @@ export class InMemoryMailCopilotRepository implements MailCopilotRepository {
     this.sync.set(`${owner}|${accountEmail}`, next);
     return { ...next };
   }
+  private imap = new Map<string, MailImapAccountRecord>();
+  async listImapAccounts(owner: string) { return [...this.imap.entries()].filter(([key]) => key.startsWith(`${owner}|`)).map(([, record]) => ({ ...record })); }
+  async setImapAccount(owner: string, record: MailImapAccountRecord) { this.imap.set(`${owner}|${record.accountEmail}`, { ...record }); }
+  async deleteImapAccount(owner: string, accountEmail: string) { return this.imap.delete(`${owner}|${accountEmail}`); }
   private actions: MailActionRecord[] = [];
   async recordAction(input: MailActionCreate) {
     const action: MailActionRecord = { ...input, id: newMailActionId(), occurredAt: input.occurredAt ?? this.now() };
@@ -289,16 +311,25 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
       [owner, filter.paneId ?? null, filter.threadId ?? null, filter.accountEmail ?? null, filter.types?.length ? filter.types : null, filter.status?.length ? filter.status : null, filter.since ?? null, filter.limit])).rows;
     return rows.map(eventRow);
   }
+  async listOpenPrompts(owner: string, paneId: string | null) {
+    // The answer lookup runs in SQL so the pane's poll reads only the open prompts, not every answered one.
+    const rows = (await this.pool.query<Record<string, unknown>>(`SELECT ${eventColumns} FROM mail_copilot_events q WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
+        AND type IN ('QUESTION','REVIEW_REQUESTED') AND NOT EXISTS (SELECT 1 FROM mail_copilot_events a WHERE a.owner_user_id=$1 AND ($2::text IS NULL OR a.pane_id=$2)
+          AND a.type IN ('ANSWERED','REVIEW_DECIDED') AND coalesce(a.payload->>'questionId', a.payload->>'reviewId', '') = q.payload->>(CASE q.type WHEN 'QUESTION' THEN 'questionId' ELSE 'reviewId' END))
+      ORDER BY created_at DESC, id DESC`, [owner, paneId])).rows;
+    return rows.map(eventRow);
+  }
   async getEvent(owner: string, id: string) {
     const row = (await this.pool.query<Record<string, unknown>>(`SELECT ${eventColumns} FROM mail_copilot_events WHERE owner_user_id=$1 AND id=$2`, [owner, id])).rows[0];
     return row ? eventRow(row) : null;
   }
   async takeNextItem(owner: string, paneId: string, staleMs: number) {
+    const held = "(status='TAKEN' AND taken_by_pane_id IS NOT DISTINCT FROM $2 AND payload->>'prevTakenByPaneId' IS DISTINCT FROM $2)";
     const row = (await this.pool.query<Record<string, unknown>>(`UPDATE mail_copilot_events SET status='TAKEN', taken_by_pane_id=$2, taken_at=now(),
         payload = payload || jsonb_build_object('takenAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'takenByPaneId', $2::text,
           'prevTakenAt', payload->'takenAt', 'prevTakenByPaneId', payload->'takenByPaneId')
-      WHERE id = (SELECT id FROM mail_copilot_events WHERE owner_user_id=$1 AND (status='PENDING' OR (status='TAKEN' AND taken_at < now() - ($3::int * interval '1 millisecond')))
-        ORDER BY (type = 'FIX_REQUESTED') DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING ${eventColumns}`, [owner, paneId, staleMs])).rows[0];
+      WHERE id = (SELECT id FROM mail_copilot_events WHERE owner_user_id=$1 AND (status='PENDING' OR ${held} OR (status='TAKEN' AND taken_at < now() - ($3::int * interval '1 millisecond')))
+        ORDER BY ${held} DESC, (type = 'FIX_REQUESTED') DESC, (type = 'MAIL_RECEIVED') DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING ${eventColumns}`, [owner, paneId, staleMs])).rows[0];
     return row ? eventRow(row) : null;
   }
   async countPendingItems(owner: string) {
@@ -312,6 +343,9 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
   async getActiveRun(paneId: string) {
     const row = (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM mail_copilot_runs WHERE pane_id=$1 AND status IN ('RUNNING','PAUSED') ORDER BY created_at DESC LIMIT 1`, [paneId])).rows[0];
     return row ? runRow(row) : null;
+  }
+  async listRunsSince(paneId: string, since: string) {
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM mail_copilot_runs WHERE pane_id=$1 AND (stopped_at IS NULL OR stopped_at >= $2)`, [paneId, since])).rows.map(runRow);
   }
   async createRun(input: { ownerUserId: string; paneId: string; status: "RUNNING" | "PAUSED" }) {
     const row = (await this.pool.query<Record<string, unknown>>(`INSERT INTO mail_copilot_runs(id, owner_user_id, pane_id, status, counters) VALUES ($1,$2,$3,$4,$5::jsonb) RETURNING ${runColumns}`,
@@ -330,7 +364,7 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
   }
   async listRules(owner: string, filter: { status?: MailRule["status"][]; accountEmail?: string | null } = {}) {
     const rows = await this.pool.query<Record<string, unknown>>(`SELECT ${ruleColumns} FROM mail_copilot_rules WHERE owner_user_id=$1 AND ($2::text[] IS NULL OR status = ANY($2))
-      AND ($3::text IS NULL OR account_email IS NULL OR account_email = $3) ORDER BY created_at DESC LIMIT 500`, [owner, filter.status?.length ? filter.status : null, filter.accountEmail ?? null]);
+      AND ($3::text IS NULL OR account_email IS NULL OR account_email = $3) ORDER BY created_at DESC`, [owner, filter.status?.length ? filter.status : null, filter.accountEmail ?? null]);
     return rows.rows.map(ruleRow);
   }
   async getRule(owner: string, id: string) {
@@ -366,6 +400,19 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
       [owner, accountEmail, has("historyId"), patch.historyId ?? null, has("lastSyncedAt"), patch.lastSyncedAt ?? null, has("lastError"), patch.lastError ?? null, has("consecutiveFailures"), patch.consecutiveFailures ?? null,
         has("backfillPageToken"), patch.backfillPageToken ?? null, has("backfillDoneAt"), patch.backfillDoneAt ?? null])).rows[0]!;
     return syncRow(row);
+  }
+  async listImapAccounts(owner: string) {
+    return (await this.pool.query<{ account_email: string; config: FreelanceMailboxConfig; password_sealed: string }>(
+      "SELECT account_email, config, password_sealed FROM mail_copilot_imap_accounts WHERE owner_user_id=$1 ORDER BY account_email", [owner])).rows
+      .map((row) => ({ accountEmail: row.account_email, config: row.config, passwordSealed: row.password_sealed }));
+  }
+  async setImapAccount(owner: string, record: MailImapAccountRecord) {
+    await this.pool.query(`INSERT INTO mail_copilot_imap_accounts(owner_user_id, account_email, config, password_sealed) VALUES ($1,$2,$3::jsonb,$4)
+      ON CONFLICT (owner_user_id, account_email) DO UPDATE SET config=EXCLUDED.config, password_sealed=EXCLUDED.password_sealed, updated_at=now()`,
+      [owner, record.accountEmail, JSON.stringify(record.config), record.passwordSealed]);
+  }
+  async deleteImapAccount(owner: string, accountEmail: string) {
+    return ((await this.pool.query("DELETE FROM mail_copilot_imap_accounts WHERE owner_user_id=$1 AND account_email=$2", [owner, accountEmail])) as { rowCount?: number | null }).rowCount! > 0;
   }
   async recordAction(input: MailActionCreate) {
     const row = (await this.pool.query<Record<string, unknown>>(`INSERT INTO mail_copilot_actions(id, owner_user_id, account_email, thread_id, message_id, action, label_ids, from_address, from_domain, subject, subject_key, actor, source, rule_id, occurred_at)

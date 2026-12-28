@@ -4,7 +4,8 @@ import { join, resolve, sep } from "node:path";
 import { IncrementalRolloutReader, type RolloutReducer } from "./codex-rollout-reader.js";
 import { codexStateDbMissing, findCodexRolloutByThreadId } from "./codex-sessions.js";
 import { codexTaskTimelineReducer, type NativeTaskExecution } from "./room-task-telemetry.js";
-import { roomComposerEmpty, roomTerminalState } from "./room-terminal-screen.js";
+import { codexInterruptShown, isImplementationRequest } from "./cli-adapters/codex/wording.js";
+import { roomComposerEmpty, roomTerminalState } from "./cli-adapters/screen.js";
 import { readSqliteRows } from "./sqlite-read.js";
 
 const currentTurnTailBytes = 2 * 1024 * 1024;
@@ -166,10 +167,6 @@ function planTitle(text: string): string {
 
 function isRoomAgentMessage(text: string): boolean {
   return /<space-room-action\b[^>]*\bmarker=/i.test(text) || /space-room-action:[0-9a-f-]{16,}/i.test(text);
-}
-
-function isImplementationRequest(text: string): boolean {
-  return /\bimplement\s+the\s+plan\b/i.test(text);
 }
 
 export function inspectCodexCliPlanState(content: string, activity: CodexCliTurnActivity): CodexCliPlanState | null {
@@ -488,7 +485,9 @@ export function inspectCurrentCodexCliTurnActivity(content: string): CodexCliTur
       continue;
     }
     if (eventType === "task_complete" || eventType === "turn_aborted") {
-      apiError = eventType === "task_complete" && CODEX_TRANSIENT_ERRORS.has(stringField(asRecord(payload?.error), "codex_error_info") ?? "");
+      // 16/12 Alex/Max: Codex now writes the error as {"http_connection_failed":{"http_status_code":404}}, not the bare string; the key is the kind.
+      const info = asRecord(payload?.error)?.codex_error_info;
+      apiError = eventType === "task_complete" && CODEX_TRANSIENT_ERRORS.has(typeof info === "string" ? info : Object.keys(asRecord(info) ?? {})[0] ?? "");
       usageLimit = eventType === "task_complete" && codexQuotaError(asRecord(payload?.error));
     }
     if ((eventType === "task_complete" || eventType === "turn_aborted") && turnId && (!eventTurnId || eventTurnId === turnId)) {
@@ -753,7 +752,7 @@ export function codexStaleTurnActivity(paneId: string, threadId: string | null, 
   if (activity.status !== "RUNNING" || !threadId) return activity;
   const key = `${threadId}:${activity.turnId ?? ""}:${activity.lastActivityAtMs ?? ""}`;
   if (staleEnded.has(key)) return { ...activity, status: "ABORTED" };
-  const stale = Boolean(screen) && roomTerminalState(screen!) !== "RUNNING" && (serverActive === false || (/Conversation interrupted/i.test(screen!) && roomComposerEmpty(screen!)));
+  const stale = Boolean(screen) && roomTerminalState(screen!) !== "RUNNING" && (serverActive === false || (codexInterruptShown(screen!) && roomComposerEmpty(screen!)));
   if (!stale) { staleSince.delete(key); return activity; }
   const since = staleSince.get(key) ?? now;
   staleSince.set(key, since);

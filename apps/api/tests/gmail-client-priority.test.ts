@@ -54,7 +54,7 @@ describe("Gmail call cost", () => {
     let calls = 0;
     const client = createGmailClient({ accessToken: "a", account: "me@example.com", fetchImpl: (async () => { calls += 1; return limited(); }) as typeof fetch });
     const started = Date.now();
-    expect(await client.labelUnread("INBOX")).toBeNull();
+    expect(await client.labelCounts("INBOX")).toBeNull();
     expect(calls).toBe(1);
     expect(Date.now() - started).toBeLessThan(300);
     calls = 0;
@@ -62,20 +62,20 @@ describe("Gmail call cost", () => {
     expect(calls).toBe(4);
   });
 
-  it("logs a routed call over 1 s (a background one over 5 s) with its route, account count, kind and ms, and nothing for a fast one", async () => {
+  it("logs a routed call over 2.5 s (a background one over 5 s) with its route, account count, kind and ms, and nothing for a fast one", async () => {
     let clock = 1_000_000;
     const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
-      const slow = createGmailClient({ accessToken: "a", account: "me@example.com", fetchImpl: (async () => { clock += 1_500; return ok({ id: "t1", messages: [] }); }) as typeof fetch });
-      const fast = createGmailClient({ accessToken: "b", account: "other@example.com", fetchImpl: (async () => ok({ threadsUnread: 2 })) as typeof fetch });
+      const slow = createGmailClient({ accessToken: "a", account: "me@example.com", fetchImpl: (async () => { clock += 3_000; return ok({ id: "t1", messages: [] }); }) as typeof fetch });
+      const fast = createGmailClient({ accessToken: "b", account: "other@example.com", fetchImpl: (async () => ok({ threadsUnread: 2, threadsTotal: 7 })) as typeof fetch });
       await gmailCallScope.run({ route: "GET /api/cli/mail-copilot/state", accounts: new Set() }, async () => {
-        expect(await fast.labelUnread("INBOX")).toBe(2);
+        expect(await fast.labelCounts("INBOX")).toEqual({ unread: 2, total: 7 });
         await slow.thread("t1", "full");
       });
-      await slow.thread("t1", "full"); // background (no route): 1.5 s is under its 5 s bar
+      await slow.thread("t1", "full"); // background (no route): 3 s is under its 5 s bar
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(warn.mock.calls[0]![0]))).toMatchObject({ event: "mail_gmail.slow_call", route: "GET /api/cli/mail-copilot/state", accounts: 2, kind: "GET /threads/:id", ms: 1_500, attempts: 1, status: 200 });
+      expect(JSON.parse(String(warn.mock.calls[0]![0]))).toMatchObject({ event: "mail_gmail.slow_call", route: "GET /api/cli/mail-copilot/state", accounts: 2, kind: "GET /threads/:id", ms: 3_000, attempts: 1, status: 200 });
       const stalled = createGmailClient({ accessToken: "c", fetchImpl: (async () => { clock += 6_000; return ok({ id: "t2", messages: [] }); }) as typeof fetch });
       await stalled.thread("t2", "full");
       expect(JSON.parse(String(warn.mock.calls[1]![0]))).toMatchObject({ route: null, ms: 6_000 });
@@ -137,7 +137,7 @@ describe("Gmail rate-limit hold", () => {
     const held = await client("later@example.com", () => ok({})).profile().catch((cause: unknown) => cause);
     expect((held as GmailMailboxError).retryAfterMs).toBeGreaterThan(100_000);
     calls = 0;
-    expect(await client("badge@example.com", () => limited()).labelUnread("INBOX")).toBeNull();
+    expect(await client("badge@example.com", () => limited()).labelCounts("INBOX")).toBeNull();
     await client("badge@example.com", () => ok({ emailAddress: "badge@example.com", historyId: "1" })).profile();
     expect(calls).toBe(2);
   });
@@ -172,5 +172,36 @@ describe("Gmail rate-limit window log", () => {
     expect(await client.listMessages({ q: "from:mailer-daemon newer_than:7d", maxResults: 100, pageToken: "p1" })).toEqual({ ids: ["m1"], nextPageToken: "p2" });
     expect(new URL(urls[0]!).pathname).toMatch(/\/messages$/);
     expect(Object.fromEntries(new URL(urls[0]!).searchParams)).toEqual({ q: "from:mailer-daemon newer_than:7d", maxResults: "100", pageToken: "p1" });
+  });
+});
+
+// 14/12 (goal e803a663): 150-275 threads.get a minute re-read threads a list had just shown unchanged.
+describe("Gmail listed thread copies", () => {
+  it("answers a metadata read of a just-listed unchanged thread from its copy, and reads again after a change or a write", async () => {
+    const paths: string[] = [];
+    let history = "h1";
+    const client = createGmailClient({ accessToken: "a", account: "cache@example.com", fetchImpl: (async (url: string, init?: RequestInit) => {
+      const path = String(url).replace(/^.*\/users\/me/, "");
+      paths.push(`${init?.method ?? "GET"} ${path.split("?")[0]}`);
+      if (path.startsWith("/threads?")) return ok({ threads: [{ id: "t1", historyId: history }] });
+      return ok({ id: "t1", historyId: history, messages: [{ id: "m1", labelIds: ["INBOX"] }] });
+    }) as typeof fetch });
+    const reads = () => paths.filter((entry) => entry === "GET /threads/t1").length;
+    await client.listThreads({ labelIds: ["INBOX"], maxResults: 50 });
+    const first = await client.thread("t1", "metadata");
+    (first.messages as Array<{ labelIds: string[] }>)[0]!.labelIds.push("MUTATED");
+    await client.listThreads({ labelIds: ["INBOX"], maxResults: 50 });
+    expect(await client.thread("t1", "metadata")).toEqual({ id: "t1", historyId: "h1", messages: [{ id: "m1", labelIds: ["INBOX"] }] });
+    expect(reads()).toBe(1);
+    await client.thread("t1", "full");
+    await client.thread("t1", "metadata", ["From"]);
+    expect(reads()).toBe(3);
+    history = "h2";
+    await client.listThreads({ labelIds: ["INBOX"], maxResults: 50 });
+    expect((await client.thread("t1", "metadata")).historyId).toBe("h2");
+    expect(reads()).toBe(4);
+    await client.modifyThread("t1", { addLabelIds: [], removeLabelIds: ["INBOX"] });
+    await client.thread("t1", "metadata");
+    expect(reads()).toBe(5);
   });
 });

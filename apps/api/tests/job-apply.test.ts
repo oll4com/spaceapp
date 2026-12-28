@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { confirmationRead, personalRead, workplaceRead } from "./support/text-read-fake.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,11 +10,12 @@ import { createApp } from "../src/app.js";
 import { localArtifactFilePath } from "../src/artifact-storage.js";
 import { getApiConfig } from "../src/config.js";
 import { createConnectorCrypto } from "../src/dot-connectors.js";
-import { createDiscovery, matchesQuery, parseBoardPayload } from "../src/job-apply/discovery.js";
+import { createDiscovery, matchesQuery, parseBoardPayload, readWorkplaces } from "../src/job-apply/discovery.js";
 import { InMemoryJobApplyRepository } from "../src/job-apply/memory-repository.js";
 import { decodeQuotedPrintable, extractCode, extractLinks, sourceToText, type MailboxFactory, type MailboxReader } from "../src/job-apply/mailbox.js";
 import { createJobApplyService, parseCsv, type JobApplyGoogleAccess, type JobApplyServiceOptions } from "../src/job-apply/service.js";
-import { companyKey, gmailScanQuery, matchConfirmationEmail } from "../src/job-apply/gmail-mailbox.js";
+import { companyKey, gmailScanQuery, matchConfirmationEmail, searchGmail } from "../src/job-apply/gmail-mailbox.js";
+import type { TextRead } from "../src/text-classifier.js";
 import { JOB_APPLY_IMPORTED_URL_PREFIX, importedJobPostingUrl, jobApplyDiscoverRequestSchema, type ConnectorCapability } from "@space/contracts";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -103,7 +105,7 @@ const gmailInbox = () => fakeGmail([
 ]);
 
 async function serviceFixture(mailboxes = fakeMailboxes([{ from: "no-reply@us.greenhouse-mail.io", subject: "Your security code", source: greenhouseMail }]),
-  extra: Pick<JobApplyServiceOptions, "google" | "gmailFetch" | "now" | "repository"> = {}) {
+  extra: Pick<JobApplyServiceOptions, "google" | "gmailFetch" | "now" | "repository" | "read"> = {}) {
   const root = await mkdtemp(join(tmpdir(), "space-job-apply-"));
   temporaryRoots.push(root);
   const store = new InMemorySpaceStore();
@@ -126,6 +128,19 @@ describe("job apply mailbox decoding", () => {
     const text = sourceToText(greenhouseMail);
     expect(extractCode(text, /security code field on your application[:\s]*([A-Za-z0-9]{8})/i)).toBe("AB12cd34");
     expect(extractLinks(greenhouseMail, "greenhouse.io/verify")).toEqual(["https://boards.greenhouse.io/verify?token=abcdef"]);
+    expect(sourceToText("<p>You&rsquo;re in &#8211; R&amp;D&nbsp;&lt;team&gt;</p>")).toBe("You're in \u2013 R&D <team>");
+    expect(sourceToText("<script>x()</script >a<style>b{}</style\n>c &amp;lt;b&amp;gt;")).toBe("a c &lt;b&gt;");
+  });
+
+  it("reads a Gmail rate limit from its reason or status code, never from the message's words (Φ3 (26))", async () => {
+    const search = async (error: unknown) => {
+      let calls = 0;
+      const failure = await searchGmail({ accessToken: "t", query: "q", max: 5, unitsPerSecond: 1e9, sleep: async () => undefined,
+        fetchImpl: (async () => { calls += 1; return Response.json({ error }, { status: 403 }); }) as typeof fetch }).catch((caught: unknown) => caught);
+      return { calls, rateLimited: (failure as { rateLimited: boolean }).rateLimited };
+    };
+    expect(await search({ message: "Request had insufficient scopes; see the rate limit and quota exceeded pages.", errors: [{ reason: "insufficientPermissions" }] })).toEqual({ calls: 1, rateLimited: false });
+    for (const error of [{ errors: [{ reason: "userRateLimitExceeded" }] }, { errors: [{ reason: "quotaExceeded" }] }, { status: "RESOURCE_EXHAUSTED" }]) expect(await search(error)).toEqual({ calls: 5, rateLimited: true });
   });
 });
 
@@ -228,10 +243,10 @@ describe("job apply service", () => {
   it("matches confirmation emails to sent applications by company and date", () => {
     expect(companyKey("Qube Research & Technologies")).toBe(companyKey("quberesearchandtechnologies"));
     const hits = [
-      { subject: "Thank you for applying to Databricks!", snippet: "", receivedAt: "2026-08-24T10:00:00.000Z" },
-      { subject: "Thank you for your application to Qube Research & Technologies", snippet: "", receivedAt: "2026-08-18T09:00:00.000Z" },
-      { subject: "Alex, your application was sent to Conquer AI", snippet: "Software Engineer · Conquer AI · Singapore", receivedAt: "2026-09-02T20:10:00.000Z" },
-      { subject: "Your weekly job alert", snippet: "New jobs at Databricks", receivedAt: "2026-08-24T11:00:00.000Z" }
+      { subject: "Thank you for applying to Databricks!", company: "Databricks", receivedAt: "2026-08-24T10:00:00.000Z" },
+      { subject: "Thank you for your application to Qube Research & Technologies", company: "Qube Research & Technologies", receivedAt: "2026-08-18T09:00:00.000Z" },
+      { subject: "Alex, your application was sent to Conquer AI", company: "Conquer AI", receivedAt: "2026-09-02T20:10:00.000Z" },
+      { subject: "Your weekly job alert", company: null, receivedAt: "2026-08-24T11:00:00.000Z" }
     ];
     expect(matchConfirmationEmail({ company: "databricks", appliedAt: "2026-08-24T09:00:00.000Z" }, hits)?.subject).toBe("Thank you for applying to Databricks!");
     expect(matchConfirmationEmail({ company: "quberesearchandtechnologies", appliedAt: "2026-08-17T12:00:00.000Z" }, hits)?.receivedAt).toBe("2026-08-18T09:00:00.000Z");
@@ -248,19 +263,25 @@ describe("job apply service", () => {
     const gmail = fakeGmail([
       { id: "c1", from: "no-reply@us.greenhouse-mail.io", subject: "Thank you for applying to Databricks!", receivedAt: "2026-08-24T10:00:00.000Z", source: "Subject: x\r\n\r\nthanks" }
     ]);
-    const { service } = await serviceFixture(undefined, { google: () => google.access, gmailFetch: gmail.fetchImpl });
+    let read: TextRead = async () => null;
+    const { service } = await serviceFixture(undefined, { google: () => google.access, gmailFetch: gmail.fetchImpl, read: (input) => read(input) });
     await service.importCsv("user:a", ["id,company,board,role,geo,source,status,applied_date,notes",
       "databricks_8569390002,databricks,gh-iframe,Job 8569390002,,greenhouse,applied,2026-08-24 09:00:00,verified",
       "snowflake_123456,snowflake,gh-generic,Job 123456,,greenhouse,applied,2026-08-25 09:00:00,verified",
       "linkedin_4453887122,SE Conquer AI,,,,NO_FORM,linkedin_ea,2026-09-02 20:09:07,,"].join("\n"), null);
+    // Mails the model could not read leave every row unchecked, never "no confirmation email found" (Φ6 (55)).
+    expect(await service.checkWithMail("user:a")).toEqual({ checked: 0, confirmed: 0, unconfirmed: 0, unchecked: 2, accounts: ["me@gmail.com"], accountErrors: [{ account: "me@gmail.com", code: "NOT_READ", count: 1 }] });
+    read = confirmationRead({ "applying to Databricks": "Databricks" });
     const result = await service.checkWithMail("user:a");
     expect(result).toEqual({ checked: 2, confirmed: 1, unconfirmed: 1, unchecked: 0, accounts: ["me@gmail.com"], accountErrors: [] });
-    expect(decodeURIComponent(gmail.requests[0]!.replace(/\+/g, " "))).toContain("after:2026/08/22 before:2026/09/02 {from:greenhouse-mail.io");
+    // the tracker's zone-less times are read in the host's zone (as below), so the Gmail days follow it
+    const gmailDay = (local: string, days: number) => new Date(new Date(local).getTime() + days * 86_400_000).toISOString().slice(0, 10).replace(/-/g, "/");
+    expect(decodeURIComponent(gmail.requests[0]!.replace(/\+/g, " "))).toContain(`after:${gmailDay("2026-08-24 09:00:00", -2)} before:${gmailDay("2026-08-25 09:00:00", 8)} {from:greenhouse-mail.io`);
     const rows = new Map((await service.listApplications("user:a", { limit: 10 })).map((row) => [row.company, row]));
     expect(rows.get("databricks")).toMatchObject({ status: "VERIFIED", externalConfirmation: 'Gmail me@gmail.com: "Thank you for applying to Databricks!" 2026-08-24' });
-    expect(rows.get("databricks")!.notes).toBe("verified | imported id: databricks_8569390002 | earlier tracker said verified | confirmation email 2026-08-24");
+    expect(rows.get("databricks")!.notes).toBe("verified | imported id: databricks_8569390002 | earlier tracker said applied | confirmation email 2026-08-24");
     expect(rows.get("snowflake")).toMatchObject({ status: "SUBMITTED", externalConfirmation: null });
-    expect(rows.get("snowflake")!.notes).toMatch(/earlier tracker said verified \| no confirmation email found \(checked \d{4}-\d{2}-\d{2}\)$/);
+    expect(rows.get("snowflake")!.notes).toMatch(/earlier tracker said applied \| no confirmation email found \(checked \d{4}-\d{2}-\d{2}\)$/);
     expect(rows.get("SE Conquer AI")!.status).toBe("FAILED");
     // A second check looks again at the unconfirmed one only, without piling up notes.
     expect(await service.checkWithMail("user:a")).toMatchObject({ checked: 1, confirmed: 0, unconfirmed: 1 });
@@ -291,7 +312,7 @@ describe("job apply service", () => {
       if (token === "busy-token" && !String(url).includes("/messages?")) return quota(429);
       return gmail.fetchImpl(url, init);
     }) as typeof fetch;
-    const { service } = await serviceFixture(undefined, { google: () => google.access, gmailFetch: fetchImpl });
+    const { service } = await serviceFixture(undefined, { google: () => google.access, gmailFetch: fetchImpl, read: confirmationRead({ "applying to Databricks": "Databricks" }) });
     await service.importCsv("user:a", ["id,company,board,role,geo,source,status,applied_date,notes",
       "databricks_8569390002,databricks,gh-iframe,Job 8569390002,,greenhouse,applied,2026-08-24 09:00:00,",
       "snowflake_123456,snowflake,gh-generic,Job 123456,,greenhouse,applied,2026-08-25 09:00:00,"].join("\n"), null);
@@ -306,7 +327,7 @@ describe("job apply service", () => {
     // Unchecked, not "no confirmation email found": its notes are as they were.
     expect(rows.get("snowflake")).toMatchObject({ status: "SUBMITTED", externalConfirmation: null, notes: before.get("snowflake") });
     const events = await service.listEvents("user:a", { limit: 5 });
-    expect(events[0]!.message).toContain("1 left unchecked because Gmail failed for busy@gmail.com RATE_LIMITED, old@gmail.com ACCESS; check again later.");
+    expect(events[0]!.message).toContain("1 left unchecked because the check failed for busy@gmail.com RATE_LIMITED, old@gmail.com ACCESS; check again later.");
   });
 
   it("drafts mail and keeps the calendar of the chosen Google account only with the access allowed", async () => {
@@ -319,6 +340,11 @@ describe("job apply service", () => {
     expect(await service.googleTool("user:a", "calendar.create", { title: "Interview", start: "2026-10-20T09:00:00Z", end: "2026-10-20T10:00:00Z" }))
       .toEqual({ toolId: "calendar.create", account: "me@gmail.com" });
     expect(google.calls).toEqual([{ toolId: "calendar.create", args: { title: "Interview", start: "2026-10-20T09:00:00Z", end: "2026-10-20T10:00:00Z", account: "me@gmail.com" } }]);
+    // Φ3 (27): a lapsed grant is the connector's code, never its sentence.
+    google.access.tool = async () => ({ status: "BLOCKED", code: "CONNECTOR_RECONNECT", statusReason: "Sign in again." });
+    await expect(service.googleTool("user:a", "calendar.list", {})).rejects.toThrow("Google access for me@gmail.com expired or was revoked. Allow Gmail & Calendar again");
+    google.access.tool = async () => ({ status: "BLOCKED", code: "CONNECTOR_PROVIDER_ERROR", statusReason: "The event's link expired or was revoked." });
+    await expect(service.googleTool("user:a", "calendar.list", {})).rejects.toThrow("The event's link expired or was revoked.");
     await expect(service.googleTool("user:a", "mail.draft", { to: ["recruiter@example.com"], subject: "Thanks", body: "Hello" }))
       .rejects.toThrow("me@gmail.com has not allowed drafting email for Space. Allow Gmail & Calendar in Job Copilot Setup → Google account.");
     expect(google.calls).toHaveLength(1);
@@ -377,7 +403,7 @@ describe("job apply service", () => {
       "linkedin_4459768617,Senior Distributed Systems AI NEXadept SG,,,,applied,linkedin_ea,2026-09-02 20:11:06,,",
       // Status holds the date, applied_date a run tag.
       "6ddcfe47-6cce-469b-ba6d-4f0e83440c9d,railway,,railway job,remote,applied,2026-08-28,ASHBY_STEALTH_RUN16,,",
-      "databricks_8569390002,databricks,gh-iframe,Job 8569390002,,greenhouse,applied,2026-08-24,verified,",
+      "databricks_8569390002,databricks,gh-iframe,Job 8569390002,,greenhouse,verified,2026-08-24,,",
       "z1,Nowhere,,Role,,somewhere,drafted,2026-08-01,,"].join("\n");
     const imported = await service.importCsv("user:a", csv, null);
     expect(imported).toEqual({ imported: 6, skipped: 2, duplicates: 0 });
@@ -389,7 +415,9 @@ describe("job apply service", () => {
       ["Acme", "greenhouse", "VERIFIED"], ["Quora", "greenhouse", "SUBMITTED"], ["SE Conquer AI", "linkedin", "FAILED"],
       ["Senior Distributed Systems AI NEXadept SG", "linkedin", "SUBMITTED"], ["Snowflake", "linkedin", "SUBMITTED"],
       ["databricks", "greenhouse", "SUBMITTED"], ["railway", "other", "SUBMITTED"]]);
-    expect(byCompany.get("Quora")).toMatchObject({ externalConfirmation: null, notes: expect.stringContaining("earlier tracker said verified; no confirmation email checked yet") });
+    // The status column decides the claim; the notes column is kept as it was written.
+    expect(byCompany.get("Quora")!.notes).toBe("verified code DBapi1eA | geo: HK | imported id: T1 | earlier tracker said applied; no confirmation email checked yet");
+    expect(byCompany.get("databricks")).toMatchObject({ externalConfirmation: null, notes: expect.stringContaining("earlier tracker said verified; no confirmation email checked yet") });
     expect(byCompany.get("SE Conquer AI")).toMatchObject({ role: "Title not recorded", notes: expect.stringContaining("earlier tracker: no application form found"),
       appliedAt: new Date("2026-09-02 20:09:07").toISOString() });
     expect(byCompany.get("railway")!.appliedAt).toBe(new Date("2026-08-28").toISOString());
@@ -431,6 +459,7 @@ describe("job copilot data", () => {
 
     const recalled = await service.recallMemory("user:a", { query: "security code greenhouse", site: "greenhouse", limit: 5 });
     expect(recalled.map((memory) => memory.kind)).toEqual(["LESSON"]);
+    await service.recallMemory("user:a", { kinds: ["LESSON"] });
     expect((await service.listMemory("user:a", { kinds: ["LESSON"], limit: 5 }))[0]).toMatchObject({ uses: 1 });
     expect(await service.updateMemory("user:a", lesson.id, { pinned: true, text: "Greenhouse security code: wait, never resubmit." })).toMatchObject({ pinned: true });
     await service.forgetMemory("user:a", lesson.id);
@@ -441,7 +470,7 @@ describe("job copilot data", () => {
   it("records fields per step, turns non-personal answers into memories, logs events and gates SUBMITTED", async () => {
     const { service } = await serviceFixture();
     const events: string[] = [];
-    const observed = createJobApplyService({ ...service.options, onEvent: (event) => events.push(`${event.type}:${event.message}`) });
+    const observed = createJobApplyService({ ...service.options, read: personalRead("Full name", "Email", "Security code"), onEvent: (event) => events.push(`${event.type}:${event.message}`) });
     const { application } = await observed.createApplication("user:a", { company: "Acme", role: "Backend", ats: "greenhouse", url: "https://boards.greenhouse.io/acme/jobs/9" }, { paneId: "pane:jobs0001" });
     expect(application.queuePosition).toBe(0);
     await observed.updateApplication("user:a", application.id, { status: "FILLING" }, { paneId: "pane:jobs0001" });
@@ -470,6 +499,10 @@ describe("job copilot data", () => {
     const edited = await observed.editField("user:a", fields.find((field) => field.label.startsWith("Are you"))!.id, "Yes, EU citizen");
     expect(edited).toMatchObject({ value: "Yes, EU citizen", source: "USER" });
     expect((await observed.answerFor("user:a", "Are you legally authorized to work in Greece?"))?.text).toBe("Yes, EU citizen");
+
+    // Labels nobody read keep their values out of the bank; the field itself is recorded.
+    await createJobApplyService({ ...service.options, read: async () => null }).recordFields("user:a", application.id, [{ stepIndex: 1, label: "Notice period", fieldType: "text", value: "1 month", source: "CV" }]);
+    expect(await observed.answerFor("user:a", "Notice period")).toBeNull();
 
     const submitted = await observed.updateApplication("user:a", application.id, { status: "SUBMITTED" }, { paneId: "pane:jobs0001" });
     expect(submitted.queuePosition).toBeNull();
@@ -546,6 +579,30 @@ describe("job copilot data", () => {
     expect(await service.pendingItems("user:a", "pane:jobs0001")).toEqual([]);
   });
 
+  it("lists pending asks in one read: answers from any pane settle them, a closed posting drops them, newest first", async () => {
+    let tick = 0;
+    const repository = new InMemoryJobApplyRepository(() => new Date(Date.UTC(2026, 11, 18, 8, 0, tick++)).toISOString());
+    const { service } = await serviceFixture(undefined, { repository });
+    const base = { ownerUserId: "user:a", paneId: "pane:jobs0001", company: "Acme", role: "Dev", ats: "greenhouse", status: "FILLING", notes: null, queuePosition: null };
+    const open = await repository.createApplication({ ...base, url: "https://boards.greenhouse.io/acme/jobs/61" });
+    const sent = await repository.createApplication({ ...base, url: "https://boards.greenhouse.io/acme/jobs/62" });
+    const ask = (paneId: string, applicationId: string | null, type: string, payload: Record<string, unknown>) =>
+      repository.createEvent({ ownerUserId: "user:a", paneId, applicationId, runId: null, type, message: type, payload, artifactId: null });
+    await ask("pane:jobs0001", open.id, "QUESTION", { questionId: "jobq:open" });
+    await ask("pane:jobs0001", open.id, "QUESTION", { questionId: "jobq:answered" });
+    await ask("pane:other", open.id, "ANSWERED", { questionId: "jobq:answered" });
+    await ask("pane:jobs0001", open.id, "REVIEW_REQUESTED", { reviewId: "jobrev:decided" });
+    await ask("pane:jobs0001", open.id, "REVIEW_DECIDED", { reviewId: "jobrev:decided" });
+    await ask("pane:jobs0001", sent.id, "QUESTION", { questionId: "jobq:sent" });
+    await repository.updateApplication("user:a", sent.id, { status: "SUBMITTED" });
+    await ask("pane:jobs0001", null, "QUESTION", { questionId: "jobq:loose" });
+    await ask("pane:jobs0001", open.id, "QUESTION", { questionId: 7 });
+    await ask("pane:other", open.id, "REVIEW_REQUESTED", { reviewId: "jobrev:other" });
+    expect((await service.pendingItems("user:a", "pane:jobs0001")).map((item) => [item.kind, item.id])).toEqual([["QUESTION", "jobq:loose"], ["QUESTION", "jobq:open"]]);
+    expect((await service.pendingItems("user:a", null)).map((item) => item.id)).toEqual(["jobrev:other", "jobq:loose", "jobq:open"]);
+    expect(await service.pendingItems("user:b", null)).toEqual([]);
+  });
+
   it("answers a poll that holds the tracker's version with no applications until one is added, written or removed", async () => {
     let clock = "2026-11-14T08:00:00.000Z";
     const repository = new InMemoryJobApplyRepository(() => clock);
@@ -564,6 +621,12 @@ describe("job copilot data", () => {
     const { application: second } = await service.createApplication("user:a", { ...post, url: "https://boards.greenhouse.io/acme/jobs/52" });
     const added = await service.applicationsUnless("user:a", {}, written.version);
     expect(added.applications).toHaveLength(2);
+    clock = "2026-11-14T08:05:00.000Z";
+    await service.updateApplication("user:a", application.id, { notes: "again" });
+    const since = await service.applicationsUnless("user:a", {}, added.version, "2026-11-14T08:02:00.000Z");
+    expect([since.applications?.map((row) => row.notes), since.total]).toEqual([["again"], 2]);
+    const held = await service.applicationsUnless("user:a", {}, since.version, "2026-11-14T08:05:00.000Z");
+    expect(held.applications).toBeNull();
     await service.removeFromQueue("user:a", second.id);
     expect((await service.applicationsUnless("user:a", {}, added.version)).applications).toHaveLength(1);
   });
@@ -770,7 +833,7 @@ describe("job copilot discovery", () => {
       }
       return new Response("{}", { status: 404 });
     }) as typeof fetch;
-    const service = createJobApplyService({ ...base.options, discovery: createDiscovery({ fetchImpl, timeoutMs: 2000 }) });
+    const service = createJobApplyService({ ...base.options, discovery: createDiscovery({ fetchImpl, timeoutMs: 2000, read: workplaceRead({ remote: ["Remote - EU"] }) }) });
     await service.createApplication("user:a", { company: "Globex", role: "Backend", ats: "lever", url: "https://jobs.lever.co/globex/a" });
     await service.rememberMemory("user:a", { kind: "SITE", text: "ashby:initech", tags: ["board-token"], source: "AGENT" });
     const result = await service.discover("user:a", { query: "backend engineer", tokens: ["acme", "globex", "nothere"], sites: ["greenhouse", "lever", "ashby"], limit: 50 });
@@ -792,18 +855,30 @@ describe("job copilot discovery", () => {
     expect(result.scanned.filter((entry) => entry.error === null).map((entry) => `${entry.ats}:${entry.board}`).sort()).toEqual(["ashby:initech", "greenhouse:acme", "lever:globex"]);
     expect(result.truncated).toBe(false);
     expect(calls.some((url) => url.includes("job-board/initech"))).toBe(true);
+    // 22/12: the boards of tracked postings are scanned without a memory (Lever and imported rows are not), and a board is read once for a series of queries.
+    for (const url of ["https://job-boards.greenhouse.io/acme/jobs/9", "https://boards.greenhouse.io/embed/job_app?for=hooli&token=5", "https://jobs.ashbyhq.com/Initech/old", "https://space.local/imported/1"]) {
+      await service.createApplication("user:b", { company: "C", role: "R", ats: "other", url });
+    }
+    const before = calls.length;
+    const known = await service.discover("user:b", { query: "backend engineer", tokens: [], sites: ["greenhouse", "lever", "ashby"], limit: 50 });
+    expect(known.postings.map((posting) => posting.board)).toEqual(["acme", "initech"]);
+    expect(known.scanned.map((entry) => entry.board)).toEqual(["initech", "acme"]);
+    expect(calls.slice(before)).toEqual(["https://boards-api.greenhouse.io/v1/boards/hooli/jobs"]);
     const remoteOnly = await service.discover("user:a", { query: "backend", tokens: ["acme", "globex"], sites: ["greenhouse", "lever"], remote: true, limit: 10 });
     expect(remoteOnly.postings.map((posting) => posting.company)).toEqual(["Acme", "Globex"]);
     expect(parseBoardPayload("greenhouse", "acme", { jobs: [{ title: "x" }] })).toEqual([]);
-    expect(matchesQuery({ url: "https://x", ats: "lever", board: "b", company: "B", role: "Backend Engineer", location: "Athens, Greece", remote: null, postedAt: null }, { query: "engineer", location: "greece", remote: false })).toBe(true);
-    expect(matchesQuery({ url: "https://x", ats: "lever", board: "b", company: "B", role: "Backend Engineer", location: "Athens, Greece", remote: null, postedAt: null }, { query: "engineer", location: "greece" })).toBe(true);
-    expect(matchesQuery({ url: "https://x", ats: "lever", board: "b", company: "B", role: "Backend Engineer", location: "Athens, Greece", remote: null, postedAt: null }, { query: "engineer", location: "greece", remote: true })).toBe(false);
-    expect(parseBoardPayload("greenhouse", "acme", { jobs: [
+    const athens = { url: "https://x", ats: "lever" as const, board: "b", company: "B", role: "Backend Engineer", location: "Athens, Greece", remote: null, postedAt: null };
+    const says = workplaceRead({ remote: ["Remote - EU", "Remote or Hybrid"], office: ["Hybrid", "On-site"] });
+    expect(await readWorkplaces([athens], { location: "greece", remote: false }, says)).toHaveLength(1);
+    expect(await readWorkplaces([athens], { location: "greece" }, says)).toHaveLength(1);
+    expect(await readWorkplaces([athens], { location: "greece", remote: true }, says)).toEqual([]);
+    // Greenhouse has only words, read by the model; office wording wins over "remote".
+    expect((await readWorkplaces(parseBoardPayload("greenhouse", "acme", { jobs: [
       { title: "A", absolute_url: "https://x/1", location: { name: "Remote or Hybrid - Wrocław" } },
       { title: "B", absolute_url: "https://x/2", location: { name: "London (On-site)" } },
       { title: "C", absolute_url: "https://x/3", location: { name: "Remote - EU" } }
-    ] }).map((posting) => posting.remote)).toEqual([false, false, true]);
-    expect(parseBoardPayload("lever", "b", [{ text: "A", hostedUrl: "https://x/1", workplaceType: "unspecified", categories: { location: "Remote" } }])[0]?.remote).toBe(true);
+    ] }), {}, says)).map((posting) => posting.remote)).toEqual([false, false, true]);
+    expect(parseBoardPayload("lever", "b", ["unspecified", "remote", "hybrid", "on-site"].map((workplaceType) => ({ text: "A", hostedUrl: "https://x/1", workplaceType, categories: { location: "Remote" } }))).map((posting) => posting.remote)).toEqual([null, true, false, false]);
     expect(parseBoardPayload("ashby", "b", { jobs: [{ title: "A", jobUrl: "https://x/1", workplaceType: "Hybrid", isRemote: true }] })[0]?.remote).toBe(false);
     expect(matchesQuery({ url: "https://x", ats: "lever", board: "b", company: "B", role: "Backend Engineer", location: "Athens, Greece", remote: null, postedAt: null }, { query: "frontend" })).toBe(false);
   });
@@ -826,30 +901,39 @@ describe("job copilot discovery", () => {
     expect(() => jobApplyDiscoverRequestSchema.parse({ exclude: [""] })).toThrow();
   });
 
-  it("discover drops stale postings and remote postings geofenced away from Greece/EU (goal 91e45be1)", () => {
+  it("discover drops stale postings and remote postings geofenced away from Greece/EU (goal 91e45be1)", async () => {
     const now = Date.parse("2026-11-16T00:00:00Z");
-    const keeps = (location: string | null, role = "Senior Software Engineer", postedAt: string | null = "2026-11-11T00:00:00Z", input: { location?: string } = {}) =>
-      matchesQuery({ url: "https://x", ats: "lever", board: "b", company: "B", role, location, remote: true, postedAt }, { query: "engineer", ...input }, now);
-    expect(keeps("Remote - EU", undefined, "2026-10-01T00:00:00Z")).toBe(false);
-    expect(keeps("Remote - EU", undefined, null)).toBe(true);
-    expect(keeps("Seattle, US (US Only)")).toBe(false);
-    expect(keeps("Remote (US only)")).toBe(false);
-    expect(keeps("Remote (Brazil only)")).toBe(false);
-    expect(keeps("Remote (Brazil)")).toBe(false);
-    expect(keeps("Remote - Egypt")).toBe(false);
-    expect(keeps("Remote", "Backend Engineer (Canada residents)")).toBe(false);
-    expect(keeps("Remote - Worldwide")).toBe(true);
-    expect(keeps("Remote - Greece")).toBe(true);
-    expect(keeps("Remote - EU")).toBe(true);
-    expect(keeps("Remote (EU only)")).toBe(true);
-    expect(keeps("Remote, fully distributed (UTC+2)")).toBe(true);
-    expect(keeps("Berlin")).toBe(true);
-    expect(keeps(null)).toBe(true);
-    expect(keeps("Remote - Spain", undefined, undefined, { location: "spain" })).toBe(true);
-    // Operator 8/12 (relocation): an EU citizen can live in any EU/EEA country or Switzerland.
-    expect(keeps("Remote - Germany")).toBe(true);
-    expect(keeps("Remote (Netherlands only)")).toBe(true);
-    expect(keeps("Remote (USA)")).toBe(false);
+    const posting = (location: string | null, role = "Senior Software Engineer", postedAt: string | null = "2026-11-11T00:00:00Z", remote: boolean | null = true) =>
+      ({ url: "https://x", ats: "lever" as const, board: "b", company: "B", role, location, remote, postedAt });
+    expect(matchesQuery(posting("Remote - EU", undefined, "2026-10-01T00:00:00Z"), { query: "engineer" }, now)).toBe(false);
+    expect(matchesQuery(posting("Remote - EU", undefined, null), { query: "engineer" }, now)).toBe(true);
+    const read = vi.fn(workplaceRead({ remote: ["Remote"], closed: ["US Only", "(Brazil)", "Canada residents", "Remote - Spain", "Remote, Contract"] }));
+    const keeps = async (item: ReturnType<typeof posting>, input = {}, known?: Parameters<typeof readWorkplaces>[3]) => (await readWorkplaces([item], input, read as never, known)).map((kept) => kept.remote);
+    expect(await keeps(posting("Seattle, US (US Only)"))).toEqual([]);
+    expect(await keeps(posting("Remote (Brazil)", undefined, undefined, null))).toEqual([]);
+    expect(await keeps(posting("Remote", "Backend Engineer (Canada residents)"))).toEqual([]);
+    // 23/12: the words missed these ("(Remote, Contract)" in a title, a country alone as the location) and dropped every "World Wide - Remote".
+    expect(await keeps(posting("Serbia", "Project Manager (Remote, Contract)", undefined, null))).toEqual([]);
+    expect(await keeps(posting("World Wide - Remote", undefined, undefined, null))).toEqual([true]);
+    expect(await keeps(posting("Berlin"))).toEqual([true]);
+    expect(await keeps(posting(null))).toEqual([true]);
+    // Only a remote posting is closed by residence, and a place the caller asked for stays.
+    expect(await keeps(posting("Seattle (US Only)", undefined, undefined, null))).toEqual([null]);
+    expect(await keeps(posting("Remote - Spain"), { location: "spain" })).toEqual([true]);
+    // A typed office posting is not asked about, and a line is asked once.
+    const known = new Map(), asked = read.mock.calls.length;
+    expect(await keeps(posting("Remote or Hybrid", undefined, undefined, false), {}, known)).toEqual([false]);
+    expect(read.mock.calls.length).toBe(asked);
+    await keeps(posting("Remote - EU"), {}, known);
+    await keeps(posting("Remote - EU"), {}, known);
+    expect(read.mock.calls.length).toBe(asked + 1);
+    // 100 lines a question, each answer on its own posting.
+    const many = Array.from({ length: 150 }, (_, index) => posting(index === 120 ? "Remote (Brazil)" : `Remote - City ${index}`));
+    expect(await readWorkplaces(many, {}, read as never)).toHaveLength(149);
+    expect(read.mock.calls.length).toBe(asked + 3);
+    // Unread: kept with what the board's own field says, also when only remote postings are asked for.
+    expect(await readWorkplaces([posting("Remote (Brazil)", undefined, undefined, null)], { remote: true }, async () => null)).toMatchObject([{ remote: null }]);
+    expect(await readWorkplaces([posting("Remote (Brazil)")], {}, undefined)).toMatchObject([{ remote: true }]);
   });
 
   it("discover searches Remotive, Jobicy (paged by cursor) and Arbeitnow (paged by links.next) worldwide (operator 8/12)", async () => {
@@ -869,7 +953,7 @@ describe("job copilot discovery", () => {
       return new Response(JSON.stringify({ data: [{ url: `https://www.arbeitnow.com/jobs/companies/gamma/backend-engineer-${page}`, title: page === 1 ? "Backend Engineer (m/f/d)" : "Sales Manager",
         company_name: "Gamma", remote: false, location: "Berlin", created_at: Math.floor(Date.now() / 1000) - 3600 }], links: { next: page === 1 ? "https://www.arbeitnow.com/api/job-board-api?page=2" : null } }), { status: 200 });
     }) as typeof fetch;
-    const result = await createDiscovery({ fetchImpl, timeoutMs: 2000 }).search({ query: "backend engineer", sites: ["remotive", "jobicy", "arbeitnow"], limit: 50 } as never, [], async () => false);
+    const result = await createDiscovery({ fetchImpl, timeoutMs: 2000, read: workplaceRead({ closed: ["(USA)"] }) }).search({ query: "backend engineer", sites: ["remotive", "jobicy", "arbeitnow"], limit: 50 } as never, [], async () => false);
     expect(urls.sort()).toEqual([
       "https://jobicy.com/api/jobs?count=100&tag=backend%20engineer",
       "https://jobicy.com/api/jobs?count=100&tag=backend%20engineer&cursor=c2",
@@ -932,7 +1016,7 @@ describe("job copilot discovery", () => {
       if (url.hostname === "www.linkedin.com") {
         const start = Number(url.searchParams.get("start"));
         if (start === 10) return new Response("", { status: 429 });
-        return new Response(Array.from({ length: 10 }, (_, index) => card(index + 1, index === 0 ? "Backend Engineer &amp; SRE" : `Backend Engineer ${index}`, "Athens, Attiki, Greece")).join(""), { status: 200 });
+        return new Response(Array.from({ length: 10 }, (_, index) => card(index + 1, index === 0 ? "Backend Engineer &amp; SRE &#x2013; Europe&rsquo;s team" : `Backend Engineer ${index}`, "Athens, Attiki, Greece")).join(""), { status: 200 });
       }
       const cursor = url.searchParams.get("pageToken");
       return new Response(JSON.stringify(cursor ? { jobs: [workable(3, "remote")] } : { jobs: [workable(1, "remote"), workable(2, "hybrid")], nextPageToken: "next" }), { status: 200 });
@@ -949,7 +1033,7 @@ describe("job copilot discovery", () => {
       { ats: "workable", board: "backend engineer", count: 2, error: null }
     ]);
     expect(result.postings.find((posting) => posting.url === "https://www.linkedin.com/jobs/view/1")).toMatchObject({
-      ats: "linkedin", board: "acme-co", company: "Acme & Co", role: "Backend Engineer & SRE", location: "Athens, Attiki, Greece", remote: true
+      ats: "linkedin", board: "acme-co", company: "Acme & Co", role: "Backend Engineer & SRE – Europe's team", location: "Athens, Attiki, Greece", remote: true
     });
     expect(result.postings.filter((posting) => posting.ats === "workable").map((posting) => [posting.url, posting.company, posting.location]).sort()).toEqual([
       ["https://jobs.workable.com/view/w1/backend", "Flex Compute", "Athens, Greece"], ["https://jobs.workable.com/view/w3/backend", "Flex Compute", "Athens, Greece"]

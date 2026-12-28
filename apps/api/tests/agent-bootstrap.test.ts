@@ -6,7 +6,8 @@ import {
   CLI_BROWSER_DONE_RULE,
   CLOUDFLARE_HELPER_RULE, PRESS_HOLD_HELPER_RULE, RECAPTCHA_HELPER_RULE, HCAPTCHA_HELPER_RULE, TEXT_CAPTCHA_HELPER_RULE, SLIDER_CAPTCHA_HELPER_RULE, AUDIO_CAPTCHA_HELPER_RULE,
   OPERATOR_HANDS_RULE,
-  OPERATOR_ORDERS_RULE,
+  NOUS_FIRST_RULE,
+  OPERATOR_ORDERS_RULE, PLANS_IN_CLIPBOARD_RULE,
   PLAYWRIGHT_PANE_HINT, PLAYWRIGHT_PANE_RULES,
   operatorLanguageRule,
   TEST_ROOMS_RULE,
@@ -83,9 +84,12 @@ describe("Space agent bootstrap", () => {
     expect(BROWSER_HYGIENE_RULE).toContain("space_browser_context shows the limits live");
     for (const text of [buildCliAgentBootstrapMarkdown(), buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(),
       buildMarketingCopilotPersonaMarkdown(), buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(), buildVideoPersonaMarkdown()]) {
-      expect(text).toContain(OPERATOR_HANDS_RULE);
+      // Operator 18/12: Nous first, once; the CLI markdown carries it inside its bootstrap prompt, the part a worktree pane gets alone.
+      expect(text.split(NOUS_FIRST_RULE).length - 1).toBe(1);
+      expect(text).toContain(OPERATOR_HANDS_RULE.slice(NOUS_FIRST_RULE.length + 1));
       expect(text).toContain(BROWSER_HYGIENE_RULE);
     }
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain(NOUS_FIRST_RULE);
     for (const skill of ["space-job-applications", "space-mail-copilot", "space-marketing-copilot", "space-freelance-copilot", "space-design", "space-video", "space-app-studio"]) {
       // The always-loaded persona carries the rule; the skill repeating it cost ~2k tokens per request (token audit 21/11).
       expect(readFileSync(new URL(`../../../agent-skills/${skill}/SKILL.md`, import.meta.url), "utf8"), skill).not.toContain(BROWSER_HYGIENE_RULE.replace("Browser hygiene: ", ""));
@@ -115,6 +119,7 @@ describe("Space agent bootstrap", () => {
     expect(operatorLanguageRule("en")).toMatch(/^The operator's language is English.*Write everything in English, even when a message to you is in another language/);
     expect(operatorLanguageRule("el")).toMatch(/^The operator's language is Greek.*needs-you summaries, questions, options.*wins over any tool description or earlier line that names another language/);
     expect(operatorLanguageRule("el")).toMatch(/prompts and messages you send to panes and agents/);
+    expect(operatorLanguageRule("el")).toMatch(/meant for someone other than the operator .* recipients' language/);
     expect(operatorLanguageRule("th")).toMatch(/^The operator's language is Thai.*Write everything in Thai/);
   });
 
@@ -135,11 +140,23 @@ describe("Space agent bootstrap", () => {
     }
   });
 
+  it("gives every CLI pane and the copilot personas the plans-in-clipboard rule: saved, started, updated per step, never in a file (operator 19/12)", () => {
+    expect(PLANS_IN_CLIPBOARD_RULE).toContain("space-clipboard-add.sh --type PLAN");
+    expect(PLANS_IN_CLIPBOARD_RULE).toContain("\"modelId\":\"<model>\"");
+    expect(PLANS_IN_CLIPBOARD_RULE).toContain("Never write a plan anywhere else");
+    expect(PLANS_IN_CLIPBOARD_RULE).toContain("never one update for several steps");
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain(PLANS_IN_CLIPBOARD_RULE);
+    expect(buildCliAgentBootstrapMarkdown().split(PLANS_IN_CLIPBOARD_RULE)).toHaveLength(2);
+    for (const text of [buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(), buildMarketingCopilotPersonaMarkdown(),
+      buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(), buildVideoPersonaMarkdown(),
+      buildSecurityCopilotPersonaMarkdown(), buildMonitoringCopilotPersonaMarkdown(), buildEngineerCopilotPersonaMarkdown()]) expect(text).toContain(PLANS_IN_CLIPBOARD_RULE);
+  });
+
   it("tells the Job Copilot to pass a site's password rules and keep a sign-up page clean until the Vault fills it (28/10)", () => {
     expect(buildJobCopilotPersonaMarkdown()).toContain(VAULT_SIGNUP_RULE);
     expect(VAULT_SIGNUP_RULE).toContain("maxLength: 18");
-    const skill = readFileSync(new URL("../../../agent-skills/space-job-applications/SKILL.md", import.meta.url), "utf8");
-    expect(skill).toContain("## Candidate accounts (Vault sign-ups)");
+    expect(readFileSync(new URL("../../../agent-skills/space-job-applications/SKILL.md", import.meta.url), "utf8")).toContain("Read\n`references/candidate-accounts.md` before you open its sign-in or sign-up form");
+    const skill = readFileSync(new URL("../../../agent-skills/space-job-applications/references/candidate-accounts.md", import.meta.url), "utf8");
     expect(skill).toContain("`policy {minLength: <the stated minimum, else 8>, maxLength: 18}`");
     expect(skill).toContain("`BLOCKED POLICY_NEEDS_HOST_RESTART`");
   });
@@ -165,12 +182,20 @@ describe("Space agent bootstrap", () => {
     expect(RECAPTCHA_HELPER_RULE).toContain("INVISIBLE_IDLE");
     expect(RECAPTCHA_HELPER_RULE).toContain("never execute before submission is authorized");
     expect(RECAPTCHA_HELPER_RULE).toContain("TOKEN_ISSUED");
-    expect(RECAPTCHA_HELPER_RULE).toContain("NEEDS_USER/browser handoff applies only to EXPIRED or BLOCKED");
+    expect(RECAPTCHA_HELPER_RULE).toContain("the tool reports NEEDS_USER only for EXPIRED or BLOCKED");
     expect(BROWSER_CHALLENGES_TRIGGER_RULE.length).toBeLessThan(800);
     for (const solver of ["space_browser_cloudflare", "_press_hold", "_recaptcha", "_hcaptcha", "_text_captcha", "_slider_captcha", "_audio_captcha"]) {
       expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain(solver);
     }
     expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain("space-capability info space_browser <tool>");
+    // Operator order 19/12: the solver always first; the operator's focus only after it failed on that page.
+    expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain("ALWAYS run the matching `space_browser` solver");
+    expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain("Never ask the operator before the solver ran on that page");
+    expect(BROWSER_CHALLENGES_TRIGGER_RULE).toContain("request focus with `space_browser_request_handoff` (CAPTCHA)");
+    for (const rule of [CLOUDFLARE_HELPER_RULE, HCAPTCHA_HELPER_RULE, RECAPTCHA_HELPER_RULE]) {
+      expect(rule).toContain("request focus with `space_browser_request_handoff` (CAPTCHA)");
+      expect(rule).not.toContain("without requesting manual CAPTCHA completion");
+    }
     // The full manuals' presence in scripts/space-browser-mcp.mjs (not exported) is checked in browser-mcp.test.ts.
     for (const text of [buildCliAgentBootstrapMarkdown(), buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(),
       buildMarketingCopilotPersonaMarkdown(), buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(),

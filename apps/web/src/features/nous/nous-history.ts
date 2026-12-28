@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { NousAttachment, NousMessage } from "@space/contracts";
+import { useKeptData } from "../copilot-kit/kept-answers.js";
 import { api } from "../../api.js";
 import { useAgentLanguage } from "../ui-language/ui-language.js";
 import { keepSame } from "./keep-same.js";
@@ -53,7 +54,8 @@ export function useNousHistory() {
     const since = cursor.current?.language === language ? cursor.current.at : undefined;
     const page = await api.nousMessages(since ? { since } : {});
     if (at === generation.current) {
-      cursor.current = page.cursor ? { at: page.cursor, language } : null;
+      // An empty page keeps the cursor: the same `since` URL then revalidates to a 304 (PROBLEMS Π4 18/12: 0% before), and nothing is missed.
+      cursor.current = !page.cursor ? null : since && !page.messages.length ? cursor.current : { at: page.cursor, language };
       add(page);
       setClearedAt(page.clearedAt ?? null);
       setReadUpTo((current) => later(current, page.readUpTo ?? null));
@@ -95,5 +97,7 @@ export function useNousHistory() {
     api.nousReadMark(at).then((page) => setReadUpTo((current) => later(current, page.readUpTo)), () => undefined);
   }, []);
 
-  return { messages, files, hasMore, clearedAt, readUpTo, markRead, latest, earlier, cleared };
+  // Display only: the server's page and the read mark never start from the kept copy, and pages loaded further back are not kept.
+  const kept = useKeptData("conversation", paged.current ? null : messages);
+  return { messages: messages ?? kept, files, hasMore, clearedAt, readUpTo, markRead, latest, earlier, cleared };
 }

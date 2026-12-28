@@ -45,7 +45,9 @@ export function planSetupSettings(
     const before = widgets[id];
     const existing = before && typeof before === "object" && !Array.isArray(before)
       ? before as Record<string, unknown> : {};
-    widgets[id] = { ...existing, id, enabled: selected.has(`widget:${id}`) };
+    const on = selected.has(`widget:${id}`);
+    // A widget setup turns on starts as a header pill: open windows covered the first pane (Mac fresh install 2026-12-15).
+    widgets[id] = { ...existing, id, enabled: on, ...(on && existing.enabled !== true ? { minimized: true, dockPosition: "header" } : {}) };
   }
   return {
     environmentPreset: "custom",

@@ -1,0 +1,212 @@
+{
+  "apps/api/src/browser-reaper.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/council/ranking.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/decision-engine/providers/rule-provider.ts": {
+    "space/no-text-heuristics": {
+      "count": 3
+    }
+  },
+  "apps/api/src/nous/busy-pane-guard.ts": {
+    "space/no-text-heuristics": {
+      "count": 11
+    }
+  },
+  "apps/api/src/nous/free-zen-guard.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/nous/guardrails.ts": {
+    "space/no-text-heuristics": {
+      "count": 6
+    }
+  },
+  "apps/api/src/nous/hands-only.ts": {
+    "space/no-text-heuristics": {
+      "count": 12
+    }
+  },
+  "apps/api/src/nous/lessons.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/nous/pane-later-holds.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/nous/pane-notices.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/nous/pane-watch.ts": {
+    "space/no-text-heuristics": {
+      "count": 7
+    }
+  },
+  "apps/api/src/nous/plan-needs-you.ts": {
+    "space/no-text-heuristics": {
+      "count": 8
+    }
+  },
+  "apps/api/src/nous/predictions.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/nous/quota-handover.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/nous/release-channel.ts": {
+    "space/no-text-heuristics": {
+      "count": 6
+    }
+  },
+  "apps/api/src/nous/rsi/eval-cases.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/nous/save-request.ts": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "apps/api/src/nous/standing-orders.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/api/src/nous/tool-guards.ts": {
+    "space/no-text-heuristics": {
+      "count": 41
+    }
+  },
+  "apps/api/src/nous/tool-kit.ts": {
+    "space/no-text-heuristics": {
+      "count": 5
+    }
+  },
+  "apps/api/src/nous/tools.ts": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "apps/api/src/olla-shop.ts": {
+    "space/no-text-heuristics": {
+      "count": 12
+    }
+  },
+  "apps/api/src/queue-operator-grants.ts": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "apps/api/src/signin-readback.ts": {
+    "space/no-text-heuristics": {
+      "count": 3
+    }
+  },
+  "apps/api/src/site-signin-account.ts": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "apps/api/src/voice-ws-proxy.ts": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "apps/web/src/App.tsx": {
+    "space/no-text-heuristics": {
+      "count": 9
+    }
+  },
+  "apps/web/src/app-shell-utils.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/web/src/features/codex-model-picker/CodexModelPicker.tsx": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "apps/web/src/pane-not-found.ts": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "packages/codex-app-server/src/index.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "packages/codex-app-server/src/managed-turn-errors.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "packages/contracts/src/monitoring-copilot.ts": {
+    "space/no-text-heuristics": {
+      "count": 3
+    }
+  },
+  "packages/contracts/src/notifications.ts": {
+    "space/no-text-heuristics": {
+      "count": 4
+    }
+  },
+  "packages/contracts/src/nous.ts": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "packages/gateway/src/providers/claude/api-key.ts": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "packages/gateway/src/providers/key-pools/azure-codex-catalog.ts": {
+    "space/no-text-heuristics": {
+      "count": 1
+    }
+  },
+  "packages/run-spaceapp/src/index.mjs": {
+    "space/no-text-heuristics": {
+      "count": 3
+    }
+  },
+  "packages/run-spaceapp/src/prerequisites.mjs": {
+    "space/no-text-heuristics": {
+      "count": 6
+    }
+  },
+  "packages/run-spaceapp/src/registry-https.mjs": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "packages/run-spaceapp/src/storage.mjs": {
+    "space/no-text-heuristics": {
+      "count": 2
+    }
+  },
+  "packages/streaming/src/privacy.ts": {
+    "space/no-text-heuristics": {
+      "count": 6
+    }
+  }
+}

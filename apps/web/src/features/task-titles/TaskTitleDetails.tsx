@@ -1,21 +1,34 @@
+import { ListTodo, UserCheck } from "../ui-theme/app-icons.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
   shortTaskTitle,
   type Pane,
   type TaskTitleCandidateStatus,
+  type TaskTopic,
 } from "@space/contracts";
 import { api } from "../../api.js";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { sideSurfaceMeta } from "../docks/side-surface-meta.js";
+import { modeIcons } from "../pane-card/pane-mode-icons.js";
+import { paneModeLabels } from "../pane-float/pane-mode-labels.js";
 
-const NousIcon = sideSurfaceMeta.nous.icon;
+const copilotNames: Record<NonNullable<TaskTopic["fromCopilot"]>, string> = { ENGINEER_COPILOT: "the Engineer Copilot" };
+/** Operator 19/12: every line shows who sent its prompt, in the color of the panes that sender opens. Lines from before 19/12 carry no sender. */
+function topicSender(topic: TaskTopic) {
+  if (topic.fromNous) return { Icon: sideSurfaceMeta.nous.icon, label: "Sent by Nous", color: "blue" };
+  if (topic.fromCopilot) return { Icon: modeIcons[topic.fromCopilot], label: `Sent by ${copilotNames[topic.fromCopilot]}`, color: "red" };
+  if (topic.sentBy === "OPERATOR") return { Icon: UserCheck, label: "Sent by you", color: "yellow" };
+  if (topic.sentBy === "AGENT") return { Icon: ListTodo, label: "Sent by a Task or an agent", color: "purple" };
+  return null;
+}
 
-const genericPlaceholderTitle =
-  /^(?:(?:cli|terminal|bash|zsh|task|untitled|new session|child session|Job Copilot|Mail Copilot|Marketing Copilot|Freelance Copilot|Monitoring Copilot|Security Copilot|App Studio|Video|Design|Browser|Code|Review|Swarm|YouTube|VNC|Harness|Live|Files|Databases|Demo Projects|T3 Code|Appointments|Chat)(?:\s+\d+)?)$/i;
+/** Titles a new pane or session starts with, with or without its number. */
+const genericTitles = new Set(["terminal", "bash", "zsh", "task", "untitled", "new session", "child session", ...Object.values(paneModeLabels).map((label) => label.toLowerCase())]);
 
 export function isGenericTaskTitle(title: string | null | undefined): boolean {
   if (!title) return true;
   const trimmed = title.trim();
-  return !trimmed || genericPlaceholderTitle.test(trimmed);
+  return !trimmed || genericTitles.has(trimmed.replace(/\s+\d+$/, "").toLowerCase());
 }
 
 export function hasTaskTitlePopoverContent(
@@ -116,6 +129,7 @@ export function TaskTitleDetails({
     if (detailsRef.current) detailsRef.current.open = false;
     setOpen(false);
   }, [cancelTimer]);
+  useDismissibleToolbarLayer({ containerRef: detailsRef, active: open, onDismiss: close });
   useEffect(() => {
     if (!hasTitle && open) {
       close();
@@ -290,11 +304,7 @@ export function TaskTitleDetails({
                     aria-current={index === topics.length - 1 ? "step" : undefined}
                   >
                     <span className="task-title-line-title">
-                      {topic.fromNous ? (
-                        <NousIcon className="task-title-line-nous" size={14} role="img" aria-hidden={false} aria-label="Sent by Nous">
-                          <title>Sent by Nous</title>
-                        </NousIcon>
-                      ) : null}
+                      <TopicSenderIcon topic={topic} />
                       {topic.title}
                       {topic.hasImages ? (
                         <span className="task-title-line-badge">Image</span>
@@ -429,4 +439,10 @@ export function TaskTitleDetails({
       ) : null}
     </details>
   );
+}
+
+function TopicSenderIcon({ topic }: { topic: TaskTopic }) {
+  const sender = topicSender(topic);
+  if (!sender) return null;
+  return <sender.Icon className="task-title-line-nous pane-opener-icon" data-category-color={sender.color} size={14} role="img" aria-hidden={false} aria-label={sender.label}><title>{sender.label}</title></sender.Icon>;
 }

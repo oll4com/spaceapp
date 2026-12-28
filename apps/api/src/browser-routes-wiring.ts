@@ -7,12 +7,16 @@ import { browserCensus, registerBrowserCensusRoutes } from "./browser-census-rou
 import { browserAgentOf, type BrowserControlActivity } from "./browser-control-activity.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
 import { pageHasTypedText } from "./browser-page-readout.js";
-import { BROWSER_START_GRACE_MS, idleRoomBrowser, operatorFirstBrowsers, scheduledPanes, startBrowserReaper, type ReleaseDeps } from "./browser-reaper.js";
+import { BROWSER_START_GRACE_MS, heldPanes, idleRoomBrowser, operatorFirstBrowsers, startBrowserReaper, type NeedsYouCards, type ReleaseDeps } from "./browser-reaper.js";
 import { registerCliBrowserBridgeRoutes } from "./cli-browser-bridge-routes.js";
 import { browserHandoffPendingReason, createCliBrowserCdpProxy, createCliBrowserDocumentMarks } from "./cli-browser-cdp.js";
 import type { SpaceApiConfig } from "./config.js";
+import { claudeTextRead } from "./claude-text-read.js";
+import { createTextClassifier } from "./text-classifier.js";
+import { CliVpnBrokerClient, type CliVpnBroker } from "./cli-vpn.js";
 import { registerInternalAgentActionRoutes } from "./internal-agent-action-routes.js";
 import { createNeedsYouPageWatch } from "./needs-you-page-watch.js";
+import { allNotifications } from "./nous/pane-notices.js";
 import { settleBrowserHandoffNotifications } from "./notifications/browser-handoff.js";
 import type { NotificationService } from "./notifications/service.js";
 import { registerPaneBrowserRoutes } from "./pane-browser-routes.js";
@@ -22,6 +26,8 @@ import { registerPaneCliSessionRoutes } from "./pane-cli-session-routes.js";
 import { getLatestRoomEvent, isBrowserPane } from "./pane-guards.js";
 import { registerPaneBrowserFrameRoutes } from "./pane-stream-routes.js";
 import { recordAudit } from "./request-audit.js";
+import { auditPaneClose } from "./pane-end-log.js";
+import { CHALLENGE_ATTEMPT_ACTION, CHALLENGE_FENCED, pageAddress } from "./browser-challenge-attempt.js";
 import { defaultReleasesOptions } from "./instance-releases.js";
 import { registerServerOpsRoutes } from "./server-ops-routes.js";
 import type { registerCliRoutes } from "./cli-routes-wiring.js";
@@ -40,7 +46,7 @@ type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "publicSites" | "m
     | "assertPaneCliRuntimeEnabled" | "cliAccountBalancer" | "cliPaneReopener" | "claudeDirectPins" | "resolveCliSessionAccountProfile" | "loadNativeCliModels">
   & {
     config: SpaceApiConfig; store: SpaceStore; eventBus: SpaceEventBus; auth: Vault["auth"];
-    options: Bridge["options"] & { vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"]; readCodexProviderCatalog?: typeof readCodexProviderCatalog } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
+    options: Bridge["options"] & { browserPageClassify?: Bridge["classifyPage"]; vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"]; readCodexProviderCatalog?: typeof readCodexProviderCatalog; cliVpnBroker?: Pick<CliVpnBroker, "inspectRuntimes"> } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
     browserSessionManager: Bridge["browserSessionManager"] & PaneBrowser["browserSessionManager"] & Vault["browser"] & Census["browserSessionManager"];
     cliRuntimeVisibility: Bridge["cliRuntimeVisibility"] & CliSessions["cliRuntimeVisibility"] & AgentActions["cliRuntimeVisibility"];
     browserControlActivity: NonNullable<Bridge["controlActivity"]> & PaneBrowser["controlActivity"] & Census["controlActivity"] & Pick<BrowserControlActivity, "onUse" | "agentFor">;
@@ -70,7 +76,15 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     // The CDP proxy is made below; it is asked only per fill, long after start.
     documentDirty: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirty(paneId, targetId, document), documentDirtiedBy: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirtiedBy(paneId, targetId, document),
     paneLatchedBy: (paneId) => cliBrowserCdpProxy.paneLatchedBy(paneId),
-    openerDirtiedBy: (pane, targetId, closeTabs) => cliBrowserCdpProxy.openerDirtiedBy(pane, targetId, closeTabs) });
+    openerDirtiedBy: (pane, targetId, closeTabs) => cliBrowserCdpProxy.openerDirtiedBy(pane, targetId, closeTabs),
+    // focus-need.ts: a solver the fence refused counts as a run that could not pass, so Nous can raise the CAPTCHA card.
+    solverFenced: async (request, solver, cliPaneId, browserPaneId) => {
+      const session = await store.getActivePaneBrowserSession(browserPaneId);
+      for (const paneId of new Set([cliPaneId, browserPaneId])) {
+        await recordAudit(store, request, { action: CHALLENGE_ATTEMPT_ACTION, targetType: "pane", targetId: paneId,
+          metadata: { solver, status: CHALLENGE_FENCED, pageId: session?.activePageId ?? null, url: pageAddress(session?.currentUrl) } });
+      }
+    } });
   // Operator 5/11 14:47 BKK: unused browsers close by themselves, and an agent browser never refuses the operator's (browser-reaper.ts).
   // The CDP proxy is made below; these read it only per sweep or request, long after start.
   const census = () => browserCensus({ store, capacity: () => browserSessionManager.status().capacity ?? null, agentOf: (paneId) => browserAgentOf(store, browserControlActivity, paneId, cliBrowserCdpProxy.connectionCount(paneId) > 0) });
@@ -91,11 +105,13 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
       return !session || pageHasTypedText({ config, pane, session });
     }
   };
+  const needsYou: NeedsYouCards = (owner) => allNotifications(notificationService.list, owner, { status: "NEEDS_YOU" });
   registerCliBrowserBridgeRoutes(app, {
-    idleBrowser: async (roomId) => idleRoomBrowser((await census()).sessions, roomId, { store, usedAt, scheduled: await scheduledPanes(store), release }),
+    classifyPage: options.browserPageClassify ?? createTextClassifier({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile, fallback: claudeTextRead(config) }),
+    idleBrowser: async (roomId) => idleRoomBrowser((await census()).sessions, roomId, { store, usedAt, scheduled: await heldPanes(store, needsYou), release }),
     // The reaper is made below; a report reads it long after start.
     releaseOwnBrowsers: (paneId) => reaper.releaseFor(paneId),
-    options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity: browserControlActivity, vault, nous: nousRef, publicSites,
+    options, config, connectorCrypto, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity: browserControlActivity, vault, nous: nousRef, publicSites,
     dropOtherAgents: (paneId, keep) => { cliBrowserCdpProxy.closeForPane(paneId, "BROWSER_HANDOFF_PENDING", browserHandoffPendingReason, keep); },
     routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService, appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService: config.optionalModules.has("job-copilot") ? jobApplyService : undefined, mailCopilotService: config.optionalModules.has("mail-copilot") ? mailCopilotService : undefined
   });
@@ -134,11 +150,14 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     warn: (error) => app.log.warn({ err: error }, "A browser could not yield to the operator.") });
   // usedAt lives in memory: after a restart the reaper counts the restart as the operator's last use, so a click just before a deploy is not lost.
   const reaperFloor = Date.now();
-  const reaper = startBrowserReaper({ store, census, usedAt: (paneId) => usedAt(paneId) ?? reaperFloor, stopPane: (paneId, traceId) => browserSessionManager.stopPane(paneId, traceId),
+  // A running Job Copilot run's last event per pane: its search and mail steps between drives keep its own browser (W52 plan step 2).
+  const jobWorkAt = new Map<string, number>();
+  const reaper = startBrowserReaper({ store, census, usedAt: (paneId) => usedAt(paneId) ?? reaperFloor, workedAt: (paneId) => jobWorkAt.get(paneId) ?? null, needsYou, stopPane: (paneId, traceId) => browserSessionManager.stopPane(paneId, traceId),
     warn: (error, paneId) => app.log.warn({ err: error, paneId }, "Browser reaper failed."),
     // Dev runs no browser host: its panes' browsers all read as stopped, so it closes none.
     ...(config.browserSessionsEnabled ? { closePane: async (paneId: string, traceId: string) => {
       const pane = await store.updatePane(paneId, { isClosed: true, status: "CLOSED" }, traceId);
+      await auditPaneClose(store, pane, "BROWSER_REAPER", traceId);
       const closed = await getLatestRoomEvent(store, pane.roomId);
       if (closed) eventBus.publish(closed);
     } } : {}),
@@ -152,6 +171,10 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
   // 4/12 Marketing Copilot 13 (8 reaps), 6/12 Freelance Copilot 13 & 4 (12 reaps in 7 d): RUN_STOPPED releases their own browser the same way.
   const stopRunEnds = eventBus.subscribe((event) => {
     const job = event.type === "JOB_APPLY_UPDATED" ? (event.payload as { event?: JobApplyEvent }).event : undefined;
+    if (job?.paneId) {
+      if (job.type === "RUN_FINISHED" || job.type === "RUN_STOPPED" || job.type === "RUN_PAUSED") jobWorkAt.delete(job.paneId);
+      else jobWorkAt.set(job.paneId, Date.parse(job.createdAt));
+    }
     const copilot = (event.payload as { type?: string } | null)?.type === "RUN_STOPPED" && event.paneId
       ? (event.type === "MARKETING_COPILOT_UPDATED" ? "Marketing" as const : event.type === "FREELANCE_COPILOT_UPDATED" ? "Freelance" as const : null)
       : null;
@@ -168,8 +191,10 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     })().catch((error: unknown) => app.log.warn({ err: error, paneId }, `A ${ended.copilot} Copilot browser could not be released.`)), BROWSER_START_GRACE_MS).unref();
   });
   app.addHook("onClose", async () => stopRunEnds());
-  paneBrowserAccounts.current = registerPaneBrowserRoutes(app, {
+  // Browser module (SpaceApp Native Phase 6.5): its pane surfaces; the session manager stays for the Vault and agents, starting nothing until used.
+  if (config.optionalModules.has("browser")) paneBrowserAccounts.current = registerPaneBrowserRoutes(app, {
     config, readGeminiAccountProfileDetails, store, browserSessionManager: operatorBrowsers, routeOptions: defaultRouteRateLimitOptions, cliBrowserCdpProxy,
+    readBrowserRouteAvailability: () => (options.cliVpnBroker ?? new CliVpnBrokerClient()).inspectRuntimes([]),
     controlActivity: browserControlActivity, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations,
     withYouTubeAccountLock, youtubeAccountOwner, selectedGoogleBrowserAccount, paneGoogleAccountSelection,
     resolvePaneBrowserAccount, adoptPaneSignIn, effectivePaneProfileId, browserAccountChoices, previousCopilotPane, videoEngine: options.videoEngine,
@@ -198,11 +223,11 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     routeOptions: defaultRouteRateLimitOptions
   });
 
-  registerPaneBrowserFrameRoutes(app, {
+  if (config.optionalModules.has("browser")) registerPaneBrowserFrameRoutes(app, {
     store, browserSessionManager: operatorBrowsers, routeOptions: defaultRouteRateLimitOptions, youtubeSessionStarts,
     youtubeAccountOperations
   });
-  registerPaneBrowserTeleportRoutes(app, { config, store, browserSessionManager: operatorBrowsers, controlActivity: browserControlActivity, nous: nousRef,
+  if (config.optionalModules.has("browser")) registerPaneBrowserTeleportRoutes(app, { config, store, browserSessionManager: operatorBrowsers, controlActivity: browserControlActivity, nous: nousRef,
     routeOptions: defaultRouteRateLimitOptions });
 
   registerPaneCliSessionRoutes(app, {

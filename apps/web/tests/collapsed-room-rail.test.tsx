@@ -25,10 +25,11 @@ function Rail({ overrides, onPopovers }: { overrides: Partial<CollapsedRoomRailP
       navigation={{
         desktopToolbarActions: [], roomToolbarActions: [], workspaceNavigationActions: [], workspaceDetailActionIds: [], isAdminMode: false,
         canAdmin: false, onModeChange: vi.fn(), runDesktopAction: vi.fn(), renderDesktopCreateTools: () => null, renderWorkspaceAction: () => null,
-        setWorkspaceNavigationDetail: vi.fn(), availablePanes: 16, emptySlots: undefined
+        setWorkspaceNavigationDetail: vi.fn(), availablePanes: 16, emptySlots: undefined, searchTargets: undefined
       }}
       roomNavigation={{ previousRoom: { id: "room:prev", name: "Earlier" } as Room, nextRoom: null, selectRoom: vi.fn(async () => undefined) }}
       docks={{ isSideSurfaceOpen: false, activeSideSurface: "rooms", sideSurfaceToggleLabel: () => "Show rooms", toggleSideSurface: vi.fn() }}
+      paneFilters={{ filters: [], onChange: vi.fn(), shownCount: 4, totalCount: 4 }}
       liveRail={liveRail}
       onActivateLive={vi.fn()}
       liveDisabled={false}
@@ -39,7 +40,6 @@ function Rail({ overrides, onPopovers }: { overrides: Partial<CollapsedRoomRailP
       snip={{ isSnipToolOpen: false, setIsSnipToolOpen: vi.fn() }}
       isBrowserFullscreen={false}
       minimized={{ showInRail: true, count: 2, runningCount: 1, expanded: false, onToggle: vi.fn() }}
-      onShowToolbar={vi.fn()}
       paneMenus={<span data-testid="pane-menus" />}
       {...overrides}
     />
@@ -64,8 +64,7 @@ describe("CollapsedRoomRail", () => {
   it("closes the rail popovers before acting", () => {
     let popovers: ReturnType<typeof useToolbarPopovers> | null = null;
     const openStickyNote = vi.fn();
-    const onShowToolbar = vi.fn();
-    render(<Rail overrides={{ openStickyNote, onShowToolbar }} onPopovers={(value) => { popovers = value; }} />);
+    render(<Rail overrides={{ openStickyNote }} onPopovers={(value) => { popovers = value; }} />);
     fireEvent.click(screen.getByRole("button", { name: "Music" }));
     expect(popovers!.isVibeMusicOpen).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Sticky note" }));
@@ -73,8 +72,6 @@ describe("CollapsedRoomRail", () => {
     expect(openStickyNote).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Pane layout" }));
     expect(popovers!.isCollapsedPaneLayoutMenuOpen).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Show room toolbar" }));
-    expect(onShowToolbar).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the Notification Center one click away on the rail, with its unread count (operator 4/11: it had vanished)", () => {
@@ -96,6 +93,20 @@ describe("CollapsedRoomRail", () => {
     expect(hiddenNous.container.querySelector('[data-rail-id="nous"]')).toBeNull();
     expect(hiddenNous.container.querySelector('[data-rail-id="notifications"]')).not.toBeNull();
     unread.total = 0;
+  });
+
+  it("opens the pane filters menu from its icon, which shows how many filters are on", () => {
+    const toggleSideSurface = vi.fn();
+    const docks = { isSideSurfaceOpen: false, activeSideSurface: "rooms" as const, sideSurfaceToggleLabel: () => "Show rooms", toggleSideSurface };
+    render(<Rail overrides={{ docks, paneFilters: { filters: ["running", "nous"], onChange: vi.fn(), shownCount: 1, totalCount: 4 } }} />);
+    const button = screen.getByRole("button", { name: "Pane filters" });
+    expect(button.querySelector(".room-rail-count")?.textContent).toBe("2");
+    expect(screen.queryByRole("dialog", { name: "Pane filters" })).toBeNull();
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: "Pane filters" })).toBeTruthy();
+    expect(toggleSideSurface).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog", { name: "Pane filters" })).toBeNull();
   });
 
   it("opens the rail icon menu on right click", () => {

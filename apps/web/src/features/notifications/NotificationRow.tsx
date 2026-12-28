@@ -5,7 +5,7 @@ import { FileMentionText } from "../terminal-pane/AgentFileLinks.js";
 import { DockIconButton } from "../dock-kit/DockKit.js";
 import { Check, ClipboardCheck, ExternalLink } from "../ui-theme/app-icons.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
-import { ackNotification, notificationJoinUrl, openNotification, readAllNotifications, refreshNotifications, useNotificationStore } from "./notification-store.js";
+import { ackNotification, closeReportView, notificationJoinUrl, openNotification, readAllNotifications, refreshNotifications, useNotificationStore } from "./notification-store.js";
 import { DoneCard, isDoneRequest } from "../nous/NousDone.js";
 import { notificationSourceIcons } from "./notification-source-icons.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
@@ -48,7 +48,7 @@ function CompletedButton({ item }: { item: SpaceNotification }) {
 function ReportInPlace({ item }: { item: SpaceNotification }) {
   const { reportView } = useNotificationStore();
   if (reportView !== item.id) return null;
-  if (isDoneRequest(item)) return <div className="notification-item-report"><DoneCard item={item} /></div>;
+  if (isDoneRequest(item)) return <div className="notification-item-report"><DoneCard item={item} onAcknowledged={() => closeReportView(item.id)} /></div>;
   const update = operatorUpdatePayloadSchema.safeParse(item.payload);
   if (!update.success) return null;
   return (

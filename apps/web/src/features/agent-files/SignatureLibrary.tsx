@@ -31,24 +31,24 @@ export function SignatureLibrary() {
   return (
     <div className="sign-library">
       {error ? <DockNotice onDismiss={() => setError(null)}>{error}</DockNotice> : null}
-      {items === null ? <div className="empty-mini" role="status">Loading signatures…</div>
-        : !items.length ? <p className="dock-kit-meta-text">No signature is saved yet. Draw one below, or when you sign a document.</p> : (
+      {items === null ? <div className="empty-mini" role="status">{t("Loading signatures…")}</div>
+        : !items.length ? <p className="settings-flat-note">{t("No signature is saved yet. Draw one below, or when you sign a document.")}</p> : (
           <ul className="sign-library-list" aria-label="Saved signatures">
             {items.map((item) => (
               <li key={item.id} className="sign-library-item">
                 <img className="sign-saved" src={api.savedSignatureImageUrl(item.id)} alt={`Signature ${item.label}`} />
                 <label className="sign-field">
-                  <span>Name<InfoTip text={t("The name you pick this signature by when you sign a document; the default one comes first.")} label={t("About {label}", { label: t("Name") })} />{item.isDefault ? <small> · default</small> : null}</span>
+                  <span>{t("Name")}<InfoTip text={t("The name you pick this signature by when you sign a document; the default one comes first.")} label={t("About {label}", { label: t("Name") })} />{item.isDefault ? <small> · default</small> : null}</span>
                   <input defaultValue={item.label} maxLength={80} onBlur={(event) => {
                     const next = event.target.value.trim();
                     if (next && next !== item.label) void run(() => api.updateSignature(item.id, { label: next }));
                   }} />
                 </label>
                 <div className="sign-library-actions">
-                  {item.isDefault ? null : <DockButton icon={Star} disabled={busy} onClick={() => void run(() => api.updateSignature(item.id, { isDefault: true }))}>Make default</DockButton>}
+                  {item.isDefault ? null : <DockButton icon={Star} disabled={busy} onClick={() => void run(() => api.updateSignature(item.id, { isDefault: true }))}>{t("Make default")}</DockButton>}
                   <DockButton tone="danger" icon={Trash2} disabled={busy} onClick={() => {
                     if (window.confirm(`Delete the signature "${item.label}"? Its copy in Agent Files › Signatures is deleted too.`)) void run(() => api.deleteSavedSignature(item.id));
-                  }}>Delete</DockButton>
+                  }}>{t("Delete")}</DockButton>
                 </div>
               </li>
             ))}
@@ -57,17 +57,17 @@ export function SignatureLibrary() {
       {adding ? (
         <div className="sign-library-new">
           <SignaturePad onChange={(png) => setDrawn(png)} />
-          <label className="sign-field"><span>Name<InfoTip text={t("The name you pick this signature by when you sign a document; the default one comes first.")} label={t("About {label}", { label: t("Name") })} /></span>
+          <label className="sign-field"><span>{t("Name")}<InfoTip text={t("The name you pick this signature by when you sign a document; the default one comes first.")} label={t("About {label}", { label: t("Name") })} /></span>
             <input value={label} maxLength={80} placeholder={`Signature ${(items?.length ?? 0) + 1}`} onChange={(event) => setLabel(event.target.value)} /></label>
           <div className="sign-library-actions">
             <DockButton tone="primary" icon={PenLine} disabled={!drawn || busy} busy={busy} onClick={() => void run(async () => {
               await api.saveSignature({ png: drawn!, ...(label.trim() ? { label: label.trim() } : {}) });
               setAdding(false); setDrawn(null); setLabel("");
-            })}>Save signature</DockButton>
-            <DockButton onClick={() => { setAdding(false); setDrawn(null); }}>Cancel</DockButton>
+            })}>{t("Save signature")}</DockButton>
+            <DockButton onClick={() => { setAdding(false); setDrawn(null); }}>{t("Cancel")}</DockButton>
           </div>
         </div>
-      ) : <DockButton icon={PenLine} onClick={() => setAdding(true)}>New signature</DockButton>}
+      ) : <DockButton icon={PenLine} onClick={() => setAdding(true)}>{t("New signature")}</DockButton>}
     </div>
   );
 }

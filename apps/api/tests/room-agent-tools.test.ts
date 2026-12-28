@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { engineerCopilotPaneMetadataSchema, type ControlOperation } from "@space/contracts";
+import { engineerCopilotPaneMetadataSchema, withHoldCode, type ControlOperation } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
-import { createRoomAgentTools, roomAgentControlRisk, roomAgentToolDefinitions, type RoomAgentToolDeps } from "../src/room-agent-tools.js";
+import { controlHold, createRoomAgentTools, roomAgentControlRisk, roomAgentToolDefinitions, type RoomAgentToolDeps } from "../src/room-agent-tools.js";
 
 function operation(command: { roomId: string; requestId: string }, status: ControlOperation["status"] = "COMPLETED"): ControlOperation {
   const at = new Date().toISOString();
@@ -28,7 +28,7 @@ function fixture(screen = "Allow running npm test?\n❯ 1. Yes\n  2. No") {
     answerCli: vi.fn(async () => ({})),
     controlExecute: vi.fn(async (_actorId: string, command: { roomId: string; requestId: string }) => operation(command)),
     controlCall: vi.fn(async () => ({ status: "COMPLETED" })),
-    openPanes: vi.fn(async () => ["Andy", "Cody", "Emma"]),
+    openPanes: vi.fn(async () => [{ id: "pane:andy", name: "Andy" }, { id: "pane:cody", name: "Cody" }, { id: "pane:emma", name: "Emma" }]),
     search: vi.fn(async () => "Opened Google search for “books”."),
     monitor: {
       listEvents: vi.fn(async () => monitorEvents),
@@ -42,6 +42,13 @@ function fixture(screen = "Allow running npm test?\n❯ 1. Yes\n  2. No") {
 }
 
 describe("Room Agent tools", () => {
+  it("never lets an unconfirmed start or stop hide another result's refusal (Φ1.1 13)", () => {
+    const starting = { evidence: { code: "CLI_NOT_CONFIRMED" } }, full = { evidence: { code: "ROOM_FULL", paneCap: 4 } };
+    expect(controlHold([starting, full])).toEqual({ holdCode: "ROOM_FULL", paneCap: 4 });
+    expect(controlHold([starting])).toEqual({ holdCode: "CLI_NOT_CONFIRMED" });
+    expect(controlHold([{ evidence: { code: "words" } }])).toEqual({});
+  });
+
   it("publishes plain JSON schemas for every tool", () => {
     expect(roomAgentToolDefinitions.map((tool) => tool.function.name)).toEqual(["room_status", "read_pane", "send_to_pane", "answer_pane_prompt",
       "stop_pane", "open_panes", "close_pane", "reopen_pane", "restart_pane", "arrange_panes", "set_pane_model", "space_control", "search_web_in_browser", "confirm_action", "space_room_release"]);
@@ -50,13 +57,15 @@ describe("Room Agent tools", () => {
 
   it("names a failed tool's cause and when to retry: database, room lock, runtime not ready (12/11)", async () => {
     const c = fixture();
-    const fails = async (message: string) => {
-      c.deps.inspectPane.mockRejectedValueOnce(new Error(message));
+    // Φ2: the cause comes from the error's codes, never its words.
+    const fails = async (message: string, fields: Record<string, unknown> = {}) => {
+      c.deps.inspectPane.mockRejectedValueOnce(Object.assign(new Error(message), fields));
       return (await c.tools.execute("read_pane", { pane: "Bob" }, c.ctx)).result;
     };
-    expect(await fails("timeout exceeded when trying to connect")).toContain("Cause: database unavailable");
-    expect(await fails("ROOM_LOCK_TIMEOUT: Lock acquisition timed out")).toContain("Cause: room lock held");
-    expect(await fails("Pane controller is unavailable.")).toMatch(/Cause: runtime not ready.*Retry in 30 seconds/);
+    expect(await fails("timeout exceeded when trying to connect", { causeCode: "DATABASE_DOWN" })).toContain("Cause: database unavailable");
+    expect(await fails("Lock acquisition timed out", { code: "ROOM_LOCK_TIMEOUT" })).toContain("Cause: room lock held");
+    expect(await fails("Pane controller is unavailable.", { causeCode: "RUNTIME_NOT_READY" })).toMatch(/Cause: runtime not ready.*Retry in 30 seconds/);
+    expect(await fails("timeout exceeded when trying to connect")).toBe("timeout exceeded when trying to connect");
     expect(await fails("Something else")).toBe("Something else");
   });
 
@@ -66,8 +75,22 @@ describe("Room Agent tools", () => {
     expect(outcome).toMatchObject({ ok: true, display: 'Answered Bob: "1"' });
     expect(c.deps.answerCli).toHaveBeenCalledWith(expect.objectContaining({ id: c.bob.id }),
       { sessionId: "cli_session:bob", answer: "1", submit: true, expectedPromptFingerprint: "fingerprint:1" }, "trace:tools");
-    expect(c.deps.monitor.updateEvent).toHaveBeenCalledWith("event:waiting", { status: "HANDLED", decision: 'The Room Agent answered "1" for you.' }, ["OPEN", "ESCALATED"]);
+    expect(c.deps.monitor.updateEvent).toHaveBeenCalledWith("event:waiting", { status: "HANDLED", decision: 'The Room Agent answered "1" for you.', outcome: "ROOM_AGENT" }, ["OPEN", "ESCALATED"]);
     expect(c.deps.monitor.changed).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["Earlier setup password field fixed.\n\nWhen should Terminal control changed appear?\n\n› 1. Ναι, μπάρα μόνο αν αποτύχει (Προτείνεται)\n  2. Always", true],
+    ["Show password?\n\n› 1. Show it\n  2. Cancel", false],
+    ["Choose display\n\n› 1. Show password\n  2. Cancel", false],
+    ["Read credentials\n\nDo you want to proceed?\n› 1. Yes\n  2. No", false],
+    ["Display mode?\n› 1. Compact\n  2. Full\n\nShow credentials?", false],
+    ["Read credentials\n\nContinue?\n› 1. Ναι\n  2. Όχι", false],
+  ] as const)("protects sensitive actions when answering a picker %s", async (screen, allowed) => {
+    const c = fixture(screen);
+    const result = await c.tools.execute("answer_pane_prompt", { pane: "Bob", answer: "1" }, c.ctx);
+    expect(result.ok).toBe(allowed);
+    expect(c.deps.answerCli).toHaveBeenCalledTimes(allowed ? 1 : 0);
   });
 
   it("never answers a protected prompt and asks before a destructive one", async () => {
@@ -115,12 +138,14 @@ describe("Room Agent tools", () => {
     expect((await c.tools.execute("read_pane", { pane: "Bob" }, c.ctx)).result).toMatch(/^Bob \(TERMINAL cli:codex; cli_session:bob; state /);
   });
 
-  it("refuses a model below Opus for an Engineer Copilot worker and changes nothing (plan clipboard:Gi_zzOto4H1X S4)", async () => {
+  it("refuses a model below Opus for the Engineer Copilot, never reaches its CLI tabs, and changes nothing (plan clipboard:Gi_zzOto4H1X S4; tabs 23/12)", async () => {
     const c = fixture();
-    c.store.updateEngineerCopilotMetadata(c.bob.id, engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: "engproj:abc123" }));
-    const refused = await c.tools.execute("set_pane_model", { pane: "Bob", modelId: "claude-sonnet-5-5" }, c.ctx);
+    const lead = c.store.createPane({ roomId: c.bob.roomId, title: "Engineer Copilot", mode: "ENGINEER_COPILOT", terminalRuntimeId: "cli:claude" });
+    const refused = await c.tools.execute("set_pane_model", { pane: lead.id, modelId: "claude-sonnet-5-5" }, c.ctx);
     expect(refused).toMatchObject({ ok: false });
     expect(refused.result).toContain("only on Claude Opus");
+    c.store.updateEngineerCopilotMetadata(c.bob.id, engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: "engproj:abc123" }));
+    expect((await c.tools.execute("set_pane_model", { pane: "Bob", modelId: "claude-sonnet-5-5" }, c.ctx)).result).toContain('No pane named "Bob"');
     expect(c.deps.controlExecute).not.toHaveBeenCalled();
   });
 
@@ -152,18 +177,18 @@ describe("Room Agent tools", () => {
     const c = fixture();
     c.deps.controlExecute.mockImplementationOnce(async () => {
       c.store.updatePane(c.bob.id, { isClosed: true });
-      throw new Error("No panes match this selection.");
+      throw withHoldCode(new Error("No panes match this selection."), "NO_PANE_MATCH");
     });
     expect(await c.tools.execute("send_to_pane", { panes: ["Bob"], text: "Step 2." }, c.ctx))
       .toEqual({ ok: false, display: "Bob is closed", result: "Bob is closed: reopen it first, then send the text again.", refused: "Bob is closed: reopen it first, then send the text again." });
-    c.deps.controlExecute.mockRejectedValueOnce(new Error("No panes match this selection."));
-    expect(await c.tools.execute("send_to_pane", { panes: ["Dana"], text: "Step 2." }, c.ctx)).toEqual({ ok: false, display: "Sending to Dana failed", result: "No panes match this selection." });
+    c.deps.controlExecute.mockRejectedValueOnce(withHoldCode(new Error("No panes match this selection."), "NO_PANE_MATCH"));
+    expect(await c.tools.execute("send_to_pane", { panes: ["Dana"], text: "Step 2." }, c.ctx)).toEqual({ ok: false, display: "Sending to Dana failed", result: "No panes match this selection.", holdCode: "NO_PANE_MATCH" });
   });
 
   it("answers a question Claude waits on at an empty prompt as its next prompt, and a delivered send settles the wait (daily review 2026-10-22)", async () => {
     const c = fixture("❯ ");
     const base = await c.deps.inspectPane(c.bob as never);
-    c.deps.monitor.listEvents.mockResolvedValue([{ ...(await c.deps.monitor.listEvents())[0]!, title: "Bob is waiting: Question for you" }]);
+    c.deps.monitor.listEvents.mockResolvedValue([{ ...(await c.deps.monitor.listEvents())[0]!, kind: "QUESTION" as never, title: "Bob has a question for you" }]);
     c.deps.inspectPane.mockResolvedValue({ ...base, state: "IDLE" as never });
     c.deps.controlExecute.mockImplementation(async (_actorId: string, command: { roomId: string; requestId: string }) =>
       ({ ...operation(command), results: [{ index: 0, paneId: c.bob.id, status: "COMPLETED", detail: "Sent.", evidence: {} }] }) as never);
@@ -172,16 +197,31 @@ describe("Room Agent tools", () => {
     expect(c.deps.answerCli).not.toHaveBeenCalled();
     expect(c.deps.controlExecute).toHaveBeenCalledWith("user:operator", expect.objectContaining({
       actions: [{ kind: "pane", operation: "prompt", target: { paneIds: [c.bob.id], state: "OPEN" }, text: "1", when: "NOW" }] }));
-    expect(c.deps.monitor.updateEvent).toHaveBeenCalledWith("event:waiting", { status: "HANDLED", decision: 'The Room Agent answered "1" for you.' }, ["OPEN", "ESCALATED"]);
+    expect(c.deps.monitor.updateEvent).toHaveBeenCalledWith("event:waiting", { status: "HANDLED", decision: 'The Room Agent answered "1" for you.', outcome: "ROOM_AGENT" }, ["OPEN", "ESCALATED"]);
     c.deps.monitor.updateEvent.mockClear();
     expect(await c.tools.execute("send_to_pane", { panes: ["Bob"], text: "Option 2, then  continue.", when: "now" }, c.ctx)).toMatchObject({ ok: true });
-    expect(c.deps.monitor.updateEvent).toHaveBeenCalledWith("event:waiting", { status: "HANDLED", decision: 'The Room Agent sent "Option 2, then continue." for you.' }, ["OPEN", "ESCALATED"]);
+    expect(c.deps.monitor.updateEvent).toHaveBeenCalledWith("event:waiting", { status: "HANDLED", decision: 'The Room Agent sent "Option 2, then continue." for you.', outcome: "ROOM_AGENT" }, ["OPEN", "ESCALATED"]);
     // A send that is only scheduled (after the turn) answers nothing yet.
     c.deps.monitor.updateEvent.mockClear();
     c.deps.controlExecute.mockImplementation(async (_actorId: string, command: { roomId: string; requestId: string }) =>
       ({ ...operation(command, "RUNNING"), results: [{ index: 0, paneId: c.bob.id, status: "PENDING", detail: "After the turn.", evidence: {} }] }) as never);
     await c.tools.execute("send_to_pane", { panes: ["Bob"], text: "Later." }, c.ctx);
     expect(c.deps.monitor.updateEvent).not.toHaveBeenCalled();
+    // Φ1.1: a failed result keeps its guard's code per pane in the receipt Nous reads (a draft left in Bob's composer, Dana's running turn).
+    c.deps.controlExecute.mockImplementation(async (_actorId: string, command: { roomId: string; requestId: string }) =>
+      ({ ...operation(command, "FAILED"), results: [{ index: 0, paneId: c.bob.id, status: "FAILED", detail: "Kept as a draft.", evidence: { code: "DRAFT_LEFT" } },
+        { index: 0, paneId: c.dana.id, status: "FAILED", detail: "Busy.", evidence: { code: "PANE_BUSY", other: 1 } }] }) as never);
+    const failed = await c.tools.execute("send_to_pane", { panes: ["Bob", "Dana"], text: "Again.", when: "now" }, c.ctx);
+    expect(failed.ok).toBe(false);
+    expect(JSON.parse(failed.result).results).toEqual([{ paneId: c.bob.id, status: "FAILED", detail: "Kept as a draft.", evidence: { code: "DRAFT_LEFT" } },
+      { paneId: c.dana.id, status: "FAILED", detail: "Busy.", evidence: { code: "PANE_BUSY" } }]);
+  });
+
+  it("names the ended state a stop found as paneState, never only in the JSON (Φ1.1 15)", async () => {
+    const c = fixture();
+    expect(await c.tools.execute("stop_pane", { pane: "Bob" }, { ...c.ctx, confirmed: true })).not.toHaveProperty("paneState");
+    c.deps.interruptPane.mockResolvedValueOnce({ interrupted: false, state: "EXITED" });
+    expect(await c.tools.execute("stop_pane", { pane: "Bob" }, { ...c.ctx, confirmed: true })).toMatchObject({ ok: true, paneState: "EXITED" });
   });
 
   it("asks before closing, stopping or restarting and closes only when confirmed", async () => {
@@ -204,9 +244,9 @@ describe("Room Agent tools", () => {
   it("opens panes by type, arranges the room and searches the selected browser", async () => {
     const c = fixture();
     expect(await c.tools.execute("open_panes", { panes: [{ type: "codex", count: 2 }, { type: "browser", count: 1 }] }, c.ctx))
-      .toMatchObject({ ok: true, display: "Opened 2 Codex panes, 1 Browser pane", result: "Opened 3 panes: Andy, Cody, Emma. They connect in a few seconds." });
+      .toMatchObject({ ok: true, display: "Opened 2 Codex panes, 1 Browser pane", result: "Opened 3 panes: Andy (pane:andy), Cody (pane:cody), Emma (pane:emma). They connect in a few seconds.", paneIds: ["pane:andy", "pane:cody", "pane:emma"] });
     expect(c.deps.openPanes).toHaveBeenCalledWith({ roomId: c.room.id, actorId: "user:operator", requestId: "room-agent:request-0001", traceId: "trace:tools", counts: { codex: 2, browser: 1 } });
-    c.deps.openPanes.mockResolvedValueOnce(["Bob"]);
+    c.deps.openPanes.mockResolvedValueOnce([{ id: c.bob.id, name: "Bob" }]);
     expect((await c.tools.execute("open_panes", { panes: [{ type: "codex", count: 1 }] }, c.ctx)).result).toBe(`Opened 1 pane: Bob (${c.bob.id}). They connect in a few seconds.`);
     expect((await c.tools.execute("open_panes", { panes: [{ type: "codex", count: 16 }, { type: "claude", count: 1 }] }, c.ctx)).ok).toBe(false);
     expect(await c.tools.execute("arrange_panes", { operation: "grid", columns: 3 }, c.ctx)).toMatchObject({ ok: true, display: "Arranged the panes in 3 columns" });

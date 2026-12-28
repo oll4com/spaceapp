@@ -1,5 +1,7 @@
+import type { DailyPickerCatalog } from "./daily-picker-catalog.js";
+import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import {
-  cliModelIdentifierSchema,
+  azureModelName, cliModelIdentifierSchema, withHoldCode,
   type Pane,
   type PaneCliModelSettings,
   type PaneCliSession
@@ -14,9 +16,9 @@ import {
   type OpenCodeServerControl
 } from "@space/opencode-control";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
-import { openCodeCurrentSelectionWithSource, openCodeTuiSelection } from "./cli-opencode-model-picker.js";
+import { openCodeCurrentSelectionWithSource, openCodeTuiSelection } from "./cli-adapters/opencode/model-picker.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
-import { roomTerminalState } from "./room-terminal-screen.js";
+import { roomTerminalState } from "./cli-adapters/screen.js";
 
 /**
  * An OpenCode pane's model picker: the server's catalog (Space Gateway's models first), the current model and effort read
@@ -25,25 +27,40 @@ import { roomTerminalState } from "./room-terminal-screen.js";
  */
 export function createOpenCodePaneModel(options: {
   store: SpaceStore;
+  picker?: DailyPickerCatalog;
   cliTerminalManager: CliTerminalManager;
   resolveOpenCodeServerControl: (session: PaneCliSession) => Promise<OpenCodeServerControl>;
 }) {
   const { store, cliTerminalManager, resolveOpenCodeServerControl } = options;
-  const readPaneOpenCodeModelSettings = async (pane: Pane, session: PaneCliSession, traceId: string) => {
+  const noModels = () => new SpaceFeatureDisabledError("OPENCODE_MODEL_CATALOG_UNAVAILABLE", "OpenCode did not advertise any selectable models.");
+  const catalogs = createStaleWhileRevalidateCache<Awaited<ReturnType<typeof fetchOpenCodeSessionModels>>>({freshMs: options.picker?.scheduled === false ? 86_400_000 : Infinity, errorTtlMs: 15_000});
+  const catalog = (control: OpenCodeServerControl, session: PaneCliSession, daily = false) => {
+    const directory = session.cwd ?? '/etc';
+    const key = JSON.stringify([control.serverHost, control.serverPort, directory, session.accountProfileId, control.spaceSessionId]);
+    const read = async () => {
+      const rows = await fetchOpenCodeSessionModels(control, directory);
+      // Thrown, not returned, so an empty catalog is never cached; the catch below keeps its own error code.
+      if (!rows.length) throw noModels();
+      return rows;
+    };
+    return daily ? catalogs.refresh(key, read) : catalogs.get(key, read);
+  };
+  const refreshOpenCodeCatalog = async (session: PaneCliSession) => catalog(await resolveOpenCodeServerControl(session), session, true);
+  const readPaneOpenCodeModelSettings = async (pane: Pane, session: PaneCliSession, traceId: string, verify = false) => {
     const control = await resolveOpenCodeServerControl(session);
     const refreshedSession = (await store.getPaneCliSession(session.sessionId)) ?? session;
     let models: PaneCliModelSettings["models"];
     try {
-      const descriptors = await fetchOpenCodeSessionModels(control, session.cwd ?? '/etc');
+      const descriptors = await catalog(control, session, verify);
       const currentModel = await fetchOpenCodeCurrentModel(control, control.nativeSessionId);
       const currentModelId = currentModel ? `${currentModel.providerID}/${currentModel.id}` : null;
       models = descriptors.flatMap((descriptor) => {
         const optionId = `${descriptor.providerId}/${descriptor.modelId}`;
-        if (!cliModelIdentifierSchema.safeParse(optionId).success) return [];
+        if ((descriptor.providerId.startsWith("space-gateway") && options.picker && !options.picker.visible(optionId)) || !cliModelIdentifierSchema.safeParse(optionId).success) return [];
         const listedVariants = descriptor.variants.length > 0 ? descriptor.variants : [];
         return [{
           id: optionId,
-          displayName: descriptor.displayName,
+          displayName: descriptor.providerId === "space-gateway-azure" ? azureModelName(descriptor.modelId, descriptor.displayName) : descriptor.displayName,
           description: descriptor.providerName ?? descriptor.providerId,
           isDefault: optionId === currentModelId,
           defaultReasoningEffort:
@@ -53,14 +70,15 @@ export function createOpenCodePaneModel(options: {
         }];
       // Space Gateway's models first, so a picker search finds them ahead of the hundreds of OpenRouter rows.
       }).sort((left, right) => Number(!left.id.startsWith("space-gateway")) - Number(!right.id.startsWith("space-gateway")));
-    } catch {
-      throw new SpaceFeatureDisabledError(
+    } catch (error) {
+      if (error instanceof SpaceFeatureDisabledError) throw error;
+      throw withHoldCode(new SpaceFeatureDisabledError(
         "OPENCODE_SESSION_CONTROL_UNAVAILABLE",
         "Live OpenCode model control is unavailable; the current CLI session was left unchanged."
-      );
+      ), "MODEL_CONTROL_DOWN");
     }
     if (!models.length) {
-      throw new SpaceFeatureDisabledError("OPENCODE_MODEL_CATALOG_UNAVAILABLE", "OpenCode did not advertise any selectable models.");
+      throw noModels();
     }
     const currentModel = await fetchOpenCodeCurrentModel(control, control.nativeSessionId).catch(() => null);
     const currentModelOption = currentModel
@@ -121,7 +139,7 @@ export function createOpenCodePaneModel(options: {
     if (!model.supportedReasoningEfforts.includes(effort)) throw new SpaceConflictError("This reasoning level is not advertised by OpenCode.");
     const control = await resolveOpenCodeServerControl(session);
     const turnActive = await readOpenCodeSessionTurnActive(control, control.nativeSessionId);
-    if (turnActive !== false) throw new SpaceConflictError(turnActive ? "Wait for the OpenCode turn to finish before changing model settings." : "OpenCode did not report whether a turn is running; try again.");
+    if (turnActive !== false) throw turnActive ? withHoldCode(new SpaceConflictError("Wait for the OpenCode turn to finish before changing model settings."), "PANE_BUSY") : new SpaceConflictError("OpenCode did not report whether a turn is running; try again.");
     const assertCurrent = async () => {
       const current = await store.getActivePaneCliSession(pane.id);
       if (!current?.isActive || current.sessionId !== session.sessionId || current.status === "EXITED" || current.status === "ERROR") {
@@ -162,5 +180,5 @@ export function createOpenCodePaneModel(options: {
     }
   });
 
-  return { readPaneOpenCodeModelSettings, applyOpenCodePaneSelection };
+  return { refreshOpenCodeCatalog, readPaneOpenCodeModelSettings, applyOpenCodePaneSelection };
 }

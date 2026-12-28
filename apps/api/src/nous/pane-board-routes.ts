@@ -1,22 +1,26 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  isNousApproval, NEEDS_YOU_GO_NOW, needsYouAnswerKind, needsYouAsk, needsYouBack, NOTIFICATION_SOURCE_LABELS, nousAnswerIntent, needsYouTimingNow, notificationAnswerInputSchema, notificationIdSchema, nousCopilotSchema, nousPaneBoardAnswerInputSchema, nousPaneBoardRefreshInputSchema,
+  isNousApproval, NEEDS_YOU_GO_NOW, needsYouAnswerKind, needsYouAsk, needsYouBack, needsYouOptionById, needsYouOptionId, NOTIFICATION_SOURCE_LABELS, notificationAnswerInputSchema, notificationIdSchema, nousCopilotSchema, nousPaneBoardAnswerInputSchema, nousPaneBoardRefreshInputSchema,
   type NotificationAnswerResult, type NotificationStatus, type NousCopilot, type NousDecisionAction, type NousMessage, type NousPaneBoardAnswerResult, type Pane, type Room,
   type NeedsYouBack, type NeedsYouBackKind, type NousClientContext, type SpaceNotification,
-  MAIL_FLAG_YES_NO, mailFlagFixNote
+  MAIL_FLAG_YES_NO, mailFlagFixNote, needsYouApprovalRate, needsYouApproved, needsYouReviewKind, type NeedsYouApprovalRate, type NotificationListQuery
 } from "@space/contracts";
-import type { NewNousLedgerRow } from "@space/db";
+import type { NewNousLedgerRow, RailAnswerBy } from "@space/db";
 import { redactMemoryText, SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
-import { grantsFromOperatorLine, noteOperatorPromoteLine } from "../queue-operator-grants.js";
+import { allowPaneQueueCommand, grantsFromOperatorLine, noteOperatorPromoteLine } from "../queue-operator-grants.js";
 import { requestNousClient } from "../request-helpers.js";
+import { roomQuestionKeys } from "../room-agent-event-routing.js";
 import { PLAN_DO_IT_YOURSELF } from "./plan-needs-you.js";
 import { paneLabel } from "./digest.js";
 import type { PaneBoardService } from "./pane-board.js";
-import { cardTextMatched, cardWordsConfirm, MFA_ASK } from "./predictions.js";
+import { declaredHands } from "./operator-hands.js";
+import { cardOptionMatched, MFA_ASK } from "./predictions.js";
 import { NEEDS_YOU_BACK_NOBODY, needsYouBackKind, needsYouBackNousLine, needsYouBackNousNote, needsYouBackPaneNote } from "../notifications/needs-you-back.js";
-import { NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
+import { NEVER_BUY_ANSWER, purchaseCard } from "./allowances.js";
 import type { NousToolOutcome } from "./tools.js";
+import type { TextClassify } from "../text-classifier.js";
+import { CARD_ANSWER, FROM_PHONE, NOT_TYPED, SPACE_ANSWERED } from "../space-lines.js";
 
 export interface PaneBoardRouteDeps {
   routeOptions: Record<string, unknown>;
@@ -27,10 +31,12 @@ export interface PaneBoardRouteDeps {
   board: PaneBoardService;
   /** One of the owner's open panes with its room; null when it is not theirs or gone. */
   pane(owner: string, paneId: string): Promise<{ room: Room; pane: Pane } | null>;
+  /** Whether a Room Agent monitor event is still open (its pane still waits at that question). Absent: a question card's pick goes to Nous. */
+  roomEventOpen?(eventId: string): Promise<boolean>;
   /** Nous's space_answer_pane path: critical prompts come back refused. */
-  answerPrompt(owner: string, room: Room, pane: Pane, answer: string): Promise<NousToolOutcome>;
+  answerPrompt(owner: string, room: Room, pane: Pane, answer: string, submit?: boolean): Promise<NousToolOutcome>;
   /** The copilot's own answer path (Nous's space_copilot_answer), as the operator. */
-  answerCopilot(owner: string, input: { copilot: NousCopilot; questionId: string; paneId: string; answer: string }): Promise<string>;
+  answerCopilot(owner: string, input: { copilot: NousCopilot; questionId: string; paneId: string; answer: string; railBy?: RailAnswerBy }): Promise<string>;
   /** The operator's message to Nous; it starts a Nous turn. */
   send(owner: string, content: string, options: { person: boolean; refs?: { roomId: string; paneId: string }; client?: NousClientContext; mobile?: { device: string; scopes: string[] } }): Promise<NousMessage>;
   /** Needs you as questions (plan clipboard:5AQvaoSR-IZa): the record, and its forward-only status with the answer kept in its payload. */
@@ -38,7 +44,8 @@ export interface PaneBoardRouteDeps {
     get(owner: string, id: string): Promise<SpaceNotification | null>;
     setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>): Promise<SpaceNotification | null>;
     /** R13-6: an answer that failed is kept on the waiting record. */
-    addPayload?(owner: string, id: string, payload: Record<string, unknown>): Promise<SpaceNotification | null>;
+    addPayload?(owner: string, id: string, payload: Record<string, unknown>, closed?: boolean): Promise<SpaceNotification | null>;
+    list?(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]>;
   };
   /** R13-6: one line in Nous's inbox (deduplicated by key). */
   inbox?(owner: string, key: string, line: string): Promise<void>;
@@ -53,16 +60,20 @@ export interface PaneBoardRouteDeps {
   /** R27-3: types a one-time code into the pane now (`typeCodeNow`); why it did not arrive, or null. */
   typeCode(owner: string, room: Room, pane: Pane, text: string): Promise<string | null>;
   /** A copilot's review, rule or campaign decided as the operator: the server code an approved Nous COPILOT decision runs. */
-  decideCopilot(owner: string, action: Extract<NousDecisionAction, { type: "COPILOT" }>): Promise<string>;
+  /** `by` is who answered the card: "card" the operator, "space" Space by a standing rule (the rail event records it). */
+  decideCopilot(owner: string, action: Extract<NousDecisionAction, { type: "COPILOT" }>, by?: RailAnswerBy): Promise<string>;
   /** Stores a kind in the operator's Always-approve list (Settings shows it and "Ask me again" removes it); the kinds stored. */
   rememberAlways(owner: string, kind: { key: string; label: string }): Promise<void>;
   alwaysKinds(owner: string): Promise<string[]>;
   /** Audit §4 item 4: the operator's "Never buy" switch (Settings → Nous). */
   neverBuy?(owner: string): Promise<boolean>;
-  /** R16-3: the owner's quiet hours now (hands wait for the morning then). */
-  quiet?(owner: string): Promise<boolean>;
+  /** Reads whether a card asks to buy (`purchaseCard`); unset or unanswered, "Never buy" answers no card. */
+  classify?: TextClassify;
   /** Goal 7365014c-e: one decision-ledger row per operator answer. */
   ledger?(owner: string, row: Omit<NewNousLedgerRow, "ownerUserId">): Promise<void>;
+  /** Operator 14/12: the ledger's answers of one source and kinds since a time, and the Settings rate at which Space approves a review kind. */
+  ledgerAnswers?(owner: string, source: string, kinds: string[], since: string): Promise<string[]>;
+  learnedApprovePercent?(owner: string): Promise<number>;
   /** Mail Copilot's Send to AI for one thread; null when Mail Copilot is not here. */
   requestMailFix?(owner: string, pane: Pane, input: { account: string; threadId: string; note: string }): Promise<void>;
   /** R20-9: a brief to a Marketing or Freelance Copilot pane (a redraft of its review with the operator's note). */
@@ -70,6 +81,8 @@ export interface PaneBoardRouteDeps {
 }
 
 const notificationParams = z.object({ id: notificationIdSchema }).strict();
+/** The acceptance rate's window, the base rate's (R16-9). */
+const LEARN_WINDOW_MS = 30 * 86_400_000;
 
 const paneParams = z.object({ paneId: z.string().min(1).max(200) }).strict();
 /** The Mail Copilot flag's "the operator did it" option (mail-copilot/notify.ts). */
@@ -120,9 +133,9 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       deps.assertPerson(request);
       const outcome = await deps.answerPrompt(owner, room, pane, input.text);
       if (outcome.ok) return { routed: "PROMPT", display: outcome.display };
-      if (!outcome.refused) throw new SpaceConflictError(outcome.result || outcome.display);
+      if (!outcome.refused) throw new SpaceConflictError(outcome.display);
       // A critical prompt (a release, a delete, a send to third parties) is never typed from here: Nous takes the operator's answer.
-      await deps.send(owner, `${label} My answer to this pane's prompt: ${input.text}\n(Space did not type it: ${outcome.result})`, { person: true, refs, client: requestNousClient(request) });
+      await deps.send(owner, `${label} ${CARD_ANSWER} to this pane's prompt: ${input.text}\n(${NOT_TYPED}: ${outcome.result})`, { person: true, refs, client: requestNousClient(request) });
       return { routed: "NOUS", display: `Sent to Nous: ${paneLabel(pane)}'s prompt needs its check first.` };
     }
     if (input.target.kind === "COPILOT_QUESTION") {
@@ -142,25 +155,69 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     operatorAnswer(request, parseQuery(notificationParams, request.params).id, parseBody(notificationAnswerInputSchema, request.body)));
 
   /** The operator's answer to a needs-you record, from its card or the unified inbox (plan clipboard:aE7U1J_gU9OV): one path. */
-  async function operatorAnswer(request: FastifyRequest, id: string, input: z.infer<typeof notificationAnswerInputSchema>): Promise<NotificationAnswerResult> {
+  async function operatorAnswer(request: FastifyRequest, id: string, picked: z.infer<typeof notificationAnswerInputSchema>): Promise<NotificationAnswerResult> {
     const owner = await deps.owner(request);
     deps.assertPerson(request);
     const record = await deps.notifications.get(owner, id);
     if (!record) throw new SpaceNotFoundError("That notification does not exist.");
+    // Φ1.3: the card's option by its id; an id the ask does not list, or a label that disagrees with it, is refused.
+    const { optionId, ...input } = picked;
+    if (optionId) {
+      const option = needsYouOptionById(needsYouAsk(record), optionId);
+      if (!option || (input.option && input.option !== option)) throw new SpaceConflictError("That is not one of this question's answers.");
+      input.option = option;
+    }
     const kind = input.always ? needsYouAnswerKind(record) : null;
+    // Operator 21/12: Approve in person on an agent's queue-approval card (pane-reports `queueOp`) holds that one grant for the asking pane.
+    const queueOp = record.source === "AGENT" && typeof record.payload.queueOp === "string" ? record.payload.queueOp : null;
+    if (queueOp && record.paneId && input.option === "Approve" && !input.always && !request.mobileDevice && grantsFromOperatorLine(request)) {
+      allowPaneQueueCommand(record.paneId, `space-queue ${queueOp.replace(":", " ")}`, `needs-you:${record.id}`);
+    }
     if (input.always && (!kind || input.option !== needsYouAsk(record).recommended || input.text)) throw new SpaceConflictError("Only the recommended option, with no note, can be your answer every time.");
     const result = await answerNeedsYou(owner, record, input, undefined, requestNousClient(request),
       request.mobileDevice ? { device: request.mobileDevice.id, scopes: request.mobileDevice.scopes } : undefined);
     if (kind) await deps.rememberAlways(owner, kind);
+    // Operator 14/12: the answer moves its review kind's rate on every card of it still waiting, and at the threshold approves them; the click does not wait.
+    if (!input.back) relearn(owner, record).catch((error: unknown) => app.log.warn({ err: error, notificationId: record.id }, "Needs-you acceptance rate refresh failed."));
     return result;
   }
 
+  /** Operator 14/12: the operator's own answers to this review kind (30 days): approved / (answers + 1), so one yes is 50 % and each further yes lifts it. */
+  async function approvalRate(owner: string, record: Pick<SpaceNotification, "source" | "kind" | "title" | "body" | "payload">): Promise<NeedsYouApprovalRate | null> {
+    const kind = needsYouReviewKind(record);
+    if (!kind || record.payload.personOnly || !deps.ledgerAnswers || !deps.learnedApprovePercent) return null;
+    // Answers from before 14/12 were kept under the card's plain kind or its "Always answer" kind; a rule-held kind starts afresh.
+    const legacy = record.payload.operatorReads ? [] : [`${record.source}:${record.kind}`, `needs-you:${record.source}:REVIEW:Approve`, `needs-you:${record.source}:REVIEW:Decline`];
+    const answers = await deps.ledgerAnswers(owner, `NEEDS_YOU:${record.source}`, [kind, ...legacy], new Date(Date.now() - LEARN_WINDOW_MS).toISOString());
+    const approved = answers.filter(needsYouApproved).length;
+    return { approved, answers: answers.length, percent: Math.floor((100 * approved) / (answers.length + 1)), threshold: await deps.learnedApprovePercent(owner) };
+  }
+  const learned = async (owner: string, rate: NeedsYouApprovalRate | null) => Boolean(rate && rate.percent >= rate.threshold) && (await deps.nousOn?.(owner).catch(() => false) ?? true);
+
+  /** The new rate on every waiting card of the answered card's review kind; at the threshold Space approves them ("LEARNED"). */
+  async function relearn(owner: string, answered: SpaceNotification): Promise<void> {
+    const kind = needsYouReviewKind(answered);
+    const rate = kind && deps.notifications.list ? await approvalRate(owner, answered) : null;
+    if (!rate) return;
+    const approve = await learned(owner, rate);
+    for (let before: string | undefined; ;) {
+      // Technical: the list's page is 200; every page is read.
+      const page = await deps.notifications.list!(owner, { status: "WAITING", source: answered.source, kind: answered.kind, limit: 200, ...(before ? { before } : {}) });
+      for (const card of page.filter((item) => item.id !== answered.id && !item.payload.personOnly && needsYouReviewKind(item) === kind)) {
+        // A failed approval keeps its card waiting with the reason (attempt), and the next card is still tried.
+        if (approve) await answerNeedsYou(owner, card, { option: "Approve" }, "LEARNED").catch(() => null);
+        else await deps.notifications.addPayload?.(owner, card.id, { approvalRate: rate });
+      }
+      if (page.length < 200) return;
+      before = page.at(-1)!.createdAt;
+    }
+  }
+
   /**
-   * The answer's route: an operator's answer (person), or Space's on their "Always answer like this" (`by` ALWAYS) or their standing
-   * hands-timing rule (`by` TIMING, R16-3); Space's answers are never a message as the person.
+   * The answer's route: an operator's answer (person), or Space's on their "Always answer like this" (`by` ALWAYS); Space's answers are never a message as the person.
    */
-  async function answerNeedsYou(owner: string, record: SpaceNotification, input: { option?: string; text?: string; back?: NeedsYouBackKind }, by?: "ALWAYS" | "TIMING" | "HANDLED" | "NEVER_BUY", client?: NousClientContext,
-    mobile?: { device: string; scopes: string[] }): Promise<NotificationAnswerResult> {
+  async function answerNeedsYou(owner: string, record: SpaceNotification, input: { option?: string; text?: string; back?: NeedsYouBackKind }, by?: "ALWAYS" | "HANDLED" | "NEVER_BUY" | "LEARNED", client?: NousClientContext,
+    mobile?: { device: string; scopes: string[] }, recorded = false): Promise<NotificationAnswerResult> {
     const ask = needsYouAsk(record);
     // Operator 23/11 08:56 BKK: words typed into a card that closed meanwhile still reach Nous, never lost; a code or a pick does not.
     const closed = record.status === "ACKED" || record.status === "RESOLVED";
@@ -169,14 +226,18 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     if (closed && (!input.text?.trim() || ask.code || typedCode || by)) throw new SpaceConflictError("This no longer waits for an answer.");
     if (input.option && !(ask.options ?? []).includes(input.option)) throw new SpaceConflictError("That is not one of this question's answers.");
     const answer = [input.option, input.text].filter(Boolean).join(": ");
+    // Φ1.3: the pick is kept and scored by its option id; words alone are not scored.
+    const optionId = input.option ? needsYouOptionId(ask, input.option) : null;
     const found = record.paneId ? await deps.pane(owner, record.paneId) : null;
     const refs = found ? { roomId: found.room.id, paneId: found.pane.id } : undefined;
     let staysOpen = ""; // set below for a question back or a problem report (stage 4)
     const toNous = async (why = "") => {
+      // Nous recorded these words itself (space_record_operator_answer): they are no new message for it.
+      if (recorded) return "Recorded; Nous has the operator's words.";
       // A plan's card with no pane (plan-needs-you.ts) names its plan, like the web's plan reply.
       const where = found ? `[${found.room.name} · ${paneLabel(found.pane)}] ` : typeof record.payload.planId === "string" ? `[Plan ${record.title} · ${record.payload.planId}] ` : "";
-      await deps.send(owner, `${where}${by === "TIMING" ? "Space answered by the operator's standing rule (hands now, one by one)" : by === "NEVER_BUY" ? `Space answered by the operator's "Never buy" rule`
-        : by ? `Space answered by the operator's "Always answer like this"` : "My answer"} to "${ask.question}": ${answer}${why}${staysOpen}`,
+      await deps.send(owner, `${where}${by === "NEVER_BUY" ? `${SPACE_ANSWERED} by the operator's "Never buy" rule`
+        : by === "LEARNED" ? "Space approved it by the operator's acceptance rate" : by ? `${SPACE_ANSWERED} by the operator's "Always answer like this"` : CARD_ANSWER} to "${ask.question}": ${answer}${why}${staysOpen}`,
         { person: !by, ...(refs ? { refs } : {}), ...(client && !by ? { client } : {}), ...(mobile ? { mobile } : {}) });
       return `Sent to Nous${found ? ` about ${paneLabel(found.pane)}` : ""}.`;
     };
@@ -223,13 +284,13 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     // Goal 7365014c: raise()'s fallback recommendedDefault is no producer or base-rate prediction, so the ledger never scores it as a hit or miss.
     const predicted = record.payload.recommendedDefault === true ? null : ask.recommended ?? null;
     const ledger = (stored: string, match: boolean | null) => deps.ledger?.(owner, { source: `NEEDS_YOU:${record.source}`,
-      kind: (record.payload.baseRate || record.payload.recommendedDefault ? null : needsYouAnswerKind(record)?.key) ?? `${record.source}:${record.kind}`, title: ask.question,
+      kind: needsYouReviewKind(record) ?? (record.payload.baseRate || record.payload.recommendedDefault ? null : needsYouAnswerKind(record)?.key) ?? `${record.source}:${record.kind}`, title: ask.question,
       predicted, answer: stored, match, ref: record.id }).catch(() => undefined);
     // R27-2: "Go now" on a Nous hands card takes the operator to the pane: the card stays (READ) for the visit, scored once, no turn for Nous.
     // R37-2: an agent's card too (answer PANE): nothing is typed into the pane, which waits for the operator there.
     if (input.option === NEEDS_YOU_GO_NOW && !input.text && !by && !mobile && (ask.answer.kind === "NOUS" || ask.answer.kind === "PANE")) {
       const again = (record.payload.answer as { text?: unknown } | undefined)?.text === NEEDS_YOU_GO_NOW;
-      const went = { answer: { text: NEEDS_YOU_GO_NOW, at: new Date().toISOString(), routed: ask.answer.kind } };
+      const went = { answer: { text: NEEDS_YOU_GO_NOW, optionId, at: new Date().toISOString(), routed: ask.answer.kind, visit: true } };
       // A READ record keeps its status (the store moves only forward): the answer joins its payload.
       const notification = record.status === "OPEN" ? await deps.notifications.setStatus(owner, record.id, "READ", went)
         : await deps.notifications.addPayload?.(owner, record.id, went) ?? record;
@@ -244,28 +305,35 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     // Operator 14/11 00:41 BKK (nous_msg:f8a4d2df): every answer closes the card; the wait it answered is kept so Space does not ask it again.
     const wait = await deps.planWait?.(owner, record).catch(() => null) ?? null;
     let cleared = false;
+    // Operator 17/12 (Jack, card b7670189): a pane's menu pick sent only to Nous waited for an act Nous promised and never made; Space types its key itself.
+    // Operator 19/12: the card's monitor event still open is the typed sign the pane waits at this question (the monitor resolves it when the pane moves on).
+    const roomLive = record.source === "ROOM_AGENT" && record.kind === "QUESTION" && found && !by && !mobile && !back && deps.roomEventOpen && Boolean(input.option) !== Boolean(input.text?.trim())
+      && typeof record.payload.eventId === "string" && await deps.roomEventOpen(record.payload.eventId).catch(() => false);
+    // Operator 17/12 (Iris, card 4ce7c0bc): their own words went only to Nous too; Space picks the menu's "Type something" entry and types them there.
+    const { key: roomKey, other: roomOther } = roomLive ? roomQuestionKeys(record.payload, ask, input.option) : { key: null, other: null };
     const target = ask.answer;
     let routed = target.kind;
     let display: string;
     if (mobile && (target.kind === "PANE" || target.kind === "COPILOT_QUESTION")) {
       // From a phone Space types into no pane and answers no copilot (security review P1-1): Nous takes the operator's answer.
       routed = "NOUS";
-      display = await attempt(() => toNous("\n(From the operator's phone: Space typed nothing into the pane.)"));
+      display = await attempt(() => toNous(`\n(${FROM_PHONE}: Space typed nothing into the pane.)`));
     } else if (target.kind === "PANE" && (found || !back)) { // a question back to a closed pane goes to Nous below, never refused
       if (!found) throw new SpaceConflictError("That pane is closed: there is nobody to answer there.");
+      // 23/12: Done or Failed on a handoff's card went to its browser pane, which has no agent; it goes to the CLI that asked.
+      const at = (typeof record.payload.codePane === "string" ? await deps.pane(owner, record.payload.codePane) : null) ?? found;
       const outcome = await attempt(async () => {
-        const sent = await deps.sendToPane(owner, found.room, found.pane, by === "TIMING"
-          ? `Operator's standing answer to your needs-you (${ask.question}): now, one by one; request the handoff.`
-          : `Operator's answer to your needs-you (${ask.question}): ${answer}${back ? needsYouBackPaneNote(record, back) : ""}`);
-        if (!sent.ok && !sent.refused) throw new Error(sent.result || sent.display);
+        const sent = await deps.sendToPane(owner, at.room, at.pane,
+          `Operator's answer to your needs-you (${ask.question}): ${answer}${back ? needsYouBackPaneNote(record, back) : ""}`);
+        if (!sent.ok && !sent.refused) throw new Error(sent.display);
         return sent;
       });
-      if (outcome.ok) display = `Sent to ${paneLabel(found.pane)}: it gets your answer as its next prompt.`;
-      else { routed = "NOUS"; display = await attempt(() => toNous(`\n(Space did not type it: ${outcome.result})`)); }
+      if (outcome.ok) display = `Sent to ${paneLabel(at.pane)}: it gets your answer as its next prompt.`;
+      else { routed = "NOUS"; display = await attempt(() => toNous(`\n(${NOT_TYPED}: ${outcome.result})`)); }
     } else if (target.kind === "COPILOT_QUESTION") {
       if (!target.copilot || !target.questionId) throw new SpaceConflictError("This question does not say which copilot asked it.");
       const copilot = nousCopilotSchema.parse(target.copilot);
-      display = await attempt(() => deps.answerCopilot(owner, { copilot, questionId: target.questionId!, paneId: record.paneId ?? "", answer }));
+      display = await attempt(() => deps.answerCopilot(owner, { copilot, questionId: target.questionId!, paneId: record.paneId ?? "", answer, railBy: by ? "space" : "card" }));
     } else if (target.kind === "COPILOT_DECISION" && !back) { // a question back decides nothing: Nous gets it below
       if (!target.copilot || !target.item || !target.itemId) throw new SpaceConflictError("This request does not say what to decide.");
       if (input.option !== "Approve" && input.option !== "Decline") throw new SpaceConflictError("Pick Approve or Decline (a note may go with it).");
@@ -283,14 +351,14 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
         if (!found || (copilot === "MAIL" ? !deps.requestMailFix || !thread : !deps.briefCopilot)) throw new SpaceConflictError("A note longer than a few words asks for a new draft, and this copilot cannot take one here: open its pane.");
         const note = `The operator did not approve review ${itemId} as it is; draft it again following their note (the old draft was not sent): ${input.text!.trim()}`;
         display = await attempt(async () => {
-          await deps.decideCopilot(owner, { type: "COPILOT", copilot, item, itemId, paneId: record.paneId, decision: "reject", note: `Redraft requested: ${input.text!.trim()}` });
+          await deps.decideCopilot(owner, { type: "COPILOT", copilot, item, itemId, paneId: record.paneId, decision: "reject", note: `Redraft requested: ${input.text!.trim()}` }, by ? "space" : "card");
           if (copilot === "MAIL") await deps.requestMailFix!(owner, found.pane, { account: thread![1]!, threadId: thread![2]!, note });
           else await deps.briefCopilot!(owner, found.pane, note);
           return "Not sent: your note went back to the copilot, which drafts a new version for you to review.";
         });
       } else {
         display = await attempt(() => deps.decideCopilot(owner, { type: "COPILOT", copilot, item, itemId, paneId: record.paneId,
-          decision: input.option === "Approve" ? "approve" : no, ...(input.text ? { note: input.text } : {}) }));
+          decision: input.option === "Approve" ? "approve" : no, ...(input.text ? { note: input.text } : {}) }, by ? "space" : "card"));
       }
     } else if (target.kind === "MAIL_FIX" && ((input.text && !input.option) || MAIL_FLAG_YES_NO.some((option) => option === input.option))) {
       if (!deps.requestMailFix || !found || !target.account || !target.threadId) throw new SpaceConflictError("Mail Copilot cannot take this mail here: open its pane.");
@@ -323,6 +391,21 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
         const said = input.option === "Done" ? "Done" : "Approved";
         return cleared ? `${said}: the plan no longer waits on you, and Nous carries on.` : `${said}: sent to Nous.`;
       });
+    } else if (found && (roomKey || roomOther)) {
+      const outcome = await attempt(async () => {
+        // The entry's key alone (no Enter) opens its text field; the words then go in with Enter (checked on Claude Code 2.1.351, 17/12).
+        const opened = roomOther ? await deps.answerPrompt(owner, found.room, found.pane, roomOther, false) : null;
+        if (opened && !opened.ok) { if (!opened.refused) throw new Error(opened.display); return opened; }
+        const typed = await deps.answerPrompt(owner, found.room, found.pane, roomKey ?? input.text!.replace(/\s+/g, " ").trim());
+        if (!typed.ok && !typed.refused) throw new Error(typed.display);
+        return typed;
+      });
+      if (outcome.ok) {
+        routed = "PANE";
+        await toNous(roomKey ? `\n(Space typed ${roomKey} into the pane's menu: it is answered, do not answer it again.)`
+          : "\n(Space typed these words into the pane's question: it is answered, do not answer it again.)").catch(() => undefined);
+        display = roomKey ? `Picked in ${paneLabel(found.pane)}: it goes on with your answer.` : `Typed into ${paneLabel(found.pane)}'s question: it goes on with your answer.`;
+      } else display = await attempt(() => toNous(`\n(${NOT_TYPED}: ${outcome.result})`));
     } else {
       if (back) routed = "NOUS";
       display = await attempt(() => toNous());
@@ -340,36 +423,40 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       await deps.inbox?.(owner, `card-back:${record.id}`, needsYouBackNousLine(record, entry, found ? `${found.room.name} · ${paneLabel(found.pane)}` : "", ask.question)).catch(() => undefined);
       // A question back is no answer to score (ASKS_BACK, counted per source); a problem report is scored as the answer it always was.
       if (back === "UNCLEAR") await deps.ledger?.(owner, { source: `ASKS_BACK:${record.source}`, kind: `${record.source}:${record.kind}`, title: ask.question, predicted, answer, match: null, ref: record.id }).catch(() => undefined);
-      else await ledger(answer, predicted ? cardTextMatched(ask, answer) : null);
+      else await ledger(answer, predicted ? cardOptionMatched(ask, optionId) : null);
       return { routed, notification, display: to.kind === "SPACE" ? `Kept on the card, which stays in Needs you: ${NEEDS_YOU_BACK_NOBODY}`
         : `${display} The card stays open: ${to.name}'s reply comes back on it.` };
     }
-    // R21-pred-1: words confirming the affirmative recommended option are that option, kept with the words.
-    const confirmed = !input.option && cardWordsConfirm(ask.recommended, input.text, nousAnswerIntent(input.text ?? ""), Array.isArray(ask.options) ? ask.options : []);
-    const stored = confirmed ? `${ask.recommended}: ${input.text!.trim()}` : answer;
     // A cleared wait was done, not answered: if it is set again, it is asked again.
-    // 2026-11-15 REVIEW 5(a): the answering device (PHONE, TABLET, DESKTOP), so a slider "Failed" on a phone waits for a computer (phoneSliderHold).
-    const answered = { answer: { text: stored, at: new Date().toISOString(), routed, ...(by ? { by } : {}), ...(client?.form && !by ? { form: client.form } : {}) }, ...(deps.planWait ? { answeredWait: cleared ? null : wait } : {}) };
-    const notification = await deps.notifications.setStatus(owner, record.id, "ACKED", answered);
+    // 2026-11-15 REVIEW 5(a): the answering device (PHONE, TABLET, DESKTOP), so a slider "Failed" on a phone waits for a computer (failedRepeatHold).
+    const answered = { answer: { text: answer, ...(optionId ? { optionId } : {}), at: new Date().toISOString(), routed, ...(by ? { by } : {}), ...(client?.form && !by ? { form: client.form } : {}) }, ...(deps.planWait ? { answeredWait: cleared ? null : wait } : {}) };
+    const acked = await deps.notifications.setStatus(owner, record.id, "ACKED", answered);
+    // 20/12 (notification:8697019f, e402556c): the copilot closed the card 0.04 s and 1.6 s before its answer landed; the answer joins it, status kept.
+    const notification = acked && acked.status !== "ACKED" && !acked.payload.answer ? await deps.notifications.addPayload?.(owner, record.id, answered, true) ?? acked : acked;
     // Goal 7365014c-e: the operator's own answers go to the decision ledger (an "Always answer like this" is not one).
     // R16-9: a base-rate recommendation keeps the card's kind as its plain source and kind, so the next base rate counts this answer too.
-    if (!by) await ledger(stored, predicted ? cardTextMatched(ask, stored) : null);
+    if (!by) await ledger(answer, predicted ? cardOptionMatched(ask, optionId) : null);
     return { routed, display, notification };
   }
 
   return {
     operatorAnswer,
+    /** Φ1.3 (3c): the operator's option given in words, recorded by Nous: the button's path, scored as theirs; a promote grant needs their own click. */
+    async recordedAnswer(owner: string, record: SpaceNotification, option: string): Promise<NotificationAnswerResult> {
+      const result = await answerNeedsYou(owner, record, { option }, undefined, undefined, undefined, true);
+      relearn(owner, record).catch((error: unknown) => app.log.warn({ err: error, notificationId: record.id }, "Needs-you acceptance rate refresh failed."));
+      return result;
+    },
+    approvalRate: (record: Pick<SpaceNotification, "ownerUserId" | "source" | "kind" | "title" | "body" | "payload">) => approvalRate(record.ownerUserId, record),
     /** A new needs-you card of a kind the operator chose "Always answer like this" for: answered with its recommended option, or null. */
     async autoAnswer(record: SpaceNotification): Promise<NotificationAnswerResult | null> {
-      // R16-3: by day an ask about WHEN to hand over is answered «now»; in quiet hours the morning batch holds it.
-      const now = needsYouTimingNow(record);
-      if (now && !record.payload.heldUntil && !(deps.quiet ? await deps.quiet(record.ownerUserId).catch(() => true) : false)) {
-        return answerNeedsYou(record.ownerUserId, record, { option: now }, "TIMING");
-      }
+      if (record.payload.personOnly) return null; // operator 22/12: a server reboot (Security, Monitoring)
       // Audit §4 item 4 "Never buy": a question whether to buy something paid is answered "no purchase" (never a review, approval or code).
       const ask = needsYouAsk(record);
-      if (!ask.code && ask.answer.kind !== "COPILOT_DECISION" && !isNousApproval(record) && purchaseAsk(ask.question)
-        && await deps.neverBuy?.(record.ownerUserId).catch(() => false)) {
+      // Φ1.6: declared hands other than PAYMENT (a sign-in, a CAPTCHA) are no purchase, whatever the question's words.
+      const hands = declaredHands(record.payload);
+      if (!ask.code && ask.answer.kind !== "COPILOT_DECISION" && !isNousApproval(record) && (!hands.length || hands.includes("PAYMENT"))
+        && await deps.neverBuy?.(record.ownerUserId).catch(() => false) && await purchaseCard(ask.question, deps.classify)) {
         return answerNeedsYou(record.ownerUserId, record, { text: NEVER_BUY_ANSWER }, "NEVER_BUY");
       }
       // 2/11 rule 4: a Mail Copilot flag whose base rate (the operator's own answers, 2 or more) is "I handled it" raises no card; Nous gets it to act on (5/11).
@@ -378,6 +465,8 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
         && needsYouAsk(record).recommended === MAIL_HANDLED) {
         return answerNeedsYou(record.ownerUserId, record, { option: MAIL_HANDLED }, "HANDLED");
       }
+      // Operator 14/12: a review kind the operator approves at the Settings rate or more (stamped at raise) is approved for them.
+      if (await learned(record.ownerUserId, needsYouApprovalRate(record))) return answerNeedsYou(record.ownerUserId, record, { option: "Approve" }, "LEARNED");
       const kind = needsYouAnswerKind(record);
       if (!kind || !(await deps.alwaysKinds(record.ownerUserId)).includes(kind.key)) return null;
       return answerNeedsYou(record.ownerUserId, record, { option: needsYouAsk(record).recommended! }, "ALWAYS");

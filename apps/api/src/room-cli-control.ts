@@ -1,10 +1,11 @@
+import { withHoldCode } from "@space/contracts";
 import { randomUUID } from "node:crypto";
 import { eventSchema, type AntigravityUsageAccountList, type Event, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { fetchOpenCodeAgentNames, type OpenCodeServerControl } from "@space/opencode-control";
 import { makeSpaceId, nowIso, redactMemoryText, SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { cliUsageLimited } from "./agents-dashboard.js";
 import { loadClaudeNativeTurns, type createClaudeNativeRefRecorder } from "./claude-native-turns.js";
-import { cleanupNativeSettingsMenu, inspectedNativeModelId, type createNativeCliModelCatalog } from "./cli-native-model-picker.js";
+import { cleanupNativeSettingsMenu, inspectedNativeModelId, type createNativeCliModelCatalog } from "./cli-adapters/model-picker.js";
 import { codexDirectParityCodexHome, isClaudeDirectParityRuntime, isCodexDirectParityRuntime, isDeepSeekDirectParityRuntime, isOpenCodeDirectParityRuntime } from "./cli-parity.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
 import { loadOmpTurnOpen } from "./omp-native-model.js";
@@ -17,10 +18,12 @@ import { roomOpenCodeInspection } from "./opencode-room-inspection.js";
 import { isCliPane } from "./pane-guards.js";
 import { selectRoomCliMenuRow } from "./room-cli-menu.js";
 import type { RoomCommandAction, RoomPaneObservation } from "./room-pane-control.js";
-import { claudeRoomState, roomOpenCodeTerminalState, roomPromptFingerprint, roomTerminalCommands, roomTerminalMode, roomTerminalState, styledRunsFor, type TerminalRun } from "./room-terminal-screen.js";
+import { styledRunsFor, type TerminalRun } from "./room-terminal-screen.js";
+import { claudeRoomState, RAIL_MODES, roomCommandRejected, roomOpenCodeTerminalState, roomPromptFingerprint, roomTerminalCommands, roomTerminalMode, roomTerminalState } from "./cli-adapters/screen.js";
 import { CLAUDE_GATEWAY_PROFILE } from "./claude-limit-move.js";
+import { isCodexAzureProfile } from "./codex-azure-profile.js";
 
-type PaneModelReader = (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{ settings: Pick<PaneCliModelSettings, "models" | "current" | "isTurnActive"> }>;
+type PaneModelReader = (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{ settings: Pick<PaneCliModelSettings, "models" | "current" | "currentSource" | "isTurnActive"> }>;
 
 /**
  * A room's view of an AI terminal pane and its commands: the CLI session a control may act on, the pane's observed state, tasks,
@@ -41,15 +44,17 @@ export function createRoomCliControl(options: {
   loadNativeCliModels: ReturnType<typeof createNativeCliModelCatalog>;
   antigravityUsageProvider: () => Promise<AntigravityUsageAccountList>;
   recordClaudeNativeRef: ReturnType<typeof createClaudeNativeRefRecorder>;
+  /** A public install's OpenCode pane session, read in the CLI container (its server is out of this container's reach). */
+  readOpenCodeSessionRef?: (session: PaneCliSession) => Promise<string | null>;
   /** The pane's newest Space Gateway answer when it is a pool 429 (agents-dashboard.ts `gatewayQuotaStop`). */
   gatewayQuotaStop?: (paneId: string) => Promise<{ at: string; resetsAt: string | null } | null>;
 }) {
   const { store, reportWatchdog, cliTerminalManager, cliRuntimeRegistryCache, assertPaneCliRuntimeEnabled, readPaneCliModelSettings, readPaneOpenCodeModelSettings,
-    resolveOpenCodeServerControl, readPaneNativeModelSettings, loadNativeCliModels, antigravityUsageProvider, recordClaudeNativeRef, gatewayQuotaStop } = options;
+    resolveOpenCodeServerControl, readPaneNativeModelSettings, loadNativeCliModels, antigravityUsageProvider, recordClaudeNativeRef, readOpenCodeSessionRef, gatewayQuotaStop } = options;
   async function roomCliSession(pane: Pane, expectedSessionId?: string) {
     await assertPaneCliRuntimeEnabled(pane);
     if (!isCliPane(pane) || pane.terminalRuntimeId === "cli:root") throw new SpaceConflictError("Room CLI controls require an AI terminal.");
-    if ((await store.getPane(pane.id)).isClosed) throw new SpaceConflictError("Reopen the pane before controlling its CLI.");
+    if ((await store.getPane(pane.id)).isClosed) throw withHoldCode(new SpaceConflictError("Reopen the pane before controlling its CLI."), "PANE_CLOSED");
     let session = await store.getActivePaneCliSession(pane.id);
     if (!session) {
       session = (await store.listPaneCliSessions(pane.id, 1))[0] ?? null;
@@ -58,6 +63,7 @@ export function createRoomCliControl(options: {
     return session;
   }
   const roomCliObservationCache = new Map<string, { expires: number; data: RoomPaneObservation }>();
+  const openCodeSessionRefs = new Map<string, string>();
   async function inspectRoomCli(pane: Pane, freshness?: { fresh?: boolean; styled?: boolean }): Promise<RoomPaneObservation> {
     const cached = roomCliObservationCache.get(pane.id);
     if (!freshness?.fresh && cached && cached.expires > Date.now()) {
@@ -89,6 +95,20 @@ export function createRoomCliControl(options: {
       base.modes = ["default", "plan"];
     } else if (isOpenCodeDirectParityRuntime(session.runtimeId)) {
       const control = await resolveOpenCodeServerControl(session).catch(() => null);
+      // A pane's wrapper attaches once per Space session, so one CLI-container read per session serves every observation.
+      const knownRef = openCodeSessionRefs.get(session.sessionId);
+      const publicRef = control ? null : knownRef ?? await readOpenCodeSessionRef?.(session).catch(() => null) ?? null;
+      if (publicRef) base.nativeTaskRef = publicRef;
+      if (publicRef && !knownRef) {
+        try {
+          const revision = session.cliTaskRevisionId ? await store.getCliTaskRevision(session.cliTaskRevisionId) : null;
+          if (revision && revision.nativeTaskRef !== publicRef) {
+            await store.updateCliTaskRevision(revision.revisionId, { nativeTaskRef: publicRef }, "trace:opencode-native-ref");
+          }
+          if (openCodeSessionRefs.size >= 4_096) openCodeSessionRefs.clear();
+          openCodeSessionRefs.set(session.sessionId, publicRef);
+        } catch { /* the observation still shows it; the next one records it again */ }
+      }
       if (control) {
         base.nativeTaskRef = control.nativeSessionId;
         const inspection = await roomOpenCodeInspection(control).catch(() => null);
@@ -101,7 +121,9 @@ export function createRoomCliControl(options: {
         }
         const settings = await readPaneOpenCodeModelSettings(pane, session, "room-observation").catch(() => null);
         if (settings) {
-          base.models = settings.settings.models; base.modelId = settings.settings.current?.modelId ?? null;
+          const { current, currentSource } = settings.settings;
+          if (current && currentSource === "server") base.openCodeServerModel = current;
+          base.models = settings.settings.models; base.modelId = current?.modelId ?? null;
           base.configuredModelId = pane.modelId; base.effectiveModelId = base.modelId; base.modelVerificationStatus = base.modelId ? "VERIFIED" : "UNKNOWN";
         }
         const modes = await fetchOpenCodeAgentNames(control).catch(() => []);
@@ -116,6 +138,9 @@ export function createRoomCliControl(options: {
             ? "IDLE"
             : "UNKNOWN";
         }
+      } else if (base.state === "UNKNOWN") {
+        // A public install's core cannot reach the CLI container's OpenCode server; its empty composer is the proof (rc3 Windows 17/12: turn 2 refused).
+        base.state = roomOpenCodeTerminalState(screen.text, false, ["build", "plan"]);
       }
     } else if (session.runtimeId === "cli:gemini") {
       const pids = await cliTerminalManager.activeSessionPids([session]).catch(() => null);
@@ -206,7 +231,7 @@ export function createRoomCliControl(options: {
       if (base.state !== "EXITED" && base.state !== "ERROR") {
         base.state = rawState === "RUNNING" ? "RUNNING" : rawState === "WAITING_FOR_INPUT" ? "WAITING_FOR_INPUT" : "IDLE";
       }
-      base.modes = ["workspace", "read-only", "yolo", "plan"];
+      base.modes = ["workspace", "read-only", "ask", "auto", "yolo", "plan"];
     } else if (isClaudeDirectParityRuntime(session.runtimeId)) {
       const pids = await cliTerminalManager.activeSessionPids([session]).catch(() => null);
       const native = claudeNative = await loadClaudeNativeTurns({
@@ -233,22 +258,25 @@ export function createRoomCliControl(options: {
     if (session.runtimeId === "cli:claude") base.modes = ["default", "plan", "accept edits", "bypass permissions", "auto"];
     if (session.runtimeId === "cli:omp" || session.runtimeId === "cli:droid") base.modes = ["build", "plan"];
     if (session.runtimeId === "cli:qoder") base.modes = ["yolo", "auto mode", "don't ask", "default", "accept edits", "plan"];
+    if (RAIL_MODES[session.runtimeId]) base.modes = RAIL_MODES[session.runtimeId]!;
     base.modelId = await inspectedNativeModelId(session, readPaneNativeModelSettings, cliTerminalManager) ?? base.modelId;
     base.nativeMode = roomTerminalMode(session.runtimeId, screen.text, base.modes);
     // Report audit 10/12: a Claude pane on Space Gateway shows a pool's 'no_accounts' as an API error, never as a native limit, so its kick needs the row.
     const gatewayStop = gatewayQuotaStop && (!claudeNative || session.accountProfileId === CLAUDE_GATEWAY_PROFILE) ? await gatewayQuotaStop(pane.id).catch(() => null) : null;
-    base.usageLimited = cliUsageLimited(screen.text, claudeNative, session.startedAt) || (!claudeNative && cliUsageLimited("", { rateLimit: gatewayStop }, session.startedAt));
+    // 17/12 Bruno/Hugo, Dana: Azure's 429 is a seconds-long TPM throttle; as a limit it hid the prompt from the Room Agent's continue (agents-dashboard reads it as an API error).
+    base.usageLimited = !isCodexAzureProfile(session.accountProfileId) && (cliUsageLimited(screen.text, claudeNative, session.startedAt) || (!claudeNative && cliUsageLimited("", { rateLimit: gatewayStop }, session.startedAt)));
     base.gatewayStopAt = gatewayStop && !(session.startedAt && Date.parse(gatewayStop.at) < Date.parse(session.startedAt)) ? gatewayStop.at : null;
-    if (claudeNative) base.paceHold = claudeNative.paceHold ?? null;
+    if (claudeNative) { base.paceHold = claudeNative.paceHold ?? null;
+      if (session.accountProfileId === CLAUDE_GATEWAY_PROFILE) base.poolHold = claudeNative.status === "waiting" || claudeNative.waitingFor ? null : claudeNative.poolHold ?? null; }
     roomCliObservationCache.set(pane.id, { expires: Date.now() + 15_000, data: base });
     return freshness?.styled ? { ...base, ...styledRunsFor(base.text ?? "", screen.runs) } : base;
   }
-  async function commandRoomCli(pane: Pane, action: RoomCommandAction, traceId: string): Promise<Record<string, unknown>> {
+  async function commandRoomCli(pane: Pane, action: RoomCommandAction, traceId: string, beforeRecoveryInput?: () => Promise<void>): Promise<Record<string, unknown>> {
     roomCliObservationCache.delete(pane.id);
     const session = await roomCliSession(pane, action.expectedSessionId);
     const startMs = Date.now();
     // One key per command: Nous's trace is per turn, so a second answer or key to the same pane in a turn was dropped (review 2026-10-24).
-    const inputKey = `${traceId}:${randomUUID()}`;
+    const inputKey = beforeRecoveryInput ? traceId : `${traceId}:${randomUUID()}`;
     const COMMAND_WATCHDOG_TIMEOUT_MS = 8000;
     const COMMAND_QUEUE_TIMEOUT_MS = 30_000;
     // 2/11 (load 45 on 24 cores): the 8 s ran from the queue, so a command waiting behind another one on the pane timed out, and the timeout
@@ -280,13 +308,13 @@ export function createRoomCliControl(options: {
         // Answer only the question that was inspected; a changed screen means a different question.
         const fingerprint = roomPromptFingerprint(redactMemoryText(before.text));
         if (action.expectedPromptFingerprint && action.expectedPromptFingerprint !== fingerprint)
-          throw new SpaceConflictError("The pane's question changed since it was inspected; inspect it again before answering.");
+          throw withHoldCode(new SpaceConflictError("The pane's question changed since it was inspected; inspect it again before answering."), "PROMPT_CHANGED");
         if (!action.expectedPromptFingerprint && roomTerminalState(before.text) !== "WAITING_FOR_INPUT")
-          throw new SpaceConflictError("The pane is not waiting for an answer; inspect it again.");
+          throw withHoldCode(new SpaceConflictError("The pane is not waiting for an answer; inspect it again."), "NOT_WAITING");
         // Text with Enter is a prompt; a single key ("1", "y") or text without Enter goes as keys, for menus.
         if (action.submit !== false && action.answer.length > 1) {
           await submitCliPrompt(cliTerminalManager, session.sessionId, action.answer, traceId, `${inputKey}:answer`,
-            { assertCurrent: current, paneId: pane.id, signal: abort.signal, waitForComposer: "question" });
+            { assertCurrent: current, paneId: pane.id, signal: abort.signal, waitForComposer: "question", beforeRecoveryInput });
         } else {
           if (action.answer) await cliTerminalManager.sendInput(session.sessionId, action.answer, traceId, null, `${inputKey}:answer`, "question");
           // 5/12 Felix/Finn: Claude Code picks a numbered row on its digit alone; the Enter after it answered the form's next, unapproved question.
@@ -331,8 +359,8 @@ export function createRoomCliControl(options: {
         screen = await cliTerminalManager.observeRoomScreen(session.sessionId);
         if (screen.revision !== before.revision) break;
       }
-      if (typed && screen.revision === before.revision) throw new SpaceConflictError("CLI command produced no observable response.");
-      if (/unknown command|unrecognized command|invalid slash command/i.test(screen.text)) throw new SpaceConflictError("The CLI rejected the command.");
+      if (typed && screen.revision === before.revision) throw withHoldCode(new SpaceConflictError("CLI command produced no observable response."), "NO_SCREEN_CHANGE");
+      if (roomCommandRejected(screen.text)) throw new SpaceConflictError("The CLI rejected the command.");
       if (action.selection) screen = await selectRoomCliMenuRow({ screen, selection: action.selection, command: action.command,
         send: async (data, step) => { if (timedOut) throw new SpaceConflictError("The command timed out; nothing more was typed.");
           return cliTerminalManager.sendInput(session.sessionId, data, traceId, null, `${inputKey}:${step}`); },

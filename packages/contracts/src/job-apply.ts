@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { needsYouAboutWhy } from "./notifications.js";
 import { connectorCapabilitySchema } from "./dot-connectors.js";
-import { copilotAccountProfileIdSchema } from "./copilot.js";
+import { copilotAccountProfileIdSchema, copilotRunStartSchema } from "./copilot.js";
 import { orderedRange } from "./range-rules.js";
 import { isValidTimeZone } from "./dot-schedules.js";
 
@@ -119,6 +119,7 @@ export function jobApplicationQueueHolds<T extends Pick<JobApplication, "status"
 
 /** Rows imported from an earlier campaign tracker carry a synthetic URL and their original id in the notes. */
 export const JOB_APPLY_IMPORTED_URL_PREFIX = "https://space.local/imported/";
+export const JOB_APPLY_IMPORTED_ID = "imported id: ";
 export const JOB_APPLY_UNRECORDED_ROLE = "Title not recorded";
 /** Note a sent application gets when Check with Gmail found no confirmation email for it. */
 export const JOB_APPLY_NO_CONFIRMATION_NOTE = "no confirmation email found";
@@ -131,7 +132,7 @@ export function isImportedJobApplication(application: Pick<JobApplication, "url"
  */
 export function importedJobPostingUrl(application: Pick<JobApplication, "url" | "notes" | "ats">): string | null {
   if (!isImportedJobApplication(application)) return null;
-  const id = /imported id: ([^\s|]+)/.exec(application.notes ?? "")?.[1] ?? decodeURIComponent(application.url.split("/").pop() ?? "");
+  const id = new RegExp(`${JOB_APPLY_IMPORTED_ID}([^\\s|]+)`).exec(application.notes ?? "")?.[1] ?? decodeURIComponent(application.url.split("/").pop() ?? "");
   const linkedin = /^linkedin_(\d{6,})$/.exec(id);
   if (linkedin) return `https://www.linkedin.com/jobs/view/${linkedin[1]}/`;
   const greenhouse = /^([a-z0-9][a-z0-9-]{0,80})_(\d{5,})$/i.exec(id);
@@ -147,7 +148,8 @@ export const jobApplicationTransitions: Readonly<Record<JobApplicationStatus, Re
   FILLING: ["NEEDS_USER", "SUBMITTED", "FAILED", "QUEUED"],
   NEEDS_USER: ["FILLING", "SUBMITTED", "FAILED", "QUEUED"],
   SUBMITTED: ["VERIFIED", "FAILED"],
-  VERIFIED: [],
+  // A wrong verification: the API takes it only with notes saying why.
+  VERIFIED: ["FAILED"],
   FAILED: ["QUEUED"]
 });
 
@@ -159,7 +161,7 @@ export function canTransitionJobApplication(from: JobApplicationStatus, to: JobA
 // Candidate profile, mailbox and tracker records (per owner user).
 // ---------------------------------------------------------------------------
 const shortText = (max: number) => z.string().trim().max(max).nullable().default(null);
-const stringList = z.array(z.string().trim().min(1).max(120)).max(100).default([]);
+const stringList = z.array(z.string().trim().min(1).max(120)).default([]);
 
 export const jobApplyExperienceSchema = z.object({
   company: z.string().trim().max(200).default(""),
@@ -264,7 +266,7 @@ export type JobApplyGoogleAccountInput = z.infer<typeof jobApplyGoogleAccountInp
 export const jobApplyProfileSchema = z.object({
   ownerUserId: z.string().min(1).max(200),
   candidate: jobApplyCandidateSchema,
-  qaBank: z.array(jobApplyQaEntrySchema).max(500),
+  qaBank: z.array(jobApplyQaEntrySchema),
   cvArtifactId: artifactIdSchema.nullable(),
   coverLetterArtifactId: artifactIdSchema.nullable(),
   cvTextChars: z.number().int().min(0),
@@ -272,7 +274,7 @@ export const jobApplyProfileSchema = z.object({
   mailboxVerifiedAt: isoDateTime.nullable(),
   google: jobApplyGoogleAccountSchema.nullable().default(null),
   /** Every Google account allowed for Space; the copilot reads codes, links and mail from all with MAIL_READ. */
-  googleAccounts: z.array(jobApplyGoogleMailAccountSchema).max(20).default([]),
+  googleAccounts: z.array(jobApplyGoogleMailAccountSchema).default([]),
   /** Whether this server can ask Google for access (Google sign-in configured). */
   googleAvailable: z.boolean().default(false),
   /** The last "Reset and start over": totals count from here; earlier applications are archived history. */
@@ -291,7 +293,7 @@ export function jobApplyMailboxConnected(profile: Pick<JobApplyProfile, "mailbox
 
 export const jobApplyProfileUpdateSchema = z.object({
   candidate: jobApplyCandidateSchema.optional(),
-  qaBank: z.array(jobApplyQaEntrySchema).max(500).optional(),
+  qaBank: z.array(jobApplyQaEntrySchema).optional(),
   cvArtifactId: artifactIdSchema.nullable().optional(),
   coverLetterArtifactId: artifactIdSchema.nullable().optional(),
   dailyTarget: z.number().int().min(0).optional()
@@ -327,7 +329,9 @@ export const jobApplicationListQuerySchema = z.object({
   // Every application when omitted (until 31/10 the newest 200, at most 2,000; the tracker asked for 1,000).
   limit: z.coerce.number().int().min(1).optional(),
   // The `version` of the answer the caller holds: the same version answers `applications: null` (browser route only).
-  unless: z.string().max(64).optional()
+  unless: z.string().max(64).optional(),
+  // With `unless`: the newest updatedAt held; a changed tracker answers only what was written since, and `total`.
+  since: isoDateTime.optional()
 }).strict();
 
 /** The browser's IANA zone: the per-day history is counted in the operator's own days. */
@@ -340,7 +344,7 @@ const jobApplyDayCountsSchema = z.object({
   failed: z.number().int().min(0)
 }).strict();
 /** Why a day fell behind its daily target, recorded by the target keeper and the run when they happen (operator 13/11). */
-export const JOB_APPLY_TARGET_MISSES = ["QUEUE_EMPTY", "QUEUE_DEFERRED", "CLI_BUSY", "WAITS_ON_OPERATOR", "NO_CLI", "MODEL_UNAVAILABLE", "NO_PANE"] as const;
+export const JOB_APPLY_TARGET_MISSES = ["QUEUE_EMPTY", "QUEUE_DEFERRED", "CLI_BUSY", "PROMPT_NOT_READY", "WAITS_ON_OPERATOR", "NO_CLI", "MODEL_UNAVAILABLE", "NO_PANE"] as const;
 export type JobApplyTargetMiss = (typeof JOB_APPLY_TARGET_MISSES)[number];
 const jobApplyEarlierCountsSchema = z.object({ sent: z.number().int().min(0), failed: z.number().int().min(0) }).strict();
 /** Applications since the first day (or the last reset), per day, and the earlier history kept apart. */
@@ -382,9 +386,9 @@ export const jobApplyMailCheckResultSchema = z.object({
   /** Rows left as they were because an account could not be read in full (see accountErrors). */
   unchecked: z.number().int().min(0),
   /** Accounts read in full. */
-  accounts: z.array(z.string()).max(20),
-  /** Accounts Gmail did not answer in full: RATE_LIMITED, ACCESS, HTTP_<status> or ERROR, and how many reads failed. */
-  accountErrors: z.array(z.object({ account: z.string().max(320), code: z.string().max(40), count: z.number().int().min(1) }).strict()).max(20)
+  accounts: z.array(z.string()),
+  /** Accounts Gmail did not answer in full: RATE_LIMITED, ACCESS, HTTP_<status> or ERROR, or NOT_READ when the model could not read its mails, and how many reads failed. */
+  accountErrors: z.array(z.object({ account: z.string().max(320), code: z.string().max(40), count: z.number().int().min(1) }).strict())
 }).strict();
 export type JobApplyMailCheckResult = z.infer<typeof jobApplyMailCheckResultSchema>;
 
@@ -426,7 +430,7 @@ export const jobApplyMailDeadlineSchema = z.object({
 }).strict();
 export type JobApplyMailDeadlineInput = z.infer<typeof jobApplyMailDeadlineSchema>;
 export const jobApplyMailTriageResultSchema = z.object({
-  accounts: z.array(z.string()).max(20),
+  accounts: z.array(z.string()),
   scanned: z.number().int().min(0),
   confirmations: z.number().int().min(0),
   rejections: z.number().int().min(0),
@@ -517,6 +521,7 @@ export function jobPostingFromUrl(raw: string): JobPostingFromUrl | null {
     role = key ? `Posting ${key}` : null;
   }
   if (!company) {
+    // format: url
     const labels = host.replace(/^(www|jobs|careers|boards|apply)\./, "").split(".");
     company = titleCase(labels.length > 1 ? labels[labels.length - 2]! : labels[0]!);
   }
@@ -645,19 +650,6 @@ export const jobApplicationFieldsRecordSchema = z.object({
   fields: z.array(jobApplicationFieldInputSchema).min(1).max(200)
 }).strict();
 
-/** Labels whose values stay out of the answer bank: identity, contact, uploads, secrets, one-time codes. */
-const PERSONAL_FIELD_LABEL = /\b(first|last|full|given|family|sur)?\s?name\b|\be-?mail\b|\bphone\b|\bmobile\b|\btelephone\b|\baddress\b|\bcity\b|\bzip\b|\bpostal\b|\bstreet\b|\bpassword\b|\bpasscode\b|\botp\b|\b(security|verification|confirmation)\s+code\b|\bcode\b|\bresume\b|\bcv\b|\bcover\s+letter\b|\bupload\b|\bssn\b|\bsocial security\b|\bpassport\b|\bdate of birth\b|\bbirth\s*date\b|\bdob\b|\bcaptcha\b/i;
-export function isPersonalJobApplyFieldLabel(label: string): boolean {
-  return PERSONAL_FIELD_LABEL.test(label);
-}
-
-/** Whether a recorded field should refresh an ANSWER memory: a real answer to a non-personal question. */
-export function fieldBecomesAnswerMemory(field: Pick<JobApplicationFieldInput, "label" | "fieldType" | "value">): boolean {
-  if (!field.value || field.fieldType === "file" || field.value.trim().length === 0) return false;
-  if (isPersonalJobApplyFieldLabel(field.label)) return false;
-  return normalizeJobApplyKey(field.label).length >= 4;
-}
-
 // Activity events: the rail's timeline and the live broadcast.
 export const JOB_APPLY_EVENT_TYPES = [
   "STARTED", "STEP", "FIELD_FILLED", "UPLOAD", "SUBMITTED", "VERIFIED", "FAILED", "HANDOFF_REQUESTED", "HANDOFF_RESOLVED",
@@ -733,10 +725,10 @@ export const jobApplyRunSchema = z.object({
 export type JobApplyRun = z.infer<typeof jobApplyRunSchema>;
 
 export const jobApplyQueueReorderSchema = z.object({
-  applicationIds: z.array(jobApplicationIdSchema).min(1).max(500)
+  applicationIds: z.array(jobApplicationIdSchema).min(1)
 }).strict();
 export const jobApplyQueueAddSchema = z.object({
-  urls: z.array(z.string().trim().min(1).max(2000)).min(1).max(100)
+  urls: z.array(z.string().trim().min(1).max(2000)).min(1)
 }).strict();
 
 // Run loop tools: the agent pulls work with space_job_next and closes it with space_job_report.
@@ -760,7 +752,8 @@ const questionIdSchema = z.string().regex(/^jobq:[A-Za-z0-9_-]{6,80}$/);
 const reviewIdSchema = z.string().regex(/^jobrev:[A-Za-z0-9_-]{6,80}$/);
 export const jobApplyQuestionAskSchema = z.object({
   question: z.string().trim().min(1).max(1000),
-  options: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
+  /** Technical: the Needs you card shows 6 buttons (`makeNeedsYouAsk`); a seventh is refused, never left out silently. */
+  options: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
   /** Which form control the answer is for, so the Fields tab can show it. */
   label: z.string().trim().min(1).max(300).optional(),
   /** Queue item 34: the agent read the memory hits the first ask returned and none answers it; the question is recorded now. */
@@ -813,7 +806,11 @@ export const jobApplyRunViewSchema = z.object({
   status: jobApplyRunStatusSchema,
   queue: z.array(jobApplicationSchema),
   current: jobApplicationSchema.nullable(),
-  pending: z.array(jobApplyPendingItemSchema)
+  pending: z.array(jobApplyPendingItemSchema),
+  /** Operator 19/12: every run of the last 24 hours summed, so a new run does not read 0. */
+  last24h: jobApplyRunCountersSchema.optional(),
+  /** Operator 19/12: the latest start or resume of the active run. */
+  started: copilotRunStartSchema.nullable().optional()
 }).strict();
 export type JobApplyRunView = z.infer<typeof jobApplyRunViewSchema>;
 
@@ -828,10 +825,10 @@ export const jobApplyDiscoverRequestSchema = z.object({
   /** Title keywords; every word must appear in the title (case-insensitive). Empty returns every posting. */
   query: z.string().trim().max(300).optional(),
   sites: z.array(jobApplyDiscoverySiteSchema).min(1).max(JOB_APPLY_DISCOVERY_SITES.length).default([...JOB_APPLY_DISCOVERY_SITES]),
-  /** Board tokens (company slugs) to scan, in addition to the ones remembered as SITE memories tagged board-token. */
-  tokens: z.array(boardTokenSchema).max(40).default([]),
+  /** Board tokens (company slugs) to scan, in addition to the remembered ones (SITE memories tagged board-token) and the tracker's Greenhouse and Ashby boards. */
+  tokens: z.array(boardTokenSchema).default([]),
   location: z.string().trim().max(120).optional(),
-  /** true: only postings the board marks fully remote; unset or false: every workplace, remote postings first. */
+  /** true: only fully remote postings (one whose wording could not be read stays with `remote: null`); unset or false: every workplace, remote postings first. */
   remote: z.boolean().optional(),
   /** Whole words or phrases that drop a posting when its title or location has them: the copilot's negate list (stacks, roles) and
    *  geography ban list ("rust", "c#", "us only", "brazil"). Bounded at this trust boundary: each word becomes a scan over every posting. */

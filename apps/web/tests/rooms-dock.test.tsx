@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { roomActionFilter, roomRailVisibility } from "../src/features/rooms-dock/room-share-view.js";
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
@@ -19,6 +19,8 @@ const api = vi.hoisted(() => ({
   invalidateCliRuntimeSettings: vi.fn()
 }));
 vi.mock("../src/api.js", () => ({ api }));
+const countMatchingPanes = vi.hoisted(() => vi.fn(async () => "0/0"));
+vi.mock("../src/features/pane-filters/read-pane-signals.js", () => ({ countMatchingPanes }));
 
 import { useAdminUsers } from "../src/features/rooms-dock/useAdminUsers.js";
 import { useRoomsDock, type RoomsDock } from "../src/features/rooms-dock/useRoomsDock.js";
@@ -184,12 +186,12 @@ describe("roomPaneTypeIcons", () => {
 describe("RoomsDockPanel", () => {
   afterEach(() => cleanup());
 
-  function Panel({ overrides, initialRooms, selectedRoomId = "a", listsEveryRoom = false, presentationRoom = null }: { overrides?: Partial<RoomsDockPanelProps["actions"]>; initialRooms?: Room[]; selectedRoomId?: string; listsEveryRoom?: boolean; presentationRoom?: Room | null }) {
+  function Panel({ overrides, initialRooms, selectedRoomId = "a", listsEveryRoom = false, presentationRoom = null, inboxThreads, notificationRooms, filters = {} }: { filters?: Partial<Pick<RoomsDockPanelProps["catalog"], "paneFiltersByRoom" | "activeRoomMatchCount">>; overrides?: Partial<RoomsDockPanelProps["actions"]>; initialRooms?: Room[]; selectedRoomId?: string; listsEveryRoom?: boolean; presentationRoom?: Room | null; inboxThreads?: Parameters<typeof selectRoomEntries>[0]["inboxThreads"]; notificationRooms?: Record<string, number> }) {
     const [rooms, setRooms] = useState(initialRooms ?? [room("a", 0), room("b", 1, { ownerUserId: "user:other", name: "Other" })]);
     const dock: RoomsDock = useRoomsDock({ rooms, setRooms, reportError: () => undefined, addNamedProjectPreset: () => undefined });
     const { entries, isRoomListFiltered } = selectRoomEntries({
       rooms, selectedRoomId, panes: [] as Pane[], roomRuntimes: {}, completions: {}, roomCliActivityCounts: {},
-      isAdminMode: false, userId: "user:me", dock, userEmailById: new Map(), listsEveryRoom
+      isAdminMode: false, userId: "user:me", dock, userEmailById: new Map(), listsEveryRoom, inboxThreads, notificationRooms
     });
     return (
       <RoomsDockPanel
@@ -197,7 +199,7 @@ describe("RoomsDockPanel", () => {
         adminUsers={{ adminUsersList: [], userEmailById: new Map(), adminUsersListWithLiveCounts: [] }}
         entries={entries}
         isRoomListFiltered={isRoomListFiltered}
-        catalog={{ rooms, setRooms, selectedRoomId, panes: [], roomRuntimes: {}, roomPaneLoadStates: {}, warmRoomIds: [], warmRoomEnabled: true, roomPaneCounts: { a: 3 }, roomCliRuntimeIds: {}, roomPaneModes: { b: ["MAIL_COPILOT", "BROWSER", "JOB_APPLY", "BROWSER"] } }}
+        catalog={{ rooms, setRooms, selectedRoomId, panes: [], roomRuntimes: {}, roomPaneLoadStates: {}, warmRoomIds: [], warmRoomEnabled: true, roomPaneCounts: { a: 3 }, roomCliRuntimeIds: {}, roomPaneModes: { b: ["MAIL_COPILOT", "BROWSER", "JOB_APPLY", "BROWSER"] }, paneFiltersByRoom: {}, activeRoomMatchCount: undefined, ...filters }}
         access={{ auth: null, isAdminMode: false, runtimeKind: "demo" }}
         actions={{
           createRoom: vi.fn(async () => undefined), roomCreationPending: false, selectRoom: vi.fn(async () => undefined), requestRoomDelete: vi.fn(async () => undefined),
@@ -217,16 +219,119 @@ describe("RoomsDockPanel", () => {
     expect([...icons.querySelectorAll("[data-pane-mode]")].map((icon) => icon.getAttribute("title"))).toEqual(["Mail Copilot", "Browser", "Job Copilot"]);
   });
 
+  it("shows how many panes match beside the total of each filtered room and follows changes", async () => {
+    countMatchingPanes.mockResolvedValue("1/2");
+    const paneFiltersByRoom = { a: ["running" as const], b: ["stopped" as const] };
+    const { container, rerender } = render(<Panel listsEveryRoom filters={{ paneFiltersByRoom, activeRoomMatchCount: "0/3" }} />);
+    const badge = (id: string) => container.querySelector(`.room-select[data-room-id="${id}"] .room-cli-badge`)?.textContent;
+    expect(badge("a")).toBe("Panes 0/3/3");
+    expect([...container.querySelectorAll('.room-select[data-room-id="a"] .room-cli-badge > svg')].map((icon) => icon.getAttribute("data-app-icon"))).toEqual(["ListFilter", "RectangleHorizontal", "PanelsTopLeft"]);
+    await waitFor(() => expect(badge("b")).toBe("Panes 1/2/—"));
+    expect(countMatchingPanes.mock.calls).toEqual([["b", ["stopped"]]]);
+    countMatchingPanes.mockResolvedValue("1/1");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(badge("b")).toBe("Panes 1/1/—"));
+    rerender(<Panel listsEveryRoom filters={{ paneFiltersByRoom, activeRoomMatchCount: "1/3" }} />);
+    expect(badge("a")).toBe("Panes 1/3/3");
+    rerender(<Panel listsEveryRoom />);
+    expect(badge("a")).toBe("Panes 3");
+  });
+
+  it("hides rooms without a stopped human pane on request and remembers the choice", async () => {
+    window.localStorage.removeItem("space.roomsDock.stoppedOnly");
+    countMatchingPanes.mockReset().mockImplementation(async (id?: string) => id === "a" ? "0/2" : "1/0");
+    const { container } = render(<Panel listsEveryRoom />);
+    const order = () => [...container.querySelectorAll(".room-item")].map((item) => item.getAttribute("data-room-id"));
+    expect(countMatchingPanes).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Only rooms with a stopped human pane" }));
+    expect(order()).toEqual([]);
+    expect(screen.getByText("Checking…")).toBeTruthy();
+    await waitFor(() => expect(order()).toEqual(["b"]));
+    expect(countMatchingPanes.mock.calls).toEqual([["a", ["stopped", "operator"]], ["b", ["stopped", "operator"]]]);
+    expect(window.localStorage.getItem("space.roomsDock.stoppedOnly")).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Only rooms with a stopped human pane" }));
+    expect(order()).toEqual(["a", "b"]);
+    window.localStorage.removeItem("space.roomsDock.stoppedOnly");
+  });
+
+  it("reopens on the last stopped-only list at once and lists a room whose first read failed", async () => {
+    window.localStorage.setItem("space.roomsDock.stoppedOnly", "1");
+    countMatchingPanes.mockReset().mockImplementation(async (id?: string) => { if (id === "y") throw new Error("offline"); return "0/2"; });
+    const initialRooms = [room("x", 0), room("y", 1)];
+    const first = render(<Panel listsEveryRoom initialRooms={initialRooms} />);
+    const order = (container: HTMLElement) => [...container.querySelectorAll(".room-item")].map((item) => item.getAttribute("data-room-id"));
+    await waitFor(() => expect(order(first.container)).toEqual(["y"]));
+    first.unmount();
+    countMatchingPanes.mockReset().mockResolvedValue("1/0");
+    await act(async () => { render(<Panel listsEveryRoom initialRooms={initialRooms} />); });
+    cleanup();
+    countMatchingPanes.mockReset().mockReturnValue(new Promise<string>(() => undefined));
+    expect(order(render(<Panel listsEveryRoom initialRooms={initialRooms} />).container)).toEqual(["x", "y"]);
+    window.localStorage.removeItem("space.roomsDock.stoppedOnly");
+  });
+
+  it("names why a room needs the operator on its dot, opens that pane, turns red when urgent and sorts it first on request", () => {
+    window.localStorage.removeItem("space.roomsDock.attentionFirst");
+    const opened = vi.fn();
+    window.addEventListener("space:plan-pane:open", opened);
+    const { container } = render(<Panel listsEveryRoom initialRooms={[room("a", 0), room("b", 1, { name: "Other", projectPath: "/srv/other" })]} notificationRooms={{ b: 1 }}
+      inboxThreads={[{ title: "Approve the deploy", priority: "URGENT", waitingFor: "OPERATOR", refs: { roomId: "b", paneId: "pane:x" } }]} />);
+    const order = () => [...container.querySelectorAll(".room-item")].map((item) => item.getAttribute("data-room-id"));
+    expect(order()).toEqual(["a", "b"]);
+    expect(container.querySelector('.room-item[data-room-id="b"]')?.className).toContain("is-urgent");
+    expect(container.querySelector('.room-item[data-room-id="a"] button.room-status-slot')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Other needs attention: Approve the deploy. Open the pane" }));
+    expect((opened.mock.calls[0]![0] as CustomEvent).detail).toEqual({ roomId: "b", paneId: "pane:x" });
+    window.removeEventListener("space:plan-pane:open", opened);
+    // The default project folder is not repeated on every row; another one is.
+    expect([...container.querySelectorAll(".room-folder")].map((folder) => folder.textContent)).toEqual(["other"]);
+    fireEvent.click(screen.getByRole("button", { name: "Rooms that need you first" }));
+    expect(order()).toEqual(["b", "a"]);
+    expect(window.localStorage.getItem("space.roomsDock.attentionFirst")).toBe("1");
+    window.localStorage.removeItem("space.roomsDock.attentionFirst");
+  });
+
   it("lists own rooms, filters by search and opens a room", { timeout: 30_000 }, () => {
     const selectRoom = vi.fn(async () => undefined);
     const { container } = render(<Panel overrides={{ selectRoom }} />);
     expect(Array.from(container.querySelectorAll(".room-item")).map((item) => item.getAttribute("data-room-id"))).toEqual(["a"]);
     expect(container.querySelector(".room-cli-badge")?.textContent).toBe("Panes 3");
+    // A bare number did not say it counts panes (operator 22/12).
+    expect(container.querySelector(".room-cli-badge > svg + .room-pane-total")?.textContent).toBe("3");
     fireEvent.click(screen.getByRole("button", { name: "Open Room a" }));
     expect(selectRoom).toHaveBeenCalledWith("a", { keepCompactSurfaceOpen: true });
     fireEvent.change(screen.getByRole("searchbox", { name: "Find a room" }), { target: { value: "zzz" } });
     expect(screen.getByText("No rooms match these filters.").getAttribute("role")).toBe("status");
     expect(container.querySelector(".rooms-filter-summary [role=\"status\"]")?.textContent).toBe("0 of 2 rooms");
+  });
+
+  it("selects immediately on repeated card presses without measuring the card", async () => {
+    const selectRoom = vi.fn(async () => undefined);
+    await act(async () => { render(<Panel listsEveryRoom overrides={{ selectRoom }} />); });
+    const button = screen.getByRole("button", { name: "Open Other" });
+    const card = button.closest<HTMLElement>(".room-item")!;
+    const readWidth = vi.fn(() => 200);
+    Object.defineProperty(card, "offsetWidth", { get: readWidth });
+
+    fireEvent.click(button);
+    expect(selectRoom.mock.calls).toEqual([["b", { keepCompactSurfaceOpen: true }]]);
+    expect(readWidth).not.toHaveBeenCalled();
+    const first = card.dataset.pressAnimation;
+    expect(first).toBeTruthy();
+    fireEvent.click(button);
+    expect(selectRoom).toHaveBeenCalledTimes(2);
+    expect(selectRoom).toHaveBeenLastCalledWith("b", { keepCompactSurfaceOpen: true });
+    expect(readWidth).not.toHaveBeenCalled();
+    const second = card.dataset.pressAnimation;
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+
+    const end = (name: string | undefined) => Object.assign(new Event("animationend", { bubbles: true }), { animationName: name });
+    fireEvent(card, end(first));
+    fireEvent(button, end(second));
+    expect(card.dataset.pressAnimation).toBe(second);
+    fireEvent(card, end(second));
+    expect(card.dataset.pressAnimation).toBeUndefined();
   });
 
   it("moves a pane dropped on another room and never targets the active room", () => {
@@ -280,12 +385,29 @@ describe("RoomsDockPanel", () => {
     render(<Panel />);
     fireEvent.click(screen.getByRole("button", { name: "Configure project for Room a" }));
     const input = screen.getByRole("textbox", { name: "Name of Room a" }) as HTMLInputElement;
+    expect(screen.queryByRole("button", { name: "Save room name" })).toBeNull();
     fireEvent.change(input, { target: { value: "   " } });
     expect((screen.getByRole("button", { name: "Save room name" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(input, { target: { value: "  My room " } });
     await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
     expect(api.updateRoom).toHaveBeenCalledWith("a", { name: "My room" });
     expect(screen.getByRole("textbox", { name: "Name of My room" })).toBeTruthy();
+  });
+
+  it("offers to save the project folder only when it changed, and Escape restores it", async () => {
+    api.updateRoom.mockReset();
+    render(<Panel initialRooms={[room("a", 0, { projectPath: "/opt/spaceapp/projects/a" })]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Configure project for Room a" }));
+    const input = screen.getByRole("textbox", { name: "Project folder of Room a" }) as HTMLInputElement;
+    const save = () => screen.queryByRole("button", { name: "Save project directory" });
+    expect(save()).toBeNull();
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    expect(api.updateRoom).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "" } });
+    expect(save()).not.toBeNull();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("/opt/spaceapp/projects/a");
+    expect(save()).toBeNull();
   });
 
   it("deletes a room from its settings and renders the confirmation at the end of the dock", () => {
@@ -337,5 +459,12 @@ describe("RoomsDockPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Configure project for Room a" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Clear project directory" })); });
     expect(reportError).toHaveBeenCalledWith("The project directory could not be cleared: offline");
+  });
+});
+
+describe("public install folder hint", () => {
+  it("names the exact launcher command", async () => {
+    const { publicFolderCommand } = await import("../src/features/rooms-dock/PublicFolderHint.js");
+    expect(publicFolderCommand("npx --yes run-spaceapp@latest update")).toBe("npx --yes run-spaceapp@latest workspace add <absolute-path-of-your-folder>");
   });
 });

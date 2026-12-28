@@ -28,5 +28,9 @@ export const HOST_ROOT_RUNTIME_COMPATIBLE =
 export const LAUNCHER_DIST_TAG = PACKAGE_VERSION.includes("-hostroot.")
   ? "personal"
   : "latest";
-export const UNIVERSAL_COMMAND = `npx --yes run-spaceapp@${LAUNCHER_DIST_TAG}`;
+// Windows PowerShell 5.1 blocks npx.ps1 under the default ExecutionPolicy; npx.cmd runs in PowerShell and cmd alike (rc5 19/12).
+export function universalCommand(platform = process.platform) {
+  return `${platform === "win32" ? "npx.cmd" : "npx"} --yes run-spaceapp@${LAUNCHER_DIST_TAG}`;
+}
+export const UNIVERSAL_COMMAND = universalCommand();
 export const UNIVERSAL_INSTALL_COMMAND = `${UNIVERSAL_COMMAND} install`;

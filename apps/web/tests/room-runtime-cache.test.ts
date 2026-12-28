@@ -9,9 +9,20 @@ import {
 } from "../src/room-runtime-cache.js";
 
 describe("warm room runtime policy", () => {
-  it("uses the fixed six-room budget with a user-configurable pane limit", () => {
+  it("defaults to six resident rooms independently of the stored pane limit", () => {
     expect(warmRoomLimits(undefined)).toEqual({ maxRooms: 6, maxAttachedPanes: 96 });
     expect(warmRoomLimits(24)).toEqual({ maxRooms: 6, maxAttachedPanes: 24 });
+  });
+
+  it("keeps nine visited rooms at a saved limit of sixteen, and keeps the active room first when lowered", () => {
+    const roomIds = Array.from({ length: 9 }, (_, i) => `room:${i}`);
+    const input = {
+      roomIds, activeRoomId: roomIds[0]!, preferredRoomIds: [...roomIds].reverse(), maxAttachedPanes: 6,
+      candidates: roomIds.map((roomId, i) => ({ roomId, attachedPaneCount: 8, lastAccessedAt: i }))
+    };
+    expect(selectWarmRoomIds({ ...input, roomLimit: 16 })).toEqual([roomIds[0], ...roomIds.slice(1).reverse()]);
+    expect(selectWarmRoomIds({ ...input, roomLimit: 3 })).toEqual([roomIds[0], roomIds[8], roomIds[7]]);
+    expect(selectWarmRoomIds({ ...input, roomLimit: 1 })).toEqual([roomIds[0]]);
   });
 
   it("counts enabled terminal panes and live browser panes without charging chat or review panes", () => {
@@ -121,9 +132,9 @@ describe("warm room runtime policy", () => {
     ).toEqual(["room:a"]);
   });
 
-  it("never polls the active room and checks hidden warm rooms on a thirty-second interval", () => {
+  it("never polls the active room and falls back to a two-minute check of hidden warm rooms (they refresh on pane events, 18/12)", () => {
     expect(WARM_ROOM_RUNTIME_POLL_INTERVAL_MS).toBe(30_000);
-    expect(HIDDEN_WARM_ROOM_RUNTIME_POLL_INTERVAL_MS).toBe(30_000);
+    expect(HIDDEN_WARM_ROOM_RUNTIME_POLL_INTERVAL_MS).toBe(120_000);
 
     const lastPolledAtByRoomId = new Map([
       ["room:active", 27_000],
@@ -136,7 +147,7 @@ describe("warm room runtime policy", () => {
         warmRoomIds: ["room:active", "room:hidden-fresh", "room:hidden-due"],
         activeRoomId: "room:active",
         lastPolledAtByRoomId,
-        now: 29_999
+        now: 119_999
       })
     ).toEqual([]);
 
@@ -145,7 +156,7 @@ describe("warm room runtime policy", () => {
         warmRoomIds: ["room:active", "room:hidden-fresh", "room:hidden-due"],
         activeRoomId: "room:active",
         lastPolledAtByRoomId,
-        now: 30_000
+        now: 120_000
       })
     ).toEqual(["room:hidden-due"]);
   });

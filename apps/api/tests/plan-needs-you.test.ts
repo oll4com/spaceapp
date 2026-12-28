@@ -22,7 +22,7 @@ function fixture(plans: ClipboardItem[]) {
   const decisions: NousDecision[] = [];
   const needs = createPlanNeedsYou({ notifications: service, plans: async () => state.plans, decisions: async () => decisions });
   const waiting = async () => (await service.list(owner, { status: "NEEDS_YOU", limit: 200 }));
-  return { service, needs, state, waiting, decisions };
+  return { service, repository, needs, state, waiting, decisions };
 }
 
 describe("Plan Needs you", () => {
@@ -179,12 +179,14 @@ describe("Plan Needs you", () => {
   it("fix 2: a closing pane's open cards move to its plan's item instead of vanishing", async () => {
     const f = fixture([plan("clipboard:planAAAA", { paneId: "pane:p1", waitsOn: null })]);
     await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:p1", source: "AGENT", kind: "NEEDS_HANDS", severity: "ATTENTION", title: "Pay the invoice",
-      body: "The Hetzner invoice needs your card", link: { roomId: "room:r1", paneId: "pane:p1" }, dedupeKey: agentNeedsYouKey("pane:p1"), telegram: null, payload: {} });
+      body: "The Hetzner invoice needs your card", link: { roomId: "room:r1", paneId: "pane:p1", target: "url:https://accounts.hetzner.example/invoice" }, dedupeKey: agentNeedsYouKey("pane:p1"), telegram: null, payload: {} });
     expect(await f.needs.carry(owner, "pane:p1")).toBe(1);
     await f.service.resolve(owner, agentNeedsYouKey("pane:p1"), "its pane is gone");
     const left = await f.waiting();
     expect(left).toHaveLength(1);
     expect(left[0]).toMatchObject({ dedupeKey: planNoticeKey("clipboard:planAAAA"), paneId: null, title: "Pay the invoice", payload: { planId: "clipboard:planAAAA", derived: false } });
+    // Operator-approved 17/12: the moved card keeps the page it opens, so Go still lands on it.
+    expect(left[0]!.link).toMatchObject({ roomId: "room:r1", target: "url:https://accounts.hetzner.example/invoice" });
     // A carried card stays while the plan is open, whatever its waitsOn says.
     expect(await f.needs.sync(owner)).toEqual({ raised: 0, resolved: 0, missing: [] });
   });
@@ -198,11 +200,44 @@ describe("Plan Needs you", () => {
       title: "Mail Copilot review", body: "Approve the draft", link: { roomId: "room:r1", paneId: "pane:p1" }, dedupeKey: "mail-copilot:review:r1", telegram: null,
       payload: { heldForNous: { until: new Date(Date.now() + 3_600_000).toISOString() } } });
     expect(await f.needs.carry(owner, "pane:p1")).toBe(1);
-    expect((await f.service.get(owner, question.id))?.status).toBe("RESOLVED");
+    // Operator-approved 22/12: the same card moves, read as it was.
+    expect(await f.service.get(owner, question.id)).toMatchObject({ status: "READ", createdAt: question.createdAt, dedupeKey: planNoticeKey("clipboard:planAAAA") });
     expect((await f.service.get(owner, held.id))?.status).not.toBe("RESOLVED");
     expect((await f.waiting()).find((card) => card.dedupeKey === planNoticeKey("clipboard:planAAAA"))).toMatchObject({ title: "Mail Copilot asks", payload: { derived: false } });
     // PANE_CLOSED fires on every update of a closed pane: nothing moves twice.
     expect(await f.needs.carry(owner, "pane:p1")).toBe(0);
+  });
+
+  it("operator-approved 22/12: a closed pane's card moves in place with no alert, a re-ask under its own key refreshes it, and that key closes it", async () => {
+    const f = fixture([]);
+    const ask = { ownerUserId: owner, roomId: "room:r1", paneId: "pane:mail", source: "MAIL_COPILOT" as const, kind: "NEEDS_USER", severity: "ATTENTION" as const, title: "Sign the lease?", body: "The landlord waits",
+      link: { roomId: "room:r1", paneId: "pane:mail" }, dedupeKey: "mail-copilot:thread:t1", telegram: null, payload: { ask: { question: "Sign the lease?", options: ["Sign", "Wait"], answer: { kind: "PANE" } } } };
+    const card = await f.service.raise(ask);
+    const own = await f.service.raise({ ...ask, paneId: "pane:cli", source: "AGENT", kind: "NEEDS_YOU", title: "Press the key", link: { roomId: "room:r1", paneId: "pane:cli" }, dedupeKey: agentNeedsYouKey("pane:cli") });
+    const alerts = f.repository.telegram.length;
+    expect([await f.needs.carry(owner, "pane:mail"), await f.needs.carry(owner, "pane:cli")]).toEqual([1, 1]);
+    expect(await f.service.get(owner, card.id)).toMatchObject({ status: "OPEN", createdAt: card.createdAt, paneId: null, source: "NOUS", dedupeKey: "nous:closed-pane:pane:mail", payload: { ask: { answer: { kind: "NOUS" } } } });
+    expect(f.repository.telegram).toHaveLength(alerts);
+    // The pane's own key is its next ask's, another matter: closing it leaves the moved card.
+    expect(await f.service.resolve(owner, agentNeedsYouKey("pane:cli"), "its pane is gone")).toBe(0);
+    // The two Mail threads of 22/12 (cards 8646f6e0 and a0d34bd1): asked again by the new pane, one card and not two.
+    const again = await f.service.raise({ ...ask, paneId: "pane:mail2", body: "The landlord wrote again" });
+    expect(again).toMatchObject({ id: card.id, paneId: "pane:mail2", source: "MAIL_COPILOT", dedupeKey: ask.dedupeKey, body: "The landlord wrote again" });
+    expect((await f.waiting()).map((entry) => entry.id).sort()).toEqual([card.id, own.id].sort());
+    await f.needs.carry(owner, "pane:mail2");
+    expect(await f.service.resolve(owner, ask.dedupeKey, "the thread was answered")).toBe(1);
+    expect((await f.waiting()).map((entry) => entry.id)).toEqual([own.id]);
+  });
+
+  it("22/12: at start a moved card closes when its ask waits again on another card, never for the card it was moved from", async () => {
+    const f = fixture([]);
+    const base = { ownerUserId: owner, roomId: "room:r1", source: "MAIL_COPILOT" as const, kind: "NEEDS_USER", severity: "ATTENTION" as const, title: "Sign?", body: "", link: {}, telegram: null, payload: { ownTopic: true } };
+    const [twin, original] = [await f.repository.raise({ ...base, paneId: "pane:new", dedupeKey: "mail-copilot:thread:t1" }), await f.repository.raise({ ...base, paneId: "pane:old", dedupeKey: "mail-copilot:thread:t2" })];
+    const moved = async (key: string, id: string) => (await f.repository.raise({ ...base, paneId: null, source: "NOUS", kind: "NEEDS_HANDS", dedupeKey: `nous:plan:clipboard:${key}`, payload: { carried: [{ paneId: "pane:old", dedupeKey: `mail-copilot:thread:${key}`, id }] } })).notification;
+    const [first, second] = [await moved("t1", "notification:gone"), await moved("t2", original.notification.id)];
+    expect(await f.service.dropCarriedDuplicates(owner)).toBe(1);
+    expect((await f.service.get(owner, first.id))?.status).toBe("RESOLVED");
+    expect([(await f.service.get(owner, second.id))?.status, (await f.service.get(owner, twin.notification.id))?.status]).toEqual(["OPEN", "OPEN"]);
   });
 
   it("operator 8/12: a deleted room's cards (pane_id nulled, never carried) move to Needs you when they ask; older ones without an ask resolve", async () => {
@@ -215,8 +250,7 @@ describe("Plan Needs you", () => {
     expect(await f.waiting()).toEqual([]);
     expect(await f.needs.carryOrphans(owner)).toEqual({ carried: 1, resolved: 1 });
     expect(await f.service.get(owner, old.id)).toMatchObject({ status: "RESOLVED", payload: { resolvedReason: "its room was deleted before its ask was carried" } });
-    expect((await f.service.get(owner, asks.id))?.status).toBe("RESOLVED");
-    expect(await f.waiting()).toMatchObject([{ dedupeKey: "nous:closed-pane:pane:gone", title: "Send the paid order?" }]);
+    expect(await f.waiting()).toMatchObject([{ id: asks.id, dedupeKey: "nous:closed-pane:pane:gone", title: "Send the paid order?" }]);
     expect(await f.needs.carryOrphans(owner)).toEqual({ carried: 0, resolved: 0 });
   });
 
@@ -435,5 +469,66 @@ describe("Plan Needs you", () => {
     const [hands] = await f.waiting();
     expect(hands!.body.startsWith("Πλήρωσε το τιμολόγιο Hetzner\n\n1. Άνοιξε το τιμολόγιο\n2. Πάτα Pay\n\nWhy: Step 72")).toBe(true);
     expect(hands!.payload.ask).toMatchObject({ options: ["Done", "Do it yourself"] });
+  });
+
+  it("operator 22/12 (nous_decision:7e4616e0): a plan with no pane gets a card only for its structured ask, the page as a link in the text; a code still needs a pane", async () => {
+    const noPane = (id: string, ask?: Record<string, unknown>) => plan(id, { paneId: null, paneTitle: null, waitsOn: { kind: "OPERATOR", what: "ERP credit notes", until: null, ...(ask ? { ask } : {}) } as never });
+    const url = "https://erp.example.test/credit-notes";
+    const f = fixture([noPane("clipboard:askLink1", { question: "Post the credit notes", answer: "DONE", url, steps: ["Open the list", "Press Post"] }),
+      noPane("clipboard:askYes01", { question: "Post them today?", answer: "APPROVE" }), noPane("clipboard:noAsk001"),
+      noPane("clipboard:askCode1", { question: "The ERP sign-in code", answer: "CODE", url })]);
+    expect(await f.needs.sync(owner)).toEqual({ raised: 2, resolved: 0, missing: ["clipboard:noAsk001", "clipboard:askCode1"] });
+    const cards = await f.waiting();
+    const link = cards.find((card) => card.payload.planId === "clipboard:askLink1")!;
+    expect(link.body).toBe(`Post the credit notes\n\nPage: ${url}\n\n1. Open the list\n2. Press Post\n\nWhy: Step 1 "Pick the host"`);
+    expect(link).toMatchObject({ paneId: null, link: { roomId: "room:r1" }, payload: { ask: { question: "Post the credit notes", options: ["Done", "Do it yourself"], answer: { kind: "NOUS" } } } });
+    expect(link.payload.browserPage).toBeUndefined();
+    expect(cards.find((card) => card.payload.planId === "clipboard:askYes01")!.body).toBe('Post them today?\n\nWhy: Step 1 "Pick the host"');
+    expect(f.needs.missing(owner, "clipboard:noAsk001")).toBe("the plan has no pane to act in");
+    expect(f.needs.missing(owner, "clipboard:askCode1")).toBe("a code has no pane to go to");
+    expect(await f.needs.sync(owner)).toMatchObject({ raised: 0, resolved: 0 });
+  });
+
+  it("17/12 regression: a COPILOT_DECISION card carried from a closed pane keeps its target so the operator's Approve reaches decideCopilot", async () => {
+    const f = fixture([plan("clipboard:ruleApprove1", { paneId: "pane:mailPane", waitsOn: null })]);
+    // A Mail Copilot rule-approval card with COPILOT_DECISION target on a pane that is about to close.
+    await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:mailPane", source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION",
+      title: "Αρχειοθέτηση unboxexpert.example", body: "Rule proposed: archive every mail from the sender unboxexpert.example into the archive folder",
+      link: { roomId: "room:r1", paneId: "pane:mailPane" }, dedupeKey: "mail-copilot:rule:mailrule:test123", telegram: null,
+      payload: { ask: { question: "Approve this mail rule?", options: ["Approve", "Decline"],
+        answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:test123" } } } });
+    // A second rule card of the same pane: each is carried alone (17/12: six merged rule cards, one Approve decided only the first).
+    await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:mailPane", source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION",
+      title: "Archive shop.example", body: "Label invoices from shop.example",
+      link: { roomId: "room:r1", paneId: "pane:mailPane" }, dedupeKey: "mail-copilot:rule:mailrule:other456", telegram: null,
+      payload: { ask: { question: "Approve the other rule?", options: ["Approve", "Decline"],
+        answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:other456" } } } });
+    expect(await f.needs.carry(owner, "pane:mailPane")).toBe(2);
+    expect((await f.waiting()).map((card) => card.dedupeKey).sort()).toEqual(["nous:closed-pane:pane:mailPane:mail-copilot:rule:mailrule:other456",
+      "nous:closed-pane:pane:mailPane:mail-copilot:rule:mailrule:test123"]);
+    const carried = (await f.waiting()).find((card) => card.dedupeKey === "nous:closed-pane:pane:mailPane:mail-copilot:rule:mailrule:test123");
+    expect(carried).toMatchObject({ paneId: null, payload: { carried: [{ dedupeKey: "mail-copilot:rule:mailrule:test123" }] } });
+    expect(carried!.payload.planId).toBeUndefined();
+    // A newer card that reads alike never closes a carried rule card as its duplicate.
+    await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: null, source: "NOUS", kind: "NEEDS_HANDS", severity: "ATTENTION", title: "Rule",
+      body: "Rule proposed: archive every mail from the sender unboxexpert.example into the archive folder", link: { roomId: "room:r1" },
+      dedupeKey: "nous:plan:clipboard:other", telegram: null, payload: {} });
+    await f.service.dropCarriedDuplicates!(owner);
+    expect((await f.waiting()).filter((card) => card.dedupeKey?.startsWith("nous:closed-pane:"))).toHaveLength(2);
+    // The carried card MUST keep COPILOT_DECISION so answerNeedsYou routes to decideCopilot, not Nous.
+    expect(carried!.payload.ask).toMatchObject({
+      question: "Approve this mail rule?",
+      answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:test123" },
+    });
+    // A PANE-targeted card (like Start now?) should still become NOUS since the pane is gone.
+    const f2 = fixture([plan("clipboard:paneTarget1", { paneId: "pane:pGone", waitsOn: null })]);
+    await f2.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:pGone", source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
+      title: "Pane needs you", body: "Start now?",
+      link: { roomId: "room:r1", paneId: "pane:pGone" }, dedupeKey: agentNeedsYouKey("pane:pGone"), telegram: null,
+      payload: { planId: "clipboard:paneTarget1", ask: { question: "Start now?", options: ["Go now"], recommended: "Go now", answer: { kind: "PANE" } } } });
+    expect(await f2.needs.carry(owner, "pane:pGone")).toBe(1);
+    await f2.service.resolve(owner, agentNeedsYouKey("pane:pGone"), "its pane is gone");
+    const paneCarried = (await f2.waiting()).find((card) => card.dedupeKey === planNoticeKey("clipboard:paneTarget1"));
+    expect(paneCarried!.payload.ask).toMatchObject({ answer: { kind: "NOUS" } });
   });
 });

@@ -3,39 +3,66 @@ import { NOUS_APPROVAL_ALLOWANCE, type NotificationService } from "../notificati
 import { briefHoldNote } from "../notifications/needs-you-gate.js";
 import { questionMemoryTerms, type CopilotMemoryHit } from "@space/db";
 import { QUESTION_ACT_LINE, REVIEW_ACT_LINE, type NousTurnItem } from "./turn-items.js";
-import { recallEntries } from "./operator-facts.js";
-import { fitWhole } from "./retrieval.js";
+import { recallEntries, type MemoryEntryLite } from "./operator-facts.js";
+import { fitWhole, NOUS_RETRIEVED_SECTION_CHARS } from "./retrieval.js";
+import { NEEDS_YOU } from "../space-lines.js";
 /** 4/12: a Mail Copilot card is answered by its notification id (mail-card-answer.ts). */
 export { MAIL_CARD_HINT, mailCardAnswer, mailFixOnPane } from "./mail-card-answer.js";
 
-const copilotPlain = (text: string) => text.toLowerCase().replace(/^needs you:\s*/, "").replace(/…$/, "").replace(/\s+/g, " ").trim();
+const copilotPlain = (text: string) => text.toLowerCase().replace(NEEDS_YOU.toLowerCase(), "").replace(/…$/, "").replace(/\s+/g, " ").trim();
 const copilotWords = (text: string) => [...new Set(copilotPlain(text).match(/[\p{L}\p{N}]{3,}/gu) ?? [])];
-/** Matches both "The question was not found." and Engineer Copilot's "Question <id> was not found.". */
-export const COPILOT_QUESTION_NOT_FOUND = /\bquestion\b[^\n]*was not found/i;
 
-/** Match a copilot answer target against open QUESTION items (exact id, substring, or every 3+ char word of a 3+ word summary) or a non-QUESTION item of the same copilot. */
-export function matchCopilotQuestion<T extends { copilot: string; kind: string; id: string; paneId: string | null; title: string; detail: string }>(
+/** Each copilot's question id type, where one id generator makes them all (EngineerRepository: newId("engevt")); others are read off the open questions. */
+const COPILOT_QUESTION_ID_PREFIX: Partial<Record<string, string>> = { ENGINEER: "engevt:" };
+/** 23/12 (6 answers on the wrong project): a project id is judged only as an id, never by the items whose text names it. */
+const COPILOT_PROJECT_ID_PREFIX: Partial<Record<string, string>> = { ENGINEER: "engproj:" };
+
+/** Match a copilot answer target against open QUESTION items (exact id, an open id inside text, substring, or every 3+ char word of a 3+ word summary) or a non-QUESTION item of the same copilot.
+ * `stale`: ids the text names that are no open question (closed or stale, or a non-question item named beside words); the caller refuses them before answering. */
+export function matchCopilotQuestion<T extends { copilot: string; kind: string; id: string; paneId: string | null; title: string; detail: string; projectId?: string }>(
   items: readonly T[],
   copilot: string,
   question: string
-): { open: T[]; matches: T[]; nonQuestion: T | null } {
+): { open: T[]; matches: T[]; nonQuestion: T | null; stale: string[] } {
   const ofCopilot = items.filter((item) => item.copilot === copilot);
   const open = ofCopilot.filter((item) => item.kind === "QUESTION");
-  if (open.some((item) => item.id === question)) return { open, matches: [], nonQuestion: null };
+  if (open.some((item) => item.id === question)) return { open, matches: [], nonQuestion: null, stale: [] };
+  // 21/12 (8 failures): Nous writes the id with words ("engevt:Pb0F6r4oWjM5 Gemini reviewer id"); a named open question id decides, never the words around it.
+  const isOpen = (id: string) => open.some((item) => item.id === id);
+  // Overlapping, so "re:engevt:X" still yields engevt:X.
+  const named = [...new Set([...question.matchAll(/(?<![\w-])(?=([a-z][a-z_]*:[\w-]+))|(?<=[a-z]:)(?=([a-z][a-z_]*:[\w-]+))/g)]
+    .map(([, a, b]) => a ?? b!).map((id) => isOpen(id) || !isOpen(id.replace(/-+$/, "")) ? id : id.replace(/-+$/, "")))];
+  const bare = named.length === 1 && named[0] === question.trim();
+  // Typed ids only: this copilot's question id prefix (engevt:…) or a known item; other tokens (pane:x, localhost:3000) are plain words.
+  const prefix = (id: string) => id.slice(0, id.indexOf(":") + 1);
+  const canonical = COPILOT_QUESTION_ID_PREFIX[copilot];
+  const questionPrefixes = new Set([...open.map((item) => prefix(item.id)), ...canonical ? [canonical] : []]);
+  const known = new Set(ofCopilot.filter((item) => item.kind !== "QUESTION").map((item) => item.id));
+  const direct = open.filter((item) => named.includes(item.id));
+  // 22/12 (12 refusals that day): Nous names the project beside words; its one open question is meant. A bare project id gives all its open questions, or keeps its own path below.
+  const byId = direct.length || (bare && known.has(named[0]!)) ? direct
+    : open.filter((item) => item.projectId && named.includes(item.projectId) && (bare || open.filter((other) => other.projectId === item.projectId).length === 1));
+  // A closed or stale question id is refused even beside an open one; a non-question item named with words is refused, never acted on (only its bare id or title reaches it).
+  const stale = named.filter((id) => !isOpen(id) && (questionPrefixes.has(prefix(id)) || (!direct.length && (known.has(id) || prefix(id) === COPILOT_PROJECT_ID_PREFIX[copilot]) && !byId.some((item) => item.projectId === id))));
+  if (stale.length && !bare) return { open, matches: [], nonQuestion: null, stale };
+  if (byId.length) return { open, matches: byId, nonQuestion: null, stale: [] };
+  // A bare closed id of a canonical question type is refused here; another bare id goes on to the copilot as is, which names why it closed (notification cards).
+  if (bare && canonical && stale.length && prefix(named[0]!) === canonical) return { open, matches: [], nonQuestion: null, stale };
+  if (bare && (stale.length || known.has(named[0]!))) return { open, matches: [], nonQuestion: ofCopilot.find((item) => item.kind !== "QUESTION" && item.id === question) ?? null, stale: [] };
   const said = copilotPlain(question);
   const bySubstring = open.filter((item) => [item.title, item.detail].map(copilotPlain).some((own) => own && (own.includes(said) || said.includes(own))));
-  if (bySubstring.length) return { open, matches: bySubstring, nonQuestion: null };
+  if (bySubstring.length) return { open, matches: bySubstring, nonQuestion: null, stale: [] };
   const words = copilotWords(question);
   if (words.length >= 3) {
     const byWords = open.filter((item) => {
       const hay = copilotPlain(`${item.title} ${item.detail}`);
       return words.every((word) => hay.includes(word));
     });
-    if (byWords.length) return { open, matches: byWords, nonQuestion: null };
+    if (byWords.length) return { open, matches: byWords, nonQuestion: null, stale: [] };
   }
   const nonQuestion = ofCopilot.find((item) => item.kind !== "QUESTION"
     && (item.id === question || (said.length >= 6 && [item.title, item.detail].map(copilotPlain).some((own) => own && (own.includes(said) || said.includes(own)))))) ?? null;
-  return { open, matches: [], nonQuestion };
+  return { open, matches: [], nonQuestion, stale: [] };
 }
 
 /** Which copilot sources a wired copilot service answers for: only their questions can be checked against the open items. */
@@ -72,6 +99,12 @@ export function heldForNousNote(item: Pick<SpaceNotification, "id" | "source" | 
     return ` (${yours}. Mail campaign ${campaign} paused, its reason above. If the cause is gone (an outage the server did not resume by itself, a cause`
       + ` you dealt with), resume it with space_mail_campaign_resume {"campaign":"${campaign}"}: only who was not sent yet gets it. A bounce or complaint pause`
       + ` stays paused until you have checked the list; then resolve this card with space_resolve_notification ${item.id}. Never ask the operator to resume.)`;
+  }
+  // Operator 18/12 («Όλοι από τον Nous»): a Mail Copilot rule proposal is Nous's; the line carries the exact call.
+  if (item.source === "MAIL_COPILOT" && item.kind === "RULE_PROPOSED") {
+    const action = { type: "COPILOT", copilot: "MAIL", item: "RULE", itemId: reviewItemId(item), paneId: item.paneId, decision: "approve" };
+    return ` (${yours}. Operator 18/12: you decide every Mail Copilot rule yourself. Approve it with space_ask_operator category DIRECTION, action ${JSON.stringify(action)}:`
+      + ` with "May send" on it runs at once. Reject it the same way with decision "reject" when the operator brought such mail back to the inbox (the archive tools refuse it with that reason).)`;
   }
   const copilot = REVIEW_COPILOT[item.source];
   if (copilot && item.kind === "REVIEW_REQUESTED") {
@@ -119,13 +152,13 @@ export const COPILOT_MEMORY_LABEL: Partial<Record<string, string>> = { JOB_COPIL
  * Memory, by the question's words. Whole entries within the retrieved-section bound; the rest are named with how to read them.
  */
 export async function heldQuestionRecall(item: Pick<SpaceNotification, "source" | "title" | "body">, deps: {
-  copilot?(query: string): Promise<CopilotMemoryHit[]>; space?(): Promise<string>;
+  copilot?(query: string): Promise<CopilotMemoryHit[]>; space?(): Promise<MemoryEntryLite[]>;
 }): Promise<string[]> {
   const query = questionMemoryTerms(item.body || item.title).join(" ");
   const label = COPILOT_MEMORY_LABEL[item.source];
   const [copilot, space] = await Promise.all([
     label && deps.copilot ? deps.copilot(query).catch(() => []) : [],
-    deps.space ? deps.space().then((text) => recallEntries(text, query)).catch(() => []) : []
+    deps.space ? deps.space().then((entries) => recallEntries(entries, query)).catch(() => []) : []
   ]);
   return fitWhole([
     ...copilot.filter((hit) => hit.source === label).map((hit) => ({ whole: `${hit.id} "${flat(hit.key ?? "")}" → ${flat(hit.text)}`, name: hit.id })),
@@ -165,11 +198,15 @@ export function renderHeldQuestions(held: readonly HeldCopilotQuestion[], at: nu
   const hhmm = (iso: string) => iso.slice(11, 16);
   // Token audit 4/12 (goal 5acd171d): cards on one topic recall the same entries (63 % of recall chars repeated); each entry goes whole once.
   const shown = new Set<string>();
+  // Live 14/12: 22 held Mail cards carried ~22k recall each (section 278k): it crowded Shared Nous memory, Goals and the operator's rules out of every turn.
+  let memoryChars = 0;
   const once = (line: string) => {
     const id = line.split(" ", 1)[0]!;
     if (!line.includes(" → ")) return line;
     if (shown.has(id)) return `${id} (whole above)`;
+    if (memoryChars + line.length > NOUS_RETRIEVED_SECTION_CHARS && memoryChars > 0) return `${id} (space_memory_recall reads it)`;
     shown.add(id);
+    memoryChars += line.length;
     return line;
   };
   const lines = held.map(({ card, memory }) => {

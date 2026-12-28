@@ -15,6 +15,8 @@ export interface NotificationToast { id: string; notification: SpaceNotification
 export interface NotificationStoreState {
   userId: string | null;
   loaded: boolean;
+  /** The first read failed: the Center offers a retry instead of loading forever. */
+  failed?: boolean;
   pending: NotificationsPending;
   /** Newest records (open and read), for the Center. */
   items: SpaceNotification[];
@@ -44,6 +46,30 @@ let navigator: NotificationNavigator | null = null;
 let onNew: ((notifications: SpaceNotification[]) => void) | null = null;
 let refreshTimer: number | undefined;
 let refreshing: Promise<void> | null = null;
+/** The newest 100 are read whole this often (and after a reset); between, only records changed since the newest change held come (CHECK3 18/12: each change re-sent 109 KB). */
+export const NOTIFICATION_FULL_READ_MS = 10 * 60_000;
+const LIST_SIZE = 100;
+let fullReadAt = 0;
+
+/** The held list with the changed records put in, in the server's order (newest first), the same 100 the server's list would be. */
+function withChanged(held: SpaceNotification[], changed: SpaceNotification[]): SpaceNotification[] {
+  const byId = new Map(held.map((item) => [item.id, item]));
+  for (const item of changed) byId.set(item.id, item);
+  return [...byId.values()].sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id)).slice(0, LIST_SIZE);
+}
+
+async function readList(): Promise<{ notifications: SpaceNotification[] }> {
+  const since = state.loaded && Date.now() - fullReadAt < NOTIFICATION_FULL_READ_MS
+    ? state.items.reduce<string | null>((max, item) => !max || item.updatedAt > max ? item.updatedAt : max, null) : null;
+  if (since) {
+    const changed = await api.notifications({ status: "ALL", limit: LIST_SIZE, updatedSince: since });
+    // A full page may not be every change: read the list whole.
+    if (changed.notifications.length < LIST_SIZE) return { notifications: withChanged(state.items, changed.notifications) };
+  }
+  const list = await api.notifications({ status: "ALL", limit: LIST_SIZE });
+  fullReadAt = Date.now();
+  return list;
+}
 /** A refresh with a reason (the stream, the operator's own action) tells the panes even when the answer looks the same. */
 let forceEmit = false;
 
@@ -67,6 +93,7 @@ export function setNotificationDeliveryHandler(next: ((notifications: SpaceNotif
 
 export function resetNotificationStore(userId: string | null): void {
   seen.clear();
+  fullReadAt = 0;
   window.clearTimeout(refreshTimer);
   emit({ userId, loaded: false, pending: emptyPending, items: [], toasts: [] });
 }
@@ -99,7 +126,7 @@ export async function refreshNotifications({ ifChanged = false }: { ifChanged?: 
   if (refreshing) return refreshing;
   refreshing = (async () => {
     try {
-      const [pending, list, inbox] = await Promise.all([api.notificationsPending(), api.notifications({ status: "ALL", limit: 100 }),
+      const [pending, list, inbox] = await Promise.all([api.notificationsPending(), readList(),
         api.inbox({ limit: 1 }).then(({ badge, attention, threads }) => {
           const open = threads.filter((thread) => !thread.closedAt);
           const byRoom: Record<string, number> = {};
@@ -113,7 +140,7 @@ export async function refreshNotifications({ ifChanged = false }: { ifChanged?: 
       // Spec v2 §7 (step 4): a card answered or closed on another client (phone, Telegram, another tab) leaves the toasts too.
       const closed = new Set(list.notifications.filter((item) => item.status === "ACKED" || item.status === "RESOLVED").map((item) => item.id));
       const toasts = state.toasts.filter((toast) => !closed.has(toast.id));
-      const next = { ...state, loaded: true, pending, items: list.notifications, inbox, toasts, hasEarlier: state.earlier?.length ? state.hasEarlier : list.notifications.length >= 100 };
+      const next = { ...state, loaded: true, failed: false, pending, items: list.notifications, inbox, toasts, hasEarlier: state.earlier?.length ? state.hasEarlier : list.notifications.length >= 100 };
       const same = state.loaded && JSON.stringify([state.pending, state.items, state.hasEarlier, state.inbox]) === JSON.stringify([next.pending, next.items, next.hasEarlier, next.inbox])
         && toasts.length === state.toasts.length;
       const force = forceEmit;
@@ -122,6 +149,7 @@ export async function refreshNotifications({ ifChanged = false }: { ifChanged?: 
       if (fresh.length) onNew?.(fresh);
     } catch {
       // Offline or signed out: the last known state stays.
+      if (!state.loaded && !state.failed) emit({ ...state, failed: true });
     } finally {
       refreshing = null;
     }
@@ -143,8 +171,14 @@ export function pushNotificationToast(notification: SpaceNotification): void {
   if (state.toasts.some((toast) => deliveryKey(toast.notification) === deliveryKey(notification))) return;
   const key = notificationToastKey(notification);
   const others = state.toasts.filter((toast) => notificationToastKey(toast.notification) !== key);
-  // Technical (screen space): toasts stay until their X, so at most 3 stand; an older one leaves the stack but stays in the Notification Center (the bell).
-  emit({ ...state, toasts: [...others, { id: notification.id, notification, shownAt: Date.now() }].slice(-3) });
+  emit({ ...state, toasts: [...others, { id: notification.id, notification, shownAt: Date.now() }] });
+}
+/** "+N more" under the toast on screen: every waiting toast is in the Notification Center, so opening it clears them. */
+export function openToastsInCenter(): void {
+  const last = state.toasts.at(-1);
+  if (!last) return;
+  emit({ ...state, toasts: [] });
+  navigator?.({ surface: "notifications" }, last.notification);
 }
 export function dismissNotificationToast(id: string): void {
   emit({ ...state, toasts: state.toasts.filter((toast) => toast.id !== id) });
@@ -195,6 +229,7 @@ export function goToNeedsYouPane(notification: SpaceNotification, float = false)
     return;
   }
   // A card about a mail opens that mail's review or thread (operator 12/11 23:19 BKK), also one raised without a target; a page target stays.
+  // format: id-prefix
   const mail = !notification.link.target || /^(?:thread|review):/.test(notification.link.target) ? needsYouMail(notification)?.target : undefined;
   const opened = mail ? { ...notification, link: { ...notification.link, target: mail } } : notification;
   const linked = needsYouLinkedPane(notification);
@@ -228,6 +263,8 @@ export function notificationJoinUrl(notification: SpaceNotification): string | n
 }
 
 export function closeMailView(): void { emit({ ...state, mailView: null }); }
+/** «Seen it» on a Done open under its row closes it: the acked record stays in the list, so only reportView kept it shown. */
+export function closeReportView(id: string): void { if (state.reportView === id) emit({ ...state, reportView: null }); }
 
 export function openNotification(notification: SpaceNotification): void {
   // A Mail Copilot mail (new mail, a fix) shows that mail where the operator is, never the Mail pane (operator 19/11 nous_msg:8c3a737937b14ac089e5a7e6).

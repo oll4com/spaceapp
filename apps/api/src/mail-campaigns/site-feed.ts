@@ -14,7 +14,6 @@ export const MAIL_SITE_FEED_SITE = "unboxexpert.example";
 export const MAIL_UNSUBSCRIBE_ROUTE = "/api/public/mail/unsubscribe";
 export const MAIL_WEB_ROUTE = "/api/public/mail/web";
 const isSiteSender = (sender: { address: string }) => sender.address.toLowerCase().endsWith(`@${MAIL_SITE_FEED_SITE}`);
-const SITE_LIST_NAME = /^(example.invalid customers|unboxexpert)\b/i;
 export const UNSUBSCRIBE_REASONS = ["too_often", "not_relevant", "never_signed_up", "spam", "other"] as const;
 const COMMENT_MAX = 1000; // the page's textarea maxlength
 /** The /u/ page's optional reason and comment as one line for the suppression note and the feed; anything else in the body is ignored. */
@@ -56,25 +55,21 @@ export function registerMailSiteFeed(app: FastifyInstance, service: MailCampaign
     if (request.ip !== MAIL_TRACKING_RELAY_IP && request.ip !== `::ffff:${MAIL_TRACKING_RELAY_IP}`) return reply.code(403).send({ error: "Only the site's server reads this feed." });
     const given = Buffer.from(String(request.headers["x-space-site-key"] ?? ""));
     if (given.length !== key.length || !timingSafeEqual(given, key)) return reply.code(401).send({ error: "Wrong site key." });
-    // The owner whose sender writes from the site's domain (one operator per instance).
-    let owner: string | null = null;
-    for (const candidate of await repository.contactOwners()) {
-      if ((await repository.listSenders(candidate)).some(isSiteSender)) { owner = candidate; break; }
-    }
-    if (!owner) return reply.code(404).send({ error: `No sender writes from ${MAIL_SITE_FEED_SITE}.` });
-    // Scope (plan step 3): the site's senders, their campaigns and those campaigns' lists, templates and opens, plus the lists named for the
-    // site ("example.invalid customers …", "UnboxExpert …"). public-host hosts other sites, so the owner's other outreach never leaves Space.
+    // The operator's account only: any member can add a sender with the site's address, unproven (REV1127-007).
+    const owner = "user:operator";
+    if (!(await repository.listSenders(owner)).some(isSiteSender)) return reply.code(404).send({ error: `No sender writes from ${MAIL_SITE_FEED_SITE}.` });
+    // Scope (plan step 3): the site's senders, their campaigns and those campaigns' lists, templates and opens, plus the lists
+    // whose `site` is this one. public-host hosts other sites, so the owner's other outreach never leaves Space.
     const senders = (await service.senders(owner)).filter(isSiteSender);
     const campaigns = (await repository.listCampaigns(owner, {})).filter((campaign) => senders.some((sender) => sender.id === campaign.senderId));
     const campaignLists = new Set(campaigns.flatMap((campaign) => campaign.listIds));
-    const lists = (await service.lists(owner)).filter((list) => campaignLists.has(list.id) || SITE_LIST_NAME.test(list.name));
+    const lists = (await service.lists(owner)).filter((list) => campaignLists.has(list.id) || list.site === MAIL_SITE_FEED_SITE);
     const query = request.query as { listId?: unknown; offset?: unknown; html?: unknown; archive?: unknown };
     // Newsletter archive and admin preview (plan vxtgxdSGE586 step 4): mails for nobody in particular (`archiveVersion`). `archive` lists the DONE
     // campaigns whose mail needs no recipient's values (the public archive shows only these); `html` is one campaign's mail, any status (admin preview).
     if (query.archive !== undefined) {
-      const siteOwner = owner;
       const done = await Promise.all(campaigns.filter((campaign) => campaign.status === "DONE")
-        .map(async (campaign) => ({ campaign, mail: await service.archiveVersion(siteOwner, campaign) })));
+        .map(async (campaign) => ({ campaign, mail: await service.archiveVersion(owner, campaign) })));
       return { campaigns: done.flatMap(({ campaign, mail }) => mail ? [{ id: campaign.id, doneAt: campaign.updatedAt, subject: mail.subject, preheader: mail.preheader, language: mail.language }] : []) };
     }
     if (typeof query.html === "string") {

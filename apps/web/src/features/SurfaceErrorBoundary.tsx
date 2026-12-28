@@ -1,5 +1,6 @@
 import { Component, Suspense, type ReactNode } from "react";
 import { isStaleBuildLoadError } from "../entry-load-recovery.js";
+import { forgetKeptAnswers } from "./copilot-kit/kept-answers.js";
 import { reloadAfterLocalCliDraftsSaved } from "./terminal-pane/local-cli-draft.js";
 
 /** Contain a page/dock failure without unmounting sibling pane runtimes. */
@@ -10,6 +11,8 @@ export class SurfaceErrorBoundary extends Component<{
   state: { error: unknown; failed: boolean } = { error: null, failed: false };
 
   componentDidCatch(error: unknown) {
+    // A kept answer of an older shape may be what broke the view: "Try again" then waits for a fresh read.
+    void forgetKeptAnswers();
     // One reporter handles both React boundaries and uncaught errors; no second SDK listener.
     window.dispatchEvent(new CustomEvent("space:surface-error", { detail: error }));
   }

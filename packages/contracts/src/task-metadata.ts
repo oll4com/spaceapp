@@ -12,6 +12,10 @@ export const taskTopicSchema = z.object({
   hasImages: z.boolean().optional(),
   /** Nous sent the prompt this line names. */
   fromNous: z.boolean().optional(),
+  /** A copilot, not Nous, sent it (operator 19/12: its own icon, its panes red). */
+  fromCopilot: z.enum(["ENGINEER_COPILOT"]).optional(),
+  /** Operator 19/12: every line shows who sent it; the operator typed it, or a Task or agent had Space type it. */
+  sentBy: z.enum(["OPERATOR", "AGENT"]).optional(),
 });
 export type TaskTopic = z.infer<typeof taskTopicSchema>;
 export const taskTopicsMax = 12;

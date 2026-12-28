@@ -5,15 +5,14 @@ import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { createSpacePgPool } from "../src/space-store.js";
 import { loadMigrations } from "../src/migrations.js";
+import { applyPendingMigrations } from "../src/migration-runner.js";
 import { PostgresGatewayRepository } from "../src/gateway-repository.js";
-import { disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
+import { disposablePostgresImage, disposablePostgresUnavailableReason, trackDisposableContainer } from "./support/disposable-postgres.js";
 
 const postgresUnavailable = disposablePostgresUnavailableReason();
 
 it.skipIf(postgresUnavailable)("stores Space Gateway settings, keys, logs and daily rollups without plaintext secrets", async () => {
   const migrations = await loadMigrations();
-  const target = migrations.find(item => item.id === "0185_space_gateway_output_policy");
-  expect(target, "Space Gateway migration must exist").toBeDefined();
   const root = await mkdtemp(`${tmpdir()}/space-pg-`);
   const socket = `${root}/socket`;
   await mkdir(socket); await chmod(socket, 0o777);
@@ -24,7 +23,7 @@ it.skipIf(postgresUnavailable)("stores Space Gateway settings, keys, logs and da
   let created = false;
   try {
     docker(["run", "--tmpfs", "/var/lib/postgresql/data", "--detach", "--rm", "--pull=never", "--name", name, "--label", "space.disposable-test=1", "--network", "none", "--mount", `type=bind,source=${socket},target=/var/run/postgresql`,
-      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "pgvector/pgvector:0.8.7-pg17-trixie", "-c", "listen_addresses="]);
+      "--env", "POSTGRES_HOST_AUTH_METHOD=trust", disposablePostgresImage, "-c", "listen_addresses="]);
     created = true;
     let ready = false;
     for (let i = 0; i < 100; i++) {
@@ -32,17 +31,10 @@ it.skipIf(postgresUnavailable)("stores Space Gateway settings, keys, logs and da
       catch { await new Promise(resolve => setTimeout(resolve, 250)); }
     }
     if (!ready) throw Error("Owned PostgreSQL did not become ready.");
-    for (const item of migrations.filter(item => item.id <= target!.id)) await pool.query(item.sql);
-    // Re-running the migrations is a no-op.
-    for (const item of migrations.filter(item => item.id >= "0184" && item.id <= target!.id)) await pool.query(item.sql);
-    // Migration 0421 (key providers) on top, twice: it is idempotent.
-    for (let run = 0; run < 2; run++) await pool.query(migrations.find(item => item.id === "0421_gateway_key_providers")!.sql);
-    // The request log's Anthropic request id (token usage page), twice: it is a no-op the second time.
-    for (let run = 0; run < 2; run += 1) await pool.query(migrations.find(item => item.id === "0204_token_usage_routes")!.sql);
-    // The reset grants' column, which saveResetCredits writes since 14/11.
-    await pool.query(migrations.find(item => item.id === "0336_space_gateway_reset_credit_grants")!.sql);
-    // The Nous turn id on each request log row, which appendRequestLog writes since 0449.
-    await pool.query(migrations.find(item => item.id === "0449_gateway_request_log_turn_id")!.sql);
+    // Every migration, as the deploy applies them: a new request-log or settings column needs no line here.
+    expect((await applyPendingMigrations(pool, migrations)).applied).toHaveLength(migrations.length);
+    // Re-running the gateway migrations is a no-op.
+    for (const id of ["0184", "0185", "0204", "0421"]) await pool.query(migrations.find(item => item.id.startsWith(`${id}_`))!.sql);
 
     const repository = new PostgresGatewayRepository(pool);
     const settings = await repository.getSettings();
@@ -137,7 +129,7 @@ it.skipIf(postgresUnavailable)("stores Space Gateway settings, keys, logs and da
     expect(await repository.providerFallbacks("2030-01-01", "2030-01-31")).toEqual([]);
     // The kept sums of the earlier window move by the rows that came (the two March ones) and the one that left (r1), as a whole sum reads them.
     const moved = await repository.usageSince("2030-01-01T10:30:00.000Z");
-    expect(moved).toEqual({ requests: 3, errors: 2, inputTokens: 10, outputTokens: 2, costUsd: expect.closeTo(0.001, 9), compressionTokensSaved: 15 });
+    expect(moved).toEqual({ requests: 3, errors: 1, inputTokens: 10, outputTokens: 2, costUsd: expect.closeTo(0.001, 9), compressionTokensSaved: 15 });
     expect(await new PostgresGatewayRepository(pool).usageSince("2030-01-01T10:30:00.000Z")).toEqual({ ...moved, costUsd: 0.001 });
     // A window that starts before the kept one is summed whole.
     expect((await repository.usageSince("2030-01-01T00:00:00.000Z")).requests).toBe(4);

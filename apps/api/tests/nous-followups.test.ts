@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousFollowups, datedHolds, noteCore, ticketMergedOnMain } from "../src/nous/followups.js";
 
 // Nous's follow-ups (plan clipboard:8s0ZNiO3q5ZT S3).
@@ -21,21 +22,22 @@ describe("Nous's follow-ups", () => {
   // 21/11 REVIEW: the same wait set again with no `replaces` (an id-less one) is the open follow-up, not a second one.
   it("refuses an id-less wait that only moves dates of an open one, and accepts a reworded wait", async () => {
     const f = fixture();
-    const first = await f.followups.run(owner, { op: "add", note: "Utilization item waits for the operator's reply, until 2026-11-22 09:00.", at: "2026-10-18T02:00:00.000Z" }, null);
+    const first = await f.followups.run(owner, { op: "add", note: "Utilization item waits for the operator's reply, until 2026-11-22 09:00.", at: "2026-10-18T02:00:00.000Z", waitsOn: "OPERATOR", about: "UTILIZATION" }, null);
     const id = /\[(nous_followup:[^\]]+)\]/.exec(first.result)![1]!;
-    const dup = await f.followups.run(owner, { op: "add", note: "Re-checked 14:00 UTC: still waiting. Utilization item waits for the operator's reply, until 23/11 10:00.", at: "2026-10-19T02:00:00.000Z" }, null);
+    const dup = await f.followups.run(owner, { op: "add", note: "Re-checked 14:00 UTC: still waiting on the operator.", at: "2026-10-19T02:00:00.000Z", waitsOn: "OPERATOR", about: "UTILIZATION" }, null);
+    expect(await f.followups.run(owner, { op: "add", note: "Utilization item waits for the operator's reply, until 23/11 10:00.", at: "2026-10-19T02:00:00.000Z" }, null)).toMatchObject({ ok: false, refused: true });
     expect(dup).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(new RegExp(`^no change, keep ${id}: `)) });
     expect((await f.repository.list(owner, 0)).filter((item) => item.status === "OPEN")).toHaveLength(1);
     const other = await f.followups.run(owner, { op: "add", note: "Utilization item: the operator replied, apply the answer.", at: "2026-10-19T02:00:00.000Z" }, null);
     expect(other.ok).toBe(true);
   });
   // 17/11 REVIEW (16/11: nous_msg:b3744e80's follow-up rewritten ×22, the Utilization one ~15 times, all waiting on the operator's low mode until 09:07 BKK).
-  it("keeps the open follow-up when a replacement only moves its dates or adds Re-checked words, and names what dated waits hold", async () => {
+  it("keeps the open follow-up when a replacement only moves its dates and names what dated waits hold", async () => {
     const f = fixture();
     const note = "Resume nous_msg:b3744e80aa once the operator's low mode ends 2026-11-17 09:07 BKK.";
     const first = await f.followups.run(owner, { op: "add", note, at: "2026-10-18T02:07:00.000Z" }, null);
     const id = /\[(nous_followup:[^\]]+)\]/.exec(first.result)![1]!;
-    const again = await f.followups.run(owner, { op: "add", note: `Re-checked 14:26 UTC: still low. Resume nous_msg:b3744e80aa once the operator's low mode ends 18/10 09:07 BKK.`,
+    const again = await f.followups.run(owner, { op: "add", note: `Resume nous_msg:b3744e80aa once the operator's low mode ends 18/10 09:07 BKK.`,
       at: "2026-10-18T03:00:00.000Z", replaces: id } as never, null);
     expect(again).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(new RegExp(`^no change, keep ${id}: `)) });
     expect((await f.repository.get(owner, id))!.status).toBe("OPEN");
@@ -43,22 +45,22 @@ describe("Nous's follow-ups", () => {
     const changed = await f.followups.run(owner, { op: "add", note: "Resume nous_msg:b3744e80aa: the operator lifted low mode, send its next step to Cody.", inMinutes: 5, replaces: id } as never, null);
     expect(changed.ok).toBe(true);
     expect((await f.repository.get(owner, id))!.status).toBe("CANCELLED");
-    expect(noteCore("Check clipboard:abcdefgh on Monday 17 Nov at 09:00")).toBe(noteCore("Check clipboard:abcdefgh on Tuesday 18 Nov at 10:30"));
+    expect(noteCore("Check clipboard:abcdefgh on 2026-11-17 at 09:00")).toBe(noteCore("Check clipboard:abcdefgh on 18/11 at 10:30"));
 
     const at = Date.parse("2026-10-17T13:00:00.000Z");
-    const row = (note: string, dueAt: string, status = "OPEN") => ({ id: `nous_followup:${note.length}x${dueAt.slice(11, 13)}`, ownerUserId: owner, note, status, trigger: { kind: "TIME", dueAt },
-      createdAt: "2026-10-17T12:00:00.000Z", closedAt: null, outcome: null }) as never;
+    const row = (note: string, dueAt: string, status = "OPEN", facts: object = {}) => ({ id: `nous_followup:${note.length}x${dueAt.slice(11, 13)}`, ownerUserId: owner, note, status, trigger: { kind: "TIME", dueAt },
+      createdAt: "2026-10-17T12:00:00.000Z", closedAt: null, outcome: null, facts }) as never;
     expect([...datedHolds([
-      row("Utilization low; plan clipboard:pZwo1234567 waits too (wait reason: the operator's low mode until 09:07)", "2026-10-18T02:07:00.000Z"),
-      row("Request nous_msg:f46457b8xyz (wait reason: its deadline is 2026-10-20)", "2026-10-20T00:00:00.000Z"),
+      row("Utilization low; plan clipboard:pZwo1234567 waits too (wait reason: the operator's low mode until 09:07)", "2026-10-18T02:07:00.000Z", "OPEN", { waitsOn: "OPERATOR", about: "UTILIZATION" }),
+      row("Request nous_msg:f46457b8xyz (wait reason: its deadline is 2026-10-20)", "2026-10-20T00:00:00.000Z", "OPEN", { waitsOn: "TIME" }),
       // Past due, closed, or held by no operator order or date: the push lines still carry them.
       // 22/11: a date, "operator" or "approve" in the note's text, or a bare date as the reason, is no wait (the overnight 21-22/11 silences).
       row("Request nous_msg:plaindt1 waits on 2026-10-20", "2026-10-20T00:00:00.000Z"),
       row("Utilization 13%: re-check 2026-10-18 03:00, nous_msg:opword01 waits on the operator pairing card", "2026-10-18T03:00:00.000Z"),
-      row("Check Gmail for approve/reject mail on nous_msg:tparty01 (wait reason: Night: no runnable work; moderation is a third party wait.)", "2026-10-18T01:40:00.000Z"),
+      row("Check Gmail for approve/reject mail on nous_msg:tparty01 (wait reason: Night: no runnable work; moderation is a third party wait.)", "2026-10-18T01:40:00.000Z", "OPEN", { waitsOn: "THIRD_PARTY" }),
       row("Request nous_msg:bareday1 (wait reason: 2026-10-18 09:00)", "2026-10-18T09:00:00.000Z"),
-      row("Request nous_msg:pastdue1 waits on the operator", "2026-10-17T12:00:00.000Z"),
-      row("Request nous_msg:closed01 waits on the operator", "2026-10-18T00:00:00.000Z", "FIRED"),
+      row("Request nous_msg:pastdue1 waits on the operator", "2026-10-17T12:00:00.000Z", "OPEN", { waitsOn: "OPERATOR" }),
+      row("Request nous_msg:closed01 waits on the operator", "2026-10-18T00:00:00.000Z", "FIRED", { waitsOn: "OPERATOR" }),
       row("Request nous_msg:vague001 after Cody resumes", "2026-10-18T00:00:00.000Z")], at)].sort())
       .toEqual(["clipboard:pZwo1234", "nous_msg:f46457b8", "utilization"]);
     // Step log 30/11: a request handed to a pane (or waiting on a ticket) is held while that follow-up is open, named whole or by short id; a fired one holds nothing, and never utilization.
@@ -90,6 +92,23 @@ describe("Nous's follow-ups", () => {
     expect((await f.followups.run("user:someone", { op: "list" }, null)).result).toBe("No follow-ups.");
   });
 
+  it("18/12 0.7.4: a fired follow-up naming work holds its turn until an act names that work; one naming none is a plain line", async () => {
+    const f = fixture();
+    await f.followups.run(owner, { op: "add", note: "Check engproj:pn8mB1u2dj6n; if ready, ask ONE RELEASE_APPROVE", inMinutes: 10 }, null);
+    await f.followups.run(owner, { op: "add", note: "Look at the deploy", inMinutes: 10 }, null);
+    f.advance(11 * 60_000);
+    expect(await f.followups.tick()).toBe(2);
+    const calls = f.notice.mock.calls as unknown as Array<[string, string, string, unknown, unknown, NousTurnItem[] | undefined]>;
+    const [named, plain] = [calls.find((call) => call[2].includes("engproj")), calls.find((call) => call[2].includes("deploy"))];
+    // A note naming no work is still an item, but words in the turn settle it (no `always`).
+    expect(plain?.[5]).toEqual([{ key: plain![1], kind: "WAIT", line: plain![2], refs: [plain![1].slice("followup:".length)], onLeft: expect.any(Function) }]);
+    const [item] = named![5]!;
+    expect(item).toMatchObject({ key: named![1], kind: "WAIT", always: true, refs: [named![1].slice("followup:".length), "engproj:pn8mB1u2dj6n"] });
+    const act = (name: string, args: Record<string, unknown>) => ({ name, args, ok: true, subjects: [] });
+    expect(itemActed(item!, [act("space_send_to_pane", { room: "Alex", panes: ["Nik"], text: "save to memory" })])).toBe(false);
+    expect(itemActed(item!, [act("space_notify_operator", { title: "Nous app 0.7.4 (engproj:pn8mB1u2dj6n): να μπει στα Updates;" })])).toBe(true);
+  });
+
   it("fires when the time comes, a ticket ends or a pane finishes, closes only once the turn that saw it completed, and never after a cancel", async () => {
     const f = fixture();
     await f.followups.run(owner, { op: "add", note: "Look at the deploy", inMinutes: 10 }, null);
@@ -113,7 +132,7 @@ describe("Nous's follow-ups", () => {
 
     // The created time comes from the repository's own clock, so only the part after it is compared.
     const calls = f.notice.mock.calls as unknown as Array<[string, string, string, () => Promise<void>]>;
-    expect(calls.map((call) => call[2].replace(/^Follow-up you set \S+ /, ""))).toEqual([
+    expect(calls.map((call) => call[2].replace(/^Follow-up you set \S+ | \(Checked and nothing left to do: .*$/g, ""))).toEqual([
       "(time came): Look at the deploy", "(ticket q-20261017-124931-f2cc DEPLOYED): Merge dev into S3", "(Andy finished): Read Andy"
     ]);
     expect(calls[0]![1]).toMatch(/^followup:nous_followup:/);
@@ -241,13 +260,27 @@ describe("Nous's follow-ups", () => {
     expect((await open())[0]!.trigger).toEqual({ kind: "TIME", dueAt: "2026-10-17T13:25:00.000Z" });
   });
 
+  it("22/12 (plan y53qIzTT8fWv step 4): a wait set in the turn that shows a fired follow-up is its own, not closed with the fired one", async () => {
+    for (const pane of [null, { paneId: "pane:cody0001", paneLabel: "Cody" }]) {
+      const f = fixture();
+      const when = (minutes: number) => pane ? {} : { inMinutes: minutes };
+      await f.followups.run(owner, { op: "add", note: "Check nous_msg:a5a9be6446624ad195e9879c", ...when(5) }, pane);
+      f.advance(6 * 60_000);
+      if (pane) await f.followups.paneFinished(pane.paneId); else await f.followups.tick();
+      expect((await f.followups.run(owner, { op: "add", note: "Step 2 of nous_msg:a5a9be6446624ad195e9879c was sent: verify it", ...when(60) }, pane)).display).toMatch(/^Set a follow-up/);
+      await (f.notice.mock.calls[0] as unknown as [string, string, string, () => Promise<void>])[3]();
+      expect((await f.repository.list(owner, 9)).map((item) => [item.status, item.note])).toEqual([
+        ["OPEN", "Step 2 of nous_msg:a5a9be6446624ad195e9879c was sent: verify it"], ["FIRED", "Check nous_msg:a5a9be6446624ad195e9879c"]]);
+    }
+  });
+
   it("9/11 REVIEW: a fired line says which room its panes are in now, so a deleted room's name in the note is not called again", async () => {
     const repository = new InMemoryNousFollowupsRepository();
     const notice = vi.fn<(owner: string, key: string, line: string) => Promise<void>>(async () => {});
     const followups = createNousFollowups({ repository, notice, paneWhere: async (paneId) => paneId === "pane:andy0001" ? "Andy (pane:andy0001) in room Cleo (room:cleo0001)" : null });
     await followups.run(owner, { op: "add", note: "Read Andy's report in Bruno", pane: "Andy" }, { paneId: "pane:andy0001", paneLabel: "Andy" });
     await followups.paneFinished("pane:andy0001");
-    expect(notice.mock.calls[0]![2]).toMatch(/: Read Andy's report in Bruno \(now: Andy \(pane:andy0001\) in room Cleo \(room:cleo0001\)\)$/);
+    expect(notice.mock.calls[0]![2]).toMatch(/: Read Andy's report in Bruno \(now: Andy \(pane:andy0001\) in room Cleo \(room:cleo0001\)\) \(Checked and nothing left to do: /);
   });
 
   it("ends a pane's follow-up as cancelled when the pane closes before it finished, and keeps it while the pane cannot be read (queue item 14)", async () => {
@@ -273,7 +306,7 @@ describe("Nous's follow-ups", () => {
     const notice = vi.fn<(owner: string, key: string, line: string, onDone?: () => Promise<void>) => Promise<void>>(async () => {});
     let hugoOpen = true;
     const followups = createNousFollowups({ repository, notice, now: () => clock, paneOpen: async () => hugoOpen });
-    expect((await followups.run(owner, { op: "add", note: "Post-boot checks after the reboot: services up, plan pZwo step 7", pane: "Hugo" }, { paneId: "pane:hugo0001", paneLabel: "Hugo" })).result)
+    expect((await followups.run(owner, { op: "add", note: "Post-boot checks after the reboot: services up, plan pZwo step 7", pane: "Hugo", afterReboot: true }, { paneId: "pane:hugo0001", paneLabel: "Hugo" })).result)
       .toContain("the server arms this check itself 10 min later");
     hugoOpen = false; // the reboot closes the worker's pane
     expect(await followups.tick()).toBe(0);
@@ -343,22 +376,22 @@ describe("Nous's follow-ups", () => {
     expect(await f.followups.run(owner, { op: "cancel", followup: first.id }, null)).toMatchObject({ ok: true, result: expect.stringContaining("Already cancelled") });
   });
 
-  it("15/11 REVIEW (51563d56 → e77e225f): a note held only by a reason naming no hold waits once; re-armed after it fired, it runs now", async () => {
+  it("15/11 REVIEW (51563d56 → e77e225f): a note held only by a reason with no declared hold waits once; re-armed after it fired, it runs now", async () => {
     const f = fixture();
     const note = "Check the stale Marketing post item; else re-arm 12 h.";
-    const add = (reason: string) => f.followups.run(owner, { op: "add", note: `${note} (wait reason: ${reason})`, inMinutes: 720 }, null);
+    const add = (reason: string, waitsOn?: "OPERATOR") => f.followups.run(owner, { op: "add", note: `${note} (wait reason: ${reason})`, inMinutes: 720, ...(waitsOn ? { waitsOn } : {}) }, null);
     const first = await add("the proof needs a real post; none is known yet");
     expect(first).toMatchObject({ ok: true });
     expect(await add("the proof needs a real post; none is known yet")).toMatchObject({ ok: true });
     await f.repository.close(owner, first.result.match(/^\[(\S+)\]/)![1]!, "FIRED", "time came");
     expect(await add("still none")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Do the check in this turn") });
-    // A reason naming a real hold, or another note, still waits.
-    expect(await add("the operator's approval of the post")).toMatchObject({ ok: true });
+    // A declared hold, or another note, still waits.
+    expect(await add("the operator's approval of the post", "OPERATOR")).toMatchObject({ ok: true });
     // 2026-11-15 REVIEW 6 (A): once that fired too, the same note with the same reason is refused, whatever the reason names.
     const second = (await f.repository.list(owner, 0)).find((item) => item.status === "OPEN" && item.note.includes("operator's approval"))!;
     await f.repository.close(owner, second.id, "FIRED", "time came");
-    expect(await add("the operator's approval of the post")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("is unchanged") });
-    expect(await add("the operator's approval, asked again on 15/11")).toMatchObject({ ok: true });
+    expect(await add("the operator's approval of the post", "OPERATOR")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("is unchanged") });
+    expect(await add("the operator's approval, asked again on 15/11", "OPERATOR")).toMatchObject({ ok: true });
     expect(await f.followups.run(owner, { op: "add", note: "Another check (wait reason: still none)", inMinutes: 720 }, null)).toMatchObject({ ok: true });
   });
 });
@@ -376,5 +409,45 @@ describe("ticketMergedOnMain", () => {
       expect(await ticketMergedOnMain("q-20261113-162136-1eb2", root)).toBe(false);
       expect(await ticketMergedOnMain("q-20261105-134554-e18f", join(root, "missing"))).toBe(false);
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("A fired follow-up is a turn item (operator 19/12, APK 0.7.4)", () => {
+  it("carries a WAIT item naming its ids, which a NOTHING_NEW turn does not move and an act naming them does", async () => {
+    const { itemActed } = await import("../src/nous/turn-items.js");
+    const f = fixture();
+    await f.followups.run(owner, { op: "add", note: "If ready, ask ONE RELEASE_APPROVE for nous_msg:a5a9be6446624ad195e9879c", inMinutes: 90 }, null);
+    f.advance(91 * 60_000);
+    expect(await f.followups.tick()).toBe(1);
+    const [, key, line, , , items] = f.notice.mock.calls[0] as unknown as [string, string, string, unknown, unknown, Array<Record<string, unknown>>];
+    expect(items).toEqual([{ key, kind: "WAIT", line, refs: [key.slice("followup:".length), "nous_msg:a5a9be6446624ad195e9879c"], always: true, onLeft: expect.any(Function) }]);
+    const item = items[0] as never;
+    expect(itemActed(item, [])).toBe(false);
+    expect(itemActed(item, [{ name: "space_ask_operator", ok: true, subjects: [], args: { title: "Release Nous 0.7.4", body: "nous_msg:a5a9be64" } }])).toBe(true);
+    // Checked and no longer needed: its own cancel, which the line offers, settles it; another follow-up's does not.
+    const id = String(key).slice("followup:".length);
+    expect(line).toContain(`space_nous_followup cancel ${id}`);
+    const cancel = (followup: string) => [{ name: "space_nous_followup", ok: true, subjects: [], args: { op: "cancel", followup } }];
+    expect(itemActed(item, cancel(id))).toBe(true);
+    expect(itemActed(item, cancel("nous_followup:000000000000000000000000"))).toBe(false);
+  });
+
+  it("22/12 (all 100 given up 20-22/12 were closed FIRED): one no turn acts on stays open with why, holds nothing quiet and comes back a day later, a restart included", async () => {
+    const f = fixture();
+    const note = "Resume nous_msg:a5a9be6446624ad195e9879c (wait reason: the operator's low mode until 18:00)";
+    await f.followups.run(owner, { op: "add", note, inMinutes: 90 }, null);
+    f.advance(91 * 60_000);
+    await f.followups.tick();
+    const items = () => (f.notice.mock.calls.at(-1) as unknown as [string, string, string, unknown, unknown, NousTurnItem[]])[5];
+    await items()[0]!.onLeft!();
+    const [row] = await f.repository.list(owner, 9);
+    expect(row).toMatchObject({ status: "OPEN", note, closedAt: null, trigger: { kind: "TIME", dueAt: "2026-10-18T14:31:00.000Z" }, outcome: expect.stringContaining("no act on it after 2 reminders") });
+    expect((await f.followups.run(owner, { op: "list" }, null)).result).toMatch(/no act on it after 2 reminders: raised again 2026-10-18T14:31\)$/);
+    expect([...await f.followups.held(owner)]).toEqual([]);
+    expect(await f.followups.tick()).toBe(0);
+    f.advance(24 * 3_600_000);
+    const restarted = createNousFollowups({ repository: f.repository, notice: f.notice, ticketStatus: async () => null, now: () => Date.parse("2026-10-18T14:31:00.000Z") });
+    expect(await restarted.tick()).toBe(1);
+    expect(items()[0]!.key).toBe(`followup:${row!.id}`);
   });
 });

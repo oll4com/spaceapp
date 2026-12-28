@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type { CouncilModel, CouncilModelsResponse, CouncilRun, CouncilRunSummary, NotificationSettings } from "@space/contracts";
-import { COUNCIL_MAX_MEMBERS, COUNCIL_MAX_REVIEW_ROUNDS, COUNCIL_MAX_TOTAL_ROUNDS, notificationChannelEnabled, resolveNotificationSettings } from "@space/contracts";
+import { COUNCIL_MAX_MEMBERS, COUNCIL_MAX_REVIEW_ROUNDS, COUNCIL_MAX_TOTAL_ROUNDS, councilModelVoice, notificationChannelEnabled, resolveNotificationSettings } from "@space/contracts";
 import { api } from "../../api.js";
 import { ChatCopyButton, ChatMarkdown, safeChatUrl } from "../agent-pane/ChatMarkdown.js";
 import { notifyClipboardUpdated } from "../clipboard-dock/clipboard-events.js";
@@ -105,7 +105,7 @@ export function CouncilDock({ canRun = false }: { canRun?: boolean }) {
     <section className="dock-panel council-dock" aria-label="Council">
       <DockToolbar
         className="council-toolbar"
-        summary={run ? <>Coordinated by <strong>{nameOf(models, run.coordinatorModelId)}</strong> · {STATUS_LABELS[run.status]}</> : "Several models answer, review each other and agree on a Top 3."}
+        summary={run ? <>Coordinated by <strong>{nameOf(models, run.coordinatorModelId)}</strong> · {STATUS_LABELS[run.status]}</> : "New question"}
       >
         {run ? <DockIconButton label="New question" icon={ArrowLeft} onClick={() => { setRun(null); setError(null); void refreshList().catch(() => undefined); }} /> : null}
         <DockIconButton label="Council settings" icon={SlidersHorizontal} aria-expanded={settingsOpen} aria-controls="council-settings"
@@ -176,10 +176,10 @@ function HomeView({ catalog, runs, busy, onAsk, onOpen, onDelete }: {
   const [question, setQuestion] = useState("");
   const [coordinator, setCoordinator] = useState<string>("");
   const available = (catalog?.models ?? []).filter((model) => model.available);
-  const defaultAvailable = available.some((model) => model.id === catalog?.coordinatorDefault);
+  const defaultModel = available.find((model) => model.id === catalog?.coordinatorDefault);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (question.trim().length >= 3 && !busy) onAsk(question.trim(), coordinator || undefined);
+    if (question.trim().length >= 3 && !busy && available.length) onAsk(question.trim(), coordinator || undefined);
   };
   return (
     <>
@@ -192,18 +192,19 @@ function HomeView({ catalog, runs, busy, onAsk, onOpen, onDelete }: {
           <label className="council-select">
             <span>Coordinator</span>
             <select value={coordinator} onChange={(event) => setCoordinator(event.target.value)} disabled={!catalog}>
-              <option value="">{defaultAvailable ? `${nameOfCatalog(catalog, catalog!.coordinatorDefault)} (default)` : "Best available"}</option>
+              <option value="">{catalog && !available.length ? "No model available" : defaultModel ? `${defaultModel.displayName} (default)` : "Best available"}</option>
               {available.map((model) => <option key={model.id} value={model.id}>{model.displayName}</option>)}
             </select>
           </label>
-          <DockButton type="submit" tone="primary" icon={Send} busy={busy} disabled={busy || question.trim().length < 3 || !catalog}>Ask the council</DockButton>
+          <DockButton type="submit" tone="primary" icon={Send} busy={busy} disabled={busy || question.trim().length < 3 || !available.length}>Ask the council</DockButton>
         </div>
+        {catalog && !available.length ? <small className="council-muted">The Council needs Space Gateway, which is not running on this installation.</small> : null}
         {catalog && !catalog.webSearch ? <small className="council-muted">Web search is unavailable here; the models answer from what they know.</small> : null}
       </form>
       <div className="council-history">
         <h3>Recent questions</h3>
         {runs === null ? <DockState kind="loading" title="Loading…" /> : runs.length === 0 ? (
-          <p className="council-muted">No questions yet. The coordinator plans first and waits for your approval before any model answers.</p>
+          <p className="council-muted">No questions in your history period (Settings). The coordinator plans first and waits for your approval before any model answers.</p>
         ) : (
           <ul>
             {runs.map((item) => (
@@ -220,10 +221,6 @@ function HomeView({ catalog, runs, busy, onAsk, onOpen, onDelete }: {
       </div>
     </>
   );
-}
-
-function nameOfCatalog(catalog: CouncilModelsResponse | null, id: string) {
-  return nameOf(catalog?.models ?? [], id);
 }
 
 type Act = (work: () => Promise<{ run: CouncilRun } | void>, fallback: string) => Promise<void>;
@@ -311,7 +308,7 @@ function PlanReview({ run, models, busy, act, onCancel }: { run: CouncilRun; mod
   const [changes, setChanges] = useState("");
   const [changing, setChanging] = useState(false);
   const available = models.filter((model) => model.available);
-  const extra = available.filter((model) => !members.includes(model.id));
+  const extra = available.filter((model) => !members.some((id) => councilModelVoice(id) === councilModelVoice(model.id)));
   const providers = useMemo(() => [...new Set(members.map((id) => models.find((model) => model.id === id)?.providerId ?? id.split("/")[0]))].join(", "), [members, models]);
   const reasons = new Map(plan.members.map((member) => [member.modelId, member.reason]));
   return (

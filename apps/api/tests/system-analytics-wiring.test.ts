@@ -1,13 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Input = Record<string, unknown>;
-const { captured } = vi.hoisted(() => ({ captured: { built: [] as Array<{ name: string; input: Input }>, refreshes: 0, tokenUsage: [] as unknown[][] } }));
+const { captured } = vi.hoisted(() => ({ captured: { built: [] as Array<{ name: string; input: Input }>, tokenUsage: [] as unknown[][] } }));
 vi.mock("../src/system-analytics-service.js", async (orig) => ({ ...await orig<object>(),
   SystemAnalyticsService: class { constructor(input: Input) { captured.built.push({ name: "analytics", input }); } },
   tokenUsageSourcesFor: (...args: unknown[]) => { captured.tokenUsage.push(args); return "token-usage"; } }));
-vi.mock("../src/opencode-model-bench.js", async (orig) => ({ ...await orig<object>(),
-  OpencodeModelBenchService: class { constructor(input: Input) { captured.built.push({ name: "bench", input }); } startDailyRefresh() { captured.refreshes += 1; } },
-  openCode2Models: (stdout: string, provider: string) => [`${provider}:${stdout}`] }));
 vi.mock("../src/toolbar-system-services.js", async (orig) => ({ ...await orig<object>(),
   createCliSessionStatsProvider: (input: Input) => { captured.built.push({ name: "cliStats", input }); return input.collect; },
   createHostMemoryDetailsProvider: (input: Input) => { captured.built.push({ name: "hostMemory", input }); return "host-memory"; },
@@ -20,12 +17,12 @@ vi.mock("../src/toolbar-model-stats.js", async (orig) => ({ ...await orig<object
 const { createSystemAnalyticsServices } = await import("../src/system-analytics-wiring.js");
 const { InMemorySystemAnalyticsRepository } = await import("@space/db");
 
-afterEach(() => { captured.built = []; captured.refreshes = 0; captured.tokenUsage = []; vi.unstubAllEnvs(); });
+afterEach(() => { captured.built = []; captured.tokenUsage = []; });
 
 const session = (cliSessionId: string, runtimeId = "cli:codex") => ({ cliSessionId, paneId: "pane:a", roomId: "room:a", runtimeId, codexThreadId: null,
   modelId: "m", reasoningEffort: "high", pid: 1, status: "RUNNING", attachmentCount: 1, startedAt: "t0", detachedAt: null, endedAt: null, extra: "dropped" });
 
-function build(input: { options?: Input; config?: Input; hostHealth?: (runtimeId: string) => Promise<unknown>; publicCredentialHost?: unknown;
+function build(input: { options?: Input; config?: Input; hostHealth?: (runtimeId: string) => Promise<unknown>;
   findLatestTaskForPane?: (paneId: string) => Promise<{ title: string } | null> } = {}) {
   const calls: string[] = [];
   const gatewayRepositoryFor = () => "gateway";
@@ -39,8 +36,7 @@ function build(input: { options?: Input; config?: Input; hostHealth?: (runtimeId
       interrupt: async (sessionId: string) => { calls.push(`interrupt ${sessionId}`); return true; }
     },
     unifiedCliTaskRegistry: { findLatestTaskForPane: input.findLatestTaskForPane ?? (async () => ({ title: "Fix it" })) },
-    gatewayRepositoryFor,
-    publicCredentialHost: input.publicCredentialHost ?? null
+    gatewayRepositoryFor
   };
   return { services: createSystemAnalyticsServices(deps as never), calls, gatewayRepositoryFor };
 }
@@ -49,28 +45,20 @@ const built = (name: string) => captured.built.find((entry) => entry.name === na
 describe("system analytics wiring (ARCH-001 step 88)", () => {
   it("keeps every injected provider and builds nothing", () => {
     const options = { toolbarCliSessionStatsProvider: "stats", systemServicesProvider: "services", toolbarHostMemoryProvider: "memory",
-      toolbarCliSessionReaper: "reaper", toolbarCliSessionTerminator: "terminator", toolbarModelStatsCollector: "model", systemAnalyticsService: "analytics",
-      opencodeModelBenchService: "bench" };
+      toolbarCliSessionReaper: "reaper", toolbarCliSessionTerminator: "terminator", toolbarModelStatsCollector: "model", systemAnalyticsService: "analytics" };
     expect(build({ options }).services).toEqual(options);
     expect(captured.built).toEqual([]);
   });
 
-  it("builds the providers in order on in-memory repositories and starts the bench refresh only outside tests", () => {
+  it("builds the providers in order on in-memory repositories", () => {
     const { services, gatewayRepositoryFor } = build({ options: { opencodeStateRoot: "/state" } });
-    expect(captured.built.map((entry) => entry.name)).toEqual(["cliStats", "services", "hostMemory", "modelStats", "analytics", "bench"]);
+    expect(captured.built.map((entry) => entry.name)).toEqual(["cliStats", "services", "hostMemory", "modelStats", "analytics"]);
     expect(services).toMatchObject({ systemServicesProvider: "services", toolbarHostMemoryProvider: "host-memory", toolbarModelStatsCollector: "model-stats" });
     expect(built("modelStats")).toEqual({ store: { kind: "memory-store" } });
     const analytics = built("analytics");
     expect(analytics.repository).toBeInstanceOf(InMemorySystemAnalyticsRepository);
     expect(analytics).toMatchObject({ store: { kind: "memory-store" }, stateRoot: "/state", codexHome: "/var/lib/spaceapp-user/.codex", tokenUsage: "token-usage" });
     expect(captured.tokenUsage).toEqual([[gatewayRepositoryFor, true]]);
-    expect(built("bench").repository).toBeInstanceOf(InMemorySystemAnalyticsRepository);
-    expect(built("bench").execVerbose).toBeUndefined();
-    expect(captured.refreshes).toBe(0);
-    captured.built = [];
-    vi.stubEnv("NODE_ENV", "production"); vi.stubEnv("VITEST", "false");
-    build();
-    expect(captured.refreshes).toBe(1);
   });
 
   it("collects CLI session stats from the enabled hosts and fails only when every host fails", async () => {
@@ -99,12 +87,5 @@ describe("system analytics wiring (ARCH-001 step 88)", () => {
     captured.built = [];
     build({ findLatestTaskForPane: async () => { throw new Error("gone"); } });
     await expect((built("hostMemory").resolveSessionTitle as (paneId: string) => Promise<string | null>)("pane:a")).resolves.toBeNull();
-  });
-
-  it("asks the CLI container for OpenCode models on a public install and reads none when it fails", async () => {
-    build({ publicCredentialHost: { openCodeModels: async (provider: string) => (provider === "bad" ? Promise.reject(new Error("x")) : "out") } });
-    const execVerbose = built("bench").execVerbose as (provider: string) => Promise<string[]>;
-    await expect(execVerbose("opencode")).resolves.toEqual(["opencode:out"]);
-    await expect(execVerbose("bad")).resolves.toEqual([]);
   });
 });

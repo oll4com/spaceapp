@@ -228,8 +228,8 @@ export interface JobApplyRepository {
   upsertProfile(owner: string, patch: JobApplyProfilePatch): Promise<JobApplyProfileRecord>;
   /** Adds a JobApplyTargetMiss code to the day's list (once). */
   addTargetMiss(owner: string, day: string, code: string): Promise<void>;
-  listApplications(owner: string, filter: { status?: string; /** No limit: every application. */ limit?: number }): Promise<JobApplicationRecord[]>;
-  /** Moves whenever an application of the owner is added, removed or written (every write sets updated_at): a poll compares it instead of reading them all. */
+  listApplications(owner: string, filter: { status?: string; /** No limit: every application. */ limit?: number; /** Only those written since. */ since?: string }): Promise<JobApplicationRecord[]>;
+  /** `count:sum`; moves whenever an application of the owner is added, removed or written (every write sets updated_at): a poll compares it instead of reading them all. */
   applicationsVersion(owner: string): Promise<string>;
   getApplication(owner: string, id: string): Promise<JobApplicationRecord | null>;
   getApplicationByUrl(owner: string, url: string): Promise<JobApplicationRecord | null>;
@@ -239,6 +239,8 @@ export interface JobApplyRepository {
   deleteQueuedApplication(owner: string, id: string): Promise<boolean>;
   /** Applications of one site that reached `statuses` since `sinceIso` (daily pacing caps). */
   countApplications(owner: string, ats: string, statuses: string[], sinceIso: string): Promise<number>;
+  /** When the newest application of one site reached `statuses` (submission spacing); null without one. */
+  latestApplicationAt(owner: string, ats: string, statuses: string[]): Promise<string | null>;
   /** QUEUED rows in queue order (then creation order); `paneId` narrows to one pane's rows plus unassigned ones. */
   listQueue(owner: string, paneId: string | null): Promise<JobApplicationRecord[]>;
   /** Starts counting again when the campaign start is still `expected` (compare-and-set); null when it moved meanwhile. */
@@ -267,12 +269,16 @@ export interface JobApplyRepository {
 
   createEvent(input: JobApplyEventCreateRecord): Promise<JobApplyEventRecord>;
   listEvents(owner: string, filter: JobApplyEventFilter): Promise<JobApplyEventRecord[]>;
+  /** QUESTION/REVIEW_REQUESTED events (of `paneId`, or every pane) with no ANSWERED/REVIEW_DECIDED of their id from any pane and no posting in `closedStatuses`, newest first. */
+  listPendingAsks(owner: string, paneId: string | null, closedStatuses: string[]): Promise<JobApplyEventRecord[]>;
 
   getActiveRun(paneId: string): Promise<JobApplyRunRecord | null>;
   getRun(owner: string, id: string): Promise<JobApplyRunRecord | null>;
   createRun(input: { ownerUserId: string; paneId: string; status: string }): Promise<JobApplyRunRecord>;
   updateRun(owner: string, id: string, patch: JobApplyRunPatch): Promise<JobApplyRunRecord | null>;
   listRuns(owner: string, paneId: string, limit: number): Promise<JobApplyRunRecord[]>;
+  /** Runs of the pane still open or stopped since `since` (the header's last-24h totals). */
+  listRunsSince(paneId: string, since: string): Promise<JobApplyRunRecord[]>;
   dispose(): Promise<void>;
 }
 
@@ -384,10 +390,10 @@ export class PostgresJobApplyRepository implements JobApplyRepository {
     await this.pool.query(`UPDATE job_apply_profiles SET target_misses = jsonb_set(target_misses, ARRAY[$2], COALESCE(target_misses->$2, '[]'::jsonb) || to_jsonb($3::text))
       WHERE owner_user_id=$1 AND NOT COALESCE(target_misses->$2, '[]'::jsonb) ? $3`, [owner, day, code]);
   }
-  async listApplications(owner: string, filter: { status?: string; /** No limit: every application. */ limit?: number }) {
+  async listApplications(owner: string, filter: { status?: string; /** No limit: every application. */ limit?: number; since?: string }) {
     const rows = filter.status
-      ? (await this.pool.query<Record<string, unknown>>(`SELECT ${applicationColumns} FROM job_applications WHERE owner_user_id=$1 AND status=$2 ORDER BY updated_at DESC LIMIT $3`, [owner, filter.status, filter.limit ?? null])).rows
-      : (await this.pool.query<Record<string, unknown>>(`SELECT ${applicationColumns} FROM job_applications WHERE owner_user_id=$1 ORDER BY updated_at DESC LIMIT $2`, [owner, filter.limit ?? null])).rows;
+      ? (await this.pool.query<Record<string, unknown>>(`SELECT ${applicationColumns} FROM job_applications WHERE owner_user_id=$1 AND status=$2 AND updated_at >= COALESCE($4::timestamptz, '-infinity') ORDER BY updated_at DESC LIMIT $3`, [owner, filter.status, filter.limit ?? null, filter.since ?? null])).rows
+      : (await this.pool.query<Record<string, unknown>>(`SELECT ${applicationColumns} FROM job_applications WHERE owner_user_id=$1 AND updated_at >= COALESCE($3::timestamptz, '-infinity') ORDER BY updated_at DESC LIMIT $2`, [owner, filter.limit ?? null, filter.since ?? null])).rows;
     return rows.map(applicationRecord);
   }
   async applicationsVersion(owner: string) {
@@ -438,6 +444,11 @@ export class PostgresJobApplyRepository implements JobApplyRepository {
     const row = (await this.pool.query<{ count: string }>(`SELECT count(*)::text AS count FROM job_applications
       WHERE owner_user_id=$1 AND ats=$2 AND status = ANY($3::text[]) AND COALESCE(applied_at, updated_at) >= $4`, [owner, ats, statuses, sinceIso])).rows[0];
     return Number.parseInt(row?.count ?? "0", 10);
+  }
+  async latestApplicationAt(owner: string, ats: string, statuses: string[]) {
+    const row = (await this.pool.query<{ at: unknown }>(`SELECT max(COALESCE(applied_at, updated_at)) AS at FROM job_applications
+      WHERE owner_user_id=$1 AND ats=$2 AND status = ANY($3::text[])`, [owner, ats, statuses])).rows[0];
+    return iso(row?.at);
   }
   async listQueue(owner: string, paneId: string | null) {
     // A posting whose pane was closed or deleted belongs to no pane, so another Job Copilot pane can start it.
@@ -596,6 +607,18 @@ export class PostgresJobApplyRepository implements JobApplyRepository {
       ORDER BY created_at DESC, id DESC LIMIT $6`, [owner, filter.applicationId ?? null, filter.runId ?? null, filter.paneId ?? null, filter.since ?? null, filter.limit ?? null, filter.types?.length ? filter.types : null])).rows;
     return rows.map(eventRecord);
   }
+  async listPendingAsks(owner: string, paneId: string | null, closedStatuses: string[]) {
+    // One query instead of every ask, every answer and one application read per ask on each 8 s poll.
+    const rows = (await this.pool.query<Record<string, unknown>>(`WITH settled AS (
+        SELECT payload->>'questionId' AS id FROM job_apply_events WHERE owner_user_id=$1 AND type='ANSWERED' AND jsonb_typeof(payload->'questionId')='string'
+        UNION ALL SELECT payload->>'reviewId' FROM job_apply_events WHERE owner_user_id=$1 AND type='REVIEW_DECIDED' AND jsonb_typeof(payload->'reviewId')='string')
+      SELECT ${eventColumns} FROM job_apply_events e
+      WHERE e.owner_user_id=$1 AND ($2::text IS NULL OR e.pane_id=$2) AND e.type IN ('QUESTION','REVIEW_REQUESTED')
+        AND NOT EXISTS (SELECT 1 FROM settled s WHERE s.id = CASE e.type WHEN 'QUESTION' THEN e.payload->>'questionId' ELSE e.payload->>'reviewId' END)
+        AND NOT EXISTS (SELECT 1 FROM job_applications a WHERE a.owner_user_id=$1 AND a.id=e.application_id AND a.status = ANY($3::text[]))
+      ORDER BY e.created_at DESC, e.id DESC`, [owner, paneId, closedStatuses])).rows;
+    return rows.map(eventRecord);
+  }
 
   async getActiveRun(paneId: string) {
     const row = (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM job_apply_runs WHERE pane_id=$1 AND status IN ('RUNNING','PAUSED') ORDER BY created_at DESC LIMIT 1`, [paneId])).rows[0];
@@ -635,6 +658,9 @@ export class PostgresJobApplyRepository implements JobApplyRepository {
   async listRuns(owner: string, paneId: string, limit: number) {
     const rows = (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM job_apply_runs WHERE owner_user_id=$1 AND pane_id=$2 ORDER BY created_at DESC LIMIT $3`, [owner, paneId, limit])).rows;
     return rows.map(runRecord);
+  }
+  async listRunsSince(paneId: string, since: string) {
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${runColumns} FROM job_apply_runs WHERE pane_id=$1 AND (stopped_at IS NULL OR stopped_at >= $2)`, [paneId, since])).rows.map(runRecord);
   }
   async dispose() { await (this.pool as PgPoolLike & { end?: () => Promise<void> }).end?.(); }
 }

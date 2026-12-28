@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import process from "node:process";
@@ -13,6 +13,31 @@ import { UNIVERSAL_INSTALL_COMMAND } from "./package-info.mjs";
 
 const DOCKER_TERMS_URL = "https://www.docker.com/legal/docker-subscription-service-agreement/";
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1_000;
+// A stopped Docker Desktop engine makes `docker info` hang forever (17 min in silence on a Windows VM without Hyper-V).
+export const DOCKER_PROBE_TIMEOUT_MS = 15_000;
+const DOCKER_POLL_MS = 2_000;
+const DESKTOP_WAIT_MS = 10 * 60_000;
+export const DOCKER_CANNOT_START_DOCS_URL = "https://spaceapp.dev/docs/docker-cannot-start/";
+// Docker also prints generic WSL lines ("virtualization is not enabled", "Failed to detect nested virtualization support") after its hypervisor diagnosis; only the diagnosis fields name the cause.
+// Docker Desktop's own words for an engine that cannot start; the most recent match in its host logs names the cause.
+const DOCKER_ENGINE_CAUSES = Object.freeze([
+  {
+    pattern: /hypervisor is disabled|hypervisorLaunchType:off(?=[^\n]*virtualizationFirmwareEnabled:true)/i,
+    cause: "the Windows hypervisor is turned off at startup",
+    next: "In an administrator PowerShell run \"bcdedit /set hypervisorlaunchtype auto\", then restart Windows. " +
+      "If this Windows is a virtual machine, enable nested virtualization on its host first, or Windows may not boot."
+  },
+  {
+    pattern: /virtuali[sz]ation support (?:was not|wasn't|not) detected|virtualizationFirmwareEnabled:false/i,
+    cause: "hardware virtualization is not available: it is off in the BIOS/UEFI, or this is a virtual machine whose host does not pass it through (nested virtualization)",
+    next: "Turn on Intel VT-x or AMD-V (SVM) in the BIOS/UEFI, or enable nested virtualization for this VM on its host, then restart."
+  },
+  {
+    pattern: /WSL ?2? (?:is )?not installed|Subsystem for Linux (?:\(WSL\) )?is not installed|WSL needs updating|wsl --update/i,
+    cause: "WSL2 is missing or out of date",
+    next: "In an administrator PowerShell run \"wsl --install\" (or \"wsl --update\"), then restart Windows."
+  }
+]);
 const WINDOWS_DOCKER_DOWNLOADS = Object.freeze({
   x64: "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe",
   arm64: "https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe"
@@ -37,15 +62,19 @@ const WINDOWS_DOCKER_WINGET_ARGS = Object.freeze([
   "--disable-interactivity"
 ]);
 
+const WINDOWS_UAC_CANCELLED = 1223;
+// ERROR_SUCCESS_REBOOT_REQUIRED: nothing is installed yet, so a script must not read exit 0.
+const WINDOWS_RESTART_REQUIRED = 3010;
+
 export function windowsPowerShellArgs(operation) {
   const scripts = {
     "install-wsl": [
       "$ErrorActionPreference = 'Stop'; try {",
-      "$process = Start-Process -FilePath 'wsl.exe'",
-      "-ArgumentList @('--install','--no-distribution')",
-      "-Verb RunAs -Wait -PassThru",
-      "; exit $process.ExitCode",
-      "} catch { exit 1 }"
+      "$info = New-Object Diagnostics.ProcessStartInfo 'wsl.exe','--install --no-distribution';",
+      "$info.Verb = 'runas'; $info.UseShellExecute = $true;",
+      "$process = [Diagnostics.Process]::Start($info); $process.WaitForExit(); exit $process.ExitCode",
+      // ERROR_CANCELLED (1223): the UAC prompt was declined or timed out; Start-Process in Windows PowerShell 5.1 drops this code.
+      "} catch { $e = $_.Exception; while ($e) { if ($e.NativeErrorCode -eq 1223) { exit 1223 }; $e = $e.InnerException }; exit 1 }"
     ].join(" "),
     "windows-restart-pending": [
       "$pending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')",
@@ -61,6 +90,13 @@ export function windowsPowerShellArgs(operation) {
       "$command = 'cmd.exe /d /k call \"' + $path + '\"'",
       "New-ItemProperty -Path $runOnce -Name 'SpaceAppResumeInstall' -Value $command -PropertyType String -Force | Out-Null"
     ].join("; "),
+    // Exit 0 only when a value was left: Windows deletes a RunOnce value before running it, so a run started by it finds none.
+    "unregister-spaceapp-resume": [
+      "$runOnce = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce'",
+      "if ($null -eq (Get-ItemProperty -Path $runOnce -Name 'SpaceAppResumeInstall' -ErrorAction SilentlyContinue)) { exit 1 }",
+      "Remove-ItemProperty -Path $runOnce -Name 'SpaceAppResumeInstall' -ErrorAction Stop"
+    ].join("; "),
+    "spaceapp-resume-scheduled": "if ($null -eq (Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name 'SpaceAppResumeInstall' -ErrorAction SilentlyContinue)) { exit 1 }; exit 0",
     "verify-docker-installer": [
       "$path = $env:SPACEAPP_DOCKER_INSTALLER_PATH",
       "if ([string]::IsNullOrWhiteSpace($path)) { exit 1 }",
@@ -135,6 +171,7 @@ export async function ensureDockerAvailable({
   installArgs,
   scheduleResume = scheduleWindowsInstallResume,
   confirmRestart = confirmWindowsRestart,
+  enableAutoStart = enableDockerDesktopAutoStart,
   isRoot = process.getuid?.() === 0
 }) {
   if (await dockerIsReady(execute)) {
@@ -154,7 +191,8 @@ export async function ensureDockerAvailable({
       sleep,
       installArgs,
       scheduleResume,
-      confirmRestart
+      confirmRestart,
+      enableAutoStart
     });
   }
   if (platform === "darwin") {
@@ -219,10 +257,12 @@ async function ensureWindowsDocker({
   sleep,
   installArgs,
   scheduleResume,
-  confirmRestart
+  confirmRestart,
+  enableAutoStart
 }) {
   const paths = windowsDockerPaths(env);
   let application = await firstExisting(paths.applications, pathExists);
+  const installingDocker = !application;
 
   if (!application) {
     stdout.write("Docker Desktop is required and is not installed.\n");
@@ -252,6 +292,12 @@ async function ensureWindowsDocker({
       },
       { stdin, stdout, stderr }
     );
+    if (installWslCode === WINDOWS_UAC_CANCELLED) {
+      stderr.write(
+        `Windows did not get administrator approval to enable WSL2: the prompt was declined or timed out (it closes after about 2 minutes). Run "${UNIVERSAL_INSTALL_COMMAND}" again and select Yes when Windows asks.\n`
+      );
+      return { code: installWslCode, reexecuted: false };
+    }
     if (installWslCode !== 0) {
       stderr.write(
         `Windows could not enable WSL2 automatically. Run "${UNIVERSAL_INSTALL_COMMAND}" from an Administrator Command Prompt, restart Windows if requested, and run it again.\n`
@@ -261,11 +307,15 @@ async function ensureWindowsDocker({
     wslInstalledNow = true;
   }
 
-  const restartPendingCode = await execute(
+  // A restart pending for another reason (Windows Update) must not stop an installed Docker Desktop from starting (rc8 W1).
+  const restartPending = installingDocker && await execute(
     { command: "powershell.exe", operation: "windows-restart-pending" },
     { stdin, stdout: null, stderr: null }
-  );
-  if (wslInstalledNow || restartPendingCode === 0) {
+  ) === 0;
+  if (wslInstalledNow || restartPending) {
+    const restartReason = wslInstalledNow
+      ? "to finish enabling WSL2"
+      : "before Docker Desktop is installed, because another restart is pending (for example from Windows Update)";
     const scheduleCode = await scheduleResume({
       ...installArgs,
       execute,
@@ -275,13 +325,13 @@ async function ensureWindowsDocker({
     });
     if (scheduleCode !== 0) {
       stderr.write(
-        "Windows must restart to finish WSL2, but SpaceApp could not schedule automatic continuation.\n" +
+        `Windows must restart ${restartReason}, but SpaceApp could not schedule automatic continuation.\n` +
         `Restart Windows, then run "${UNIVERSAL_INSTALL_COMMAND}" again.\n`
       );
       return { code: scheduleCode, reexecuted: false };
     }
     stdout.write(
-      "Windows must restart to finish enabling WSL2.\n" +
+      `Windows must restart ${restartReason}.\n` +
       "SpaceApp is scheduled to resume automatically after you sign in.\n"
     );
     const restartNow = await confirmRestart({
@@ -293,7 +343,7 @@ async function ensureWindowsDocker({
       stdout.write(
         "Restart Windows when ready. SpaceApp will resume automatically the next time you sign in.\n"
       );
-      return { code: 0, reexecuted: true };
+      return { code: WINDOWS_RESTART_REQUIRED, reexecuted: true };
     }
     const restartCode = await execute(
       {
@@ -315,7 +365,7 @@ async function ensureWindowsDocker({
     stdout.write(
       "Windows will restart in 15 seconds. Save your work; run \"shutdown /a\" to cancel the countdown.\n"
     );
-    return { code: 0, reexecuted: true };
+    return { code: WINDOWS_RESTART_REQUIRED, reexecuted: true };
   }
 
   if (!application) {
@@ -395,13 +445,17 @@ async function ensureWindowsDocker({
   }
 
   await prepareDockerCliPath({ platform: "win32", env, pathExists });
+  if (installingDocker && await enableAutoStart(env)) {
+    stdout.write("Docker Desktop will start when you sign in to Windows, so SpaceApp is back after a restart (Docker Desktop > Settings > General).\n");
+  }
   stdout.write(
     "Opening Docker Desktop for its first-run setup.\n" +
     "If Docker shows \"Welcome to Docker\", select \"Skip\" in the top-right (or sign in), and accept any remaining Docker prompt.\n" +
     "Keep this terminal open; SpaceApp will continue automatically when Docker is ready (up to 10 minutes).\n"
   );
+  const deadline = Date.now() + DESKTOP_WAIT_MS;
   await execute(
-    { command: "docker", args: ["desktop", "start", "--detach"] },
+    { command: "docker", args: ["desktop", "start", "--detach"], timeoutMs: DOCKER_PROBE_TIMEOUT_MS },
     { stdin, stdout: null, stderr: null }
   );
   const launchCode = await launch({
@@ -414,13 +468,14 @@ async function ensureWindowsDocker({
     stderr.write("Docker Desktop is installed, but SpaceApp could not start it.\n");
     return { code: launchCode, reexecuted: false };
   }
-  if (await waitForDocker({ execute, sleep, attempts: 300 })) {
+  if (await waitForDocker({ execute, sleep, deadline })) {
     stdout.write("Docker Desktop is ready.\n");
     return { code: 0, reexecuted: false };
   }
   stderr.write(
     `Docker Desktop did not become ready after 10 minutes. Open Docker Desktop and complete its first-run setup (select "Skip" on "Welcome to Docker" or sign in), restart Windows if requested, then run "${UNIVERSAL_INSTALL_COMMAND}" again.\n`
   );
+  stderr.write(await dockerDesktopFailureHelp({ platform: "win32", env }));
   return { code: 1, reexecuted: false };
 }
 
@@ -539,18 +594,21 @@ async function ensureMacDocker({
   }
 
   await prepareDockerCliPath({ platform: "darwin", env, pathExists });
+  stdout.write("Waiting up to 10 minutes for Docker Desktop. Complete any prompts in Docker Desktop.\n");
+  const deadline = Date.now() + DESKTOP_WAIT_MS;
   const launchCode = await launch({ operation: "open-docker-desktop" });
   if (launchCode !== 0) {
     stderr.write("Docker Desktop is installed, but SpaceApp could not start it.\n");
     return { code: launchCode, reexecuted: false };
   }
-  if (await waitForDocker({ execute, sleep, attempts: 300 })) {
+  if (await waitForDocker({ execute, sleep, deadline })) {
     stdout.write("Docker Desktop is ready.\n");
     return { code: 0, reexecuted: false };
   }
   stderr.write(
     `Docker Desktop did not become ready after 10 minutes. Complete any Docker Desktop prompt, then run "${UNIVERSAL_INSTALL_COMMAND}" again.\n`
   );
+  stderr.write(await dockerDesktopFailureHelp({ platform: "darwin", env }));
   return { code: 1, reexecuted: false };
 }
 
@@ -600,7 +658,7 @@ async function ensureLinuxDocker({
     );
     return { code: startCode, reexecuted: false };
   }
-  if (await waitForDocker({ execute, sleep, attempts: 15 })) {
+  if (await waitForDocker({ execute, sleep, deadline: Date.now() + 30_000 })) {
     stdout.write("Docker Engine is ready.\n");
     return { code: 0, reexecuted: false };
   }
@@ -656,11 +714,34 @@ async function confirmDesktopInstall({ platformName, stdin, stdout, autoConfirm 
   });
 }
 
+// Docker Desktop installs with AutoStart off, so SpaceApp stayed down after a Windows restart (Windows rc5 re-test 19/12, N7).
+// Written before Docker's first start, only for a Docker that SpaceApp installed. shortcut: checked against settings-store.json
+// of Docker Desktop 4.5x only, verify on each Docker major in the Windows lab.
+export async function enableDockerDesktopAutoStart(env, platform = process.platform) {
+  if (platform !== "win32" || !env.APPDATA || !win32.isAbsolute(env.APPDATA)) return false;
+  const path = win32.join(env.APPDATA, "Docker", "settings-store.json");
+  let settings = {};
+  try {
+    settings = JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if (error?.code !== "ENOENT") return false; // never overwrite a settings file we cannot read
+  }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return false;
+  if (settings.AutoStart === true) return true;
+  await mkdir(win32.dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify({ ...settings, AutoStart: true }, null, 2)}\n`, "utf8");
+  return true;
+}
+
 async function confirmWindowsRestart({ stdin, stdout, question }) {
   return confirmQuestion({ stdin, stdout, question });
 }
 
 async function confirmQuestion({ stdin, stdout, question }) {
+  // The run's prompt controller owns stdin: --non-interactive answers No (Windows rc3 lab 17/12), and a new readline over the
+  // stdin it paused let node exit before the restart answer (Windows rc5 re-test 19/12, N1).
+  const controller = stdin?._spaceappPromptController;
+  if (controller) return /^(?:y|yes)$/i.test((await controller.readLine(question, { defaultValue: "n" })).trim());
   const readline = createInterface({ input: stdin, output: stdout, terminal: Boolean(stdin.isTTY) });
   try {
     const answer = await readline.question(question);
@@ -672,29 +753,18 @@ async function confirmQuestion({ stdin, stdout, question }) {
   }
 }
 
-async function dockerCliAndComposeAreAvailable(execute) {
-  for (const spec of [
-    { command: "docker", args: ["--version"] },
-    { command: "docker", args: ["compose", "version"] }
-  ]) {
-    if (await execute(spec, { stdout: null, stderr: null }) !== 0) {
-      return false;
-    }
-  }
-  return true;
+async function dockerCliAndComposeAreAvailable(execute, deadline = Infinity) {
+  return await dockerProbe(execute, ["--version"], deadline) && dockerProbe(execute, ["compose", "version"], deadline);
 }
 
-async function dockerIsReady(execute) {
-  for (const spec of [
-    { command: "docker", args: ["--version"] },
-    { command: "docker", args: ["compose", "version"] },
-    { command: "docker", args: ["info"] }
-  ]) {
-    if (await execute(spec, { stdout: null, stderr: null }) !== 0) {
-      return false;
-    }
-  }
-  return true;
+async function dockerProbe(execute, args, deadline) {
+  const timeoutMs = Math.min(DOCKER_PROBE_TIMEOUT_MS, deadline - Date.now());
+  if (timeoutMs <= 0) return false;
+  return await execute({ command: "docker", args, timeoutMs }, { stdout: null, stderr: null }) === 0;
+}
+
+async function dockerIsReady(execute, deadline = Infinity) {
+  return await dockerCliAndComposeAreAvailable(execute, deadline) && dockerProbe(execute, ["info"], deadline);
 }
 
 async function installLinuxDockerEngine({
@@ -1020,7 +1090,11 @@ export function windowsResumeScript({
   requestedProfile = "auto",
   requestedAccessMode,
   noOpen = false,
-  noWebRelay = false
+  noWebRelay = false,
+  localImages = false,
+  companionsEnabled = false,
+  answersPath = null,
+  unattended = false
 } = {}) {
   if (!["auto", "small", "medium", "large", "light", "standard"].includes(requestedProfile)) {
     throw new Error("Invalid SpaceApp profile for Windows resume.");
@@ -1028,7 +1102,7 @@ export function windowsResumeScript({
   if (typeof noOpen !== "boolean") {
     throw new Error("Invalid SpaceApp browser option for Windows resume.");
   }
-  for (const [name, value] of [["executable", executable], ["entrypoint", entrypoint]]) {
+  for (const [name, value] of [["executable", executable], ["entrypoint", entrypoint], ...(answersPath ? [["answers path", answersPath]] : [])]) {
     if (
       typeof value !== "string" ||
       !win32.isAbsolute(value) ||
@@ -1045,16 +1119,24 @@ export function windowsResumeScript({
     requestedProfile,
     ...installAccessArgs(requestedAccessMode, "Windows resume"),
     ...(noOpen ? ["--no-open"] : []),
-    ...(noWebRelay === true ? ["--no-web-relay"] : [])
+    ...(noWebRelay === true ? ["--no-web-relay"] : []),
+    // The run's other choices too, else RunOnce pulls images a --local-images install loaded and asks the plan again (rc3 Windows 17/12).
+    ...(companionsEnabled === true ? ["--with-companions"] : []),
+    ...(localImages === true ? ["--local-images"] : []),
+    ...(answersPath ? [...(unattended === true ? ["--non-interactive"] : []), "--answers", windowsBatchQuote(answersPath)] : [])
   ].join(" ");
   return [
     "@echo off",
     "setlocal",
+    // The install this script starts must leave the script alone (it deletes itself below); a manual rerun cleans it up (W4).
+    'set "SPACEAPP_FROM_RESUME=1"',
     command,
     'set "SPACEAPP_RESUME_EXIT=%ERRORLEVEL%"',
-    'if "%SPACEAPP_RESUME_EXIT%"=="0" del /f /q "%~f0"',
+    ...(answersPath ? [`if "%SPACEAPP_RESUME_EXIT%"=="0" del /f /q ${windowsBatchQuote(answersPath)}`] : []),
     'if not "%SPACEAPP_RESUME_EXIT%"=="0" echo SpaceApp setup needs attention. Review the error above, then run this file again.',
-    "exit /b %SPACEAPP_RESUME_EXIT%",
+    'if not "%SPACEAPP_RESUME_EXIT%"=="0" exit /b %SPACEAPP_RESUME_EXIT%',
+    // Self-delete last: "(goto)" leaves the script first, so cmd never reads a line from the deleted file (rc4 Windows 18/12: "The batch file cannot be found.", exit 1 on success).
+    '(goto) 2>nul & del /f /q "%~f0"',
     ""
   ].join("\r\n");
 }
@@ -1065,6 +1147,9 @@ async function scheduleWindowsInstallResume({
   requestedAccessMode,
   noOpen = false,
   noWebRelay = false,
+  localImages = false,
+  companionsEnabled = false,
+  presetAnswers = null,
   execute,
   stdin,
   stdout,
@@ -1080,9 +1165,21 @@ async function scheduleWindowsInstallResume({
   }
   const resumePath = win32.join(root, "resume-install.cmd");
   await mkdir(root, { recursive: true, mode: 0o700 });
+  // This launcher often runs from npm's npx cache, which can be cleaned before the next sign-in.
+  const launcher = win32.join(root, "launcher");
+  await cp(fileURLToPath(new URL("..", import.meta.url)), launcher, { recursive: true }).catch((error) => {
+    // A resumed run that needs one more restart already runs from this copy.
+    if (error?.code !== "ERR_FS_CP_EINVAL") throw error;
+  });
+  // As Linux re-entry: an approved unattended run stays unattended, an interactive one keeps the plan its owner approved.
+  const controller = stdin?._spaceappPromptController;
+  const unattended = controller?.nonInteractive === true && controller.answers?.confirm === true;
+  const answers = unattended ? controller.answers : presetAnswers;
+  const answersPath = answers ? win32.join(root, "resume-answers.json") : null;
+  if (answersPath) await writeFile(answersPath, JSON.stringify(answers), { encoding: "utf8", mode: 0o600 });
   await writeFile(
     resumePath,
-    windowsResumeScript({ requestedProfile, requestedAccessMode, noOpen, noWebRelay }),
+    windowsResumeScript({ entrypoint: win32.join(launcher, "bin", "spaceapp.mjs"), requestedProfile, requestedAccessMode, noOpen, noWebRelay, localImages, companionsEnabled, answersPath, unattended }),
     { encoding: "utf8", mode: 0o600 }
   );
   const code = await execute(
@@ -1097,6 +1194,23 @@ async function scheduleWindowsInstallResume({
     await rm(resumePath, { force: true });
   }
   return code;
+}
+
+/**
+ * After a successful install: a resume an earlier run scheduled, but a manual rerun made needless, would reopen the
+ * doctor/Repair/Cancel menu at the next sign-in (rc5 Windows 19/12). A run started by that resume finds no value and
+ * leaves its script, which deletes itself. A manual rerun after a failed resume (Windows already dropped the RunOnce
+ * value) also finds none, yet the failed resume's files are its own to remove (W4, Windows rc8).
+ */
+export async function clearWindowsInstallResume({ root, execute, env = process.env }) {
+  const code = await Promise.resolve()
+    .then(() => execute({ command: "powershell.exe", operation: "unregister-spaceapp-resume" }, { stdin: null, stdout: null, stderr: null }))
+    .catch(() => 1);
+  await rm(join(root, "launcher"), { recursive: true, force: true }).catch(() => {});
+  if (code !== 0 && env.SPACEAPP_FROM_RESUME === "1") return false;
+  await rm(join(root, "resume-install.cmd"), { force: true });
+  await rm(join(root, "resume-answers.json"), { force: true });
+  return true;
 }
 
 function installAccessArgs(requestedAccessMode, context) {
@@ -1117,16 +1231,42 @@ function windowsBatchQuote(value) {
   return `"${String(value)}"`;
 }
 
-async function waitForDocker({ execute, sleep, attempts = 90 }) {
-  for (let attempt = 0; attempt <= attempts; attempt += 1) {
-    if (await dockerIsReady(execute)) {
-      return true;
-    }
-    if (attempt < attempts) {
-      await sleep(2_000);
-    }
+async function waitForDocker({ execute, sleep, deadline }) {
+  // Count probe time and Desktop startup against the same budget as the polling delays.
+  const attempts = Math.ceil((deadline - Date.now()) / DOCKER_POLL_MS);
+  for (let attempt = 0; attempt <= attempts; attempt++) {
+    if (await dockerIsReady(execute, deadline)) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || attempt === attempts) break;
+    await sleep(Math.min(DOCKER_POLL_MS, remaining));
   }
   return false;
+}
+
+/** Plain-words cause, next step and docs link for a Docker Desktop engine that did not start, read from its host logs. */
+export async function dockerDesktopFailureHelp({ platform = process.platform, env = process.env } = {}) {
+  const logDirectory = platform === "win32"
+    ? env.LOCALAPPDATA && join(env.LOCALAPPDATA, "Docker", "log", "host")
+    : platform === "darwin" && env.HOME
+      ? join(env.HOME, "Library", "Containers", "com.docker.docker", "Data", "log", "host")
+      : null;
+  const names = logDirectory ? await readdir(logDirectory).catch(() => []) : [];
+  const logs = await Promise.all(names.filter((name) => name.endsWith(".log")).map(async (name) => ({
+    mtime: (await stat(join(logDirectory, name)).catch(() => null))?.mtimeMs ?? 0,
+    text: await readFile(join(logDirectory, name), "utf8").catch(() => "")
+  })));
+  // Oldest file first, so the last match in the joined text is Docker's most recent complaint.
+  const text = logs.sort((a, b) => a.mtime - b.mtime).map((log) => log.text).join("\n");
+  let found = null;
+  for (const entry of DOCKER_ENGINE_CAUSES) {
+    let at = -1;
+    for (const match of text.matchAll(new RegExp(entry.pattern.source, "gi"))) at = match.index;
+    if (at >= 0 && (!found || at > found.at)) found = { ...entry, at };
+  }
+  if (!found) {
+    return `Docker Desktop did not say why its engine stopped. Open Docker Desktop and read its message. Help: ${DOCKER_CANNOT_START_DOCS_URL}\n`;
+  }
+  return `Docker Desktop reports that ${found.cause}.\nNext step: ${found.next}\nHelp: ${DOCKER_CANNOT_START_DOCS_URL}\n`;
 }
 
 function windowsDockerPaths(env) {

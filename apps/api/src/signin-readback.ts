@@ -67,6 +67,10 @@ export function lastVaultReset(signin: SiteSignin | null): number {
 /** What is missing before the stored Vault login counts as tried: FILL it (none since the last reset), READ the page after it, or nothing. */
 export function readBackMissing(owner: string, url: string, signin: SiteSignin | null): "FILL" | "READ" | null {
   if (originRefusal(owner, url, signin)) return null;
+  // Operator 17/12 (Google billing 0101E6: the Vault password was refused, the agent was sent to try it again): a recorded FAILURE after the
+  // last success and the last reset is the stored login tried and read back; the durable record outlives the in-process marks.
+  const failedAt = Date.parse(signin?.lastFailureAt ?? "");
+  if (failedAt > Math.max(lastVaultReset(signin), Date.parse(signin?.lastSuccessAt ?? "") || 0)) return null;
   const key = markKey(owner, url);
   const mark = key ? marks.get(key) : undefined;
   if (!mark?.tried || mark.tried <= lastVaultReset(signin)) return "FILL";
@@ -102,7 +106,7 @@ export const DEVICE_APPROVAL = /security[- ]key|hardware[- ]key|yubi ?key|webaut
 export const OPERATOR_HANDS = new RegExp(String.raw`captcha|turnstile|puzzle|i am human|not a robot|\bpush\b|phone|\bsms\b|authenticator|\b2fa\b|\bmfa\b|\botp\b|one[- ]time|\bcodes?\b|passkey|camera|selfie|passport|identity|\bcard\b|\bpay|iban|\bbank\b|κάμερα|κινητ|κάρτα|πληρω|ταυτότητ|${DEVICE_APPROVAL.source}`, "i");
 
 /** A Vault list item as agents see it: its label and the Google account it belongs to (usernames stay sealed). */
-export type VaultLoginRef = { label?: unknown; account?: unknown };
+export type VaultLoginRef = { label?: unknown; account?: unknown; card?: unknown };
 
 /** The accounts a sign-in ask names: the e-mail addresses in its reason and the sign-in page's own hint, lower-case. */
 export function namedAccounts(...texts: Array<string | null | undefined>): string[] {
@@ -127,7 +131,8 @@ export async function vaultSigninHold(owner: string, site: string, signin: SiteS
   const listed = await vaultLogins().catch(() => null);
   if (listed === null) return null;
   const named = accounts.length > 0;
-  const logins = typeof listed === "number" ? listed : listed.filter((login) => !named || loginOfAccount(login, accounts)).length;
+  // 18/12 trustmrr.com: the Vault lists a card (Nous Card) for every site; a card is no login of the site.
+  const logins = typeof listed === "number" ? listed : listed.filter((login) => login.card == null && (!named || loginOfAccount(login, accounts))).length;
   const recordAccounts = [signin?.siteAccountEmail, signin?.googleAccountEmail].map((email) => email?.toLowerCase());
   const recorded = Boolean(signin?.vaultHandle) && (!named || recordAccounts.some((email) => email && accounts.includes(email)));
   if (!recorded && logins === 0) return null;
@@ -152,6 +157,7 @@ export const OPERATOR_ORDER_ID = /^nous_msg:[A-Za-z0-9_-]{6,80}$/;
 /** A reset, recovery or forgot-password ask, in a reason, a card or a message (English or Greek). */
 export const RESET_ASK = /\bforgot\b|\breset\b|\brecover(?:y|ing)?\b|new password|change (?:the |my |your )?password|password (?:change|reset)|unlock (?:the |my )?account|ξ[εέ]χασ|επαναφορ|ανάκτησ|ανακτησ|αλλαγ\S* κωδικ/i;
 /** A reset or forgot-password page, by its address. */
+// format: url
 export const RESET_URL = /forgot|reset[-_]?password|password[-_/]?reset|\/recover|account[-_]?recovery|lost[-_]?password|\/reset\b/i;
 
 /** The refusal when the stored sign-in works (a SUCCESS in WORKING_SIGNIN_MS with no later failure, or a method without a password), else null. */

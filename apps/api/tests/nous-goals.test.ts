@@ -7,12 +7,14 @@ import { InMemoryNousGoalsRepository, InMemoryNousRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { createCsrfToken, signSession, signSessionWithTtl } from "../src/auth.js";
+import { NO_HOLD_MARK } from "../src/nous/daily-review.js";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousGoals, goalFingerprint, nextGoalTurnAt, renderGoals, renderGoalTurn } from "../src/nous/goals.js";
 import { createNousService, toolSubjects, NOUS_PERSONA, type NousRunner } from "../src/nous/service.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 import { nousTokenModel } from "../src/nous/tokens.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
+import { nousPace, turboGoals } from "../src/nous/turbo.js";
 
 const owner = "user:operator";
 const T0 = Date.parse("2026-10-27T10:00:00.000Z");
@@ -127,7 +129,7 @@ describe("Nous goals: /goal and the goal turn", () => {
     expect((await f.goalsRepository.listEvents(owner, [(await f.goals.list(owner))[0]!.id], 5))[0]).toMatchObject({ kind: "TURN", text: "Goal: still at it." });
   }, 15_000); // The inbox runs 5 s after the standing turn; its waitFor allows 8 s, past vitest's 5 s default.
 
-  it("a parallel background turn acts on a pane another background turn is acting on at once (R20-tok-5 removed, operator 1/11 14:52-14:53 BKK); toolSubjects still names panes and plans for hold A", async () => {
+  it("a background turn beside a goal turn that told a pane leaves that pane to it, acts on others, and the operator turn is never held (operator 17/12; 1/11 14:52 BKK); toolSubjects still names panes and plans for hold A", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const results: string[] = [];
@@ -151,7 +153,10 @@ describe("Nous goals: /goal and the goal turn", () => {
     await vi.waitFor(() => expect(results).toHaveLength(1));
     expect(await f.service.standing(owner, "STANDING", "# Standing orders")).toBe("STARTED");
     await vi.waitFor(() => expect(results).toHaveLength(3));
-    expect(results.slice(0, 3)).toEqual(Array(3).fill("result of space_send_to_pane"));
+    expect(results[0]).toBe("result of space_send_to_pane");
+    // The standing call names Andy, whom the live goal turn already told: held whole; Bob alone runs.
+    expect(results[1]).toMatch(/^Not done: your goal turn \S+, still running beside this one, already acted on pane alex\/andy with space_send_to_pane \(«Next step»\)/);
+    expect(results[2]).toBe("result of space_send_to_pane");
     await f.service.send(owner, "πες στον Andy να απαντήσει", { person: true });
     await vi.waitFor(() => expect(results).toHaveLength(4));
     // The operator's own turn dispatched with no reply yet, so the result carries the space_reply_now nudge.
@@ -240,7 +245,7 @@ describe("Nous goals: /goal and the goal turn", () => {
     expect((await f.goalOf(goal.id)).nextTurnAt).toBeNull();
   });
 
-  it("2026-11-02 REVIEW: a due goal still waiting on a third party with nothing changed gets no model turn; a change brings one, a day alone does not (operator 5/11 20:44 BKK)", async () => {
+  it("2026-11-02 REVIEW: a due goal still waiting on a third party with nothing changed gets no model turn; a change brings one, some hours alone do not (operator 5/11 20:44 BKK)", async () => {
     const repository = new InMemoryNousGoalsRepository();
     let at = T0;
     let plans = [plan("clipboard:plan00000001", 40)];
@@ -263,10 +268,34 @@ describe("Nous goals: /goal and the goal turn", () => {
     at += settings.backoffMaxMinutes * MIN;
     plans = [plan("clipboard:plan00000001", 60)];
     expect((await goals.pick(owner, at, settings))?.id).toBe(goal.id);
-    // Unchanged again within the day: still no turn until its date or an event (operator 5/11 20:44 BKK); a full day comes back (30/11 case below).
+    // Unchanged again within 6 h: still no turn until its date or an event (operator 5/11 20:44 BKK); then it comes back (30/11 case below).
     plans = [plan("clipboard:plan00000001", 40)];
-    at = Date.parse((await repository.get(owner, goal.id))!.lastWorkedAt!) + 23 * 60 * MIN;
+    at = Date.parse((await repository.get(owner, goal.id))!.lastWorkedAt!) + 5 * 60 * MIN;
     expect(await goals.pick(owner, at, settings)).toBeNull();
+  });
+
+  it("22/12 (goal 401b115b, 156 turns in 7 days): a turn that only gave its wait a new time moved nothing; the new time still brings its turn, and so does a wait changed outside the turn", async () => {
+    const repository = new InMemoryNousGoalsRepository();
+    let at = T0;
+    const goals = createNousGoals({ repository, plans: async () => [], turnFacts: async () => [], timeZone: async () => "UTC", now: () => at });
+    const settings = settingsOf().goals;
+    const goal = await goals.create(owner, "Get better every day", "the operator");
+    const redate = (turnId: string, hours: number) => goals.recordUpdate(owner, { goal: goal.id, waitsOn: { kind: "SERVER", what: `dev batch ${turnId}`, until: new Date(at + hours * 60 * MIN).toISOString() } } as never, turnId);
+    for (const turnId of ["nous_turn:g1", "nous_turn:g2", "nous_turn:g3"]) {
+      await goals.startTurn(owner, goal.id);
+      await redate(turnId, 5);
+      await goals.finishTurn(owner, goal.id, { turnId, status: "DONE", answer: "Waits on the batch.", settings });
+      at += MIN;
+    }
+    const slept = (await repository.get(owner, goal.id))!;
+    expect(slept.unchangedTurns).toBe(2);
+    expect(Date.parse(slept.nextTurnAt!) - (at - MIN)).toBe(settings.backoffMinutes * MIN);
+    expect(await goals.pick(owner, at, settings)).toBeNull();
+    at = Date.parse(slept.waitsOn!.until!);
+    expect((await goals.pick(owner, at, settings))?.id).toBe(goal.id);
+    at = T0 + 5 * MIN;
+    await redate("nous_turn:inbox1", 1);
+    expect((await goals.pick(owner, at, settings))?.id).toBe(goal.id);
   });
 
   it("28/11: a PROMOTE wait ends once every ticket it names is on stable and the goal is due; one ticket short, or no ticket named, it sleeps on", async () => {
@@ -286,23 +315,31 @@ describe("Nous goals: /goal and the goal turn", () => {
     expect((await repository.get(owner, vague.id))?.waitsOn?.kind).toBe("PROMOTE");
   });
 
-  it("30/11: a wait with no date that nothing wakes comes back to Nous a day after its last turn; a dated one or a named ticket sleeps on", async () => {
+  it("30/11: a wait with no date that nothing wakes comes back to Nous 6 h after its last turn, 2 h in Turbo; a dated one or a named ticket sleeps on", async () => {
     const repository = new InMemoryNousGoalsRepository();
     const goals = createNousGoals({ repository, plans: async () => [], turnFacts: async () => [], timeZone: async () => "UTC", now: () => T0 });
     const settings = settingsOf().goals;
-    const sleeping = { fingerprint: "x", unchangedTurns: 19, nextTurnAt: new Date(T0 - MIN).toISOString(), lastWorkedAt: new Date(T0 - 12 * 60 * MIN).toISOString() };
+    const sleeping = { fingerprint: "x", unchangedTurns: 19, nextTurnAt: new Date(T0 - MIN).toISOString(), lastWorkedAt: new Date(T0 - 3 * 60 * MIN).toISOString() };
     const undated = await goals.create(owner, "Find AI sponsorships", "the operator");
     await repository.update(owner, undated.id, { ...sleeping, waitsOn: { kind: "THIRD_PARTY", what: "Together AI reply; Google thread", until: null } });
     const ticket = await goals.create(owner, "Token use falls", "the operator");
     await repository.update(owner, ticket.id, { ...sleeping, lastWorkedAt: new Date(T0 - 3 * 24 * 60 * MIN).toISOString(), waitsOn: { kind: "PROMOTE", what: "q-20261130-044152-7957 reaches stable", until: null } });
     for (const id of [undated.id, ticket.id]) await repository.update(owner, id, { fingerprint: goalFingerprint((await repository.get(owner, id))!, []) });
-    // Half a day since its last turn: it sleeps like any unchanged wait.
+    // Three hours since its last turn: Turbo works it, else it sleeps like any unchanged wait.
+    expect((await goals.pick(owner, T0, settings, nousPace(true)))?.id).toBe(undated.id);
     expect(await goals.pick(owner, T0, settings)).toBeNull();
-    await repository.update(owner, undated.id, { nextTurnAt: new Date(T0 - MIN).toISOString(), lastWorkedAt: new Date(T0 - 25 * 60 * MIN).toISOString() });
+    await repository.update(owner, undated.id, { nextTurnAt: new Date(T0 - MIN).toISOString(), lastWorkedAt: new Date(T0 - 7 * 60 * MIN).toISOString() });
     await repository.update(owner, ticket.id, { nextTurnAt: new Date(T0 - MIN).toISOString() });
     const picked = await goals.pick(owner, T0, settings);
     expect(picked?.id).toBe(undated.id);
     expect(renderGoalTurn(picked!, [], [], T0)).toContain("Its wait has no date and nothing wakes it");
+  });
+
+  it("operator 22/12: Turbo's goal loop is never slower than the saved one and keeps the saved settings", () => {
+    const settings = settingsOf();
+    expect(turboGoals({ ...settings, turboMode: false })).toBe(settings.goals);
+    expect(turboGoals({ ...settings, turboMode: true })).toMatchObject({ loop: settings.goals.loop, gapSeconds: 120, backoffMinutes: 10, backoffMaxMinutes: 60 });
+    expect(turboGoals({ turboMode: true, goals: { ...settings.goals, gapSeconds: 30, backoffMinutes: 5, backoffMaxMinutes: 20 } })).toMatchObject({ gapSeconds: 30, backoffMinutes: 5, backoffMaxMinutes: 20 });
   });
 
   it("operator 5/11 20:44 BKK: an unchanged goal gets at most 3 turns a day; a changed wait (an inbox turn read the answer) makes it due at once", async () => {
@@ -412,12 +449,12 @@ describe("Nous goals: /goal and the goal turn", () => {
     expect((await goals.pick(owner, longest, settings))?.id).toBe(scoreGoal.id);
   });
 
-  it("13/11: the goal on the Score itself carries the whole negative Score while it is below 0", async () => {
+  it("each plan and goal carries its own points of the newest Score, whatever its words say (Φ6 (39))", async () => {
     const { goalScorePoints } = await import("../src/nous/goals.js");
     const tile = (key: string, items: { id: string; label: string; points: number }[]) => ({ key, items });
     const score = { score: -493, tiles: [tile("plans", [{ id: "clipboard:p", label: "P", points: -40 }]),
       tile("goals", [{ id: "nous_goal:s", label: "θελω να τρεχεις στο 80% load και να εχεις παντα θετικο προσιμο στο score", points: -6 }, { id: "nous_goal:o", label: "Ship", points: -9 }])] };
-    expect([...goalScorePoints(score as never)]).toEqual([["clipboard:p", -40], ["nous_goal:s", -493], ["nous_goal:o", -9]]);
+    expect([...goalScorePoints(score as never)]).toEqual([["clipboard:p", -40], ["nous_goal:s", -6], ["nous_goal:o", -9]]);
     expect(goalScorePoints({ ...score, score: 5 } as never).get("nous_goal:s")).toBe(-6);
   });
 
@@ -489,14 +526,14 @@ describe("Nous goals: tools, world and persona", () => {
     const in6h = new Date(Date.now() + 6 * 3_600_000).toISOString();
     const noted = await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", at: in6h }, ctx);
     expect(noted).toMatchObject({ ok: true, display: "Follow-up set" });
-    expect(noted.result).toMatch(/^set\n\n(From your memory: )?Run it now: nothing here needs a later time\./);
+    expect(noted.result).toMatch(/^set\n\n(From your memory: )?Run it now: "check Kate's X session" gives no waitsOn/);
     // 5/11: a goal's own cadence ("a list every 3 hours", «ανά 3 ώρες») is a real hold.
     for (const note of ["public-host reboot window 04:30-05:00", "API allowance reset 00:00 UTC", "Επόμενη λίστα εκκρεμοτήτων 21:05 Μπανγκόκ (κανόνας: το πολύ μία λίστα ανά 3 ώρες)", "next pendings list, every 3 hours"]) {
-      expect(await tools.execute("space_nous_followup", { op: "add", note, at: in6h }, ctx), note).toMatchObject({ ok: true });
+      expect(await tools.execute("space_nous_followup", { op: "add", note, at: in6h, waitsOn: "TIME" }, ctx), note).toMatchObject({ ok: true });
     }
     expect(await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", inMinutes: 30 }, ctx)).toMatchObject({ ok: true });
-    expect(await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", at: in6h, reason: "X locks the account for 6 hours after a failed sign-up" }, ctx)).toMatchObject({ ok: true });
-    expect(set.map((args) => args.note)).toEqual(["check Kate's X session", "public-host reboot window 04:30-05:00", "API allowance reset 00:00 UTC", "Επόμενη λίστα εκκρεμοτήτων 21:05 Μπανγκόκ (κανόνας: το πολύ μία λίστα ανά 3 ώρες)",
+    expect(await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", at: in6h, waitsOn: "THIRD_PARTY", reason: "X locks the account for 6 hours after a failed sign-up" }, ctx)).toMatchObject({ ok: true });
+    expect(set.map((args) => args.note)).toEqual([`check Kate's X session ${NO_HOLD_MARK}`, "public-host reboot window 04:30-05:00", "API allowance reset 00:00 UTC", "Επόμενη λίστα εκκρεμοτήτων 21:05 Μπανγκόκ (κανόνας: το πολύ μία λίστα ανά 3 ώρες)",
       "next pendings list, every 3 hours", "check Kate's X session",
       "check Kate's X session (wait reason: X locks the account for 6 hours after a failed sign-up)"]);
     // The same rule on a plan's and a goal's DATE wait; the reason stays in the wait.
@@ -505,11 +542,11 @@ describe("Nous goals: tools, world and persona", () => {
     const goal = await goals.create(owner, "Ship public Nous", "the operator");
     expect(await tools.execute("space_goal_update", { goal: goal.id, waitsOn: { kind: "DATE", what: "read the lab results", until: in6h } }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: ") });
     expect((await repository.get(owner, goal.id))!.waitsOn).toMatchObject({ what: "read the lab results" });
-    // 22/11 REVIEW (3 of 27 deferrals could have run): a DATE wait with no time is refused too unless its words name a hold or a reason is given.
+    // 22/11 REVIEW (3 of 27 deferrals could have run): a DATE wait with no time is refused too unless it declares its hold or a reason is given.
     expect((await tools.execute("space_plan_update", { plan: "clipboard:abcdefgh", waitsOn: { kind: "DATE", what: "verify the pilot send", until: null } }, ctx)).result)
       .toContain("Run it now: ");
     expect(await tools.execute("space_goal_update", { goal: goal.id, waitsOn: { kind: "DATE", what: "read the lab results", until: null } }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: ") });
-    expect(await tools.execute("space_goal_update", { goal: goal.id, waitsOn: { kind: "DATE", what: "read the lab results after the API allowance reset", until: null } }, ctx)).toMatchObject({ ok: true });
+    expect(await tools.execute("space_goal_update", { goal: goal.id, waitsOn: { kind: "DATE", what: "read the lab results after the API allowance reset", until: null, hold: "QUOTA_RESET" } }, ctx)).toMatchObject({ ok: true, result: expect.not.stringContaining("Run it now") });
     expect(await tools.execute("space_goal_update", { goal: goal.id, waitsOn: { kind: "DATE", what: "read the lab results", until: in6h }, reason: "the lab VM boots at night" }, ctx)).toMatchObject({ ok: true });
     expect((await repository.get(owner, goal.id))!.waitsOn).toMatchObject({ what: "read the lab results (reason: the lab VM boots at night)" });
     // 14/11 REVIEW item 6: a wait whose time already passed is refused, even with a hold in its words or a reason.
@@ -537,12 +574,12 @@ describe("Nous goals: tools, world and persona", () => {
     expect(set[0]).toMatchObject({ args: { op: "add", ticket: "q-20261113-061804-f3cc" }, pane: null });
     expect(set[0]!.args.note).toMatch(/^Plan clipboard:plan1057 waits until .* that job ended, so check it and continue now/);
     // PwkYdTi30QkQ "until CUT DONE": the plan's own pane works on the job, so its finishing wakes Nous.
-    const onPane = await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "DATE", what: "the cut is still running", until: in6h } }, ctx);
+    const onPane = await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "DATE", what: "the cut is still running", until: in6h, hold: "PANE_TURN" } }, ctx);
     expect(onPane.result).toContain("It wakes you when Hugo finishes");
     expect(set[1]).toMatchObject({ args: { op: "add" }, pane: { paneId: "pane:hugo0001" } });
     expect(set[1]!.args).not.toHaveProperty("ticket");
     state = "IDLE";
-    expect((await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "DATE", what: "the cut is still running", until: in6h } }, ctx)).result).not.toContain("It wakes you");
+    expect((await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "DATE", what: "the cut is still running", until: in6h, hold: "PANE_TURN" } }, ctx)).result).not.toContain("It wakes you");
     expect((await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "DATE", what: "public-host reboot window 04:30-05:00", until: in6h } }, ctx)).result).not.toContain("It wakes you");
     const goal = await goals.create(owner, "Ship public Nous", "the operator");
     expect((await tools.execute("space_goal_update", { goal: goal.id, waitsOn: { kind: "DATE", what: "ticket q-20261113-061804-f3cc deploys", until: in6h } }, ctx)).result)

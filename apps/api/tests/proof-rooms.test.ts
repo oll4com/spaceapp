@@ -14,7 +14,7 @@ import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import { createApp, type CreateAppOptions } from "../src/app.js";
 import { createCsrfToken, signSession, signSessionWithTtl } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
-import { codexInputReady } from "../src/cli-terminal.js";
+import { codexInputReady } from "../src/cli-adapters/readiness.js";
 
 const csrfHeaderName = "x-space-csrf-token";
 const testSessionSecret = "test-secret-with-enough-length";
@@ -250,7 +250,7 @@ describe("agent proof rooms API", () => {
 
   it("creates the fixed core-runtime render PTYs in one owned room and rejects arbitrary runtime overrides", async () => {
     const store=new InMemorySpaceStore(),host=readyHostClient();
-    const {app}=await authedApp({store,cliHostClient:host.client,config:await enabledProofConfig()});
+    const {app}=await authedApp({store,cliHostClient:host.client,config:{...await enabledProofConfig(),instance:"dev"}});
     const proofToken = signSessionWithTtl({ id: "user:operator-proof", email: "proof@space.test", role: "ADMIN" }, testSessionSecret, 180);
     const cookie = `space_session=${proofToken}`, csrfToken = createCsrfToken(proofToken, testSessionSecret)!;
     try {
@@ -284,6 +284,10 @@ describe("agent proof rooms API", () => {
       }
       const invalid=await app.inject({method:"POST",url:"/api/proof-rooms",headers:{cookie,[csrfHeaderName]:csrfToken},payload:{profile:"CLI_RENDER",paneCount:1,runtimeId:"cli:codex"}});
       expect(invalid.statusCode).toBe(422);
+      for (const attachment of host.attach.mock.results) host.inspect.mockResolvedValueOnce((await attachment.value).session);
+      const pulse=await app.inject({method:"POST",url:`/api/proof-rooms/${encodeURIComponent(record.room.id)}/cli-render/start`,headers:{cookie,[csrfHeaderName]:csrfToken},payload:{mode:"FULLSCREEN_SWITCH"}});
+      expect(pulse.statusCode).toBe(200);
+      expect(host.input.mock.calls.map(call=>call[2])).toEqual(["SPACE_SWITCH_0\n","SPACE_SWITCH_1\n","SPACE_SWITCH_2\n"]);
       const arbitrary=await app.inject({method:"POST",url:`/api/proof-rooms/${encodeURIComponent(record.room.id)}/cli-render/start`,headers:{cookie,[csrfHeaderName]:csrfToken},payload:{command:"echo unsafe"}});
       expect(arbitrary.statusCode).toBe(422);
       const cleaned=await app.inject({method:"POST",url:`/api/proof-rooms/${encodeURIComponent(record.room.id)}/cli-render/cleanup`,headers:{cookie,[csrfHeaderName]:csrfToken},payload:{}});
@@ -338,6 +342,7 @@ describe("agent proof rooms API", () => {
       const record = await createFixture("CODEX");
       host.inspect.mockResolvedValue((await host.attach.mock.results[0]!.value).session);
       const startUrl = `/api/proof-rooms/${encodeURIComponent(record.room.id)}/cli-render/start`;
+      expect((await app.inject({ method:"POST", url:startUrl, headers, payload:{mode:"FULLSCREEN_SWITCH"} })).statusCode).toBe(403);
       for (const payload of [{ mode: "UNKNOWN" }, { mode: "COMPOSER", command: "arbitrary" }]) {
         const rejected = await app.inject({ method: "POST", url: startUrl, headers, payload });
         expect(rejected.statusCode).toBe(422);
@@ -520,6 +525,26 @@ describe("agent proof rooms API", () => {
       expect(forbidden.json().error.code).toBe("ADMIN_REQUIRED");
       expect(store.listRooms()).toHaveLength(1);
       expect(host.attach).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("opens a Claude CLI input proof room while Codex is off", async () => {
+    const store = new InMemorySpaceStore();
+    await store.updateCliRuntimeSetting("cli:codex", { enabled: false, confirmationToken: "x".repeat(43) }, "user:admin");
+    const config = await enabledProofConfig();
+    const root = temporaryRoots.at(-1)!;
+    await writeFile(join(root, "claude-vscode-parity"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const { app, cookie, csrfToken } = await authedApp({ store, cliHostClient: readyHostClient().client,
+      config: { ...config, ...getApiConfig({ SPACE_CLI_ENABLED: "true", SPACE_CLI_COMMAND_PATH: root, SPACE_CLI_CLAUDE_CREDENTIAL_SMOKE: "true",
+        SPACE_CLI_WORKSPACE_ROOT: join(root, "workspaces") }) } });
+    try {
+      const create = (runtimeId: string) => app.inject({ method: "POST", url: "/api/proof-rooms", headers: { cookie, [csrfHeaderName]: csrfToken },
+        payload: { profile: "CLI_INPUT", paneCount: 1, runtimeId } });
+      const claude = await create("cli:claude");
+      expect(claude.json()).toMatchObject({ panes: [{ terminalRuntimeId: "cli:claude" }] });
+      expect((await create("cli:codex")).json().error.code).toBe("CODEX_MASTER_DISABLED");
     } finally {
       await app.close();
     }

@@ -133,6 +133,7 @@ import {
   Loader2 as LucideLoader2,
   Lock as LucideLock,
   LogOut as LucideLogOut,
+  Expand as LucideExpand,
   Maximize2 as LucideMaximize2,
   MemoryStick as LucideMemoryStick,
   MessageSquare as LucideMessageSquare,
@@ -191,6 +192,7 @@ import {
   Radio as LucideRadio,
   RectangleHorizontal as LucideRectangleHorizontal,
   Recycle as LucideRecycle,
+  Power as LucidePower,
   RefreshCw as LucideRefreshCw,
   Rocket as LucideRocket,
   RotateCcw as LucideRotateCcw,
@@ -202,6 +204,7 @@ import {
   ServerCog as LucideServerCog,
   SkipBack as LucideSkipBack,
   SkipForward as LucideSkipForward,
+  FastForward as LucideFastForward,
   Shield as LucideShield,
   ShieldAlert as LucideShieldAlert,
   ShieldCheck as LucideShieldCheck,
@@ -437,6 +440,7 @@ export const lucideIcons = {
   Loader2: LucideLoader2,
   Lock: LucideLock,
   LogOut: LucideLogOut,
+  DockExpand: LucideExpand,
   Maximize2: LucideMaximize2,
   MemoryStick: LucideMemoryStick,
   MessageSquare: LucideMessageSquare,
@@ -503,6 +507,7 @@ export const lucideIcons = {
   ServerCog: LucideServerCog,
   SkipBack: LucideSkipBack,
   SkipForward: LucideSkipForward,
+  FastForward: LucideFastForward,
   Shield: LucideShield,
   ShieldAlert: LucideShieldAlert,
   ShieldCheck: LucideShieldCheck,
@@ -684,6 +689,7 @@ export const {
   Loader2,
   Lock,
   LogOut,
+  DockExpand,
   Maximize2,
   MemoryStick,
   MessageSquare,
@@ -751,6 +757,7 @@ export const {
   Shield,
   SkipBack,
   SkipForward,
+  FastForward,
   ShieldAlert,
   ShieldCheck,
   Shrink,
@@ -784,6 +791,8 @@ export const {
 
 // Keep the three-arrow restart glyph triangular in every icon pack.
 export const Recycle = LucideRecycle;
+// Nous's power switch (operator 19/12): the universal on/off glyph in every icon pack.
+export const Power = LucidePower;
 export const PictureInPicture = LucidePictureInPicture;
 export const PictureInPicture2 = LucidePictureInPicture2;
 export const VolumeX = LucideVolumeX;

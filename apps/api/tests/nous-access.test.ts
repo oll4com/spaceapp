@@ -6,12 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Artifact, CouncilRun, Room } from "@space/contracts";
-import { SpaceNotFoundError } from "@space/runtime";
-import { createNousFiles } from "../src/nous/files.js";
+import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
+import { GmailMailboxError, withMailCode } from "../src/job-apply/gmail-mailbox.js";
+import { createNousFiles, NOUS_FILE_SLICE } from "../src/nous/files.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
 import { mailFailureLines, renderDailyReview } from "../src/nous/daily-review.js";
 
 const owner = "user:operator";
+/** As the Mail Copilot answers a Gmail failure (service.ts gmailError): Gmail's own error is the cause. */
+const gmailWrapped = (account: string, cause: GmailMailboxError) => Object.assign(new SpaceConflictError(`${account}: ${cause.message}`), { cause });
 const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" };
 const room = { id: "room:alpha0001", name: "Alpha", kind: "WORKSPACE" } as Room;
 const other = { id: "room:other0001", name: "Other", kind: "WORKSPACE" } as Room;
@@ -23,7 +26,7 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 mkdirSync(join(root, "active", "study", "final"), { recursive: true });
 mkdirSync(join(root, "secrets"), { recursive: true });
 mkdirSync(join(root, "active", "app", ".config"), { recursive: true });
-writeFileSync(join(root, "active", "study", "final", "STUDY.md"), `# Study\n${"x".repeat(20_000)}\nAuthorization: Bearer abc.def.ghi\nend`);
+writeFileSync(join(root, "active", "study", "final", "STUDY.md"), `# Study\n${"x".repeat(50_000)}\nAuthorization: Bearer abc.def.ghi\nend`);
 writeFileSync(join(root, "secrets", "key.txt"), "secret");
 writeFileSync(join(root, "active", "app", ".env"), "TOKEN=1");
 writeFileSync(join(root, "active", "app", ".config", "settings.json"), "{}");
@@ -60,9 +63,9 @@ describe("Nous files (space_files_list, space_files_read)", () => {
 
     const first = await nous.execute("space_files_read", { path: `${root}/active/study/final/STUDY.md` }, ctx);
     expect(first.ok).toBe(true);
-    expect(first.result).toMatch(/characters 0-11500 of \d+; the rest: space_files_read with the same path and "offset": 11500 \(not space_tool_result\)/);
-    expect(first.result.length).toBeLessThanOrEqual(12_000);
-    const last = await nous.execute("space_files_read", { path: "~/agent-workspace/active/study/final/STUDY.md", offset: 11_500 }, ctx);
+    expect(first.result).toContain(`; the rest: space_files_read with the same path and "offset": ${NOUS_FILE_SLICE} (not space_tool_result)`);
+    expect(first.result.length).toBeLessThanOrEqual(40_000);
+    const last = await nous.execute("space_files_read", { path: "~/agent-workspace/active/study/final/STUDY.md", offset: NOUS_FILE_SLICE }, ctx);
     expect(last.result).toContain("(end)");
     expect(last.result).toContain("Bearer [REDACTED]");
     expect(last.result).not.toContain("abc.def.ghi");
@@ -275,7 +278,7 @@ describe("Nous Council and mail tools", () => {
     const inbox = await nous.execute("space_mail_search", {}, ctx);
     expect(inbox.result.split("\n")[0]).toBe("INBOX threads now (Gmail's count, every page): op@example.com 104, info@example.com ? (Gmail rate limit reached) = 104 in all.");
     // Daily Nous errors 14/11 (20:39 crew@spaceapp.dev): an address that is no account of the pane is searched as mail to it in every account.
-    mail.search.mockRejectedValueOnce(new Error("crew@example.dev is not a mail account of this pane."));
+    mail.search.mockRejectedValueOnce(withMailCode(new Error("Unknown address."), "NOT_MAIL_ACCOUNT"));
     const forwarded = await nous.execute("space_mail_search", { account: "crew@example.dev", q: "stripe" }, ctx);
     expect(mail.search).toHaveBeenLastCalledWith(owner, { account: "all", q: "to:crew@example.dev stripe", labelId: "ALL", max: 25 });
     expect(forwarded).toMatchObject({ ok: true, result: expect.stringContaining("crew@example.dev is not a connected account: searched mail to it in every account") });
@@ -287,15 +290,15 @@ describe("Nous Council and mail tools", () => {
     expect((await nous.execute("space_mail_read", { account: "OP@example.com", threadId: "t1" }, ctx)).result).toContain("Your code is 123456");
     expect(mail.read).toHaveBeenCalledTimes(1);
     const retryAt = new Date(Date.now() + 5 * 60_000).toISOString();
-    mail.read.mockRejectedValueOnce(new Error(`Gmail rate limit reached (rateLimitExceeded: User-rate limit exceeded.  Retry after ${retryAt}); try again in a minute.`));
+    mail.read.mockRejectedValueOnce(new GmailMailboxError(429, `Gmail rate limit reached (rateLimitExceeded: User-rate limit exceeded.  Retry after ${retryAt}); try again in a minute.`, true, Date.parse(retryAt) - Date.now()));
     const limited = await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t2" }, ctx);
     expect(limited).toMatchObject({ ok: true, display: "Gmail's rate limit on op@example.com" });
     expect(limited.result).toContain(`read this thread again after ${retryAt.slice(0, 16)}Z (in about 5 min)`);
     expect((await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t3" }, ctx)).result).toContain("rate limit");
     expect(mail.read).toHaveBeenCalledTimes(2);
-    mail.read.mockRejectedValueOnce(new Error("Gmail no longer has that message or thread."));
+    mail.read.mockRejectedValueOnce(new GmailMailboxError(404, "Gmail no longer has that message or thread."));
     expect((await nous.execute("space_mail_read", { account: "other@example.com", threadId: "t4" }, ctx)).ok).toBe(false);
-    mail.read.mockRejectedValueOnce(new Error("crew@example.dev is not a mail account of this pane."));
+    mail.read.mockRejectedValueOnce(withMailCode(new Error("crew@example.dev is not a mail account of this pane."), "NOT_MAIL_ACCOUNT"));
     expect(await nous.execute("space_mail_read", { account: "crew@example.dev", threadId: "t9" }, ctx)).toMatchObject({ ok: false, refused: true });
   });
 
@@ -304,17 +307,17 @@ describe("Nous Council and mail tools", () => {
     const mail = { search: vi.fn(), read: vi.fn(), accounts: vi.fn(async () => ["op@example.com", "info@example.com"]) };
     const nous = tools({ mail: mail as unknown as NousToolDeps["mail"] });
     const read = (threadId: string, account = "op@example.com") => nous.execute("space_mail_read", { account, threadId }, ctx);
-    mail.read.mockRejectedValueOnce(new Error("op@example.com: Gmail no longer has that message or thread."));
+    mail.read.mockRejectedValueOnce(gmailWrapped("op@example.com", new GmailMailboxError(404, "Gmail no longer has that message or thread.")));
     const missing = await read("19a2c0ffee");
     expect(missing).toMatchObject({ ok: false, refused: true, display: "Reading a mail thread failed: no such thread in that account", meta: { mailCode: "NOT_FOUND" } });
     expect(missing.result).toContain("Connected Gmail accounts: op@example.com, info@example.com.");
     expect(missing.result).toContain("a messageId is not a threadId");
     // 9/12: a 17-digit thread id Gmail calls "Invalid id value" is the same wrong id, not "read it once more".
-    mail.read.mockRejectedValueOnce(new Error("op@example.com: Gmail request failed (400): invalidArgument: Invalid id value"));
+    mail.read.mockRejectedValueOnce(gmailWrapped("op@example.com", new GmailMailboxError(400, "Gmail request failed (400): invalidArgument: Invalid id value")));
     expect(await read("1a255f1cdd1b148e8")).toMatchObject({ ok: false, refused: true, meta: { mailCode: "NOT_FOUND" }, result: expect.stringContaining("find it with space_mail_search") });
-    mail.read.mockRejectedValueOnce(new Error("bank@example.com is not a mail account of this pane."));
+    mail.read.mockRejectedValueOnce(withMailCode(new Error("bank@example.com is not a mail account of this pane."), "NOT_MAIL_ACCOUNT"));
     expect(await read("t5", "bank@example.com")).toMatchObject({ meta: { mailCode: "ACCOUNT" }, result: expect.stringContaining("Connected Gmail accounts: op@example.com, info@example.com.") });
-    mail.read.mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));
+    mail.read.mockRejectedValueOnce(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
     const slow = await read("t6");
     expect(slow).toMatchObject({ display: "Reading a mail thread failed: Gmail did not answer in time", meta: { mailCode: "TIMEOUT" } });
     expect(slow.result).not.toContain("Connected Gmail accounts");
@@ -355,7 +358,7 @@ describe("Nous Council and mail tools", () => {
     expect(mail.read).toHaveBeenCalledTimes(1);
     expect(mail.attachmentText).toHaveBeenCalledTimes(2);
     // Daily Nous errors 4/12 14:13Z: Gmail's rate limit on an attachment read is a wait with its retry time, never a failure or a 10-minute hold.
-    mail.attachmentText.mockRejectedValueOnce(new Error("op@example.com: Gmail rate limit reached (rateLimitExceeded: Quota exceeded); try again in a minute."));
+    mail.attachmentText.mockRejectedValueOnce(gmailWrapped("op@example.com", new GmailMailboxError(403, "Gmail rate limit reached (rateLimitExceeded: Quota exceeded); try again in a minute.", true)));
     expect(await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t9", attachment: "statement.pdf" }, ctx)).toMatchObject({ ok: true, display: "Gmail's rate limit on op@example.com" });
     expect((await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t9", attachment: "statement.pdf" }, ctx)).result).toContain("do not retry before then");
     expect(mail.attachmentText).toHaveBeenCalledTimes(3);
@@ -369,11 +372,11 @@ describe("Nous Council and mail tools", () => {
       search: vi.fn(async (_owner: string, input: { account: string; q?: string }) => ({ threads: input.account === "space_mailbox_2@gmail.com" && input.q === "to:space_owner@spaceapp.example" ? [{ threadId: "t10" }] : [], nextPageToken: null, errors: [] })),
       read: vi.fn(async (_owner: string, account: string) => {
         if (account === "space_mailbox_2@gmail.com") return thread(account, `att-${mail.read.mock.calls.length}`);
-        throw new Error(account === "space_owner@spaceapp.example" ? "space_owner@spaceapp.example is not a mail account of this pane." : `${account}: Gmail no longer has that message or thread.`);
+        throw account === "space_owner@spaceapp.example" ? withMailCode(new Error("space_owner@spaceapp.example is not a mail account of this pane."), "NOT_MAIL_ACCOUNT") : gmailWrapped(account, new GmailMailboxError(404, "Gmail no longer has that message or thread."));
       }),
       accounts: vi.fn(async () => ["op@example.com", "space_mailbox_2@gmail.com"]),
       attachmentText: vi.fn(async (_owner: string, _account: string, _message: string, attachmentId: string) => {
-        if (attachmentId === "att-stale") throw new Error("Gmail no longer has that message or thread.");
+        if (attachmentId === "att-stale") throw new GmailMailboxError(404, "Gmail no longer has that message or thread.");
         return { status: "FULL", reason: null, text: "Total 40 EUR" };
       })
     };
@@ -389,13 +392,13 @@ describe("Nous Council and mail tools", () => {
     const noAccount = await nous.execute("space_mail_read", { thread: "t10" }, ctx);
     expect(noAccount).toMatchObject({ ok: true, result: expect.stringMatching(/^\(Thread t10 is in space_mailbox_2@gmail\.com, not op@example\.com: read it there\.\)\nSubject: Invoice/) });
     // Gmail's attachment ids change per fetch: a stale one is looked up again by file name once.
-    mail.read.mockImplementationOnce(async () => { throw new Error("op@example.com: Gmail no longer has that message or thread."); });
+    mail.read.mockImplementationOnce(async () => { throw gmailWrapped("op@example.com", new GmailMailboxError(404, "Gmail no longer has that message or thread.")); });
     mail.read.mockImplementationOnce(async () => thread("space_mailbox_2@gmail.com", "att-stale"));
     const text = await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t10", attachment: "invoice.pdf" }, ctx);
     expect(text).toMatchObject({ ok: true, display: 'Read the attachment "invoice.pdf"' });
     expect(mail.attachmentText).toHaveBeenLastCalledWith(owner, "space_mailbox_2@gmail.com", "m10", expect.stringMatching(/^att-\d+$/), "invoice.pdf");
     // The same attachment failing again within 10 minutes is a hold, not another Gmail call.
-    mail.attachmentText.mockImplementation(async () => { throw new Error("Gmail no longer has that message or thread."); });
+    mail.attachmentText.mockImplementation(async () => { throw new GmailMailboxError(404, "Gmail no longer has that message or thread."); });
     expect(await nous.execute("space_mail_read", { account: "space_mailbox_2@gmail.com", threadId: "t10", attachment: "invoice.pdf" }, ctx)).toMatchObject({ ok: false, meta: { mailCode: "NOT_FOUND" } });
     const calls = mail.attachmentText.mock.calls.length;
     const held = await nous.execute("space_mail_read", { account: "space_mailbox_2@gmail.com", threadId: "t10", attachment: "invoice.pdf" }, ctx);
@@ -480,6 +483,17 @@ describe("Nous's copilot items carry when each was put up for review", () => {
     await Promise.resolve();
     expect(started).toBe(3);
     expect((await reading).map((item) => item.id)).toEqual(["mail:1", "job:1"]);
+  });
+});
+
+describe("Nous's Mail items skip a deleted pane's review (operator 17/12, Temu mailrev:ce0KerYWNOWI)", () => {
+  it("lists a review of an open Mail pane or of no pane, never one whose pane is gone (no rail shows it, so the operator cannot decide it)", async () => {
+    const { copilotDeps } = await import("../src/nous/wiring.js");
+    const item = (id: string, paneId?: string | null) => ({ kind: "REVIEW", id, message: id, payload: {}, ...(paneId === undefined ? {} : { paneId }) });
+    const mail = { pendingItems: vi.fn(async () => [item("mailrev:open00001", "pane:mail0001"), item("mailrev:gone00001", "pane:Tn8TfHe--Kgz"), item("mailrev:none00001", null), item("mailrev:old000001")]),
+      listRules: vi.fn(async () => []) };
+    const deps = copilotDeps({ copilots: { mail } as never, store: {} as never }, async (_owner, mode) => mode === "MAIL_COPILOT" ? [{ id: "pane:mail0001", mode } as never] : [])!;
+    expect((await deps.items(owner)).map((listed) => listed.id)).toEqual(["mailrev:open00001", "mailrev:none00001", "mailrev:old000001"]);
   });
 });
 

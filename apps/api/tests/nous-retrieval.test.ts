@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { fitPrompt, fitWhole, historyLines, nameList, NOUS_RETRIEVED_NAMES_CHARS, promptSection, rankByWords, references, relevantHistory, relevantParts } from "../src/nous/retrieval.js";
+import { fitPrompt, fitWhole, historyLines, nameList, NOUS_RETRIEVED_NAMES_CHARS, promptSection, rankByWords, references, relevantHistory, relevantParts, retrievedSectionChars } from "../src/nous/retrieval.js";
+import { renderOperatorFacts } from "../src/nous/operator-facts.js";
+import { renderSharedMemory } from "../src/nous/shared-memory.js";
 import { planMapParts, PLAN_MAP_ROWS } from "../src/nous/plan-map.js";
 
 describe("Nous retrieval (operator 31/10 16:25 BKK: relevance instead of the newest N)", () => {
@@ -70,6 +72,49 @@ describe("A turn's prompt within its budget (stable 1/11 05:45-07:33 UTC: 34 ope
     expect(promptSection(parts, "trains")).toBe("No section of the world is named \"trains\". Its sections now: Open tasks; Your notes.");
   });
 
+  it("reads the Score levers the prompt names (service.ts \"## Score levers now\"), a section of their own", async () => {
+    const { renderNousWorldSections } = await import("../src/nous/digest.js");
+    const { nousScoreLeversText } = await import("../src/nous/score.js");
+    const levers = nousScoreLeversText([{ id: null, label: "Idle pane Bob", points: -5, perDay: -5, action: "save it and close it" }]);
+    const parts = renderNousWorldSections({ rooms: [], notifications: [], plans: [], tasks: [], trains: "", decisions: [], notes: [], now: "2026-12-21T01:00:00.000Z",
+      utilization: "Load: 40 % in use", scoreLevers: levers } as never);
+    expect(parts.slice(0, 2).map((part) => part.name)).toEqual(["The world now", "Score levers now"]);
+    for (const asked of ["## Score levers now", "Score levers now"]) expect(promptSection(parts, asked)).toContain("Idle pane Bob");
+    expect(promptSection(parts, "Score levers now")).not.toContain("Load: 40 %");
+  });
+
+  it("says Standing orders and your lanes are turn-prompt parts, never world sections (step log 20/12: 53 of 105 misses)", () => {
+    const parts = [{ name: "## Open tasks", text: "## Open tasks\n- one", rank: 5 }];
+    for (const asked of ["Standing orders", "## Your lanes", "Standing orders section", "Goal turn", "Daily self-review"]) {
+      expect(promptSection(parts, asked)).toContain("is never a section of the world: when a turn has it, it comes in that turn's prompt");
+      expect(promptSection(parts, asked)).toContain("The world's sections now: ## Open tasks.");
+    }
+  });
+
+  it("names the closest sections by their words on a miss (step log 20/12: \"Open decisions\", \"Panes to save and close\")", () => {
+    const parts = [{ name: "## Your decisions waiting for the operator", text: "## Your decisions waiting for the operator\n- d", rank: 9 },
+      { name: "## Rooms and panes", text: "## Rooms and panes\n- Bob\n## Panes not checked\n- Eva", rank: 5 }];
+    expect(promptSection(parts, "Open decisions")).toContain("Closest by its words (ask for one by its name): ## Your decisions waiting for the operator.");
+    expect(promptSection(parts, "Panes to save and close")).toContain("Closest by its words (ask for one by its name): ## Rooms and panes; ## Panes not checked.");
+    expect(promptSection(parts, "trains")).toBe("No section of the world is named \"trains\". Its sections now: ## Your decisions waiting for the operator; ## Rooms and panes.");
+    // A shared word ties a world section with a turn-prompt part ("your lanes"): the world's section wins.
+    const load = [{ name: "## Lanes load", text: "## Lanes load\n- 3 busy", rank: 5 }];
+    expect(promptSection(load, "lanes busy")).toBe("No section of the world is named \"lanes busy\". Closest by its words (ask for one by its name): ## Lanes load. Its sections now: ## Lanes load.");
+  });
+
+  it("names Standing orders and your lanes in the prompt as its own parts, never as world sections (service.ts)", () => {
+    const service = readFileSync(new URL("../src/nous/service.ts", import.meta.url), "utf8");
+    expect(service).not.toContain('the \\"Standing orders\\" section above');
+    expect(service).toContain('the \\"Standing orders\\" part of this prompt above (space_world does not have it; ');
+    expect(service).toContain('"# Your lanes (in this prompt only, space_world does not have it; ');
+    expect(service).not.toMatch(/section above/);
+  });
+
+  it("keeps a found heading's ### subsections and stops at the next ## heading", () => {
+    const parts = [{ name: "The world now", text: "# The world now\nLoad\n## Score levers now\n### Shared moves\n- m1\n- lever\n## Plans\n- p", rank: null }];
+    expect(promptSection(parts, "score levers")).toBe("## Score levers now\n### Shared moves\n- m1\n- lever");
+  });
+
   // The host runners' own tests (scripts/tests/space-*-nous-turn.test.mjs) check the same bound: they are not in the public tree.
   it("is the bound the worker checks", () => {
     expect(readFileSync(new URL("../../worker/src/nous-turn.ts", import.meta.url), "utf8")).toContain("const MAX_PROMPT_CHARS = NOUS_PROMPT_MAX_CHARS;");
@@ -109,6 +154,33 @@ describe("relevance for turns that do not answer the operator (token study 1/11)
     expect(historyLines(messages)).toHaveLength(4);
   });
 
+  // Guard (plan clipboard:TSRt6U3FDZof step 11a): a background turn's 90,000 budget shrinks each retrieved section alike, the rest named with its tool.
+  it("bounds a background or operator turn's retrieved sections at 12,000 characters, an inbox turn's at 20,000, and names the rest", () => {
+    const message = (index: number) => ({ id: `m${index}`, ownerUserId: "u", turnId: null, kind: "ANSWER", status: "DONE", content: `Andy backup ${index} ${"x".repeat(990)}`, meta: {}, createdAt: "2026-12-17T00:00:00.000Z" }) as never;
+    const messages = Array.from({ length: 40 }, (_, index) => message(index));
+    const history = (reason: string) => relevantHistory(messages, "Andy backup", undefined, retrievedSectionChars(reason));
+    expect(history("DECISION").length).toBeLessThan(13_500);
+    expect(history("DECISION")).toContain("past 12,000 characters): space_conversation");
+    expect(history("INBOX")).toContain("past 20,000 characters): space_conversation");
+    expect(history("OPERATOR").length).toBeLessThan(13_500);
+    const facts = Array.from({ length: 40 }, (_, index) => ({ id: `space_memory:f${index}`, date: "2026-12-17", title: `Andy backup rule ${index}`, body: "y".repeat(990) })) as never;
+    expect(renderOperatorFacts(facts, "Andy backup", retrievedSectionChars("STANDING")).length).toBeLessThan(15_000);
+    expect(renderOperatorFacts(facts, "Andy backup", retrievedSectionChars("STANDING"))).toMatch(/more matches \(space_memory_recall reads them\)/);
+    const shared = Array.from({ length: 40 }, (_, index) => ({ id: `s${index}`, title: `mail backup ${index}`, body: "classify a mail by the sentence that asks for something. ".repeat(18), tags: [], status: "ACTIVE", deleted: false, seedKey: null })) as never;
+    expect(renderSharedMemory(shared, "mail backup", retrievedSectionChars("GOAL")).length).toBeLessThan(15_000);
+    expect(renderSharedMemory(shared, "mail backup", retrievedSectionChars("GOAL"))).toContain("space_shared_memory_read {offset} pages every entry");
+  });
+
+  // Guard (A/B 18/12: at 90k the turn's own batch left the prompt, 207 of 219 unseen items unhandled): every message of the batch stays, past the bound too.
+  it("keeps every message of the turn's inbox batch past the section's bound", () => {
+    const message = (id: string, content: string) => ({ id, ownerUserId: "u", turnId: null, kind: "INBOX", status: "DONE", content, meta: {}, createdAt: `2026-12-18T0${id}:00:00.000Z` }) as never;
+    const messages = [message("1", `idle Finn ${"x".repeat(15_000)}`), message("2", `idle Leo ${"y".repeat(15_000)}`)];
+    const text = relevantHistory(messages, "nothing alike", ["1", "2"], retrievedSectionChars("INBOX"));
+    expect(text).toContain("idle Finn");
+    expect(text).toContain("idle Leo");
+    expect(relevantHistory(messages, "nothing alike", "2", retrievedSectionChars("INBOX"))).not.toContain("idle Finn");
+  });
+
   it("keeps an earlier inbox line only when it shares a record id or ticket with the turn's text (round 2, 1/11: handled lines filled 20,000 characters)", () => {
     const message = (id: string, kind: "OPERATOR" | "INBOX" | "ANSWER", content: string) => ({ id, ownerUserId: "u", turnId: null, kind, status: "DONE", content, meta: {}, createdAt: `2026-11-01T0${id}:00:00.000Z` }) as never;
     const messages = [message("1", "OPERATOR", "Ship the Hetzner backup"), message("2", "INBOX", "Inbox (room monitor): Andy (pane:andy00001) started the Hetzner backup"),
@@ -130,5 +202,14 @@ describe("relevance for turns that do not answer the operator (token study 1/11)
     const kept = relevantParts(parts, "Andy finished the Hetzner backup");
     expect(kept[1]!.text).toBe(`${PLAN_MAP_ROWS}\n- [clipboard:aaaaaaaaaaaa] Hetzner backup: waits on Andy\n- 1 other entry not about this turn: space_world {"section": "Plan map"} reads every row`);
     expect(planMapParts("## Plan map\nnothing open", 6)).toEqual([{ name: "Plan map", text: "## Plan map\nnothing open", rank: 6 }]);
+  });
+});
+
+describe("Names in either script (correction nous_msg:fc7a3f15, 14/12: a Greek surname missed it in a Latin mail address)", () => {
+  it("finds a Latin-script or joined name from the Greek spelling, and the reverse, and keeps whole ids", () => {
+    const docs = ["Στείλε το GTA και στο MariaKosta18@example.invalid ξεχωριστά", "Η κ. Ειρήνη Κώστα πήρε την παραγγελία", "nous_msg:fc7a3f1500264d508ea62f75 τίποτα"];
+    expect(rankByWords(docs, (doc) => doc, "για την κωστα").map(({ doc }) => doc)).toEqual([docs[0], docs[1]]);
+    expect(rankByWords(docs, (doc) => doc, "Eirini").map(({ doc }) => doc)).toEqual([docs[1]]);
+    expect(rankByWords(docs, (doc) => doc, "fc7a3f1500264d508ea62f75").map(({ doc }) => doc)).toEqual([docs[2]]);
   });
 });

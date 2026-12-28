@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  cutAtBoundary, makeNeedsYouAsk, mailFlagAsksYesNo, needsYouLinkedPane, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_TITLE_MAX, needsYouHasPlace,
+  cutAtBoundary, makeNeedsYouAsk, mailFlagFixNote, needsYouLinkedPane, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_TITLE_MAX, needsYouHasPlace,
   NEEDS_YOU_KINDS, NOTIFICATION_BODY_MORE, PANE_STATE_NOTICE_KINDS, waitsOnOperator,
-  defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, needsYouFieldsAnswer, planWaitAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
+  defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, needsYouOptionById, needsYouOptionId, needsYouFieldsAnswer, planWaitAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
   heldForNous, needsYouBackOwed, needsYouBackState, NEEDS_YOU_BACK_REPLY_MS,
-  needsYouBrief, needsYouBriefGaps, needsYouBriefSchema, needsYouFacts, sameNeedsYouTopic, NEEDS_YOU_FIXED_QUESTIONS, NEEDS_YOU_GENERIC_TITLE,
+  needsYouBrief, needsYouBriefGaps, needsYouBriefSchema, needsYouFacts, sameNeedsYouTopic, needsYouFixedQuestion,
   resolveNotificationSettings, spaceNotificationSchema, updateUserSettingsInputSchema, userSettingsSchema, type NotificationSource
 } from "../src/index.js";
 
@@ -37,9 +37,8 @@ describe("Space notifications contracts", () => {
       expect(gaps({ ask, brief: { ...brief, effects: ["The payout is sent"] } })).toEqual(["EFFECTS"]);
       // What the builder could not read stays beside what the card lacks now.
       expect(gaps({ ask, brief: { ...brief, gaps: ["WHY", "LOOKUP_MAIL"] } })).toEqual(["LOOKUP_MAIL"]);
-      for (const fixed of ["Start now?", "What should happen next?", "Sign in to example.test", "Solve the check on example.test (someone@example.invalid)", "Enter the sign-in code in the pane's browser",
-        "The invoice is unpaid. It still waits on you: what should happen with this mail?"]) expect(NEEDS_YOU_FIXED_QUESTIONS.some((pattern) => pattern.test(fixed)), fixed).toBe(true);
-      expect(NEEDS_YOU_FIXED_QUESTIONS.some((pattern) => pattern.test("Sign in to example.test and approve the payout of 40 EUR?"))).toBe(false);
+      for (const fixed of ["Start now?", "What should happen next?", "Sign in to example.test", "Solve the check on example.test (someone@example.invalid)", "Enter the sign-in code in the pane's browser"]) expect(needsYouFixedQuestion(fixed), fixed).toBe(true);
+      expect(needsYouFixedQuestion("Sign in to example.test and approve the payout of 40 EUR?")).toBe(false);
     });
     it("needsYouFacts stays a thin caller: the brief's subject, else what the card said before, else not stated", () => {
       expect(needsYouFacts({ payload: { brief, items: [{ text: "Pay", about: "Older about line of the item" }] } }).about).toBe(brief.subject);
@@ -47,9 +46,7 @@ describe("Space notifications contracts", () => {
         .toEqual({ about: "Affiliate account at Example Shop", data: "Company", company: "Example Ltd" });
       expect(needsYouFacts({ payload: { items: [{ text: "Sign in to GitHub" }] } })).toEqual({ about: null, data: null, company: null });
     });
-    it("a title that only names who asks is generic; a stored subject title names no topic of its own", () => {
-      for (const title of ["Andy needs you", "Mail Copilot needs you (Mail 1)", "Cody has a question for you", "Security Copilot has a question", "Design has a question (Design 2)"]) expect(NEEDS_YOU_GENERIC_TITLE.test(title), title).toBe(true);
-      for (const title of ["Approve the payout?", "The council needs your answers", "Pay the hosting invoice"]) expect(NEEDS_YOU_GENERIC_TITLE.test(title), title).toBe(false);
+    it("a stored subject title names no topic of its own", () => {
       const card = (title: string, body: string, payload: Record<string, unknown> = {}) => ({ source: "MAIL_COPILOT" as const, kind: "NEEDS_USER", paneId: "pane:mail", title, body, payload });
       // The subject names billing.example.test; the producer's own title did not, so the two mails stay two cards as before.
       const stored = card("\"Invoice 4411\" from billing.example.test", "Should the first invoice be paid now or later this week?", { raisedTitle: "Mail Copilot needs you (Mail 1)" });
@@ -80,10 +77,9 @@ describe("Space notifications contracts", () => {
     expect(card(["Done", "Do it yourself"], "Do it yourself", "Two identity checks (KYC)")).toMatchObject({ options: ["Done"] });
     expect(card(["Done", "Do it yourself"], "Do it yourself", "Rename the files")).toMatchObject({ options: ["Done", "Do it yourself"], recommended: "Do it yourself" });
   });
-  it("8/12 needs-you audit: a Mail flag answers Yes / No only when it asks yes or no", () => {
-    for (const yes of ["Να στείλετε την πληρωμένη παραγγελία του Γ. Πετράκη (example.invalid) τώρα που την επιβεβαίωσε;", "Να πληρωθεί ο λογαριασμός Vodafone 77,84 € έως 28/12;", "Αναγνωρίζεις τη σύνδεση στο lab@example.invalid από την IP 150.228.1.2;", "Ship it now?"]) expect(mailFlagAsksYesNo(yes)).toBe(true);
-    for (const open of ["Ποια ήταν η (περίπου) ημερομηνία υποβολής της φόρμας;", "Τι απαντάμε στη Χρυσή Ευαγγέλου (παραγγελία #160002);", "Θέλετε να απορρίψω ευγενικά τη χορηγία ή να ζητήσω δωρεάν;",
-      "\"Payment declined\" is a billing failure. Will you handle it, or tell the copilot what to do?", "What date was it sent?", "Ενημέρωσε την κάρτα πληρωμής."]) expect(mailFlagAsksYesNo(open)).toBe(false);
+  it("8/12 needs-you audit: a Yes / No on a Mail flag reaches the copilot with its question and the operator's own words", () => {
+    expect(mailFlagFixNote("Pay the invoice today?", "Yes")).toBe("Pay the invoice today? → Yes");
+    expect(mailFlagFixNote("Pay the invoice today?", "No", " Next week. ")).toBe("Pay the invoice today? → No. Next week.");
   });
 
   it("operator 30/11 (nous_msg:81dbd065): fields are boxes of a typed ask only, answered as {label: value}", () => {
@@ -199,6 +195,10 @@ describe("Space notifications contracts", () => {
     expect(needsYouAsk({ title: "Andy needs you", body: "", payload: {} }).question).toBe("Andy needs you");
     expect(notificationAnswerInputSchema.safeParse({}).success).toBe(false);
     expect(notificationAnswerInputSchema.parse({ option: "Work" })).toEqual({ option: "Work" });
+    // Φ1.3: an option by id, the ask's n-th option; an id past the ask's options is none.
+    expect(notificationAnswerInputSchema.parse({ optionId: "o1" })).toEqual({ optionId: "o1" });
+    expect(notificationAnswerInputSchema.safeParse({ optionId: "o6" }).success).toBe(false);
+    expect([needsYouOptionId(ask, "Work"), needsYouOptionId(ask, "Home"), needsYouOptionById(ask, "o0"), needsYouOptionById(ask, "o5")]).toEqual(["o1", null, "Main", null]);
   });
 });
 

@@ -22,6 +22,7 @@ import type {
   CliMaintenanceRecoveryPayload,
   CliMaintenanceReplayPayload
 } from "../../live-api.js";
+import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { activeOperationStatuses, errorMessage } from "./admin-operation-utils.js";
 
 export interface MaintenanceClient {
@@ -39,6 +40,8 @@ function runtimeResults(run: AdminOperationRun | undefined): Array<Record<string
     ? value.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
     : [];
 }
+
+const needsProviderLogin = (run: AdminOperationRun) => run.status === "PARTIAL" && runtimeResults(run).some((result) => result.outcome === "ACTION_REQUIRED");
 
 function mergeEvent(current: CliMaintenanceEvent[], event: CliMaintenanceEvent): CliMaintenanceEvent[] {
   if (current.some((candidate) => candidate.id === event.id || candidate.sequence === event.sequence)) return current;
@@ -291,7 +294,7 @@ export function MaintenancePanel({
         </header>
         {runs.length ? (
           <div className="admin-operation-run-list" role="list">
-            {runs.slice(0, 20).map((run) => (
+            {runs.map((run) => (
               <button
                 type="button"
                 role="listitem"
@@ -301,17 +304,17 @@ export function MaintenancePanel({
               >
                 <span
                   className={`admin-operation-status ${run.status.toLowerCase()}${
-                    run.status === "PARTIAL" && run.summary && /provider login|operator attention/i.test(run.summary)
+                    needsProviderLogin(run)
                       ? " auth-needed"
                       : ""
                   }`}
                 >
-                  {run.status === "PARTIAL" && run.summary && /provider login|operator attention/i.test(run.summary)
+                  {needsProviderLogin(run)
                     ? "PARTIAL · AUTH NEEDED"
                     : run.status}
                 </span>
                 <strong>{run.operationType === "CLI_MAINTENANCE_REPAIR" ? "Health & repair" : run.operationType}</strong>
-                <small>{run.updatedAt}</small>
+                <small>{formatAppDateTime(run.updatedAt)}</small>
               </button>
             ))}
           </div>
@@ -324,7 +327,7 @@ export function MaintenancePanel({
             <header>
               <span>
                 <strong>{selected.summary}</strong>
-                <small>{selected.id} · {selected.updatedAt}</small>
+                <small>{selected.id} · {formatAppDateTime(selected.updatedAt)}</small>
               </span>
               <span className="admin-operation-inline-actions">
                 {shouldStreamSelected ? (

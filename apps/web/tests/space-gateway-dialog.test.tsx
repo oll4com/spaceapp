@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { GatewayAccount, GatewayApiKey, GatewayDashboard, GatewayRequestLog, GatewaySettings, GatewayStatus } from "@space/contracts";
 import { GATEWAY_DEFAULT_PROVIDER_ORDER } from "@space/contracts";
 import { SpaceGatewayDialog, type SpaceGatewayClient } from "../src/features/space-gateway/SpaceGatewayDialog.js";
+import { SpaceApiError } from "../src/api.js";
 import { PoolModels } from "../src/features/space-gateway/PoolModels.js";
+import { SignInAgain } from "../src/features/space-gateway/gateway-add-account.js";
 
 const clipboard = vi.hoisted(() => ({ writes: [] as string[] }));
 vi.mock("../src/features/clipboard-dock/clipboard-events.js", async (importOriginal) => ({
@@ -18,7 +20,7 @@ const settings: GatewaySettings = {
   displayAccountWindows: "BOTH", displayBurnProjection: true,
   upstreamStreamTransport: "DEFAULT", promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false, warmupWindows: "BOTH",
   warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null, lanMode: "ENV", lanHost: null, lanPort: null,
-  lanAllowedSources: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], nousCloudPolicy: {}, bedrockDailyCapUsd: 150, paceCapEnabled: true, updatedAt: "2026-10-11T10:00:00.000Z"
+  lanAllowedSources: [], disabledModels: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], nousCloudPolicy: {}, bedrockDailyCapUsd: 150, paceCapEnabled: true, updatedAt: "2026-10-11T10:00:00.000Z"
 };
 
 const status: GatewayStatus = {
@@ -43,7 +45,7 @@ const key: GatewayApiKey = {
 };
 
 const timing = { samples: 2, averageMs: 900, p50Ms: 800, p95Ms: 1400 };
-const aggregate = { key: "total", requests: 1200, errors: 4, rateLimited: 1, inputTokens: 2_500_000, cachedInputTokens: 1_000_000, cacheCreationTokens: 0,
+const aggregate = { key: "total", requests: 1200, errors: 4, rateLimited: 1, unpriced: 7, inputTokens: 2_500_000, cachedInputTokens: 1_000_000, cacheCreationTokens: 0,
   outputTokens: 40_000, reasoningTokens: 0, costUsd: 12.5, compressionTokensSaved: 0, latency: timing, ttft: timing, lastAt: "2026-10-11T10:00:00.000Z" };
 
 const log: GatewayRequestLog = {
@@ -83,9 +85,11 @@ const dashboard: GatewayDashboard = {
   errorRate: { minutes: 1440, requests: 1200, errors: 4, errorRate: 0.0033, topError: { code: "rate_limit_exceeded", count: 3 } },
   errorRate7d: { minutes: 10080, requests: 5000, errors: 10, errorRate: 0.002, topError: null },
   errorRate5m: { minutes: 5, requests: 10, errors: 0, errorRate: 0, topError: null },
-  trend: [{ t: "2026-10-11T09:00:00.000Z", requests: 600, errors: 1, tokens: 1000, costUsd: 6 }, { t: "2026-10-11T10:00:00.000Z", requests: 600, errors: 3, tokens: 1000, costUsd: 6.5 }],
-  topKeys: [{ apiKeyId: key.id, name: "Codex CLI", requests: 1200, costUsd: 12.5 }],
-  topModels: [{ model: "gpt-5.5", requests: 1200, costUsd: 12.5 }],
+  trend: [{ t: "2026-10-11T09:00:00.000Z", requests: 600, errors: 1, rateLimited: 0, tokens: 1000, costUsd: 6 }, { t: "2026-10-11T10:00:00.000Z", requests: 600, errors: 3, rateLimited: 1, tokens: 1000, costUsd: 6.5 }],
+  providers: [{ ...aggregate, key: "CODEX" }],
+  failures: [{ provider: "CODEX", model: "gpt-5.5", code: "server_error", count: 4, lastAt: "2026-10-11T09:30:00.000Z" }],
+  topKeys: [{ apiKeyId: key.id, name: "Codex CLI", requests: 1200, tokens: 2_540_000, costUsd: 12.5 }],
+  topModels: [{ model: "gpt-5.5", requests: 1200, tokens: 2_540_000, costUsd: 12.5 }],
   latencyByModel: [{ key: "gpt-5.5", label: "gpt-5.5", provider: null, model: "gpt-5.5", serviceTier: null, apiKeyId: null, samples: 1200, errors: 4, errorRate: 0.0033,
     averageMs: 900, p50Ms: 800, p95Ms: 1400, ttftP50Ms: 200, ttftP95Ms: 9100, status: "DEGRADED", detail: "TTFT p95 9.1s ≥ 8s; errors 0.3%" }],
   routes: [],
@@ -197,24 +201,56 @@ function client(overrides: Partial<SpaceGatewayClient> = {}): SpaceGatewayClient
 afterEach(() => cleanup());
 
 describe("SpaceGatewayDialog", () => {
-  it("shows the dashboard: service, key figures, cost leaders, capacity, live accounts and latency", async () => {
+  it("shows each Azure account's own dated sponsorship balance, never another profile's grant or weekly windows", async () => {
+    const credit = {left:1200,granted:5000,currency:"USD",readAt:"2026-12-16T03:00:00Z",stale:false,scope:"Billing profile",source:"Azure Billing"};
+    const accounts = [1200,5000,null].map((left,i) => ({...account, provider:"AZURE_OPENAI" as const, label:`Resource ${i}`, id:`gw_account:${String(i+1).repeat(32)}`,
+      ...(left === null ? {} : {azureCredit:{...credit,left,stale:i===0}})}));
+    render(<SpaceGatewayDialog client={client({accounts:async () => ({data:accounts})})} initialTab="accounts" onClose={() => undefined} />);
+    const list = await screen.findByRole("list",{name:"Accounts"});
+    const button = (i:number) => within(list).getByRole("button",{name:new RegExp(`Resource ${i}`)}).textContent;
+    expect(button(0)).toContain("$1,200.00 USD left"); expect(button(0)).toContain("stale");
+    expect(button(1)).toContain("$5,000.00 USD left"); expect(button(1)).not.toContain("Weekly");
+    expect(button(2)).toContain("No verified billing balance");
+  });
+  it("shows the whole gateway on one page and opens a figure's own requests", async () => {
     const api = client();
     render(<SpaceGatewayDialog client={api} onClose={() => undefined} />);
     expect(await screen.findByText("Running")).toBeTruthy();
     expect(screen.getByText(/127\.0\.0\.1:4920 · 3 in flight/)).toBeTruthy();
+    expect(await screen.findByText("Nothing needs your attention.")).toBeTruthy();
     expect((await screen.findAllByText("1,200")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("$12.50").length).toBeGreaterThan(0);
-    expect(screen.getByText(/Top: rate_limit_exceeded/)).toBeTruthy();
-    expect(screen.getByText("0.6 / 0.9")).toBeTruthy();
-    expect(screen.getByRole("figure", { name: "Cost by API key" }).textContent).toContain("Codex CLI");
-    expect(screen.getByRole("figure", { name: "Codex 5h remaining by account" }).textContent).toContain("Team A");
+    expect(screen.getByText(/7 requests without a price/)).toBeTruthy();
+    const providers = screen.getByRole("table", { name: "Providers" }).textContent;
+    expect(providers).toMatch(/Codex.*1 of 1.*70%.*Pace: 0\.6 accounts.*40%.*Pace: 0\.9 accounts/);
+    expect(screen.getByRole("list", { name: "API value by API key" }).textContent).toContain("Codex CLI");
+    expect(screen.getByRole("list", { name: "Failures" }).textContent).toMatch(/server_error.*Codex · gpt-5\.5/);
     expect(screen.getByText(/2 in flight · 3 requests/)).toBeTruthy();
-    expect(screen.getByRole("table", { name: "Latency by model" }).textContent).toContain("Degraded");
+    expect(screen.getByRole("table", { name: "Speed by model" }).textContent).toContain("Degraded");
     expect(await screen.findByText("SELECT 1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Tokens" }));
+    expect(screen.getByRole("figure", { name: "Tokens over time" })).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
     await waitFor(() => expect(api.dashboard).toHaveBeenLastCalledWith("7d"));
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: "server_error" }));
+    await waitFor(() => expect(api.logs).toHaveBeenLastCalledWith(expect.objectContaining({ filter: expect.objectContaining({ q: "server_error", models: ["gpt-5.5"] }) })));
+    expect((screen.getByLabelText("Time range") as HTMLSelectElement).value).toBe("7d");
+    fireEvent.click(screen.getByRole("tab", { name: "Dashboard" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Details of Team A" }));
     expect(await screen.findByRole("region", { name: "Team A details" })).toBeTruthy();
+  });
+
+  it("lists what needs attention: a rejected sign-in, a provider that answers nothing and one at its limit", async () => {
+    const accounts = [{ ...account, provider: "MISTRAL" as const, status: "REAUTH_REQUIRED" as const, label: "Mistral key" },
+      { ...account, id: `gw_account:${"2".repeat(32)}`, status: "RATE_LIMITED" as const, primaryWindow: { usedPercent: 100, resetAt: new Date(Date.now() + 7_260_000).toISOString(), windowMinutes: 300 } }];
+    const broken = { ...dashboard, providers: [...dashboard.providers, { ...aggregate, key: "ADAPTION", requests: 40, errors: 30, rateLimited: 10 }] };
+    render(<SpaceGatewayDialog client={client({ accounts: async () => ({ data: accounts }), dashboard: async () => broken })} onClose={() => undefined} />);
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    expect(attention.textContent).toContain("Mistral: Mistral key");
+    expect(attention.textContent).toContain("Adaption Labs answered nothing");
+    expect(attention.textContent).toMatch(/Codex is at its limitResets in 2h/);
+    fireEvent.click(within(attention).getByRole("button", { name: "Sign in again" }));
+    expect(await screen.findByRole("region", { name: "Mistral key details" })).toBeTruthy();
   });
 
   it("explains a stopped service instead of failing", async () => {
@@ -235,6 +271,40 @@ describe("SpaceGatewayDialog", () => {
     await waitFor(() => expect(api.setAccountPaused).toHaveBeenCalledWith(account.id, true));
     fireEvent.click(screen.getByRole("switch", { name: "In use" }));
     await waitFor(() => expect(api.setAccountPaused).toHaveBeenCalledTimes(2));
+  });
+
+  it("17/12: an Active account Google asks to verify says so in its list row; a limited one's reason stays in its detail", async () => {
+    const verify = "Google: Verify your account to continue. Sign in to this account at accounts.google.com and complete Google's verification.";
+    const accounts = [{ ...account, provider: "ANTIGRAVITY" as const, planType: "free", statusReason: verify },
+      { ...account, id: `gw_account:${"2".repeat(32)}`, label: "Team B", status: "RATE_LIMITED" as const, statusReason: "Too many requests upstream" }];
+    render(<SpaceGatewayDialog client={client({ accounts: async () => ({ data: accounts }) })} initialTab="accounts" onClose={() => undefined} />);
+    const list = await screen.findByRole("list", { name: "Accounts" });
+    expect(within(list).getByRole("button", { name: /Team A/ }).textContent).toContain(verify);
+    // Its chip reads "Verify needed" (warn), never "Active".
+    const chip = within(within(list).getByRole("button", { name: /Team A/ })).getByText("Verify needed");
+    expect(chip.className).toContain("tone-warn");
+    expect(within(list).getByRole("button", { name: /Team A/ }).textContent).not.toContain("Active");
+    expect(within(list).getByRole("button", { name: /Team B/ }).textContent).not.toContain("Too many requests upstream");
+
+    // Status filter includes "Verify needed" and narrows to accounts requiring verification.
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "VERIFY_REQUIRED" } });
+    expect(within(list).getByRole("button", { name: /Team A/ })).toBeTruthy();
+    expect(within(list).queryByRole("button", { name: /Team B/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Verify account" })).toBeTruthy();
+  });
+
+  it("opens the verification browser inline and updates when verification finishes", async () => {
+    const verify = "Google: Verify your account to continue. Sign in to this account at accounts.google.com and complete Google's verification.";
+    const accounts = [{ ...account, provider: "ANTIGRAVITY" as const, planType: "free", statusReason: verify }];
+    const startAccountVerify = vi.fn(async () => ({
+      status: "NO_VALIDATION_URL" as const,
+      validationUrl: null,
+      message: verify
+    }));
+    render(<SpaceGatewayDialog client={client({ accounts: async () => ({ data: accounts }), startAccountVerify })} initialTab="accounts" onClose={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Verify account" }));
+    await waitFor(() => expect(startAccountVerify).toHaveBeenCalledWith(account.id));
+    expect(await screen.findByRole("region", { name: "Verify Team A" })).toBeTruthy();
   });
 
   it("shows a paused account switched off and a deactivated one locked off until it signs in again", async () => {
@@ -412,7 +482,7 @@ describe("SpaceGatewayDialog", () => {
   it("edits a key, rejects a contradictory policy and regenerates its secret", async () => {
     const api = client();
     render(<SpaceGatewayDialog client={api} initialTab="keys" onClose={() => undefined} />);
-    expect(await screen.findByRole("figure", { name: "Cost by account over 7 days" })).toBeTruthy();
+    expect(await screen.findByRole("figure", { name: "API value by account over 7 days" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Allowed models"), { target: { value: "gpt-5.5, gpt-6-sol" } });
     fireEvent.change(screen.getByLabelText("Enforced model"), { target: { value: "gpt-4" } });
@@ -442,6 +512,19 @@ describe("SpaceGatewayDialog", () => {
     expect(api.deleteKey).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(api.deleteKey).toHaveBeenCalledWith(key.id));
+  });
+
+  it("saves manual exclusions separately from provider switches, and allows clearing them", async () => {
+    const api = client();
+    render(<SpaceGatewayDialog client={api} initialTab="settings" onClose={() => undefined} />);
+    const form = await screen.findByRole("form", {name:"Disabled models"});
+    fireEvent.change(within(form).getByRole("textbox"), {target:{value:"Example, example, model-x"}});
+    fireEvent.submit(form);
+    await waitFor(() => expect(api.updateSettings).toHaveBeenLastCalledWith({ disabledModels: ["example", "model-x"] }));
+    const updated = await screen.findByDisplayValue("example, model-x");
+    fireEvent.change(updated, {target:{value:""}});
+    fireEvent.submit(updated.closest("form")!);
+    await waitFor(() => expect(api.updateSettings).toHaveBeenLastCalledWith({ disabledModels: [] }));
   });
 
   it("turns a Live voice provider off from Settings without removing it", async () => {
@@ -637,6 +720,30 @@ describe("SpaceGatewayDialog", () => {
     }
   });
 
+  it("keeps a device code through a lost connection and stops when the server refuses it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const poll = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ status: "PENDING" })
+        .mockRejectedValueOnce(new SpaceApiError("flow_expired", { status: 422, plainMessage: "This sign-in expired. Start again." }));
+      render(<SpaceGatewayDialog client={client({ pollDeviceSignIn: poll })} initialTab="accounts" onClose={() => undefined} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Get a sign-in code" }));
+      expect(await screen.findByText("ABCD-EFGH")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(await screen.findByText(/Connection problem\. Your code still works/)).toBeTruthy();
+      expect(screen.getByText("ABCD-EFGH")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(await screen.findByText(/Waiting for the sign-in/)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(await screen.findByText("This sign-in expired. Start again.")).toBeTruthy();
+      expect(screen.queryByText("ABCD-EFGH")).toBeNull();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(poll).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("signs an account in again from its 'Sign in again' label and the detail button", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -751,13 +858,13 @@ describe("SpaceGatewayDialog", () => {
     expect(await screen.findByRole("table", { name: "Day" })).toBeTruthy();
     expect(screen.getByRole("table", { name: "Account" }).textContent).toContain("Team A");
     expect(screen.getByRole("table", { name: "Model" }).textContent).toContain("gpt-5.5");
-    // Every statistic on one page: 429s by provider, fallbacks, the windows now and the weekly lost tokens.
+    // Every statistic on one page: limits by provider, fallbacks, the windows now and the weekly lost tokens.
     expect(screen.getByRole("table", { name: "Provider" }).textContent).toMatch(/Codex.*3/);
     expect(screen.getByRole("table", { name: "Fallbacks" }).textContent).toMatch(/Claude.*Codex.*5.*4/);
     expect(screen.getByRole("table", { name: "Usage windows" }).textContent).toMatch(/Team A.*40%.*88%/);
-    expect(screen.getByRole("table", { name: "Lost per week" }).textContent).toMatch(/2026-10-05.*31.*2\.98B.*\$1634\.32/);
+    expect(screen.getByRole("table", { name: "Lost per week" }).textContent).toMatch(/2026-10-05.*31.*2\.98B.*\$1,634\.32/);
     expect(screen.getByRole("region", { name: "Lost tokens per week" }).textContent).toContain("2 resets without a sample near them left out")
-    expect(screen.getByRole("table", { name: "Lost per account" }).textContent).toMatch(/Team A.*69%.*31%.*2\.98B · \$1634\.32/);
+    expect(screen.getByRole("table", { name: "Lost per account" }).textContent).toMatch(/Team A.*69%.*31%.*2\.98B · \$1,634\.32/);
     const [from, to] = (api.report as ReturnType<typeof vi.fn>).mock.calls[0] as [string, string];
     expect((Date.parse(to) - Date.parse(from)) / 86_400_000).toBe(6);
     fireEvent.click(screen.getByRole("tab", { name: "28 days" }));
@@ -820,7 +927,16 @@ describe("SpaceGatewayDialog", () => {
     expect(screen.getByRole("link", { name: "Export CSV" }).getAttribute("href")).toBe("/api/admin/gateway/compression/export?format=csv&series=daily");
     fireEvent.click(screen.getByRole("tab", { name: "Weekly" }));
     expect(screen.getByRole("link", { name: "Export CSV" }).getAttribute("href")).toContain("series=weekly");
-    fireEvent.click(screen.getByRole("tab", { name: "Cost" }));
-    expect(screen.getByRole("figure", { name: "API cost with and without compression (cumulative)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "API value" }));
+    expect(screen.getByRole("figure", { name: "API value with and without compression (cumulative)" })).toBeTruthy();
   });
+});
+
+it("a replaced Ollama server is named by its kind and URL, not by the form's title", async () => {
+  const addOpenAiApiKey = vi.fn(async () => ({ status: "CONNECTED" as const, account: { id: account.id, label: "Ollama server" } }));
+  render(<SignInAgain client={{ addOpenAiApiKey } as unknown as SpaceGatewayClient} account={{ ...account, provider: "OLLAMA", label: "Ollama server http://old.test:11434" }} onConnected={() => undefined} />);
+  fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "http://new.test:11434" } });
+  fireEvent.submit(screen.getByLabelText("Server URL").closest("form")!);
+  await waitFor(() => expect(addOpenAiApiKey).toHaveBeenCalledWith({ provider: "OLLAMA", apiKey: "http://new.test:11434", label: "Ollama server http://new.test:11434" }));
+  cleanup();
 });

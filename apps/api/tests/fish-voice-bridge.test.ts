@@ -15,7 +15,7 @@ class FakeSocket extends EventEmitter {
   receive(message: unknown) { this.emit("message", packMsg(message), true); }
 }
 
-function setup(model?: string) {
+function setup(model?: string, language?: string) {
   const client = new FakeSocket();
   client.readyState = 1;
   const upstreams: Array<{ url: string; headers: Record<string, string>; socket: FakeSocket }> = [];
@@ -23,6 +23,7 @@ function setup(model?: string) {
   bridgeFishVoice(client as unknown as WebSocket, {
     apiKey: "fish-test-key",
     model,
+    language,
     connect: (url, headers) => { const socket = new FakeSocket(); upstreams.push({ url, headers, socket }); return socket as unknown as WebSocket; },
     onClose: ({ reason }) => closes.push(reason)
   });
@@ -43,6 +44,12 @@ describe("Fish Audio voice bridge", () => {
     expect(({} as Record<string, unknown>).x).toBeUndefined();
     expect(Object.keys(polluted)).toEqual(["__proto__"]);
     expect(() => unpackMsg(Buffer.from([0xdc, 0xff, 0xff]))).toThrow(/truncated/);
+  });
+
+  it("hints Greek to Fish only for Greek only", () => {
+    const config = (language?: string) => unpackMsg(setup("s3-pro", language).asr.socket.sent[0]!.data as Buffer);
+    expect(config("el")).toMatchObject({ language_hints: ["el"] });
+    expect(config("auto")).not.toHaveProperty("language_hints");
   });
 
   it("relays microphone audio and only the agent's speech-to-text events", () => {
@@ -96,7 +103,7 @@ describe("Fish Audio voice bridge", () => {
     expect(first.upstreams).toHaveLength(1);
 
     const second = setup();
-    second.asr.socket.emit("error", new Error("Unexpected server response: 402"));
+    second.asr.socket.emit("unexpected-response", {}, { statusCode: 402 });
     expect(second.client.closed).toEqual({ code: 1011, reason: "fish_402" });
     expect(second.closes).toEqual(["fish_402"]);
   });

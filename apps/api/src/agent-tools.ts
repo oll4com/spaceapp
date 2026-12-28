@@ -194,6 +194,7 @@ export interface DiscoveredState {
   assignments: AgentToolAssignment[];
 }
 
+const tomlKeyValue = /^\s*([\w-]+)\s*=\s*(.+)$/;
 const tomlSectionHeader = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/;
 const tomlArrayHeader = /^\s*\[\[\s*([^\]]+?)\s*\]\]\s*(?:#.*)?$/;
 
@@ -254,22 +255,18 @@ export function parseTomlMcpServers(raw: string): Map<string, AgentToolMcpDefini
       continue;
     }
     if (!current) continue;
-    const commandMatch = line.match(/^\s*command\s*=\s*(.+)$/);
-    const urlMatch = line.match(/^\s*url\s*=\s*(.+)$/);
-    const argsMatch = line.match(/^\s*args\s*=\s*(.+)$/);
-    const envMatch = line.match(/^\s*env\s*=\s*(.+)$/);
-    if (commandMatch) current.command = parseTomlString(commandMatch[1] ?? "");
-    else if (urlMatch) current.url = parseTomlString(urlMatch[1] ?? "");
-    else if (argsMatch) current.args = parseTomlStringArray(argsMatch[1] ?? "");
-    else if (envMatch) {
-      const envLine = envMatch[1] ?? "";
-      if (envLine.trim().startsWith("{")) {
-        const env = parseTomlInlineEnv(envLine);
+    const [, key, value = ""] = tomlKeyValue.exec(line) ?? [];
+    if (key === "command") current.command = parseTomlString(value);
+    else if (key === "url") current.url = parseTomlString(value);
+    else if (key === "args") current.args = parseTomlStringArray(value);
+    else if (key === "env") {
+      if (value.trim().startsWith("{")) {
+        const env = parseTomlInlineEnv(value);
         if (env) Object.assign(current.env, env);
       } else {
-        const key = envLine.split("=")[0]?.trim() ?? "";
-        const value = parseTomlString(envLine);
-        if (key && value) current.env[key] = value;
+        const name = value.split("=")[0]?.trim() ?? "";
+        const text = parseTomlString(value);
+        if (name && text) current.env[name] = text;
       }
     }
   }
@@ -311,10 +308,9 @@ export function parseTomlSkills(raw: string): TomlSkillEntry[] {
       continue;
     }
     if (!inSkillBlock || !current) continue;
-    const pathMatch = line.match(/^\s*path\s*=\s*(.+)$/);
-    const enabledMatch = line.match(/^\s*enabled\s*=\s*(true|false)\s*$/i);
-    if (pathMatch) current.path = parseTomlString(pathMatch[1] ?? "") ?? "";
-    else if (enabledMatch) current.enabled = (enabledMatch[1] ?? "true").toLowerCase() === "true";
+    const [, key, value = ""] = tomlKeyValue.exec(line) ?? [];
+    if (key === "path") current.path = parseTomlString(value) ?? "";
+    else if (key === "enabled" && ["true", "false"].includes(value.trim().toLowerCase())) current.enabled = value.trim().toLowerCase() === "true";
   }
   flush();
   return entries.filter((entry) => entry.path.length > 0);

@@ -10,6 +10,7 @@ const captured = vi.hoisted(() => ({
 const capture = (name: string) => (_app: unknown, deps: Record<string, unknown>) => { captured.routes[name] = deps; };
 vi.mock("../src/plan-execution-routes.js", async (orig) => ({ ...await orig<object>(), registerPlanExecutionRoutes: (_app: unknown, deps: Record<string, Fn>) => { captured.plan = deps; } }));
 vi.mock("../src/pane-cli-route-group.js", async (orig) => ({ ...await orig<object>(), registerPaneCliRoutes: capture("paneCli") }));
+vi.mock("../src/root-session.js", async (orig) => ({ ...await orig<object>(), registerRootSessionRoute: capture("rootSession") }));
 vi.mock("../src/cli-account-routes.js", async (orig) => ({ ...await orig<object>(), registerCliAccountRoutes: capture("accounts") }));
 vi.mock("../src/cli-runtime-routes.js", async (orig) => ({ ...await orig<object>(), registerCliRuntimeRoutes: capture("runtimes"), registerCliRuntimeSettingsRoutes: capture("runtimeSettings") }));
 vi.mock("../src/cli-egress-routes.js", async (orig) => ({ ...await orig<object>(), registerCliEgressRoutes: capture("egress") }));
@@ -40,7 +41,7 @@ afterEach(() => {
   Object.assign(captured, { routes: {}, plan: undefined, egress: undefined, vpnApps: undefined, login: undefined, audits: [], thread: null, claudeTarget: [], claudeDriver: [] });
 });
 
-function wire(input: { role?: string; session?: Record<string, unknown> | null; storedSession?: Record<string, unknown> | null; writers?: string[]; native?: Record<string, unknown> | null; instance?: string } = {}) {
+function wire(input: { role?: string; session?: Record<string, unknown> | null; storedSession?: Record<string, unknown> | null; writers?: string[]; native?: Record<string, unknown> | null; instance?: string; publicDistribution?: boolean } = {}) {
   const gets: Record<string, () => Promise<unknown>> = {};
   const app = { get: (path: string, _options: unknown, handler: () => Promise<unknown>) => { gets[path] = handler; } };
   const claimed: unknown[] = [];
@@ -61,7 +62,7 @@ function wire(input: { role?: string; session?: Record<string, unknown> | null; 
   };
   const result = registerCliRoutes(app as never, {
     store: store as never,
-    config: { instance: input.instance ?? "dev", cliAccountBalancerStateFile: "/state/balancer/state.json", planStageMaxAttempts: 4,
+    config: { instance: input.instance ?? "dev", publicDistribution: input.publicDistribution, cliAccountBalancerStateFile: "/state/balancer/state.json", planStageMaxAttempts: 4,
       instanceJobs: { "managed-plan-controller": true } } as never,
     options: { findCodexModelControlThreads: (async () => input.writers ?? []) as never, releasesOptions: { x: 1 } as never, agentToolsOptions: { y: 2 } as never },
     auth: { sessionSecret: "s".repeat(32) },
@@ -96,7 +97,7 @@ describe("CLI routes wiring", () => {
     await expect(result.readDeepSeekHarnessMaintenanceStatus()).resolves.toBe("harness");
     await expect(result.readCliVpnApplications({} as never)).resolves.toBe("apps");
     await expect(result.openCliLogin({} as never)).resolves.toBe("login");
-    expect(Object.keys(captured.routes).sort()).toEqual(["accounts", "egress", "invalidate", "paneCli", "releases", "runtimeSettings", "runtimes", "toolRouting", "toolsLaunch"]);
+    expect(Object.keys(captured.routes).sort()).toEqual(["accounts", "egress", "invalidate", "paneCli", "releases", "rootSession", "runtimeSettings", "runtimes", "toolRouting", "toolsLaunch"]);
     expect(captured.routes.runtimes).toMatchObject({ userRegistry: "registry", readCliVpnApplications: expect.any(Function) });
     expect(captured.routes.paneCli).toMatchObject({ observeOnly: "observe" });
     expect(captured.routes.accounts).toMatchObject({ openCliLogin: result.openCliLogin });
@@ -116,6 +117,9 @@ describe("CLI routes wiring", () => {
     vi.stubEnv("VITEST", "");
     wire({ instance: "stable" });
     expect(captured.routes.releases).toMatchObject({ managedHere: true, grantStateFile: "/state/balancer/queue-operator-grants.json" });
+    // A public install (Docker, SpaceApp Native) defaults to "stable" but has no queue to promote through.
+    wire({ instance: "stable", publicDistribution: true });
+    expect(captured.routes.releases).toMatchObject({ managedHere: false });
   });
 
   it("records the agent tool routing audit against the store", async () => {

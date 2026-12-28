@@ -52,8 +52,8 @@ export function installMockStorage(): void {
         // The document viewport is deliberately excluded from embedded demos.
         if (container === document.body || container === document.documentElement) break;
         const style = getComputedStyle(container);
-        const vertical = /^(auto|scroll|hidden)$/.test(style.overflowY) && container.scrollHeight > container.clientHeight;
-        const horizontal = /^(auto|scroll|hidden)$/.test(style.overflowX) && container.scrollWidth > container.clientWidth;
+        const vertical = ["auto", "scroll", "hidden"].includes(style.overflowY) && container.scrollHeight > container.clientHeight;
+        const horizontal = ["auto", "scroll", "hidden"].includes(style.overflowX) && container.scrollWidth > container.clientWidth;
         if (!vertical && !horizontal) continue;
         const target = this.getBoundingClientRect();
         const bounds = container.getBoundingClientRect();
@@ -82,8 +82,6 @@ export function installMockStorage(): void {
     "space.uiTheme.v1": "modern", "space.modern.appearance.mode.v1": "dark",
     "space.room.theme": "graphite", "space.roomFocusMode": "false", "space.roomsRailHidden": "false",
     "space.roomToolbar.hidden.v1": "true",
-    // Nous runs only on the maker's own instance; its dock starts hidden in the public demo.
-    "space:docks-hidden:v1": JSON.stringify(["nous"]),
     "space.dateTime.settings": JSON.stringify({ timeZone: "UTC", timeFormat: "24h", dateFormat: "DD/MM/YYYY" })
   };
   const showcase = new URLSearchParams(location.search).get("showcase") === "1";

@@ -13,6 +13,7 @@ import { compressionDetail, compressionRows, compressionSignalRows } from "../..
 import { costUsd } from "../../pricing/pricing.js";
 import { StickyStore } from "../../accounts/sticky-store.js";
 import { clientRequestId, hashKey, header, readBounded, stickyScope } from "../../proxy-util.js";
+import { accountScope } from "../account-pin.js";
 import { requestOrigin } from "../../client-detect.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
 import { PACE_CAP, paceCapApplies, selectAccount, USAGE_LIMIT_REACHED, permanentFailureCodes, type UpstreamError } from "../../router/balancer.js";
@@ -44,7 +45,6 @@ export function limitRetryHeaders(resetsAt: number | null | undefined, nowSecond
 }
 const quotaCodes = new Set(["insufficient_quota", "usage_not_included", "quota_exceeded"]);
 const transientCodes = new Set(["server_error", "upstream_error", "stream_incomplete", "overloaded_error", "server_is_overloaded"]);
-const usageLimitMessage = /usage limit|you've hit your limit|purchase more credits/i;
 /** WebSocket open answers about the account, not the transport (codex-lb `_AUTO_WEBSOCKET_HANDSHAKE_NON_FALLBACK_STATUSES`). */
 export const accountHandshakeStatuses = new Set([401, 404, 429]);
 
@@ -96,12 +96,11 @@ export interface UpstreamFailure {
   body: string | null;
 }
 
-function classify(code: string, message: string, status: number): FailureKind {
+function classify(code: string, status: number): FailureKind {
   if (code in permanentFailureCodes) return "permanent";
   if (rateLimitCodes.has(code)) return "rate_limit";
   if (quotaCodes.has(code)) return "quota";
-  if (usageLimitMessage.test(message)) return "rate_limit";
-  if (transientCodes.has(code) || status >= 500 || /selected model is at capacity/i.test(message)) return "transient";
+  if (transientCodes.has(code) || status >= 500) return "transient";
   if (status === 429) return "transient";
   if (status === 401) return "permanent";
   return "surface";
@@ -115,7 +114,7 @@ export function parseUpstreamError(text: string, status: number): UpstreamFailur
   const message = typeof error.message === "string" ? error.message : text.slice(0, 300) || `Upstream returned HTTP ${status}`;
   const resetsAt = typeof error.resets_at === "number" ? error.resets_at : undefined;
   const resetsInSeconds = typeof error.resets_in_seconds === "number" ? error.resets_in_seconds : undefined;
-  return { kind: classify(code, message, status), status, code, message, error: { message, resetsAt, resetsInSeconds }, body: text || null };
+  return { kind: classify(code, status), status, code, message, error: { message, resetsAt, resetsInSeconds }, body: text || null };
 }
 
 /** Records a failed attempt; the account to retry on when its rejected access token (HTTP 401) was refreshed. */
@@ -325,8 +324,8 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     let { outgoing } = compressed;
     let upstreamBody = JSON.stringify({ ...outgoing, stream: true });
     // Once per request: the same account again without the other provider's reasoning items (foreign-reasoning.ts).
-    const dropForeignReasoning = (code: unknown, message: unknown) => {
-      const stripped = isForeignReasoningError(code, message) ? withoutEncryptedReasoning(outgoing) : null;
+    const dropForeignReasoning = (code: unknown) => {
+      const stripped = isForeignReasoningError(code) ? withoutEncryptedReasoning(outgoing) : null;
       if (!stripped) return false;
       outgoing = stripped;
       upstreamBody = JSON.stringify({ ...outgoing, stream: true });
@@ -335,7 +334,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     let upstreamTransport: "http" | "websocket" = "http";
     const previousResponseId = typeof policy.body.previous_response_id === "string" ? policy.body.previous_response_id : null;
     const ownerAccountId = previousResponseId ? await responseOwners.get(hashKey(`codex-response:${previousResponseId}`)) ?? null : null;
-    const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
+    const scope = accountScope(key, request);
     const tried = new Set<string>();
     const controller = new AbortController();
     request.raw.once("close", () => { if (!reply.raw.writableEnded) controller.abort(); });
@@ -421,7 +420,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
       if (!upstream.ok) {
         const failure = parseUpstreamError(await readBounded(upstream), upstream.status);
         lastFailure = failure;
-        if (dropForeignReasoning(failure.code, failure.message)) { retryWith = account as GatewayAccountRecord; attempt -= 1; continue; }
+        if (dropForeignReasoning(failure.code)) { retryWith = account as GatewayAccountRecord; attempt -= 1; continue; }
         if (failure.kind === "surface") break;
         retryWith = await recordFailure(account, failure);
         // The same account once more, with its refreshed token: it does not count as another attempt.
@@ -465,7 +464,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
           held.push(value);
           heldBytes += value.byteLength;
           const failedEarly = inspector.outcome.status === "failed" && !inspector.outputStarted;
-          if (failedEarly && dropForeignReasoning(inspector.outcome.errorCode, inspector.outcome.errorMessage)) {
+          if (failedEarly && dropForeignReasoning(inspector.outcome.errorCode)) {
             await reader.cancel().catch(() => undefined);
             retryWith = account as GatewayAccountRecord;
             attempt -= 1;
@@ -564,7 +563,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     let upstreamBody = JSON.stringify(body);
     const stickyRaw = typeof body.prompt_cache_key === "string" ? body.prompt_cache_key : header(request, "session_id") ?? header(request, "x-codex-session-id");
     const stickyHash = stickyRaw ? hashKey(`codex:${stickyScope(request)}${stickyRaw}`) : null;
-    const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
+    const scope = accountScope(key, request);
     const tried = new Set<string>();
     const log = (fields: Partial<GatewayRequestLogInsert> & Pick<GatewayRequestLogInsert, "status" | "errorCode">) => options.logs.add({
       requestId, requestedAt: new Date(startedAt).toISOString(), provider: "CODEX", accountId: null, apiKeyId: key.id, model: policy.model ?? "unknown",
@@ -606,7 +605,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
       if (!upstream.ok) {
         const failure = parseUpstreamError(await readBounded(upstream), upstream.status);
         lastFailure = failure;
-        const stripped = isForeignReasoningError(failure.code, failure.message) ? withoutEncryptedReasoning(JSON.parse(upstreamBody) as Record<string, unknown>) : null;
+        const stripped = isForeignReasoningError(failure.code) ? withoutEncryptedReasoning(JSON.parse(upstreamBody) as Record<string, unknown>) : null;
         if (stripped) { upstreamBody = JSON.stringify(stripped); retryWith = account as GatewayAccountRecord; attempt -= 1; continue; }
         if (failure.kind === "surface") break;
         retryWith = await recordFailure(account, failure);

@@ -11,15 +11,20 @@ export const ERROR_PROTECTION_MAX_BYTES = 8000;
 
 /** A failed test, suite or run: node --test TAP and spec reporter, jest, vitest, mocha, pytest, go test, cargo test. */
 const FAILURE_LINES = [
+  // format: test-runner-output
   /^\s*not ok \d+\b/,
+  // format: test-runner-output
   /^[#ℹ] fail [1-9]/u,
   /^\s*[✖✗] /u,
+  // format: test-runner-output
   /^✖ failing tests:/u,
   /^\s*FAIL\s+\S/,
   /^\s*● /u,
   /^\s*× /u,
+  // format: test-runner-output
   /^\s*❯ .*\bfailed\b/u,
   /^\s*\d+\) /,
+  // format: test-runner-output
   /^\s*\d+ failing\b/,
   /^(FAILED|ERROR) \S+::/,
   /^E\s{3,}\S/,
@@ -27,38 +32,57 @@ const FAILURE_LINES = [
   /^FAIL\s*$/,
   /^FAIL\t\S/,
   /^panic: /,
+  // format: test-runner-output
   /^test \S+ \.\.\. FAILED$/,
+  // format: test-runner-output
   /^---- \S+ stdout ----$/,
+  // format: test-runner-output
   /^thread '.*' panicked at/,
+  // format: test-runner-output
   /^test result: FAILED\./
 ];
 
 /** The counts a run ends with. */
 const SUMMARY_LINES = [
+  // format: test-runner-output
   /^[#ℹ] (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) \d/u,
   /^\s*\d+\.\.\d+$/,
+  // format: test-runner-output
   /^\s*(Tests|Test Suites|Test Files|Snapshots|Time):?\s+\d/,
+  // format: test-runner-output
   /^\s*\d+ (passing|pending)\b/,
+  // format: test-runner-output
   /^=+ .*\b(passed|failed|errors?|skipped)\b.* =+$/,
+  // format: test-runner-output
   /^=+ (FAILURES|ERRORS|short test summary info) =+$/,
   /^(ok|FAIL)\s+\S+\s+[\d.]+s$/,
   /^PASS$/,
+  // format: test-runner-output
   /^test result: /,
+  // format: test-runner-output
   /^running \d+ tests?$/,
+  // format: test-runner-output
   /^Ran \d+ tests? in /
 ];
 
 /** Why a test failed: assertion messages, expected/actual values and diffs. Anchored, so source and JSON lines stay out. */
 const ASSERTION_LINES = [
+  // format: test-runner-output
   /^\s*\S*AssertionError\b/,
+  // format: test-runner-output
   /^\S+:\d+: \w*Error\b/,
+  // format: test-runner-output
   /^\s*(Expected|Received)\b.*:/,
+  // format: test-runner-output
   /^\s*[-+] (Expected|Received)$/,
+  // format: test-runner-output
   /^\s*\+ (actual|expected) - (expected|actual)\b/,
   /^\s*error: \|-?$/,
+  // format: test-runner-output
   /^\s*(expected|actual): /,
   /^\s*code: 'ERR_/,
   /^\s*\S+ !== \S+$/,
+  // format: test-runner-output
   /^\s*Missing expected exception\b/,
   /^\s*\S+_test\.go:\d+: /
 ];

@@ -1,7 +1,7 @@
 import { modelUnavailable } from "../model-unavailable.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  heldForNous, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_QUOTA_EXHAUSTED, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema, nousPaneSummaryModelItemSchema,
+  heldForNous, needsYouBrowserPage, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema, nousPaneSummaryModelItemSchema,
   type ClipboardItem, type NousDecision, type NousPaneBoard, type NousPaneBoardPane, type NousPaneBoardSettings, type NousPaneSummary, type NousPaneWaitsOn,
   type Pane, type Room, type SpaceNotification, type TaskItem
 } from "@space/contracts";
@@ -9,6 +9,8 @@ import type { NewNousPaneSummaryRow, NousPaneCheck, NousPaneSummariesRepository,
 import { redactMemoryText } from "@space/runtime";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import { nextPlanStep, paneLabel } from "./digest.js";
+import { CLOSEOUT_NEXT } from "./save-request.js";
+import type { RoomCloseout } from "./tool-deps.js";
 import type { NousCopilotItem } from "./tools.js";
 
 /**
@@ -53,6 +55,8 @@ export interface PaneBoardDeps {
   /** Nous is on and its model works here ("Work on my behalf"). */
   active(owner: string): Promise<boolean>;
   collect(owner: string): Promise<PaneBoardSnapshot>;
+  /** The standing orders' read of every open pane (standing-orders.ts `roomCloseouts`, one collect); absent: no closeout on the board. */
+  closeouts?(owner: string): Promise<RoomCloseout[]>;
   /** The cheap model's run; absent where it cannot run (dev has no Claude Code worker). */
   run?: PaneSummaryRunner;
   /** NOUS_PANE_BOARD_UPDATED, ids only. */
@@ -118,7 +122,8 @@ export function boardPanes(snapshot: PaneBoardSnapshot, options: { showClosed: b
     check: checks.get(pane.id) ?? null,
     // Only what waits for the operator: INFO notices (new mail, a learned rule) stay off the board (operator request 2026-10-21).
     // A card held for Nous waits on Nous, not on the operator (operator 2/11 15:08 BKK).
-    notifications: snapshot.notifications.filter((item) => item.paneId === pane.id && live(item) && item.severity !== "INFO" && !heldForNous(item)),
+    // engproj:F9T9IimUw5Y5: a card whose page this browser holds waits on it too, as space_close_pane's operatorWaitCloseGuard counts it.
+    notifications: snapshot.notifications.filter((item) => (item.paneId === pane.id || needsYouBrowserPage(item)?.paneId === pane.id) && live(item) && item.severity !== "INFO" && !heldForNous(item)),
     decisions: snapshot.decisions.filter((decision) => decision.status === "OPEN" && decision.refs.paneId === pane.id),
     copilotItems: snapshot.copilotItems.filter((item) => copilotPane(item) === pane.id && !(snapshot.nousApprovals && nousApprovalItem(item))),
     waitingWork: snapshot.copilotWork?.[pane.id] ?? 0,
@@ -154,8 +159,6 @@ export function panePrompt(input: Pick<BoardPaneInput, "pane" | "state" | "repor
     .map((entry) => ({ key: entry![1]!, label: clip(entry![2]!, 120) })).slice(0, 9);
   return { question: clip(match?.[1] || input.report.summary, 300), options };
 }
-
-const PROMOTE = /\bpromote\b|release train|live:verify|space-queue/i;
 
 /** The scheduled task bound to a finished pane, as the board shows it (the scheduler reopens the pane when it runs). */
 function keptOpenBy(input: Pick<BoardPaneInput, "pane" | "state">, tasks: TaskItem[]): NousPaneBoardPane["keptOpenForTask"] {
@@ -200,7 +203,8 @@ function plainFallback(input: BoardPaneInput, now: number): NousPaneSummary {
   let waitsOn: NousPaneWaitsOn = "NONE";
   if (operatorItems || input.report?.status === "NEEDS_YOU") waitsOn = "OPERATOR";
   else if (input.check?.verdict === "WAITING_DATE" || input.check?.verdict === "KEEP_OPEN") waitsOn = "DATE";
-  else if (input.state !== "working" && PROMOTE.test(`${input.report?.summary ?? ""} ${input.report?.needs ?? ""}`)) waitsOn = "PROMOTE";
+  else if (input.check?.verdict === "WAITING_OTHER") waitsOn = "THIRD_PARTY";
+  else if (input.state !== "working" && input.report?.status === "WAITING" && input.report.ticket) waitsOn = "PROMOTE";
   else if (input.state === "waiting" || input.report?.status === "BLOCKED" || input.report?.status === "NEEDS_DECISION") waitsOn = "NOUS";
   return { line, waitsOn, needsOperator: waitsOn === "OPERATOR", until: waitsOn === "DATE" ? input.check?.nextCheckAt ?? null : null,
     detail: input.report?.needs ? clean(input.report.needs, NOUS_PANE_BOARD_DETAIL_MAX) : null, source: "FALLBACK", model: null, generatedAt: new Date(now).toISOString() };
@@ -362,8 +366,12 @@ export function createPaneBoard(deps: PaneBoardDeps) {
       } catch (error) {
         miss(owner);
         const message = error instanceof Error ? error.message : String(error);
-        if (NOUS_QUOTA_EXHAUSTED.test(message)) quotaUntil.set(owner, now() + PANE_BOARD_QUOTA_HOLD_MS);
-        deps.log?.warn({ owner, traceId, panes: batch.length, err: message }, "Pane board summary run failed; Space's own lines stand in.");
+        // 15/12 stable: 33 of 41 failed runs in 24 h were Space Gateway's pace hold (429), retried every 5 min; it holds like a quota refusal.
+        // 17/12 stable: an exhausted account refused every 35-min probe for 22 h (39 warns); a hold warns once, until a run answers again.
+        const held = quotaUntil.has(owner);
+        const refused = (error as { code?: unknown } | null)?.code === "QUOTA";
+        if (refused) quotaUntil.set(owner, now() + PANE_BOARD_QUOTA_HOLD_MS);
+        if (!(held && refused)) deps.log?.warn({ owner, traceId, panes: batch.length, err: message }, "Pane board summary run failed; Space's own lines stand in.");
         await storeFallbacks(owner, batch, lastAny);
         return { called: true, summarized: 0, paused: "UNAVAILABLE", error: message };
       } finally {
@@ -399,7 +407,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
   /** The board: rooms with their panes, each with its stored line, or Space's own line where the stored one is stale and paused. */
   async function board(owner: string): Promise<NousPaneBoard> {
     const settings = await deps.settings(owner);
-    const [snapshot, latest, calls] = await Promise.all([deps.collect(owner), deps.repository.latest(owner), callsToday(owner)]);
+    const [snapshot, latest, calls, closeoutRows] = await Promise.all([deps.collect(owner), deps.repository.latest(owner), callsToday(owner), deps.closeouts?.(owner).catch(() => []) ?? []]);
     const paused = await pausedFor(owner, settings, calls);
     const at = now();
     const lastModel = new Map(latest.model.map((row) => [row.paneId, row]));
@@ -408,6 +416,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
     for (const { room } of [...snapshot.rooms].sort((a, b) => a.room.order - b.room.order || a.room.name.localeCompare(b.room.name))) {
       if (!HIDDEN_ROOMS.has(room.kind)) rooms.set(room.id, { roomId: room.id, name: room.name, panes: [] });
     }
+    const closeouts = new Map(closeoutRows.map((entry) => [entry.pane.id, { skip: entry.skip, next: entry.skip ? CLOSEOUT_NEXT[entry.skip] : null }] as const));
     for (const input of boardPanes(snapshot, { showClosed: settings.showClosed })) {
       if (!settings.showFinished && input.state === "done") continue;
       const stored = lastAny.get(input.pane.id);
@@ -418,6 +427,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
         model: input.model, state: input.state,
         plan: input.plan ? { id: input.plan.id, title: clip(input.plan.title ?? input.plan.text.replace(/\s+/g, " "), 120), progress: input.plan.progressPercentage, nextStep: nextPlanStep(input.plan) } : null,
         keptOpenForTask: keptOpenBy(input, snapshot.tasks ?? []),
+        ...(closeouts.has(input.pane.id) ? { closeout: closeouts.get(input.pane.id)! } : {}),
         summary,
         report: input.report ? { at: input.report.at, status: input.report.status, summary: input.report.summary, planId: input.report.planId } : null,
         prompt: panePrompt(input),

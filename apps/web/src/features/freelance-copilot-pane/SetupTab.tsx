@@ -8,6 +8,7 @@ import { api } from "../../api.js";
 import { dispatchBrowserPaneActionEvent } from "../browser-pane/events.js";
 import { AgentAccountField, useCopilotAccounts } from "../copilot-kit/AgentAccountField.js";
 import { copilotAgentLabel, loadPaneAccountProfileId, type CopilotRuntimeOption } from "../copilot-kit/copilot-runtimes.js";
+import { CopilotStarters } from "../copilot-kit/CopilotCommandBar.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -23,10 +24,13 @@ const STEP_LABEL: Record<SetupStep, string> = { platforms: "Platforms", mailbox:
 /** A route's name with its state from Settings → CLI VPN route (shown to admins; others see the name only). */
 function routeLabel(route: FreelanceEgressRoute, egress: CliGlobalEgressStatus | null, t: (text: string, vars?: Record<string, string | number>) => string): string {
   const name = t(FREELANCE_EGRESS_LABELS[route]);
-  if (route === "direct" || !egress) return name;
-  const profile = egress.profiles[route];
+  const profile = route === "direct" ? undefined : egress?.profiles[route];
+  if (!profile) return name;
   return `${name} · ${profile.status === "CONNECTED" ? profile.egressIpv4 ? t("connected {ip}", { ip: profile.egressIpv4 }) : t("connected") : t("not connected")}`;
 }
+/** Routes to offer: a disabled VPN is hidden (operator 20/12) unless it is the current choice. */
+const offeredRoutes = (egress: CliGlobalEgressStatus | null, current: string) =>
+  FREELANCE_EGRESS_ROUTES.filter((route) => route === "direct" || route === current || !egress?.disabledProfiles?.includes(route));
 const clamp = (value: string, min: number, max: number, fallback: number) => Math.max(min, Math.min(max, Number.parseInt(value, 10) || fallback));
 
 /** The work@example.invalid IMAP mailbox: connected once, the password stays on the server. */
@@ -186,7 +190,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
                       <select value={channel.egress} disabled={busy || fixed || !channel.enabled} aria-label={t("{platform} leaves from", { platform: label })}
                         onChange={(event) => patchChannel(id, { egress: event.target.value as FreelanceEgressRoute | "pane" })}>
                         <option value="pane">{t("Pane route ({route})", { route: t(FREELANCE_EGRESS_LABELS[settings.settings.browserEgress]) })}</option>
-                        {FREELANCE_EGRESS_ROUTES.map((route) => <option key={route} value={route}>{routeLabel(route, egress, t)}</option>)}
+                        {offeredRoutes(egress, channel.egress).map((route) => <option key={route} value={route}>{routeLabel(route, egress, t)}</option>)}
                       </select></label>
                     <label className="jc-field"><span>{t("Highest autonomy")}</span>
                       <select value={channel.autonomyCap} disabled={busy || fixed || !channel.enabled} aria-label={t("{platform} highest autonomy", { platform: label })}
@@ -217,6 +221,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
           <p className="jc-muted">{t(AUTONOMY_TEXT[settings.settings.autonomy].detail)}</p>
           <p className="jc-muted">{t("Upwork and Fiverr do not allow tools that send proposals or messages without a person pressing Send; under Full the risk to those accounts is yours. Lower a platform to Assist in Platforms at any time.")}</p>
           <SpaceToggle label={t("Paused")} detail={t("The copilot opens no new work item and sends nothing while paused; the browser keeps working.")} checked={settings.settings.paused} disabled={busy} onChange={(checked) => patch("Paused", { paused: checked })} />
+          <CopilotStarters copilot="FREELANCE" />
           <div className="jc-form-grid">
             <label className="jc-field"><span>{t("Connects a day (0: no limit)")}</span>
               <input type="number" min={0} max={1000} value={connectsBudget.perDay} disabled={busy} onChange={(event) => patch("Connects budget", { connectsBudget: { ...connectsBudget, perDay: clamp(event.target.value, 0, 1000, 0) } })} /></label>
@@ -226,7 +231,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
               <input type="number" min={0} max={1000} value={settings.settings.rateFloorHourly} disabled={busy} onChange={(event) => patch("Hourly floor", { rateFloorHourly: clamp(event.target.value, 0, 1000, 20) })} /></label>
             <label className="jc-field"><span>{t("Other sites leave from")}</span>
               <select value={settings.settings.browserEgress} disabled={busy} aria-label={t("Pane route")} onChange={(event) => patch("Pane route", { browserEgress: event.target.value as FreelanceEgressRoute })}>
-                {FREELANCE_EGRESS_ROUTES.map((route) => <option key={route} value={route}>{routeLabel(route, egress, t)}</option>)}
+                {offeredRoutes(egress, settings.settings.browserEgress).map((route) => <option key={route} value={route}>{routeLabel(route, egress, t)}</option>)}
               </select></label>
           </div>
           <SpaceToggle label={t("Follow-ups")} detail={t("A short follow-up 3 and 7 days after a proposal nobody answered.")} checked={settings.settings.followUps} disabled={busy} onChange={(checked) => patch("Follow-ups", { followUps: checked })} />
@@ -266,7 +271,7 @@ export function SetupTab({ pane, settings, runtimeOptions, switching, accountRev
                   return launch.accountProfileId ? t("New Freelance Copilot panes open with {agent} ({account} account) without asking.", { agent, account: launch.accountProfileId })
                     : t("New Freelance Copilot panes open with {agent} without asking.", { agent });
                 })()
-                : t("New Freelance Copilot panes ask which agent to use.")} {t("Change it in Settings → Freelance Copilot.")}
+                : t("New Freelance Copilot panes ask which agent to use.")} {t("Change it in Settings → Copilots.")}
             </p>
             <button type="button" className="jc-button" disabled={!runtimeId || switching || isDefault} onClick={() => {
               onSetDefault();

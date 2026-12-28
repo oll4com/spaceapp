@@ -20,6 +20,10 @@ export interface ChromeSandboxState {
 export type ChromeSandboxProbe = (chromePath: string) => Promise<{ ok: boolean; detail: string }>;
 
 const MARKER = "space-chrome-sandbox-ok";
+// macOS: Chrome looks for its "Chrome Safe Storage" key in the login keychain, which a per-profile HOME hides, and its
+// network service then never starts (every http(s) navigation hangs; SpaceApp Native Phase 5, public-host 19/12). The mock key is
+// the fixed one Linux uses without a keyring, and Space's Chromes never touch the user's own keychain.
+export const CHROME_PLATFORM_ARGS: readonly string[] = process.platform === "darwin" ? ["--use-mock-keychain"] : [];
 const PROBE_TIMEOUT_MS = 30_000;
 
 /** One headless Chrome without --no-sandbox, its own throwaway profile and home; never a network page. */
@@ -30,7 +34,7 @@ export const probeChromeSandbox: ChromeSandboxProbe = async (chromePath) => {
       const child = spawn(chromePath, [
         "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
         "--disable-background-networking", "--disable-component-update", "--disable-crash-reporter", "--disable-dev-shm-usage",
-        `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", `data:text/html,<p>${MARKER}</p>`
+        ...CHROME_PLATFORM_ARGS, `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", `data:text/html,<p>${MARKER}</p>`
       ], { env: { ...childProcessEnv(), HOME: dir }, stdio: ["ignore", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
@@ -41,8 +45,7 @@ export const probeChromeSandbox: ChromeSandboxProbe = async (chromePath) => {
       child.on("close", (code, signal) => {
         clearTimeout(timer);
         if (code === 0 && stdout.includes(MARKER)) return resolve({ ok: true, detail: "" });
-        const cause = /No usable sandbox[^\n.]*|FATAL[^\n]*/.exec(stderr)?.[0]?.trim();
-        resolve({ ok: false, detail: cause ?? (signal ? `stopped by ${signal}` : `exit ${code}`) });
+        resolve({ ok: false, detail: stderr.trim().split("\n", 1)[0]!.slice(0, 300) || (signal ? `stopped by ${signal}` : `exit ${code}`) });
       });
     });
   } finally {
@@ -50,7 +53,7 @@ export const probeChromeSandbox: ChromeSandboxProbe = async (chromePath) => {
   }
 };
 
-/** The sandbox decision for one Chrome path: `args()` is [] when the check passed, ["--no-sandbox"] otherwise. */
+/** The sandbox decision for one Chrome path: `args()` is CHROME_PLATFORM_ARGS, plus "--no-sandbox" when the check failed. */
 export function createChromeSandboxCheck(chromePath: string, probe: ChromeSandboxProbe = probeChromeSandbox) {
   let current: ChromeSandboxState = { state: "CHECKING", reason: "Checking Chrome's sandbox.", checkedAt: null };
   let pending: Promise<string[]> | null = null;
@@ -63,7 +66,7 @@ export function createChromeSandboxCheck(chromePath: string, probe: ChromeSandbo
       current = ok
         ? { state: "SANDBOXED", reason: "Chrome runs with its own sandbox.", checkedAt }
         : { state: "NO_SANDBOX", reason: `Chrome's sandbox is unavailable on this host (${detail}); browsers run with --no-sandbox.`, checkedAt };
-      return ok ? [] : ["--no-sandbox"];
+      return [...CHROME_PLATFORM_ARGS, ...(ok ? [] : ["--no-sandbox"])];
     });
   return { args, state: (): ChromeSandboxState => current };
 }

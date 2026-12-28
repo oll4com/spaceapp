@@ -3,6 +3,7 @@ import { constants as fsConstants, existsSync } from "node:fs";
 import { access, chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { z } from "zod";
+import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import type {
   createWorktreeSchema,
   MergeWorktreeInput,
@@ -18,7 +19,7 @@ import { assertRemovableWorktreePath } from "./worktree-removal-guard.js";
 
 export { WorktreeError };
 
-export const WORKTREES_ROOT = process.env.SPACE_WORKTREES_ROOT || "/opt/spaceapp/var/worktrees";
+export const WORKTREES_ROOT = process.env.SPACE_WORKTREES_ROOT || join(SPACE_INSTALL_ROOT, "var", "worktrees");
 
 export interface GitExecResult {
   stdout: string;
@@ -608,6 +609,7 @@ export class WorktreeService {
             wtPath = line.substring(9).trim();
           } else if (line.startsWith("HEAD ")) {
             headSha = line.substring(5).trim();
+          // format: git
           } else if (line.startsWith("branch refs/heads/")) {
             branch = line.substring(18).trim();
           } else if (line.startsWith("detached")) {
@@ -804,7 +806,7 @@ export class WorktreeService {
 
     // 2. Git-based heuristic for historical / managed worktrees
     const normPath = resolve(worktreePath);
-    const repoRoot = "/opt/spaceapp";
+    const repoRoot = SPACE_INSTALL_ROOT;
     const wtId = basename(normPath);
     const isManagedWorktree =
       normPath.startsWith(resolve(this.baseStorageDir)) ||

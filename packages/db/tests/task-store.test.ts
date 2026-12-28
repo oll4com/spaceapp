@@ -90,6 +90,7 @@ describe("PostgresSpaceStore task history", () => {
     expect(insert?.values).toContain("MANUAL");
     const prune = pool.calls.find((call) => call.sql.includes("NOT IN"))?.sql;
     expect(prune).toContain("LIMIT 100");
+    expect(prune).toContain("last_used_at < now() - make_interval(days => 90)");
     // Only finished, unscheduled tasks are pruned.
     expect(prune).toContain("status IN ('DONE', 'ARCHIVED')");
     expect(prune).toContain("recurrence IS NULL");
@@ -130,8 +131,8 @@ describe("PostgresSpaceStore task history", () => {
     await store.claimTaskSchedule(taskRow.id, "2026-10-15T10:00:00.000Z", { nextRunAt: "2026-10-15T12:00:00.000Z", outcome: "Sent.", status: "RUNNING", at: "2026-10-15T10:00:10.000Z" });
     const claim = pool.calls.at(-1)!;
     // The claim and its task run are one statement (plan clipboard:GA__W4qBxSPR).
-    expect(claim.sql).toContain("WHERE id = $1 AND next_run_at = $2");
+    expect(claim.sql).toContain("t.id = $1 AND t.next_run_at = $2");
     expect(claim.sql).toContain("INSERT INTO task_runs");
-    expect(claim.values).toEqual([taskRow.id, "2026-10-15T10:00:00.000Z", "2026-10-15T12:00:00.000Z", "Sent.", true, "RUNNING", "2026-10-15T10:00:10.000Z", null, null]);
+    expect(claim.values).toEqual([taskRow.id, "2026-10-15T10:00:00.000Z", "2026-10-15T12:00:00.000Z", "Sent.", true, "RUNNING", "2026-10-15T10:00:10.000Z", null, null, null, null, null, null]);
   });
 });

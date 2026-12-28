@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { engineerAreaSchema, engineerEventIdSchema, engineerMemoryIdSchema, engineerMemoryKindSchema, engineerProjectIdSchema, engineerProjectStatusSchema, type Pane } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
-import { engineerMemoryCreateSchema, engineerReportSchema, engineerTriageSchema, type EngineerCopilotService } from "./service.js";
+import { engineerMemoryCreateSchema, engineerReportSchema, engineerReviewRequestSchema, engineerSpawnSchema, engineerTriageSchema, type EngineerCopilotService } from "./service.js";
 
 // Agent-facing routes of the Engineer Copilot (space_engineercopilot), reached with the pane-scoped CLI bridge token: the lead pane
 // (mode ENGINEER_COPILOT) triages, answers and submits; a worker pane (a TERMINAL pane tagged WORKER) runs, heartbeats and reports its own project.
@@ -47,15 +47,16 @@ export function registerEngineerCopilotAgentRoutes(app: FastifyInstance, service
     const query = parseQuery(z.object({ status: engineerProjectStatusSchema.optional() }).strict(), request.query ?? {});
     return { projects: await service.projects(owner, query.status ? [query.status] : undefined) };
   });
-  handle("get", "projects/:id", BOTH, async ({ owner }, request) => {
+  handle("get", "projects/:id", BOTH, async ({ owner, role }, request) => {
     const projectId = id(request, engineerProjectIdSchema);
-    return { project: await service.project(owner, projectId), events: await service.events(owner, { projectId }) };
+    const project = await service.project(owner, projectId);
+    return { project, events: await service.events(owner, { projectId }), ...(role === "LEAD" && project.status === "QUEUED" ? { similar: await service.similar(owner, project) } : {}) };
   });
 
   // ---- the lead
   handle("post", "projects", ["LEAD"], async ({ owner, pane }, request) => {
     const body = z.object({}).passthrough().parse(request.body ?? {});
-    const result = await service.submit(owner, { source: "LEAD", ...body }, service.metadata(pane).settings, pane.id);
+    const result = await service.submit(owner, { source: "LEAD", ...body }, pane.id);
     await deps.audit(request, "engineer_copilot.project.submit", result.project.id, { paneId: pane.id, duplicateOf: result.duplicateOf });
     return result;
   });
@@ -79,6 +80,16 @@ export function registerEngineerCopilotAgentRoutes(app: FastifyInstance, service
     const input = parseBody(engineerReportSchema, request.body ?? {});
     const result = await service.report(owner, pane, input);
     await deps.audit(request, "engineer_copilot.project.report", result.project.id, { paneId: pane.id, status: result.project.status, ticket: input.ticket ?? null });
+    return result;
+  });
+  handle("post", "spawn", ["WORKER"], async ({ owner, pane }, request) => {
+    const result = await service.spawn(owner, pane, parseBody(engineerSpawnSchema, request.body ?? {}));
+    await deps.audit(request, "engineer_copilot.project.spawn", result.project.id, { paneId: pane.id, duplicateOf: result.duplicateOf });
+    return result;
+  });
+  handle("post", "review", ["WORKER"], async ({ owner, pane }, request) => {
+    const result = await service.requestReview(owner, pane, parseBody(engineerReviewRequestSchema, request.body ?? {}));
+    await deps.audit(request, "engineer_copilot.project.review", service.workerProject(pane), { paneId: pane.id, commit: result.commit, started: result.started });
     return result;
   });
   handle("post", "ask", ["WORKER"], async ({ owner, pane }, request) => service.ask(owner, pane, parseBody(z.object({ question: text(2000) }).strict(), request.body ?? {}).question));

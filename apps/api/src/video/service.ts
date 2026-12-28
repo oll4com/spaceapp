@@ -7,8 +7,8 @@ import {
   resolveVideoFormat, resolveVideoPaneMetadata,
   type Artifact, type CreateArtifactInput, type DesignAssetMadeBy, type DesignFormat, type Event as SpaceEvent, type Pane, type Room, type VideoAsset, type VideoAssetKind, type VideoEvent,
   type VideoEventType, type VideoJob, type VideoJobOp, type VideoPaneMetadata, type VideoPaneSettings, type VideoReframeMode, type VideoRequest, type VideoRequestCreateInput, type VideoRequester,
-  type VideoRequestStatus, type VideoSource, type VideoTechnique, type VideoTimeline, type VideoSttEngine, type VideoTtsEngine, type VideoView,
-  makeNeedsYouAsk, type NeedsYouStated
+  type VideoRequestStatus, type VideoSource, type VideoTechnique, type VideoTimeline, type VideoSttEngine, type VideoTtsEngine, type VideoTwinCreate, type VideoView,
+  makeNeedsYouAsk, withHoldCode, type NeedsYouStated
 } from "@space/contracts";
 import { withStated } from "../notifications/needs-you-gate.js";
 import type { VideoAssetFilter, VideoRepository, VideoRequestFilter } from "@space/db";
@@ -145,7 +145,7 @@ export function createVideoService(options: VideoServiceOptions) {
     await options.notifications.raise(withStated({ ownerUserId: owner, roomId: roomId ?? null, paneId: pane?.id ?? null, source: "VIDEO", kind: `VIDEO_${kind.toUpperCase()}`,
       severity: kind === "ready" ? "INFO" : "ATTENTION", title: trimmed(title, 200), body: trimmed(body, 2000),
       link: { ...(roomId ? { roomId } : {}), ...(pane ? { paneId: pane.id, target: `request:${request.id}` } : {}) }, dedupeKey: `video:${kind}:${request.id}`,
-      payload: { requestId: request.id, ...(kind === "question" ? { ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "VIDEO", questionId: request.id }) } : {}) },
+      payload: { requestId: request.id, ...(kind === "question" ? { asker: null, ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "VIDEO", questionId: request.id }) } : {}) },
       telegram: settings.telegram ? true : null }, { payload: { stated } })).catch(() => undefined);
   }
   const clearNotices = (owner: string, requestId: string, kinds: NoticeKind[]) =>
@@ -354,7 +354,7 @@ export function createVideoService(options: VideoServiceOptions) {
     }
     return false;
   }
-  /** The queue pass (once a minute): QUEUED work goes to an idle, unpaused Video pane whose editor is at an empty prompt (the engine sweeps old work dirs itself). */
+  /** The queue pass (pane-work-trigger.ts): QUEUED work goes to an idle, unpaused Video pane whose editor is at an empty prompt (the engine sweeps old work dirs itself). */
   async function dispatchQueued(): Promise<number> {
     const owners = [...new Set((await store.listRooms()).map((room) => room.ownerUserId).filter((owner): owner is string => Boolean(owner)))];
     let started = 0;
@@ -560,6 +560,26 @@ export function createVideoService(options: VideoServiceOptions) {
           return { asset, path: result.path, durationSec: asset.durationSec };
         });
     },
+    /** The AI twin: the script in the owner's ElevenLabs clone, lip-synced by their HeyGen look, saved as an OUTPUT asset; either provider failing fails it. */
+    twin(owner: string, pane: Pane, input: VideoTwinCreate & { requestId?: string | null; madeBy: DesignAssetMadeBy }) {
+      const twin = settingsOf(pane).twin;
+      if (!input.heygenVideoId && (!twin.voice || !twin.avatarId)) throw new SpaceConflictError("Set the AI twin's ElevenLabs voice id and HeyGen look id in the Video pane's Setup first.");
+      return startJob(owner, pane, "twin", input.requestId, async () => ({ sources: [], text: input.text, voice: twin.voice, avatarId: twin.avatarId, avatarEngine: twin.avatarEngine,
+        aspect: input.aspect, heygenVideoId: input.heygenVideoId ?? null }),
+      async (result) => {
+        const path = String(result.path), filename = `ai-twin-${iso().slice(0, 16).replace(/[-:]/g, "").replace("T", "-")}.mp4`;
+        // The phone opens Agent Files only: the twin lands in Media / Video and the library points at it, as a YouTube download does.
+        const filed = options.saveAgentFile ? await options.saveAgentFile({ roomId: pane.roomId, paneId: pane.id, sourcePath: path, filename, folder: VIDEO_AGENT_FILES_FOLDER, mimeType: "video/mp4" }) : undefined;
+        const asset = await saveFile(owner, pane, { path, kind: "OUTPUT", label: "AI twin", description: trimmed(input.text, VIDEO_ASSET_DESCRIPTION_MAX), madeBy: input.madeBy,
+          durationSec: typeof result.durationSec === "number" ? result.durationSec : null, requestId: input.requestId, filename, artifact: filed });
+        // video:ready: ATTENTION so it reaches the phone (INFO never pushes); the paid render the operator waits for.
+        if (settingsOf(pane).notifications.delivered) await options.notifications?.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "VIDEO", kind: "VIDEO_TWIN_READY",
+          severity: "ATTENTION", title: "Your AI twin video is ready", body: `${filename} in ${filed ? `Agent Files › ${agentFilesFolderLabel(VIDEO_AGENT_FILES_FOLDER)}` : "Media"} and the Video library.`,
+          link: { roomId: pane.roomId, paneId: pane.id, ...(filed ? { surface: "agent-files" as const } : {}) }, dedupeKey: `video:twin-ready:${asset.id}`, payload: { assetId: asset.id, artifactId: asset.artifactId }, telegram: null })
+          .catch(() => undefined);
+        return { asset, heygenVideoId: result.heygenVideoId, characters: result.characters };
+      });
+    },
     /** CC-BY tracks from ccMixter: title, artist, url and the attribution line the licence asks for. */
     musicSearch: (owner: string, pane: Pane, input: { query: string; limit?: number }) => runNow(owner, pane, "music_search", null, async () => ({ sources: [], query: input.query, limit: input.limit ?? 20 })),
     /** Downloads a track and keeps it in the library with its credits (shown wherever the video is published). */
@@ -751,7 +771,7 @@ export function createVideoService(options: VideoServiceOptions) {
     },
     async answer(owner: string, requestId: string, answer: string) {
       const current = await requestOf(owner, requestId);
-      if (!current.question || current.answer) throw new SpaceConflictError("This video request has no open question.");
+      if (!current.question || current.answer) throw withHoldCode(new SpaceConflictError("This video request has no open question."), "NOT_WAITING");
       const request = await transition(owner, requestId, ["TAKEN", "IN_PROGRESS", "NEEDS_APPROVAL"], { answer: trimmed(answer, 2000) });
       const pane = await paneOrNull(request.videoPaneId);
       await record(owner, pane, { requestId, type: "ANSWER", message: `Answer: ${trimmed(answer, 500)}` });

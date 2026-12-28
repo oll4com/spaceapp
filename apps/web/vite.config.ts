@@ -1,7 +1,12 @@
 import { sentryWebBuild } from "./vite.sentry.js";
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { searchForWorkspaceRoot, type Rollup } from "vite";
 import { defineConfig } from "vitest/config";
 import { retainOpenTabAssets } from "./vite.asset-retention.js";
+import { chunkFingerprints } from "./vite.chunk-fingerprints.js";
+import { entrySharedChunk, stableImports } from "./vite.stable-imports.js";
 import react from "@vitejs/plugin-react";
 import { demoBundleBoundaryPlugin } from "./vite.demo-boundary.js";
 
@@ -20,10 +25,17 @@ export function manualChunkForModule(moduleId: string): string | undefined {
   return undefined;
 }
 
+/** Worktrees link packages to the live checkout's node_modules; Vite denies `?raw` imports of the real files outside its allow list. */
+export function serverFsAllow(): string[] {
+  const iconPackage = dirname(dirname(dirname(createRequire(import.meta.url).resolve("@phosphor-icons/core/assets/regular/rocket.svg"))));
+  return [searchForWorkspaceRoot(process.cwd()), iconPackage];
+}
+
 export default defineConfig(async ({ command }) => {
   const sentry = await sentryWebBuild(process.env, command);
+  const entryShared = entrySharedChunk();
   return {
-  plugins: [react(), demoBundleBoundaryPlugin(), retainOpenTabAssets(), ...sentry.plugins],
+  plugins: [react(), demoBundleBoundaryPlugin(), stableImports(), retainOpenTabAssets(), chunkFingerprints(), ...sentry.plugins],
   // The icon package ships as source; the alias keeps worktrees (which share live node_modules) resolving this checkout.
   resolve: { alias: [{ find: /^@space\/icons$/, replacement: fileURLToPath(new URL("../../packages/icons/src/app-icons.tsx", import.meta.url)) }] },
   build: {
@@ -32,13 +44,14 @@ export default defineConfig(async ({ command }) => {
     cssCodeSplit: true,
     rollupOptions: {
       output: {
-        manualChunks: manualChunkForModule
+        manualChunks: (id: string, api: Rollup.ManualChunkMeta) => manualChunkForModule(id) ?? entryShared(id, api)
       }
     }
   },
   server: {
     host: process.env.SPACE_WEB_HOST ?? "0.0.0.0",
     port: Number.parseInt(process.env.SPACE_WEB_PORT ?? "4911", 10),
+    fs: { allow: serverFsAllow() },
     proxy: {
       "/api": "http://127.0.0.1:4910",
       "/plugins": "http://127.0.0.1:4910",

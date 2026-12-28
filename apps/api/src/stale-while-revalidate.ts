@@ -28,6 +28,9 @@ export interface StaleWhileRevalidateOptions<V> {
 }
 
 export interface StaleWhileRevalidateCache<V> {
+  /** Read-only menus never start discovery. A scheduled refresh joins the flight and preserves the old value. */
+  peek(key: string): V | undefined;
+  refresh(key: string, load: () => Promise<V>): Promise<V>;
   /** `force` skips cached values and joins no earlier load. */
   get(key: string, load: () => Promise<V>, options?: { force?: boolean }): Promise<V>;
   /** Drops one key, or every key when called without arguments. */
@@ -112,6 +115,11 @@ export function createStaleWhileRevalidateCache<V>(
   };
 
   return {
+    peek(key) {
+      const entry = entries.get(key);
+      return entry?.kind === "value" && now() < entry.expiresAtMs ? entry.value : undefined;
+    },
+    refresh(key, load) { return flights.get(key)?.promise ?? start(key, load); },
     get(key, load, getOptions) {
       if (getOptions?.force) {
         entries.delete(key);

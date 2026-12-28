@@ -3,6 +3,8 @@ import type { MailRule, MailRuleDecision } from "@space/contracts";
 import { api } from "../../api.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { Check, ShieldCheck, X } from "../ui-theme/app-icons.js";
+import { NousRules } from "../nous/NousRules.js";
+import "../nous/nous.css";
 import { mailTime } from "./MailClient.js";
 import { subscribeMailCopilotLiveEvents } from "./live-events.js";
 
@@ -76,7 +78,7 @@ function RuleRow({ rule, onChange }: { rule: MailRule; onChange(rule: MailRule):
   );
 }
 
-/** The Rules rail tab: what the copilot may do alone under Rules autonomy; proposals first, then approved and past rules. */
+/** The Rules rail tab: the copilot's memory rules with the rule review's findings, then what it may do alone under Rules autonomy. */
 export function RulesTab({ paneId }: { paneId: string }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
@@ -94,6 +96,10 @@ export function RulesTab({ paneId }: { paneId: string }) {
   const sorted = [...rules].sort((left, right) => order[left.status] - order[right.status] || right.updatedAt.localeCompare(left.updatedAt));
   return (
     <div className="jc-memory-tab" role="tabpanel" id="jc-panel-rules" aria-labelledby="jc-tab-rules">
+      {/* Operator 19/12: every rule of the copilot here, its memories checked by the same review as Nous › Rules. */}
+      <h3>{t("Memory rules")}</h3>
+      <NousRules active base="/api/mail-copilot/rule-review" />
+      <h3>{t("Autonomy rules")}</h3>
       <p className="jc-muted jc-rules-hint"><ShieldCheck aria-hidden="true" /> {t("Under Rules autonomy the copilot acts alone only where an approved rule matches. When you handle a sender's mail the same way three times or more on an account, the rule is learned and approved on its own; retire it whenever you like.")}</p>
       {loading ? <p className="jc-muted jc-panel-loading" role="status">{t("Loading rules…")}</p> : null}
       {!loading && rules.length === 0 ? <div className="jc-empty"><strong>{t("No rules yet")}</strong><span>{t("Proposals from the copilot land here for you to approve or reject.")}</span></div> : null}

@@ -1,7 +1,7 @@
 # The Video pane's worker with Chatterbox too (scripts/space-video-tools-setup.mjs --install --with-chatterbox): the whole
 # closure of requirements.txt plus chatterbox-tts and its dependencies, resolved on 2026-11-12 with uv pip compile, torch and
 # torchaudio from the PyTorch CPU index, and these overrides past chatterbox-tts 0.1.7's own pins (it installs --no-deps, so
-# pip never reads them) to their first patched versions or later: torch>=2.13 torchaudio>=2.10 transformers>=5.10.0 diffusers>=0.38.0 gradio>=6.16.0 pillow>=13.0.0 starlette>=1.3.1 brotli>=1.2.1 virtualenv>=21.14.13 numpy>=2.0.0 safetensors>=0.8.0;
+# pip never reads them) to their first patched versions or later: torch>=2.13 torchaudio>=2.10 transformers>=5.25.0 huggingface-hub>=2.4 (transformers 5.25 needs it) diffusers>=0.38.0 gradio>=6.34.0 (meteorjson, Trail of Bits' fixed orjson fork, instead of orjson) pillow>=13.0.0 starlette>=1.3.1 brotli>=1.2.1 virtualenv>=21.14.13 numpy>=2.0.0 safetensors>=0.8.0;
 # opencv-python dropped (the headless wheel serves cv2). Used instead of requirements.txt, never together with it.
 # Linux x86_64, CPython 3.13.
 --extra-index-url https://download.pytorch.org/whl/cpu
@@ -66,8 +66,8 @@ flatbuffers==25.12.19 \
     --hash=sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4
 fsspec==2026.9.0 \
     --hash=sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f
-gradio==6.31.0 \
-    --hash=sha256:7b50b9b6a2d23cd02851ad4c8b1c8312c88d8b911d1f29c93f9761c98348a64a
+gradio==6.34.0 \
+    --hash=sha256:719c6b86ea8368e1dd915d28cea7fee6d476a29bd11b976123eeb5dda681877e
 gradio-client==2.7.2 \
     --hash=sha256:12c9d2d940df28eb8dce58eef61f5e808265ad87bbbca53704d1330aa701e5e2
 groovy==0.1.2 \
@@ -80,10 +80,14 @@ hf-xet==1.7.0 \
     --hash=sha256:2814a6e999d13464c4d679b788cc5d784eb5a4edfc638a31f10e9a11ab531ef8
 httpcore==1.0.9 \
     --hash=sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55
+httpcore2==2.18.1 \
+    --hash=sha256:7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252
 httpx==0.28.1 \
     --hash=sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad
-huggingface-hub==1.33.0 \
-    --hash=sha256:04e434b06e100eddbce9a6e817d72693a7884b10a79bd67ab48080d5c07eb899
+httpx2==2.18.1 \
+    --hash=sha256:72412b3d2491b60287ed0d261b197e3b1b884212a2054925cc486a8f3d878372
+huggingface-hub==2.5.0 \
+    --hash=sha256:f8565260f2031f5a62301d01d8d80bf6f889390f3c3f1b1cfe6d7e10b5a02db8
 identify==2.6.20 \
     --hash=sha256:6a16b69b93187244e0548cbfd25b3e4a6f9a7a2ad784625c3bec2b8d27b81aaa
 idna==3.20 \
@@ -96,6 +100,8 @@ jinja2==3.1.6 \
     --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
 joblib==1.6.0 \
     --hash=sha256:3dbbf9f6e4b592a2357b854608e980fe6390d131d7a82f011a377ef2ebef7aba
+kernels==0.19.3 \
+    --hash=sha256:032a4ccde094dc1e53d585ab8bc3eb28f26aab1e9f4c975451c1ce0d8a502d94
 kokoro-onnx==0.6.1 \
     --hash=sha256:50c8de4950d601df41428ee5462a48c8a78bef441bf671f2492e070ef44d8a32
 lazy-loader==0.6 \
@@ -110,6 +116,8 @@ markupsafe==3.0.4 \
     --hash=sha256:434139499bb20b502ed3baa1f169e618f924a97e7a777fea1a49446d80106cf6
 mdurl==0.1.2 \
     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8
+meteorjson==3.13.0 \
+    --hash=sha256:060c6f30fbd96e9413ff34a5320c3074b50e8624c4e5521c01f02579773c0eaf
 ml-dtypes==0.6.0 \
     --hash=sha256:26b1f1fa4f0435a2946859823f6e2bf06796f1e9f10f5a05b08a5e3c8f46ff69
 mpmath==1.3.0 \
@@ -136,8 +144,6 @@ opencv-python-headless==5.0.0.93 \
     --hash=sha256:ed709fdf9aa0bd1f2ed8549e71d19449b03a675bb581eb292285f6861953be37
 opentelemetry-api==1.45.2 \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34
-orjson==3.13.0 \
-    --hash=sha256:cbed5f4c4b88d94bcc36115f4c3bb3aa25da1563a5c3328aa3acebce2b083040
 packaging==26.3 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
 pandas==3.0.6 \
@@ -188,8 +194,8 @@ rich==15.0.0 \
     --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb
 s3tokenizer==0.3.0 \
     --hash=sha256:c9e93b1892a124a2c4d958ab53610a1b4433fcb4172056e2f2bd3c09cfe249a6
-safehttpx==0.1.7 \
-    --hash=sha256:c4f4a162db6993464d7ca3d7cc4af0ffc6515a606dfd220b9f82c6945d869cde
+safehttpx==0.1.9 \
+    --hash=sha256:5332ca32a4dcfd816ef4ec7934b5664dcbaebc11ba154108f24466a9cda6ac2b
 safetensors==0.8.0 \
     --hash=sha256:fd6f3f93c9a0a7cc2788ee63fb763353d4bd2e89b0751bc78fcf7dda00bea774
 scenedetect==0.7.2 \
@@ -236,8 +242,10 @@ torchaudio==2.11.1+cpu \
     --hash=sha256:fc050a1aeb556f8a7f5ee01531e6ae9f130aed81452da6d9052d3429e3a68d9e
 tqdm==4.70.1 \
     --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73
-transformers==5.22.2 \
-    --hash=sha256:829c2820aff91730b8ec45a4b8ff4be07f586a140b68a9073998b36fa35297dc
+transformers==5.25.0 \
+    --hash=sha256:8ca7a96cc329e5a053c9e770711e73d7bd9d77240ff62049fca6d253965cda52
+truststore==0.10.5 \
+    --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c
 typer==0.27.3 \
     --hash=sha256:e50022f28b82a86313e54501317a1db64bf8f8d036ff8cfe5ca7e47675454aff
 typing-extensions==4.16.0 \

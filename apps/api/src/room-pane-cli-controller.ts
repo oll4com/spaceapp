@@ -1,12 +1,12 @@
 import { abortOpenCodeSession, openCodeSpaceChatStateRoot, parseOpenCodeCompositeModelId, readOpenCodeServerControl } from "@space/opencode-control";
 import { notePaneEndIntent } from "./pane-end-log.js";
 import { nowIso, SpaceConflictError, type SpaceStore } from "@space/runtime";
-import type { Pane } from "@space/contracts";
+import { holdCodeOf, withHoldCode, type Pane } from "@space/contracts";
 import { unlink } from "node:fs/promises";
 import { discoverAntigravityProfiles } from "./antigravity-usage-services.js";
 import { gatewayCliAccountProfiles } from "./gateway/gateway-cli-accounts.js";
 import { switchClaudePaneAccount, type ClaudeAccountSwitchDeps } from "./claude-account-switch.js";
-import { findNativeCliModel } from "./cli-native-model-picker.js";
+import { findNativeCliModel } from "./cli-adapters/model-picker.js";
 import { hasExactNativeTaskResume } from "./cli-native-task-resume.js";
 import { isCodexDirectParityRuntime, isDirectOperatorParityRuntime, isOpenCodeDirectParityRuntime } from "./cli-parity.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
@@ -21,12 +21,12 @@ import type { createOpenCodePaneModel } from "./opencode-pane-model.js";
 import { roomOpenCodeTasks } from "./opencode-room-inspection.js";
 import type { createOpenCodeServerControlResolver } from "./opencode-server-control.js";
 import type { createPaneCliModel } from "./pane-cli-model.js";
-import type { createPaneCliResume } from "./pane-cli-resume.js";
+import { NativeResumeUnavailableError, type createPaneCliResume } from "./pane-cli-resume.js";
 import { applyUnmanagedCodexModelSettings } from "./plan-execution-mutations.js";
 import type { createRoomCliControl } from "./room-cli-control.js";
 import { resumeRoomCliFromMenu } from "./room-cli-menu.js";
 import { createRoomPaneController } from "./room-pane-control.js";
-import { roomTerminalInterruptKey, roomTerminalMode } from "./room-terminal-screen.js";
+import { roomTerminalInterruptKey, roomTerminalMode } from "./cli-adapters/screen.js";
 import type { SpaceAgentAdapter } from "./space-agent.js";
 import { CliTaskNotResumableError, type UnifiedCliTaskRegistry } from "./unified-cli-task-registry.js";
 
@@ -80,11 +80,11 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
         await assertNoManagedModelMutation(pane.id);
         if (isOpenCodeDirectParityRuntime(session.runtimeId)) {
           await resolveOpenCodeServerControl(session);
-          const before = await readPaneOpenCodeModelSettings(pane, session, traceId);
+          const before = await readPaneOpenCodeModelSettings(pane, session, traceId, true);
           const modelId = action.modelId ?? before.settings.current?.modelId;
           const model = before.settings.models.find((entry) => entry.id === modelId);
           const ref = modelId ? parseOpenCodeCompositeModelId(modelId) : null;
-          if (!model || !ref) throw new SpaceConflictError("The model is not advertised by this CLI.");
+          if (!model || !ref) throw withHoldCode(new SpaceConflictError("The model is not advertised by this CLI."), "MODEL_NOT_LISTED");
           const reasoning = action.reasoningEffort ?? model.defaultReasoningEffort;
           await applyOpenCodePaneSelection(pane, session, model, reasoning, traceId);
           const after = await readPaneOpenCodeModelSettings(pane, session, traceId);
@@ -93,11 +93,11 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
         } else if (isCodexDirectParityRuntime(session.runtimeId)) {
           await applyUnmanagedCodexModelSettings(store,pane.id,{
             inspect: async () => {
-              const before = await readPaneCliModelSettings(pane, session, traceId);
+              const before = await readPaneCliModelSettings(pane, session, traceId, true);
               const modelId = action.modelId ?? before.settings.current?.modelId;
               const model = before.settings.models.find((entry) => entry.id === modelId);
               const reasoning = action.reasoningEffort ?? before.settings.current?.reasoningEffort ?? model?.defaultReasoningEffort;
-              if (!model || !reasoning || !model.supportedReasoningEfforts.includes(reasoning)) throw new SpaceConflictError("The model/reasoning combination is not advertised by this CLI.");
+              if (!model || !reasoning || !model.supportedReasoningEfforts.includes(reasoning)) throw withHoldCode(new SpaceConflictError("The model/reasoning combination is not advertised by this CLI."), "MODEL_NOT_LISTED");
               return {before,model,reasoning};
             },
             assertCurrent: async ({before}) => {
@@ -105,7 +105,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
               // Like the pane picker: a fresh TUI's task reaches the DB only after its first turn is saved.
               const liveThreadId = before.primaryThreadId !== undefined ? await before.directControl.readCurrentThreadId?.() : current.codexThreadId;
               if (liveThreadId !== before.settings.threadId || current.cwd !== session.cwd)
-                throw new SpaceConflictError("The native Codex thread changed before model control.");
+                throw withHoldCode(new SpaceConflictError("The native Codex thread changed before model control."), "THREAD_PENDING");
             },
             updateSettings: async ({before,model,reasoning},beforeSend) => {
               if (before.settings.threadId) await before.directControl.updateThreadSettings({
@@ -144,25 +144,26 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
           if (before && model && reasoning && model.supportedReasoningEfforts.includes(reasoning) && !before.isTurnActive) {
             await cliTerminalManager.runSerializedTerminalMutation(session.sessionId, () => applyNativePaneModel({
               pane, active: session, modelId: model.id, reasoningEffort: reasoning, traceId,
-              assertControl: async (current) => { if (current.sessionId !== session.sessionId) throw new SpaceConflictError("The CLI session changed during the model switch."); }
+              assertControl: async (current) => { if (current.sessionId !== session.sessionId) throw withHoldCode(new SpaceConflictError("The CLI session changed during the model switch."), "SESSION_CHANGED"); }
             }));
           } else if (isClaude) {
             // Claude's /model menu lists families, never ids, and Enter there saves the profile's shared default.
-            throw new SpaceConflictError(!before ? "The Claude model catalog is unavailable; try again shortly."
+            const refused = new SpaceConflictError(!before ? "The Claude model catalog is unavailable; try again shortly."
               : before.isTurnActive ? "Claude is working; change its model after the current turn."
               // R74 (2026-11-05 REVIEW: 6 of 14 failed switches on 4/11 answered only this list): name what was asked.
               : `${!model ? `"${requested ?? ""}" is no Claude model` : `${model.id} has no effort ${reasoning ? `"${reasoning}"` : "set"}`}: `
                 + `Claude offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`);
+            throw withHoldCode(refused, !before ? "CATALOG_DOWN" : before.isTurnActive ? "PANE_BUSY" : !model ? "MODEL_NOT_IN_MENU" : "EFFORT_NOT_IN_MENU");
           } else if (before && before.models.length > 0 && action.modelId) {
             // 22/11 06:06Z (pane:sh994CSitcEw cli:gemini asked for claude-opus-5-5): when the native catalog loaded,
             // never fall back to a blind /model menu search for an unadvertised id or over a running turn.
-            throw new SpaceConflictError(before.isTurnActive ? "Wait for this CLI turn to finish before changing models."
+            throw withHoldCode(new SpaceConflictError(before.isTurnActive ? "Wait for this CLI turn to finish before changing models."
               : `${!model ? `"${requested ?? ""}" is not available in the CLI's current model menu`
                 : `${model.id} has no effort ${reasoning ? `"${reasoning}"` : "set"} in the CLI's current model menu`}: `
-                + `this CLI offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`);
+                + `this CLI offers ${before.models.map((entry) => `${entry.id} (${entry.supportedReasoningEfforts.join("/")})`).join(", ")}.`), before.isTurnActive ? "PANE_BUSY" : !model ? "MODEL_NOT_IN_MENU" : "EFFORT_NOT_IN_MENU");
           } else if (session.runtimeId === "cli:gemini" && action.modelId) {
             // Antigravity's /model menu lists display names, never raw model ids, so a blind /model search always fails.
-            throw new SpaceConflictError("The Gemini model catalog is unavailable; try again shortly.");
+            throw withHoldCode(new SpaceConflictError("The Gemini model catalog is unavailable; try again shortly."), "CATALOG_DOWN");
           } else await commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: session.sessionId,
             command: "/model", selection: action.modelId ?? action.reasoningEffort, when: action.when }, traceId);
         }
@@ -174,11 +175,23 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
         const before = await inspectRoomCli(pane);
         if (before.nativeMode !== mode) {
           if (before.modes && !before.modes.includes(mode)) throw new SpaceConflictError("The requested mode is not advertised by this CLI.");
-          if (mode === "plan" && ["cli:codex", "cli:gemini", "cli:qwen"].includes(session.runtimeId)) {
+          // Antigravity's /plan is a prompt that starts a turn (1.6.1), so its Plan comes from the Shift+Tab cycle below.
+          if (mode === "plan" && ["cli:codex", "cli:qwen"].includes(session.runtimeId)) {
             await commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: session.sessionId, command: "/plan", when: action.when }, traceId);
-          } else if ((session.runtimeId === "cli:omp" || session.runtimeId === "cli:qoder") && (mode === "plan" || before.nativeMode === "plan")) {
-            // Plan is a /plan toggle here; Shift+Tab changes thinking effort (Oh My Pi) or permissions (Qoder).
-            await commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: session.sessionId, command: "/plan", when: action.when }, traceId);
+          } else if (session.runtimeId === "cli:omp" || (session.runtimeId === "cli:qoder" && (mode === "plan" || before.nativeMode === "plan")) || (session.runtimeId === "cli:grok" && mode === "plan")) {
+            // Plan is a /plan toggle here; Shift+Tab changes thinking effort (Oh My Pi) or permissions (Qoder). Grok's /plan only turns it on.
+            // Oh My Pi steps plan → paused → build → plan (19.1), so it may take more than one.
+            let current = before.nativeMode;
+            for (let send = 0; current !== mode && send < (session.runtimeId === "cli:omp" ? 3 : 1); send++) {
+              await commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: session.sessionId, command: "/plan", when: action.when }, traceId);
+              const previous = current;
+              for (let poll = 0; current === previous && poll < 20; poll++) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                await roomCliSession(pane, action.expectedSessionId);
+                current = (await inspectRoomCli(pane)).nativeMode ?? previous;
+              }
+              if (current === previous) break;
+            }
           } else {
             if (!before.nativeMode) throw new SpaceConflictError("The current native mode is not visible; inspect the CLI menu before switching.");
             let previous = before.nativeMode;
@@ -237,7 +250,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
           if (targetProfile && targetProfile !== "main" && targetProfile !== gatewayCliAccountProfiles["cli:gemini"]?.profileId) {
             const profiles = await discoverAntigravityProfiles();
             if (!profiles.some((p) => p.profileId === targetProfile)) {
-              throw new SpaceConflictError(`Antigravity account profile "${targetProfile}" is not found.`);
+              throw withHoldCode(new SpaceConflictError(`Antigravity account profile "${targetProfile}" is not found.`), "NOT_FOUND");
             }
           }
           if (session.accountProfileId !== targetProfile) {
@@ -309,7 +322,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
             const resumed = await cliTerminalManager.ensurePaneControlReady(result.pane, traceId);
             return { paneId: pane.id, sessionId: resumed.sessionId, mode: result.mode, state: resumed.status };
           } catch (error) {
-            if (!(error instanceof SpaceConflictError) || !error.message.startsWith("Exact native resume is unavailable")) throw error;
+            if (!(error instanceof NativeResumeUnavailableError)) throw error;
           }
         }
         const ready = await cliTerminalManager.ensurePaneControlReady(pane, traceId);
@@ -336,10 +349,10 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
       });
     }
   });
-  /** The state of a host session the attach found ended ("CLI host session … is EXITED."), or null. */
+  /** The state of a host session the attach found ended (cli-terminal's CLI_ENDED with hostState), or null. */
   function endedHostState(error: unknown) {
-    const state = error instanceof SpaceConflictError ? /^CLI host session \S+ is ([A-Z_]+)\.$/.exec(error.message)?.[1] : undefined;
-    return state && state !== "RUNNING" ? state : null;
+    const state = holdCodeOf(error) === "CLI_ENDED" ? (error as { hostState?: unknown }).hostState : undefined;
+    return typeof state === "string" && state !== "RUNNING" ? state : null;
   }
   async function interruptActiveCli(pane: Pane, traceId: string) {
     const session = await roomCliSession(pane);

@@ -1,16 +1,18 @@
 import { act, fireEvent, render as renderBase, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PaneCliModelSettings } from "@space/contracts";
+import { clipboardItemSchema, type PaneCliModelSettings } from "@space/contracts";
 import { StrictMode, type ReactElement } from "react";
 import {
   createTerminalBootstrapBarrier,
   TerminalPane
 } from "../src/features/terminal-pane/TerminalPane.js";
+import { prepareFullscreenPaint } from "../src/features/terminal-pane/fullscreen-buffered-paint.js";
 import { recordFullscreenGeometry } from "../src/features/terminal-pane/fullscreen-geometry.js";
+import { CLI_PANE_STATUS_EVENT } from "../src/features/terminal-pane/cli-pane-status-poll.js";
 import { resetCliClientEventReporter } from "../src/cli-client-event-reporter.js";
 import { createDemoRuntime } from "../src/demo/demo-runtime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
-import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
+import { installSpaceRuntime, SpaceApiError } from "../src/runtime/SpaceRuntime.js";
 import { SPACE_ARTIFACT_MIME } from "../src/features/artifacts/artifact-drag.js";
 import { rememberNewPaneAccount } from "../src/features/cli-accounts/cli-account-memory.js";
 import { CLI_ACCOUNT_PROFILES_EVENT } from "../src/cli-account-profile-events.js";
@@ -30,6 +32,7 @@ const terminalAttachConstructionOrder = vi.hoisted(() => [] as Array<"websocket"
 const apiMock = vi.hoisted(() => ({
   cliRuntimes: vi.fn(),
   activeCliSession: vi.fn(),
+  cliLogin: vi.fn(),
   createCliSession: vi.fn(),
   recoveryCliTask: vi.fn(),
   resumeCliSession: vi.fn(),
@@ -74,6 +77,7 @@ const xtermMock = vi.hoisted(() => ({
     scrollLinesCalls: number[];
     scrollToTopCalls: number;
     scrollToBottomCalls: number;
+    scrollToBottom: () => void;
     refreshCalls: Array<{ start: number; end: number }>;
     writeParsedHandlers: Set<() => void>;
     deferWrites: boolean;
@@ -918,6 +922,8 @@ describe("TerminalPane uploads and paste", () => {
       window.localStorage.setItem(key, "work");
       apiMock.cliRuntimes.mockResolvedValueOnce({ data: [claudeRuntime()], checkedAt: "2026-10-25T00:00:00.000Z" });
       apiMock.listCliAccountProfiles.mockResolvedValue({ profiles, gatewayProfile: { profileId: "space-gateway", ready: true } });
+      // An old pane whose CLI ran before (it has a task) stays without a CLI until the operator starts one.
+      apiMock.recoveryCliTask.mockResolvedValue({ threads: [{ taskId: "cli_task:earlier" }], total: 1, page: 1, pageSize: 1 } as never);
       renderClaude(cliPane({ terminalRuntimeId: "cli:claude", fresh: false }));
       const trigger = await screen.findByRole("button", { name: "Claude account for Codex CLI" });
       await waitFor(() => expect(trigger.getAttribute("title")).toMatch(/^Claude account: Space Gateway/));
@@ -1671,11 +1677,9 @@ describe("TerminalPane uploads and paste", () => {
     );
   });
 
-  // Main (3213ef2bae) shows the intervention alert for every lease denial; the
-  // operator-approved replay (2f7bd5a910) still re-sends an input denied for the
-  // exact lease it was sent with. Heartbeat/resize denials never replay (see the
-  // heartbeat test below).
-  it.each(["CLI_LEASE_STALE", "CLI_CONTROL_REQUIRED"])("shows intervention and replays a pasted key the API rejected with %s for its stale protocol-v2 lease", async (code) => {
+  // The operator-approved replay (2f7bd5a910) re-sends an input denied for the exact lease it was sent with; the red
+  // bar is only for a denial nothing was re-sent for (operator 19/12, plan v2 step 3). Heartbeats never replay (test below).
+  it.each(["CLI_LEASE_STALE", "CLI_CONTROL_REQUIRED"])("shows no red bar and replays a pasted key the API rejected with %s for its stale protocol-v2 lease", async (code) => {
     MockWebSocket.autoReady = false;
     MockWebSocket.protocolVersion = 2;
     render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
@@ -1727,7 +1731,7 @@ describe("TerminalPane uploads and paste", () => {
     });
     await waitFor(() =>
       expect(inputFrames()).toEqual([
-        { type: "input", data: "synthetic-pasted-api-key", leaseId: "cli_control_lease:stale" }
+        { type: "input", data: "\u001b[200~synthetic-pasted-api-key\u001b[201~", leaseId: "cli_control_lease:stale" }
       ])
     );
 
@@ -1743,11 +1747,10 @@ describe("TerminalPane uploads and paste", () => {
       );
     });
 
-    expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(screen.getByText("Terminal control changed. Check the prompt before sending again.")).toBeTruthy();
     // The denied paste must not vanish: the operator sees what happened and the
     // client asks for control again instead of dropping the input.
     expect(await screen.findByText("Terminal control lease expired. Re-sending your last input.")).toBeTruthy();
+    expect(screen.queryByText("Terminal control changed. Check the prompt before sending again.")).toBeNull();
     await waitFor(() =>
       expect(socket.sent.map((frame) => JSON.parse(frame))).toContainEqual({ type: "control_request" })
     );
@@ -1767,8 +1770,8 @@ describe("TerminalPane uploads and paste", () => {
 
     await waitFor(() =>
       expect(inputFrames()).toEqual([
-        { type: "input", data: "synthetic-pasted-api-key", leaseId: "cli_control_lease:stale" },
-        { type: "input", data: "synthetic-pasted-api-key", leaseId: "cli_control_lease:fresh" }
+        { type: "input", data: "\u001b[200~synthetic-pasted-api-key\u001b[201~", leaseId: "cli_control_lease:stale" },
+        { type: "input", data: "\u001b[200~synthetic-pasted-api-key\u001b[201~", leaseId: "cli_control_lease:fresh" }
       ])
     );
     expect(screen.queryByText("Terminal control kept changing. Take the terminal again and retry this input.")).toBeNull();
@@ -1842,9 +1845,108 @@ describe("TerminalPane uploads and paste", () => {
 
       expect(inputFrames()).toEqual([acceptedInput]);
       expect(screen.queryByText("Terminal control lease expired. Re-sending your last input.")).toBeNull();
+      // Nothing was re-sent, so the operator is told to check the prompt.
+      expect(screen.getByText("Terminal control changed. Check the prompt before sending again.")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("shows no control-changed bar when a takeover is denied and no input was sent", async () => {
+    MockWebSocket.autoReady = false;
+    MockWebSocket.protocolVersion = 2;
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    const socket = MockWebSocket.instances[0]!;
+    act(() => {
+      socket.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({
+          type: "ready",
+          paneId: "pane:cli-upload",
+          sessionId: "cli_session:test-upload",
+          runtimeId: "cli:codex",
+          protocolVersion: 2,
+          clientMode: "INTERACTIVE",
+          controlState: "HELD_BY_OTHER",
+          holderLeaseId: "cli_control_lease:previous-socket",
+          heartbeatIntervalMs: 10_000
+        })
+      }));
+      // Pane open (live 2026-12-20): the previous socket's lease ended before this socket's takeover arrived.
+      socket.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({ type: "control_denied", code: "CLI_LEASE_STALE", message: "CLI terminal control changed before takeover." })
+      }));
+    });
+
+    expect(socket.sent.map((frame) => JSON.parse(frame) as { type?: string }).filter((frame) => frame.type === "input")).toEqual([]);
+    expect(screen.queryByText("Terminal control changed. Check the prompt before sending again.")).toBeNull();
+  });
+
+  it("asks for control again when a denied takeover leaves typed input waiting", async () => {
+    MockWebSocket.autoReady = false;
+    MockWebSocket.protocolVersion = 2;
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    const socket = MockWebSocket.instances[0]!;
+    const receive = (message: object) =>
+      act(() => void socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) })));
+    const sent = (type: string) =>
+      socket.sent.map((frame) => JSON.parse(frame) as { type?: string; data?: string }).filter((frame) => frame.type === type);
+    receive({
+      type: "ready",
+      paneId: "pane:cli-upload",
+      sessionId: "cli_session:test-upload",
+      runtimeId: "cli:codex",
+      protocolVersion: 2,
+      clientMode: "INTERACTIVE",
+      controlState: "HELD_BY_OTHER",
+      leaseId: "cli_control_lease:previous-socket",
+      heartbeatIntervalMs: 10_000
+    });
+    receive({ type: "status", status: "RUNNING", statusReason: "Attached to CLI process.", replayContinuity: "COMPLETE" });
+    await waitFor(() => expect(xtermMock.instances[0]?.textarea).toBeTruthy());
+
+    act(() => xtermMock.instances[0]?.emitData("hello"));
+    await waitFor(() => expect(sent("control_takeover")).toHaveLength(1));
+    expect(sent("control_request")).toHaveLength(0);
+
+    receive({ type: "control_denied", code: "CLI_LEASE_STALE", message: "CLI terminal control changed before takeover." });
+    expect(sent("control_request")).toHaveLength(1);
+    expect(sent("input")).toHaveLength(0);
+
+    receive({ type: "control_granted", leaseId: "cli_control_lease:fresh", expiresAt: "2026-07-05T00:06:00.000Z" });
+    await waitFor(() => expect(sent("input")).toEqual([{ type: "input", data: "hello", leaseId: "cli_control_lease:fresh" }]));
+  });
+
+  it("starts a failed login again in the same pane, never while the login still runs", async () => {
+    const failed = cliSessionResponse("terminal-ws-ticket-login-old", "RUNNING", true, { sessionId: "cli_session:login-old", purpose: "LOGIN" });
+    const retry = cliSessionResponse("terminal-ws-ticket-login-new", "RUNNING", true, { sessionId: "cli_session:login-new", purpose: "LOGIN" });
+    apiMock.cliRuntimes.mockResolvedValue({
+      data: [{ ...failed.runtime, authState: "LOGIN_REQUIRED", canStartLogin: true, status: "DISABLED", statusReason: "Login required" }],
+      checkedAt: "2026-12-23T00:00:00.000Z"
+    });
+    apiMock.activeCliSession.mockResolvedValue(failed);
+    apiMock.cliLogin.mockResolvedValue({ pane: cliPane(), session: retry, reused: true });
+
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    const receive = (status: string) => act(() => {
+      MockWebSocket.instances[0]?.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({ type: "status", status, statusReason: "CLI login did not complete. Retry login in this pane.", exitCode: null })
+      }));
+    });
+    receive("RUNNING");
+    expect(await screen.findByText("Login required")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Log in again" })).toBeNull();
+
+    receive("ERROR");
+    fireEvent.click(await screen.findByRole("button", { name: "Log in again" }));
+
+    await waitFor(() => expect(MockWebSocket.instances.at(-1)?.url).toContain("sessionId=cli_session%3Alogin-new"));
+    expect(apiMock.cliLogin).toHaveBeenCalledWith(cliPane().roomId, "cli:codex", "pane:cli-upload");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Log in again" })).toBeNull());
   });
 
   it("reconnects the same pane to the NORMAL session announced after LOGIN", async () => {
@@ -2727,6 +2829,70 @@ describe("TerminalPane uploads and paste", () => {
     await waitFor(() => expect(terminal.viewportY).toBe(terminal.baseY));
     expect(terminal.scrollToBottomCalls).toBeGreaterThan(0);
   });
+
+  it.each(["following", "idle", "reading", "wheel", "touch", "keyboard", "scrollbar", "cancelled", "not an arrow", "other runtime"] as const)(
+    "restores the Codex fullscreen arrow tail only for uninterrupted follow: %s", async (scenario) => {
+      const runtimeId = scenario === "other runtime" ? "cli:gemini" : "cli:codex";
+      const session = cliSessionResponse(undefined, "RUNNING", true, { runtimeId });
+      apiMock.activeCliSession.mockResolvedValueOnce(session);
+      apiMock.cliRuntimes.mockResolvedValueOnce({ data: [session.runtime], checkedAt: "2026-12-16T13:50:00.000Z" });
+      if (scenario === "other runtime") {
+        const url = apiMock.cliTerminalWebSocketUrl.getMockImplementation()!;
+        apiMock.cliTerminalWebSocketUrl.mockImplementation((...args) => url(...args).replace("cli%3Acodex", "cli%3Agemini"));
+      }
+      const pane = cliPane({ terminalRuntimeId: runtimeId });
+      const surface = (isVisible: boolean) => <TerminalPane pane={pane} terminalFontSize={12} isVisible={isVisible} fullscreenLayout />;
+      const view = render(surface(true));
+      await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+      const host = view.container.querySelector<HTMLElement>(".terminal-xterm")!;
+      await waitFor(() => expect(host.dataset.terminalGeometryRepaired).toBeDefined());
+      await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      const terminal = xtermMock.instances[0]!;
+      terminal.baseY = 1025;
+      terminal.viewportY = scenario === "reading" ? 300 : 1025;
+      act(() => terminal.emitScroll());
+      view.rerender(withVoiceInput(surface(false)));
+      const switchClick = new AbortController();
+      if (scenario === "idle") {
+        expect(prepareFullscreenPaint(pane.id, () => {}, switchClick.signal)).toBe(false);
+        vi.spyOn(terminal, "scrollToBottom").mockImplementationOnce(() => {
+          terminal.viewportY = 0;
+          terminal.emitScroll();
+        });
+        view.rerender(withVoiceInput(surface(true)));
+        await waitFor(() => expect(terminal.viewportY).toBe(1025));
+        return;
+      }
+      terminal.deferWrites = true;
+      await act(async () => {
+        MockWebSocket.instances[0]!.dispatchEvent(new MessageEvent("message", {
+          data: JSON.stringify({ type: "output", stream: "stdout", data: "buffered redraw" })
+        }));
+      });
+      if (scenario !== "not an arrow") expect(prepareFullscreenPaint(pane.id, () => {}, switchClick.signal)).toBe(true);
+      if (scenario === "cancelled") switchClick.abort();
+      view.rerender(withVoiceInput(surface(true)));
+      await waitFor(() => expect(terminal.pendingWrites.length).toBeGreaterThan(0));
+      // The capture's first automatic scroll loses one row; parsing the redraw then lands at zero.
+      terminal.viewportY = scenario === "reading" ? 300 : 1024;
+      act(() => terminal.emitScroll());
+      if (scenario === "wheel") fireEvent.wheel(host, { deltaY: -80 });
+      if (scenario === "touch") {
+        fireEvent.touchStart(host, { touches: [{ clientX: 20, clientY: 50 }] });
+        fireEvent.touchMove(host, { touches: [{ clientX: 20, clientY: 100 }] });
+      }
+      if (scenario === "keyboard") fireEvent.keyDown(host, { key: "PageUp" });
+      if (scenario === "scrollbar") {
+        const bar = host.appendChild(document.createElement("div"));
+        bar.className = "scrollbar";
+        fireEvent.pointerDown(bar);
+      }
+      terminal.baseY = 1018;
+      terminal.viewportY = scenario === "reading" ? 300 : 0;
+      act(() => { terminal.emitScroll(); terminal.completeNextWrite(); });
+      expect(terminal.viewportY).toBe(scenario === "following" ? 1018 : scenario === "reading" ? 300 : 0);
+    }
+  );
 
   it("preserves manual scroll-up on passive output but returns to the prompt for focus and input", async () => {
     render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
@@ -3766,6 +3932,24 @@ describe("TerminalPane uploads and paste", () => {
     }
   });
 
+  it("leaves paste in the prompt variable definition to the browser without sending CLI input", async () => {
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    fireEvent.click(await screen.findByRole("button", { name: /Prompt Variables \(#\)/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "New prompt variable" }));
+    const field = screen.getByLabelText("Definition / Injected Prompt");
+    act(() => field.focus());
+    const socket = MockWebSocket.instances[0]!;
+    socket.sent.length = 0;
+    expect(fireEvent.keyDown(field, { key: "v", code: "KeyV", ctrlKey: true })).toBe(true);
+    expect(fireEvent.paste(field, {
+      clipboardData: { files: [], items: [], types: ["text/plain"], getData: () => "two\nlines" }
+    })).toBe(true);
+    expect(document.activeElement).toBe(field);
+    expect(socket.sent.some(frame => JSON.parse(frame).type === "input")).toBe(false);
+    expect(apiMock.uploadCliFiles).not.toHaveBeenCalled();
+  });
+
   it("sends a prompt variable as soon as Insert is clicked in the Prompt Variables menu", async () => {
     window.localStorage.setItem("space.promptVariables.v1", JSON.stringify([
       { id: "var:chk", name: "chk", value: "what is done", createdAt: "2026-12-13T00:00:00.000Z", updatedAt: "2026-12-13T00:00:00.000Z" }
@@ -4055,6 +4239,21 @@ describe("TerminalPane uploads and paste", () => {
     const reconnectingStop = await screen.findByRole("button", { name: "Stop Codex" });
     expect(reconnectingStop.getAttribute("data-state")).toBe("running");
     expect((reconnectingStop as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("re-reads a running Codex turn as soon as the event stream reports a pane status change (operator 18/12)", async () => {
+    apiMock.cliTurnActivity.mockImplementation(async (_paneId: string, marker: string) => ({ marker, status: "RUNNING" as const, turnId: "turn:pushed" }));
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    xtermMock.instances[0]?.emitData("Status by push");
+    fireEvent.click(await screen.findByRole("button", { name: "Send prompt" }));
+    await screen.findByRole("button", { name: "Stop Codex" });
+    await waitFor(() => expect(apiMock.cliTurnActivity).toHaveBeenCalledTimes(1));
+
+    window.dispatchEvent(new CustomEvent(CLI_PANE_STATUS_EVENT, { detail: { paneId: "pane:other" } }));
+    window.dispatchEvent(new CustomEvent(CLI_PANE_STATUS_EVENT, { detail: { paneId: "pane:cli-upload" } }));
+
+    await waitFor(() => expect(apiMock.cliTurnActivity).toHaveBeenCalledTimes(2), { timeout: 400 });
   });
 
   it("restores the active turn for the same CLI session after a page remount", async () => {
@@ -5717,7 +5916,7 @@ describe("TerminalPane uploads and paste", () => {
     });
 
     await waitFor(() =>
-      expect(MockWebSocket.instances[0]?.sent).toContain(JSON.stringify({ type: "input", data: "local demo paste" }))
+      expect(MockWebSocket.instances[0]?.sent).toContain(JSON.stringify({ type: "input", data: "\u001b[200~local demo paste\u001b[201~" }))
     );
     expect(nativeRead).not.toHaveBeenCalled();
     expect(nativeReadText).not.toHaveBeenCalled();
@@ -5987,7 +6186,7 @@ describe("TerminalPane uploads and paste", () => {
       }
     });
 
-    expect(MockWebSocket.instances[0]?.sent).toContain(JSON.stringify({ type: "input", data: "echo hello" }));
+    expect(MockWebSocket.instances[0]?.sent).toContain(JSON.stringify({ type: "input", data: "\u001b[200~echo hello\u001b[201~" }));
   });
 
   it("copies the full CLI buffer and falls back when clipboard permissions reject", async () => {
@@ -6311,6 +6510,51 @@ describe("TerminalPane uploads and paste", () => {
     ).toEqual([]);
   });
 
+  it("sends a blocked plan with three instruction-only steps to Codex once from the preview", async () => {
+    const text = "# Cache work\n\nCheck cache hits, update the counters and verify the result.";
+    const plan = clipboardItemSchema.parse({
+      id: "clipboard:plan-send", source: "PLAN", title: "Cache work", text, minimumModel: "other-provider/model",
+      paneId: "pane:previous", roomId: "room:previous", executionStatus: "BLOCKED", progressPercentage: 33,
+      steps: ["Check", "Update", "Verify"].map((title, index) => ({
+        order: index + 1, title, instructions: `${title} the counters.`, status: index === 0 ? "COMPLETED" : "PENDING"
+      })),
+      occurrenceCount: 1, characterCount: text.length, createdAt: "2026-12-14T12:00:00Z", lastUsedAt: "2026-12-14T12:00:00Z"
+    });
+    const planApi = apiMock as unknown as Record<string, unknown>;
+    const updatePlanProgress = vi.fn(async () => ({}));
+    planApi.clipboardItems = vi.fn(async () => ({ data: [plan], pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 } }));
+    planApi.updatePlanProgress = updatePlanProgress;
+    try {
+      render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+      await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+      const socket = MockWebSocket.instances[0]!;
+      act(() => xtermMock.instances[0]?.emitData("draft"));
+      socket.sent.length = 0;
+      fireEvent.click(await screen.findByRole("button", { name: /Open plans/i }));
+      fireEvent.click(await screen.findByText("Cache work"));
+      expect(screen.getByText(/Send to CLI clears the text/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Send to CLI" }));
+
+      await waitFor(() => expect(socket.sent.some(frame => frame.includes(plan.id))).toBe(true));
+      expect(screen.queryByText(/Complete the plan before starting/)).toBeNull();
+      expect(updatePlanProgress).toHaveBeenCalledExactlyOnceWith(plan.id, expect.objectContaining({
+        executionStatus: "IN_PROGRESS", paneId: "pane:cli-upload", roomId: "room:cli-upload"
+      }));
+      expect(apiMock.uploadCliFiles).toHaveBeenCalledTimes(1);
+      const file = (apiMock.uploadCliFiles.mock.calls[0]?.[0] as { files: File[] }).files[0]!;
+      expect(await readFileText(file)).toContain(text);
+      const inputs = socket.sent.map(frame => JSON.parse(frame)).filter(frame => frame.type === "input");
+      expect(inputs.map(frame => frame.data)).toEqual([
+        "\u0015", expect.stringContaining("plan-cache-work.md"),
+        'Implement the following plan: [File #1] ("Cache work")\nPlan ID: clipboard:plan-send\r'
+      ]);
+    } finally {
+      delete planApi.clipboardItems;
+      delete planApi.updatePlanProgress;
+      localStorage.removeItem("space_active_plan_pane:cli-upload");
+    }
+  });
+
   it("inserts a previewed plan as a file reference without Enter and keeps the typed draft", async () => {
     const plan = {
       id: "clipboard:plan-insert",
@@ -6601,11 +6845,11 @@ describe("TerminalPane uploads and paste", () => {
     ["cli:gemini", ["\u001b[Z"], ["/permissions", "\r"]],
     ["cli:qwen", ["/plan", "\r"], ["/approval-mode", "\r"]],
     ["cli:kimi", ["/plan", "\r"], ["/permission", "\r"]],
-    ["cli:grok", ["/plan", "\r"], ["/always-approve", "\r"]],
+    ["cli:grok", ["/plan", "\r"], ["\u001b[Z"]],
     ["cli:cursor", ["/plan", "\r"], ["/settings", "\r"]],
     ["cli:copilot", ["\u001b[Z"], ["/permissions", "\r"]],
     ["cli:deepseek", ["\u001b[Z"], ["\u0019"]],
-    ["cli:opencode", ["\t"], ["\u0010", "auto-approve permissions"]],
+    ["cli:opencode", ["\u001b[Z"], ["\u0010", "permissions"]],
     ["cli:hermes", ["/plan "], ["/yolo", "\r"]]
   ] as const)("routes both mode shortcuts through the owning %s session", async (runtimeId, plan, permissions) => {
     apiMock.activeCliSession.mockResolvedValueOnce(cliSessionResponse("ticket", "IDLE", true, { runtimeId, sessionId: "cli_session:modes" }));
@@ -6625,6 +6869,24 @@ describe("TerminalPane uploads and paste", () => {
     }
   });
 
+  it.each([
+    ["cli:omp", ["/hotkeys", "\r"]],
+    ["cli:codex", ["?"]],
+    ["cli:cursor", []]
+  ] as const)("sends a help shortcut picked by id as %s's own command", async (runtimeId, expected) => {
+    apiMock.activeCliSession.mockResolvedValueOnce(cliSessionResponse("ticket", "IDLE", true, { runtimeId, sessionId: "cli_session:help" }));
+    apiMock.cliTerminalWebSocketUrl.mockImplementation((ticket: { paneId: string; sessionId: string }) =>
+      `ws://space.test/terminal?paneId=${encodeURIComponent(ticket.paneId)}&sessionId=${encodeURIComponent(ticket.sessionId)}&runtimeId=${encodeURIComponent(runtimeId)}`);
+    render(<TerminalPane pane={cliPane({ terminalRuntimeId: runtimeId })} terminalFontSize={12} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "CLI shortcuts" }).hasAttribute("disabled")).toBe(false));
+    const socket = MockWebSocket.instances[0]!;
+    const inputs = () => socket.sent.map(frame => JSON.parse(frame)).filter(frame => frame.type === "input").map(frame => frame.data);
+    socket.sent.length = 0;
+    act(() => window.dispatchEvent(new CustomEvent("space:terminal-pane-action", { detail: { paneId: "pane:cli-upload", action: "cli_shortcut", commandId: "help" } })));
+    if (!expected.length) expect(await screen.findByText("This CLI does not have this command.")).toBeTruthy();
+    await waitFor(() => expect(inputs()).toEqual(expected));
+  });
+
   it.each(["cli:omp", "cli:droid", "cli:muse"] as const)("stops a %s task from the pane menu with Escape, its own interrupt key", async (runtimeId) => {
     apiMock.activeCliSession.mockResolvedValueOnce(cliSessionResponse("ticket", "IDLE", true, { runtimeId, sessionId: "cli_session:stop" }));
     apiMock.cliTerminalWebSocketUrl.mockImplementation((ticket: { paneId: string; sessionId: string }) =>
@@ -6640,7 +6902,7 @@ describe("TerminalPane uploads and paste", () => {
 
   it.each([
     ["cli:codex", ["/plan", "\r"]],
-    ["cli:opencode", ["\t"]],
+    ["cli:opencode", ["\u001b[Z"]],
     ["cli:kimi", ["/plan", "\r"]],
     ["cli:deepseek", ["\u001b[Z"]]
   ] as const)("enables Plan mode from the pane menu with the native %s control", async (runtimeId, expected) => {
@@ -7254,7 +7516,8 @@ describe("TerminalPane uploads and paste", () => {
     expect(socket.sent.filter((frame) => frame === chord)).toHaveLength(1);
     expect(socket.sent).not.toContain(JSON.stringify({ type: "input", data: "\u001b" }));
 
-    show(prompt);
+    // Operator 24/12: a finished turn with only background shells ("· 3 shells ·") is not running.
+    show(`✻ Cogitated for 22s · done 3:56 AM · 1 shell still running\n${prompt}`);
     await waitFor(() => expect(screen.getByRole("button", { name: "Send prompt" }).getAttribute("data-state")).toBe("idle"));
     expect(workingStates.at(-1)).toBe(false);
 
@@ -7987,6 +8250,56 @@ describe("TerminalPane uploads and paste", () => {
     );
     expect(apiMock.recoveryCliTask).toHaveBeenCalledWith("pane:cli-upload");
     expect(apiMock.createCliSession).not.toHaveBeenCalled();
+  });
+
+  it("starts a CLI when an old pane opens with no session and no task", async () => {
+    render(<TerminalPane pane={cliPane({ fresh: false })} terminalFontSize={12} />);
+
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(1));
+    expect(apiMock.recoveryCliTask).toHaveBeenCalledWith("pane:cli-upload");
+  });
+
+  it("retries a new pane's CLI start that hit an API restart, and not one the API refused", async () => {
+    apiMock.createCliSession.mockRejectedValueOnce(new Error("Upstream returned 502"));
+    const view = render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(2), { timeout: 4_000 });
+    view.unmount();
+
+    apiMock.createCliSession.mockClear();
+    apiMock.createCliSession.mockRejectedValueOnce(new SpaceApiError("CLI limit reached", { status: 429, code: "RATE_LIMITED" }));
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(apiMock.createCliSession).toHaveBeenCalledTimes(1);
+  }, 10_000);
+
+  it("leaves an old pane with a task (or an unknown recovery) for Reconnect instead of starting a CLI", async () => {
+    apiMock.recoveryCliTask.mockRejectedValueOnce(new Error("offline"));
+    render(<TerminalPane pane={cliPane({ fresh: false })} terminalFontSize={12} />);
+
+    await waitFor(() => expect(apiMock.recoveryCliTask).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByLabelText("CLI pane Codex CLI").getAttribute("data-terminal-loading")).toBe("false"));
+    expect(apiMock.createCliSession).not.toHaveBeenCalled();
+  });
+
+  it("starts a CLI when Reconnect finds an old pane with no session and nothing to resume", async () => {
+    apiMock.recoveryCliTask.mockRejectedValueOnce(new Error("offline"));
+    render(<TerminalPane pane={cliPane({ fresh: false })} terminalFontSize={12} />);
+
+    await waitFor(() => expect(apiMock.activeCliSession).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByLabelText("CLI pane Codex CLI").getAttribute("data-terminal-loading")).toBe("false"));
+    expect(apiMock.createCliSession).not.toHaveBeenCalled();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("space:terminal-pane-action", {
+          detail: { paneId: "pane:cli-upload", action: "reconnect" }
+        })
+      );
+    });
+
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledTimes(1));
+    expect(apiMock.resumeCliSession).not.toHaveBeenCalled();
+    expect(screen.queryByText("No resumable CLI task was found for this pane.")).toBeNull();
   });
 
   it("does not reconnect after a terminal status marks the session closed", async () => {

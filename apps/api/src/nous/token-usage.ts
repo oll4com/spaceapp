@@ -3,6 +3,7 @@ import { z } from "zod";
 import { gatewayProviderSchema, TOKEN_USAGE_PERIODS, tokenUsageRange, tokenUsageTotal, type NousTurnFacts, type TokenUsageBreakdown, type TokenUsageFigures,
   type TokenUsagePeriod, type TokenUsageProcess } from "@space/contracts";
 import type { GatewayProjectDayUsage } from "@space/db";
+import { backgroundTurnStats } from "./token-review.js";
 
 /**
  * Token usage by process and provider (operator 5/11 17:26 BKK, plan clipboard:qH5emwVaV6yO): one read of Space Gateway's request logs per
@@ -11,7 +12,7 @@ import type { GatewayProjectDayUsage } from "@space/db";
  */
 export interface TokenUsageSources {
   projectUsage(since: string, until: string, timeZone: string, minutesOf?: string): Promise<GatewayProjectDayUsage[]>;
-  turns(owner: string, since: string): Promise<Array<Pick<NousTurnFacts, "reason" | "startedAt" | "endedAt">>>;
+  turns(owner: string, since: string): Promise<Array<Pick<NousTurnFacts, "reason" | "startedAt" | "endedAt"> & Partial<Pick<NousTurnFacts, "costUsd" | "tools">>>>;
   /** A pane's room, title and mode; null when the pane is gone. */
   pane(paneId: string): Promise<{ room: string | null; title: string; mode: string } | null>;
   /** Gateway API keys by id, naming untagged requests ("key:<id>") by the key they came with. */
@@ -58,9 +59,10 @@ export function keyCategory(name: string): { key: string; label: string; kind: T
   if (name === "Claude Code (panes)") return { key: "mode:TERMINAL", label: modeName("TERMINAL"), kind: "pane", part: "without pane tag" };
   if (/^(spaceapp-pilot-rehearsal-|lab-)/.test(name)) return { key: "group:lab", label: "Lab / pilot rehearsals", kind: "other", part: name };
   if (CLI_TOOLS.has(name)) return { key: "group:cli", label: "CLI outside panes", kind: "other", part: name };
-  if (/^(Space internal|Mission Control|MC |space-|nbpro-test-)|-free-proof$/.test(name)) return { key: "group:internal", label: "Space internal", kind: "other", part: name };
+  if (INTERNAL_KEYS.some((start) => name.startsWith(start)) || name.endsWith("-free-proof")) return { key: "group:internal", label: "Space internal", kind: "other", part: name };
   return null;
 }
+const INTERNAL_KEYS = ["Space internal", "Mission Control", "MC ", "space-", "nbpro-test-"];
 const CLI_TOOLS = new Set(["Codex CLI", "Claude API credits (CLIs)", "OpenCode", "Oh My Pi", "Hermes", "DeepSeek Harness", "Reasonix (DeepSeek CLI)", "T3 Code"]);
 /** Project tags CLIs send outside panes (agent-chat runs, the shared OpenCode server). */
 const CLI_TAGS: Record<string, string> = { "claude-code": "Claude Code (outside panes)", "opencode": "OpenCode", "agent-chat": "Agent chat" };
@@ -141,7 +143,7 @@ export async function tokenUsageBreakdown(sources: TokenUsageSources, owner: str
     const { label, kind } = (grouped.get(key) ?? groupedBefore.get(key))!;
     return { key, label, kind, tokens: grouped.has(key) ? tokenUsageTotal(grouped.get(key)!.figures) : 0,
       before: groupedBefore.has(key) ? tokenUsageTotal(groupedBefore.get(key)!.figures) : 0 };
-  }).filter((entry) => entry.tokens > entry.before).sort((a, b) => (b.tokens - b.before) - (a.tokens - a.before)).slice(0, 10);
+  }).filter((entry) => entry.tokens > entry.before).sort((a, b) => (b.tokens - b.before) - (a.tokens - a.before));
 
   const providers = new Map<string, TokenUsageFigures>();
   const models = new Map<string, TokenUsageFigures>();
@@ -159,7 +161,9 @@ export async function tokenUsageBreakdown(sources: TokenUsageSources, owner: str
   const list = (map: Map<string, TokenUsageFigures>) => byTotal([...map.entries()].map(([key, figures]) => ({ key, ...figures })));
   return { period, ...(provider === undefined ? {} : { provider }), timeZone, ...range, totals, previousTotals, processes,
     providers: list(providers), models: list(models),
-    days: [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, byProvider]) => ({ day, providers: byProvider })), risers };
+    days: [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, byProvider]) => ({ day, providers: byProvider })), risers,
+    // The turn rows are not per provider: a narrowed read leaves them out.
+    ...(provider === undefined ? { efficiency: backgroundTurnStats(turns.map((turn) => ({ costUsd: null, tools: {}, ...turn })), range.since, range.until) } : {}) };
 }
 
 /** Nous's world lines: the top consumers today and over 7 days, by process and by provider. */

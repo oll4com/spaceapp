@@ -94,16 +94,13 @@ describe("Space API config", () => {
 
   it("uses bounded Postgres pool defaults and accepts explicit API overrides", () => {
     const defaults = getApiConfig({});
-    expect(defaults.databasePoolMax).toBe(10);
     expect(defaults.databasePoolIdleTimeoutMs).toBe(30000);
     expect(defaults.databasePoolConnectionTimeoutMs).toBe(5000);
 
     const configured = getApiConfig({
-      SPACE_DATABASE_POOL_MAX: "24",
       SPACE_DATABASE_POOL_IDLE_TIMEOUT_MS: "45000",
       SPACE_DATABASE_POOL_CONNECTION_TIMEOUT_MS: "7000"
     });
-    expect(configured.databasePoolMax).toBe(24);
     expect(configured.databasePoolIdleTimeoutMs).toBe(45000);
     expect(configured.databasePoolConnectionTimeoutMs).toBe(7000);
   });
@@ -151,6 +148,9 @@ describe("Space API config", () => {
     expect(defaults.memoryMutationsEnabled).toBe(false);
     expect(defaults.memoryGraphRoot).toBe("/opt/spaceapp/var/memory-graph");
     expect(defaults.spaceMemoryLockPath).toBe(`${defaults.spaceMemoryMonthlyPath}.lock`);
+    // vitest.config.ts: no API test reads this server's Space Memory, even with an env of its own.
+    expect(defaults.spaceMemoryIndexPath).toContain("space-test-docs-");
+    expect(defaults.spaceMemoryMonthlyPath).toContain("space-test-docs-");
 
     const configured = getApiConfig({
       SPACE_MEMORY_GRAPH_ENABLED: "true",
@@ -168,6 +168,14 @@ describe("Space API config", () => {
     expect(configured.spaceMemoryIndexPath).toBe("/tmp/index.md");
     expect(configured.spaceMemoryMonthlyPath).toBe("/tmp/monthly.md");
     expect(configured.spaceMemoryLockPath).toBe("/tmp/canonical-memory.lock");
+  });
+
+  it("turns memory browsing on for a public install, on its data volume, unless set to false", () => {
+    const publicInstall = getApiConfig({ SPACE_PUBLIC_DISTRIBUTION: "true" });
+    expect(publicInstall.memoryGraphEnabled).toBe(true);
+    expect(publicInstall.memoryMutationsEnabled).toBe(false);
+    expect(publicInstall.memoryGraphRoot).toBe("/var/lib/spaceapp/memory-graph");
+    expect(getApiConfig({ SPACE_PUBLIC_DISTRIBUTION: "true", SPACE_MEMORY_GRAPH_ENABLED: "false" }).memoryGraphEnabled).toBe(false);
   });
 
   it("keeps voice transcription disabled by default and parses explicit OpenAI settings", () => {

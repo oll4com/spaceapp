@@ -6,7 +6,7 @@ import { DockNotice } from "../dock-kit/DockKit.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
-/** Settings → Job Copilot: the copilot kit's settings card bound to Job Copilot (settings.jobCopilot), and the daily application target. */
+/** Settings → Copilots: the copilot kit's settings card bound to Job Copilot (settings.jobCopilot), and the daily application target. */
 export function JobCopilotSettingsCard() {
   return (
     <>

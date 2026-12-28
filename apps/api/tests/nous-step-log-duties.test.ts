@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { NousGoal } from "@space/contracts";
 import { noteSpacePrompt } from "../src/space-prompts.js";
 import { createNousStepLog } from "../src/nous/step-log.js";
-import { dutySteps, withDutySteps } from "../src/nous/step-log-duties.js";
+import { dutySteps, withDutySteps, copilotItemsMeta, copilotPaneMeta } from "../src/nous/step-log-duties.js";
 import { tickSnapshot } from "../src/nous/step-snapshot.js";
 import { heldForOpeningTurn, TURN_OPENED_HOLD_MS } from "../src/nous/turn-opened-panes.js";
 import { createNousSubagents } from "../src/nous/subagents.js";
@@ -60,7 +60,7 @@ describe("Nous's duty steps", () => {
   it("holds a turn's next open once while the pane it opened waits for a brief held once; a sent brief or a second open passes", async () => {
     let opens = 0;
     const execute = withDutySteps(async (name, args) => name === "space_open_panes" ? done(`Opened 1 pane: P${++opens} (pane:po${opens}). They connect in a few seconds.`)
-      : (args as { text: string }).text === "held" ? { ok: false, refused: true, display: "Held once: the sign-up names no address", result: "The brief has the pane sign up and names no address." }
+      : (args as { text: string }).text === "held" ? { ok: false, refused: true, heldOnce: true, display: "The sign-up names no address", result: "The brief has the pane sign up and names no address." }
       : (args as { text: string }).text === "busy" ? { ok: false, refused: true, display: "Not sent: busy pane", result: "Busy-pane guard" } : done("Sent"));
     const ctx = { owner: "user:brief-held", callId: "c", traceId: "t", turnId: "nous_turn:bh1" };
     const open = () => execute("space_open_panes", { room: "Dino", panes: [{ type: "claude", count: 1 }] }, ctx);
@@ -88,6 +88,17 @@ describe("Nous's duty steps", () => {
     expect((dutySteps("space_copilot_items", {}, turn, done(items))[0]![1] as { open: unknown }).open).toEqual({ MAIL: 2, JOB: 1 });
     expect(dutySteps("space_copilot_answer", { copilot: "JOB", question: "Salary?", answer: "€60k" }, turn, done())[0]![1])
       .toEqual({ by: "nous turn", turnId: "nous_turn:t1", status: "DONE", action: "answer", copilot: "JOB", room: null, pane: null });
+    // Step log 20/12 (RED copilot MAIL/MONITORING): space_ask_operator COPILOT logs action:"decide", brief/state/control carry typed pane kind & id, cached items keep typed open counts.
+    expect(dutySteps("space_ask_operator", { action: { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:r1", paneId: "pane:m1", decision: "approve" } }, turn, done())[0])
+      .toEqual(["copilot", { by: "nous turn", turnId: "nous_turn:t1", status: "DONE", action: "decide", copilot: "MAIL", room: null, pane: "pane:m1" }]);
+    expect(dutySteps("space_ask_operator", { title: "Price?" }, turn, done())).toEqual([]);
+    expect(dutySteps("space_copilot_brief", { room: "Alex", pane: "Leo", text: "Check alert" }, turn, { ...done("Briefed"), meta: copilotPaneMeta({ id: "pane:mon1", mode: "MONITORING_COPILOT" }) })[0])
+      .toEqual(["copilot", { by: "nous turn", turnId: "nous_turn:t1", status: "DONE", action: "brief", copilot: "MONITORING", room: "Alex", pane: "pane:mon1" }]);
+    expect(dutySteps("space_copilot_items", {}, turn, { ...done("Unchanged since your last read"), meta: copilotItemsMeta([
+      { copilot: "MAIL", kind: "REVIEW", id: "mailrev:r1", paneId: "pane:m1" }, { copilot: "MAIL", kind: "CAMPAIGN_PAUSED", id: "mcamp:c1", paneId: "pane:m1" }, { copilot: "MONITORING", kind: "BRIEF_PENDING", id: "b1", paneId: "pane:mon1" },
+      // Step log 23/12 (RED copilot MAIL): mailrev:773bsmBSbKLI waited on the operator's open nous_decision:220ecd6c for hours.
+      { copilot: "MAIL", kind: "REVIEW", id: "mailrev:asked", paneId: "pane:m1" }
+    ], [{ action: { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:asked", paneId: "pane:m1", decision: "approve" } }]) })[0]![1]).toMatchObject({ action: "items", open: { MAIL: 1, MONITORING: 1 }, panes: { "pane:m1": "MAIL", "pane:mon1": "MONITORING" } });
     expect(dutySteps("space_goal_update", { goal: "nous_goal:g1", progress: 40 }, turn, done())).toEqual([["goal", expect.objectContaining({ goal: "nous_goal:g1", progress: 40 })]]);
     expect(dutySteps("space_programs", { action: "list" }, turn, done())).toEqual([]);
     expect(dutySteps("space_programs", { action: "upsert", entry: { id: "nvidia-inception", status: "APPLIED", nextAction: "Answer\nthe form", expectedReplyBy: "2026-12-05" } }, turn, done())[0]![1])

@@ -16,6 +16,8 @@ services:
       SPACE_OPTIONAL_MODULES: "${SPACEAPP_OPTIONAL_MODULES:-none}"
       SPACE_INSTALL_ID: "${SPACEAPP_INSTALL_ID:-}"
       SPACE_WEB_RELAY_URL: "${SPACEAPP_WEB_RELAY_URL:-}"
+      SPACE_TRUSTED_PROXIES: "${SPACEAPP_TRUSTED_PROXIES:-}"
+      # The folder up to 1.3.0: a rollback runs those images with this file. Newer images move it (core-entrypoint.sh).
       SPACE_WEB_RELAY_STATE_DIR: /var/lib/spaceapp/web-relay
       SPACE_RUNTIME_STORE: postgres
       SPACE_DATABASE_URL_SOURCE_FILE: /run/secrets/database-url
@@ -58,10 +60,14 @@ services:
       SPACE_BROWSER_HOST_TRANSPORT: unix
       SPACE_BROWSER_HOST_SOCKET: /run/spaceapp-browser/browser-host.sock
       SPACE_BROWSER_SESSIONS_DEFAULT_URL: about:blank
+      # First setup's Browser check opens the API's /healthz from the browser container, where 127.0.0.1 is not the API (Mac lab 2026-12-15).
+      SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: http://spaceapp-core:4911
     ports:
       - "${SPACEAPP_BIND_HOST}:${SPACEAPP_PORT}:4911"
     volumes:
       - spaceapp-data:/var/lib/spaceapp
+      # The web proxy runs as its own user and may not enter spaceapp-data (SEC-014).
+      - spaceapp-web:/var/lib/spaceapp-web
       - spaceapp-memory:/var/lib/spaceapp/memory
       - spaceapp-cli-socket:/run/spaceapp-cli
       - spaceapp-browser-socket:/run/spaceapp-browser
@@ -71,6 +77,9 @@ services:
       - spaceapp-browser-evidence:/var/lib/spaceapp/artifacts/browser-evidence
       # Only Codex's session logs, read-only, to see a Codex pane's turns; never the Codex home or its credentials.
       - spaceapp-codex-sessions:/var/lib/spaceapp-cli/providers/codex/sessions:ro
+      # Only the OpenCode panes' control files, read-only, for the model picker (decision 93231 A), at the API's default
+      # OpenCode state root (packages/opencode-control); never the rest of the CLI state.
+      - spaceapp-opencode-control:/var/lib/spaceapp-user/.codex/space-opencode/state/opencode/space-cli-control:ro
       - ./backups:/backups
       # The Make app's files (space-make-*), copied by the entrypoint for the API's user; empty means the Make routes answer 404.
       - ./secrets/make:/run/spaceapp-secrets/make:ro
@@ -95,6 +104,7 @@ services:
         condition: service_completed_successfully
     networks:
       - spaceapp
+      - workflows
 
   spaceapp-cli:
     image: ghcr.io/oll4com/spaceapp-cli:${SPACEAPP_IMAGE_TAG}${SPACEAPP_CLI_IMAGE_DIGEST:-}
@@ -112,6 +122,7 @@ services:
     volumes:
       - spaceapp-cli-state:/var/lib/spaceapp-cli
       - spaceapp-codex-sessions:/var/lib/spaceapp-cli/providers/codex/sessions
+      - spaceapp-opencode-control:/var/lib/spaceapp-cli/providers/opencode/state/opencode/space-cli-control
       - spaceapp-memory:/var/lib/spaceapp/memory
       - spaceapp-cli-socket:/run/spaceapp-cli
       - spaceapp-workspaces:/workspaces
@@ -189,6 +200,8 @@ services:
       SPACE_BROWSER_SESSIONS_ENABLED: "true"
       SPACE_BROWSER_HOST_SOCKET: /run/spaceapp-browser/browser-host.sock
       SPACE_BROWSER_SESSIONS_DEFAULT_URL: about:blank
+      # First setup's Browser check opens the API's /healthz from the browser container, where 127.0.0.1 is not the API (Mac lab 2026-12-15).
+      SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: http://spaceapp-core:4911
     # Its profiles and recordings only, never the rest of the data volume (memory, other artifacts).
     volumes:
       - spaceapp-browser-socket:/run/spaceapp-browser
@@ -254,6 +267,7 @@ services:
       retries: 10
     networks:
       - spaceapp
+      - workflows
 
   temporal:
     image: temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
@@ -281,11 +295,14 @@ services:
       timeout: 10s
       retries: 10
     networks:
-      - spaceapp
+      - workflows
 
 networks:
   spaceapp:
     internal: false
+  # Temporal has no sign-in: only the core and Postgres share its network, never the agents' CLI or the browser.
+  workflows:
+    internal: true
 
 secrets:
   setup-token:
@@ -301,8 +318,10 @@ secrets:
 
 volumes:
   spaceapp-data:
+  spaceapp-web:
   spaceapp-cli-state:
   spaceapp-codex-sessions:
+  spaceapp-opencode-control:
   spaceapp-cli-socket:
   spaceapp-browser-socket:
   spaceapp-browser-profiles:

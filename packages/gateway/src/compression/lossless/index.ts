@@ -8,8 +8,12 @@ export type LosslessKind = "log" | "search" | "paths" | "diff" | "text" | "confi
 
 // eslint-disable-next-line no-control-regex -- strips ANSI SGR escape sequences on purpose
 const ANSI = /\x1b\[[0-9;]*m/g;
-const RUN_MARKER = /^\.\.\. \(repeated (\d+) times\)$/;
-const BLOCK_MARKER = /^\.\.\. \(repeats (\d+) lines from (\d+) lines back\)$/;
+const runMarker = (times: number | string) => `... (repeated ${times} times)`;
+const blockMarker = (size: number | string, back: number | string) => `... (repeats ${size} lines from ${back} lines back)`;
+const numbersIn = (line: string) => line.match(/\d+/g) ?? [];
+/** A marker's numbers, null for any line the writers above would not have written. */
+const readRun = (line: string) => { const [times] = numbersIn(line); return times !== undefined && line === runMarker(times) ? Number(times) : null; };
+const readBlock = (line: string) => { const [size, back] = numbersIn(line); return back !== undefined && line === blockMarker(size!, back) ? { size: Number(size), back: Number(back) } : null; };
 const FOLD_MIN_BLOCK = 3;
 const FOLD_MAX_BLOCK = 64;
 const FOLD_MAX_CANDIDATES = 8;
@@ -18,6 +22,7 @@ const FOLD_MAX_LINES = 20_000;
 const GREP_ROW = /^([^\n:]+):(\p{Nd}+):(.*)$/su;
 const HEADING_ROW = /^(\p{Nd}+):(.*)$/su;
 const DIR_DATA = /^([^/\n:]+):(\p{Nd}+):(.*)$/su;
+// format: git
 const DIFF_INDEX = /^index [0-9a-fA-F]+\.\.[0-9a-fA-F]+( [0-7]+)?$/;
 const PATH_ROW = /^((?:\.{0,2}\/)?(?:[^/\s:]+\/)+)([^/\s:]+)$/u;
 
@@ -44,7 +49,7 @@ export function collapseRuns(text: string): string {
     let j = i;
     while (j + 1 < lines.length && lines[j + 1] === lines[i]) j += 1;
     out.push(lines[i]!);
-    if (j > i) out.push(`... (repeated ${j - i + 1} times)`);
+    if (j > i) out.push(runMarker(j - i + 1));
     i = j + 1;
   }
   return join(out, trailing);
@@ -55,9 +60,9 @@ export function expandRuns(text: string): string {
   if (lines.length === 0) return text;
   const out: string[] = [];
   for (let i = 0; i < lines.length;) {
-    const marker = i + 1 < lines.length ? RUN_MARKER.exec(lines[i + 1]!) : null;
-    if (marker) {
-      for (let k = 0; k < Number(marker[1]); k += 1) out.push(lines[i]!);
+    const times = i + 1 < lines.length ? readRun(lines[i + 1]!) : null;
+    if (times !== null) {
+      for (let k = 0; k < times; k += 1) out.push(lines[i]!);
       i += 2;
       continue;
     }
@@ -91,7 +96,7 @@ export function foldRepeatedBlocks(text: string): string {
       if (size > bestLength) { bestLength = size; bestDistance = i - q; }
     }
     if (bestLength >= FOLD_MIN_BLOCK) {
-      const marker = `... (repeats ${bestLength} lines from ${bestDistance} lines back)`;
+      const marker = blockMarker(bestLength, bestDistance);
       let blockChars = 0;
       for (let k = 0; k < bestLength; k += 1) blockChars += length(lines[i + k]!) + 1;
       if (blockChars > length(marker) + 1) {
@@ -113,12 +118,11 @@ export function unfoldRepeatedBlocks(text: string): string {
   if (lines.length === 0) return text;
   const out: string[] = [];
   for (const line of lines) {
-    const marker = BLOCK_MARKER.exec(line);
+    const marker = readBlock(line);
     if (marker) {
-      const size = Number(marker[1]);
-      const distance = Number(marker[2]);
-      const start = out.length - distance;
-      if (start >= 0 && size <= distance) { out.push(...out.slice(start, start + size)); continue; }
+      const { size, back } = marker;
+      const start = out.length - back;
+      if (start >= 0 && size <= back) { out.push(...out.slice(start, start + size)); continue; }
     }
     out.push(line);
   }

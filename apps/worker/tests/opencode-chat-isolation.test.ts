@@ -28,7 +28,7 @@ describe("OpenCode Chat state isolation", () => {
   });
 
   it("classifies OpenCode executor timeout and failures accurately", () => {
-    const timeoutFailure = classifyOpenCodeExecutorFailure(new Error("The operation was timed out"));
+    const timeoutFailure = classifyOpenCodeExecutorFailure(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
     expect(timeoutFailure.reasonCode).toBe("OPENCODE_TURN_TIMEOUT");
     expect(timeoutFailure.message).toContain("SPACE_OPENCODE_MESSAGE_TIMEOUT_MS");
 

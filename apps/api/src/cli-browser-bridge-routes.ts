@@ -1,4 +1,7 @@
-import { withCdpConflict } from "./browser-cdp-conflict.js";
+import { browserTabTurns, tabTurnRelease } from "./browser-tab-turn.js";
+import { isSlotBrowser, startBrowserSlot } from "./browser-slot.js";
+import { isRoomFullRefusal, roomFullBrowserError } from "./browser-room-full.js";
+import { browserFailureMetadata, siteOf } from "./browser-usage-log.js";
 import { registerSiteSigninAgentRoutes, siteSigninFor, signinHandoffRecipe } from "./site-signins.js";
 import { canMoveTab, checkSiteAccount, moveTabToWantedAccount, runsIn, signinTarget, siteAccountLine, tabGoogleAccounts } from "./site-signin-account.js";
 import { handoffTtlSeconds, ownerHandsAnswer, ownerQuietNow } from "./owner-clock.js";
@@ -7,7 +10,7 @@ import { BROWSER_CONTROL_AGENT_RECLAIM_IDLE_MS, BROWSER_CONTROL_PRESENCE_HOLD_MA
 import type {} from "./request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import {
-  type Artifact, browserDiagnosticsResponseSchema, type Pane, type PaneBrowserSession, spaceCliBrowserActionBridgeRequestSchema,
+  type Artifact, browserDiagnosticsResponseSchema, CLI_BROWSER_TITLE, type Pane, type PaneBrowserSession, spaceCliBrowserActionBridgeRequestSchema,
   spaceCliBrowserActionBridgeResponseSchema, spaceCliBrowserCommandRequestSchema,
   spaceCliBrowserContextResponseSchema, spaceCliBrowserSessionStartRequestSchema,
   spaceCliBrowserSessionStartResponseSchema, siteSigninKeySchema
@@ -24,7 +27,8 @@ import { BrowserControlHeldError } from "./browser-errors.js";
 import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.js";
 import { assertBrowserHostPressKey } from "./browser-sessions.js";
 import { uploadablePaths, uploadBrowserFiles } from "./browser-file-upload.js";
-import { authenticatorCodeAsk, mailCodeHandoff, pageChallenge, pageForms, pageReadout } from "./browser-page-readout.js";
+import type { TextClassify } from "./text-classifier.js";
+import { mailCodeHandoff, pageAsk, pageChallenge, pageForms, pageReadout } from "./browser-page-readout.js";
 import { phoneAskRepeat } from "./phone-ask-guard.js";
 import { markSignin, namedAccounts, OPERATOR_HANDS, RESET_ASK, RESET_URL, resetRefusal, VAULT_SIGNIN_ASK, vaultSigninHold, type VaultLoginRef } from "./signin-readback.js";
 import { createTextCaptchaService } from "./browser-text-captcha.js";
@@ -41,17 +45,17 @@ import {
   persistAgentFile, verifyCliAgentFilesToken
 } from "./cli-agent-files.js";
 import {
-  cliBrowserBridgeEnabled, cliBrowserBridgeTokenHeader, verifyCliBrowserBridgeToken
+  agentTokenSecret, cliBrowserBridgeEnabled, cliBrowserBridgeTokenHeader, verifyCliBrowserBridgeToken
 } from "./cli-browser-bridge.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
 import type { PaneBrowserAccountControl } from "./pane-browser-routes.js";
 import { selectYouTubeAccountSchema } from "./youtube-accounts.js";
 import type { SpaceApiConfig } from "./config.js";
 import { sendApiError } from "./http-errors.js";
-import { assertBrowserPaneCompatible, assertNotOtherAgentsBrowser, getActiveBrowserSessionForPane, getPaneById, isOtherAgentsBrowser } from "./pane-guards.js";
+import { assertBrowserPaneCompatible, assertNotOtherAgentsBrowser, getActiveBrowserSessionForPane, getPaneById, isOtherAgentsBrowser, reopenedColor } from "./pane-guards.js";
 import { recordAudit } from "./request-audit.js";
 import { CHALLENGE_ATTEMPT_ACTION, pageAddress, type ChallengeAttempt } from "./browser-challenge-attempt.js";
-import { SOLVER_FIRST_MS, solverFirst } from "./browser-solver-first.js";
+import { SOLVER_FIRST_MS, solversFirst } from "./browser-solver-first.js";
 import { headerString } from "./request-helpers.js";
 import { parseBody, parseQuery } from "./route-parsing.js";
 import { registerJobApplyAgentRoutes } from "./job-apply/agent-routes.js";
@@ -76,8 +80,11 @@ import { submitIfLead, type EngineerIntake } from "./engineer-copilot/intake.js"
 import type { MonitoringCopilotService } from "./monitoring-copilot/service.js";
 import { registerFreelanceCopilotAgentRoutes } from "./freelance-copilot/agent-routes.js";
 import { registerTaskAgentRoutes } from "./task-agent-routes.js";
+import { issueTaskMailReadToken, taskIdOfMailReadToken, taskMailReadOwner } from "./task-mail-read-token.js";
 import { registerAppointmentAgentRoutes } from "./appointments.js";
 import { registerMcpAppGrants } from "./mcp-app-grants.js";
+import { registerUserMcpServers } from "./user-mcp-servers.js";
+import type { ConnectorCrypto } from "./dot-connectors.js";
 import { registerPublicSitesRoutes } from "./public-sites-routes.js";
 import type { PublicSites } from "./public-sites-service.js";
 import { registerSignatureAgentRoutes } from "./signatures.js";
@@ -85,7 +92,7 @@ import { registerPaneReportRoutes } from "./pane-report-routes.js";
 import { operatorLinesSince, registerQueueOperatorGrantRoute } from "./queue-operator-grants.js";
 import type { PaneReports } from "./pane-reports.js";
 import { registerVaultAgentBridge, type VaultModule } from "./vault/wiring.js";
-import { vaultFlowStep } from "./vault/protection.js";
+import { checkNamedVaultTab, vaultFlowStep } from "./vault/protection.js";
 import type { FreelanceCopilotService } from "./freelance-copilot/service.js";
 import type { JobApplyService } from "./job-apply/service.js";
 import { isT3AgentSessionId, t3AgentPrincipal, T3_AGENT_RUNTIME_ID } from "./t3code/agent-tokens.js";
@@ -99,6 +106,8 @@ import { assertBrowserTabRoom, browserLimitsLine } from "./browser-tab-limit.js"
  */
 const OPEN_FRESH_BROWSER = "call space_browser_start without targetPaneId to open a fresh browser pane.";
 export const closedBrowserPaneReason = (paneId: string) => `Browser pane ${paneId} is closed; ${OPEN_FRESH_BROWSER} Do not retry on ${paneId}.`;
+const reopenBrowserPaneReason = (paneId: string) => `Browser pane ${paneId} was closed after a while without use; call space_browser_start with targetPaneId ${paneId} to reopen it with its sign-ins (its page loads again), then repeat the step.`;
+const OPERATOR_HOLDS = "An operator holds browser control; wait for the handoff to finish, or call space_browser_reclaim_control: it takes the browser back once they are idle, else says in how many seconds to try again.";
 const hostOf = (address: string | null | undefined) => { try { return new URL(address ?? "").hostname; } catch { return null; } };
 /** nous_msg:5321471cb6334fd6ab52a30f (13/11: a CLI pane sent mails through Gmail web): a Gmail web visit is told the mail path; never blocked (Google sign-ins). */
 export function gmailWebNote(url: string): string {
@@ -119,7 +128,11 @@ export async function tellBrowserRefused(error: unknown, deps: { store: Pick<Spa
 
 export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
   options: { agentFileDocxNormalizer?: AgentFileDocxNormalizer };
+  /** What a page asks for before a handoff reaches the operator (pageAsk); unset, every handoff goes on. */
+  classifyPage?: TextClassify;
   config: SpaceApiConfig;
+  /** Seals the keys of the user's own MCP servers. */
+  connectorCrypto: ConnectorCrypto;
   store: SpaceStore;
   eventBus: SpaceEventBus;
   browserSessionManager: BrowserSessionManagerWithHostHealth;
@@ -161,9 +174,41 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
 }) {
   const { options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity,
     routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts } = deps;
+  const takeTab = browserTabTurns(browserSessionManager);
+  const tabTurn = tabTurnRelease();
+  // Operator 14/12: every failed or refused browser request leaves a row (browser-usage-log.ts), then fails as before.
+  const logFailure = (route: string) => <R>(handler: (request: FastifyRequest, reply: FastifyReply) => Promise<R>) => async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      return await handler(request, reply);
+    } catch (error) {
+      failureLogged.add(request);
+      const claims = verifyCliBrowserBridgeToken(config, headerString(request.headers[cliBrowserBridgeTokenHeader]));
+      await recordAudit(store, request, { action: "pane.cli.browser_request.failed", targetType: "pane", targetId: claims?.paneId ?? null,
+        metadata: browserFailureMetadata(route, claims, request.body, error) }).catch(() => undefined);
+      throw error;
+    }
+  };
+  // Refusals sent without a throw (the Vault fence hooks before and after the handler, sendApiError) leave the same row (live test 14/12: none did).
+  const failureLogged = new WeakSet<FastifyRequest>();
+  const loggedRoutes: Record<string, string> = { "/api/cli/browser/session": "session", "/api/cli/browser/actions": "actions", "/api/cli/browser/commands": "commands" };
+  app.addHook("onSend", async (request, reply, payload) => {
+    const route = loggedRoutes[request.routeOptions.url ?? ""];
+    if (!route || reply.statusCode < 400 || failureLogged.has(request)) return payload;
+    const claims = verifyCliBrowserBridgeToken(config, headerString(request.headers[cliBrowserBridgeTokenHeader]));
+    if (!claims) return payload;
+    let error: { message?: unknown; code?: unknown } | undefined;
+    try { error = (JSON.parse(String(payload)) as { error?: typeof error }).error; } catch { error = undefined; }
+    await recordAudit(store, request, { action: "pane.cli.browser_request.failed", targetType: "pane", targetId: claims.paneId,
+      metadata: browserFailureMetadata(route, claims, request.body, { message: typeof error?.message === "string" ? error.message : `HTTP ${reply.statusCode}`,
+        code: error?.code, statusCode: reply.statusCode }) }).catch(() => undefined);
+    return payload;
+  });
+  const slotRefusal = (paneId: string) => `Browser pane ${paneId} is a Subagent Browser shared by several agents' tabs: pass your pageId (space_browser_start slot) so you act in your own tab. Nothing was done.`;
   const textCaptcha = createTextCaptchaService();
   const sliderCaptcha = createSliderCaptchaService();
   const audioCaptcha = createAudioCaptchaService();
+  // They act on no page: allowed on a Subagent Browser without a pageId.
+  const PAGELESS_COMMANDS = new Set(["LIST_PAGES", "CREATE_PAGE", "LIST_ACCOUNTS", "CAPTURE_STATUS", "LIST_ARTIFACTS", "PIN_ARTIFACT", "UNPIN_ARTIFACT", "HANDOFF_STATUS"]);
   // While another agent's handoff waits, the operator's tab stays as they were sent to it: an agent may only read (handoffHeldFrom).
   const handoffReadCommands = new Set(["DEVTOOLS", "LIST_PAGES", "LIST_ACCOUNTS", "CAPTURE_STATUS", "LIST_ARTIFACTS", "PIN_ARTIFACT", "UNPIN_ARTIFACT", "HANDOFF_STATUS", "CANCEL_HANDOFF"]);
   async function assertNoForeignHandoff(paneId: string, cliSessionId: string) {
@@ -172,8 +217,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     if (held) throw new SpaceConflictError(held);
   }
   // A Vault/MFA flow holds its browser (vaultFlowStep): another agent's step waits, the holder's goes to the flow's own tab.
-  const flowStep = (pane: Pane, cliSessionId: string, traceId: string) =>
-    deps.vault ? vaultFlowStep(deps.vault.protection, browserSessionManager, pane, `cli:${cliSessionId}`, traceId) : Promise.resolve();
+  const flowStep = (pane: Pane, cliSessionId: string, traceId: string, pageId?: string) =>
+    deps.vault ? vaultFlowStep(deps.vault.protection, browserSessionManager, pane, `cli:${cliSessionId}`, traceId, pageId) : Promise.resolve();
   // The Google account a site wants (its sign-in recipe, or the account a Google sign-in page names) against the tab's account
   // (operator nous_msg:05e5af9f81ec45caa1f50f1b): never the pane's default account by accident. Like the account tools, only in a
   // room an ADMIN owns, since it reads the owner's saved Google sign-ins.
@@ -198,6 +243,32 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     const ownerUserId = (await store.getRoom(pane.roomId)).ownerUserId;
     if (!ownerUserId || (await store.getControlActor(ownerUserId))?.role !== "ADMIN") return null;
     return tabGoogleAccounts(accounts, (target) => browserSessionManager.listPages!(target), ownerUserId, pane).catch(() => null);
+  }
+  type BridgeClaims = { roomId: string; paneId: string; cliSessionId: string };
+  // 22/12: agents came back to a browser the idle reaper had closed (147 failures in 14 d). It keeps its profile, so its agent may reopen it; a pane
+  // the operator, Nous or another agent closed stays closed, and a Subagent Browser's tabs are gone with it.
+  async function reopenable(pane: Pane, claims: BridgeClaims) {
+    const driver = controlActivity?.agentFor(pane.id)?.paneId;
+    if (pane.mode !== "BROWSER" || isSlotBrowser(pane) || pane.roomId !== claims.roomId || (driver && driver !== claims.paneId)) return false;
+    return (await store.findLatestAuditEvent?.({ action: "pane.close", targetType: "pane", targetId: pane.id }))?.metadata.closedBy === "BROWSER_REAPER";
+  }
+  /** The open browser pane a request names. Process audit 6/12: agents retried a closed one over and over, so the refusal names the way on. */
+  async function openBridgePane(paneId: string, claims: BridgeClaims) {
+    const pane = await getPaneById(store, paneId).catch((error: unknown) => {
+      throw error instanceof SpaceNotFoundError ? new SpaceNotFoundError(closedBrowserPaneReason(paneId)) : error;
+    });
+    if (pane.isClosed) throw new SpaceConflictError(await reopenable(pane, claims) ? reopenBrowserPaneReason(paneId) : closedBrowserPaneReason(paneId));
+    assertBrowserPaneCompatible(pane);
+    if (pane.roomId !== claims.roomId) throw new SpaceNotFoundError(`Browser pane ${paneId} was not found in room ${claims.roomId}.`);
+    return pane;
+  }
+  /** Process audit 6/12: a copilot whose own browser session ended failed every call until space_browser_start; restore it first. */
+  async function restoreOwnBrowser(request: FastifyRequest, pane: Pane, claims: BridgeClaims) {
+    if (pane.id !== claims.paneId || await store.getActivePaneBrowserSession(pane.id)) return;
+    const holderId = `cli:${claims.cliSessionId}`;
+    await browserSessionManager.startOrRestore({ pane, ownerAgentId: holderId, traceId: request.requestIdForSpace }, { holderType: "AGENT", holderId });
+    await recordAudit(store, request, { action: "pane.cli.browser_session", targetType: "pane", targetId: pane.id,
+      metadata: { roomId: claims.roomId, cliPaneId: claims.paneId, cliSessionId: claims.cliSessionId, restoredForAction: true } });
   }
   async function requireCliBrowserBridgeContext(request: FastifyRequest, reply: FastifyReply) {
     if (!cliBrowserBridgeEnabled(config)) {
@@ -264,7 +335,13 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       parseBody,
       parseQuery,
       audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "mail_copilot", targetId, metadata }),
-      operatorLines: (paneId) => operatorLinesSince(paneId)
+      operatorLines: (paneId) => operatorLinesSince(paneId),
+      classify: deps.classifyPage,
+      taskMailReadOwner: async (token) => {
+        const secret = agentTokenSecret(config);
+        const taskId = taskIdOfMailReadToken(token);
+        return secret && taskId ? taskMailReadOwner(secret, token, await store.taskWebhookAuth(taskId)) : null;
+      }
     });
   }
   if (deps.marketingCopilotService) {
@@ -365,12 +442,16 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
   registerAppointmentAgentRoutes(app, { store, requireBridge: requireCliBrowserBridgeContext });
   registerMcpAppGrants(app, { databaseUrl: config.databaseUrl, store, routeOptions: defaultRouteRateLimitOptions, requireBridge: requireCliBrowserBridgeContext,
     audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "mcp_app", targetId, metadata }) });
+  registerUserMcpServers(app, { databaseUrl: config.databaseUrl, crypto: deps.connectorCrypto, store, routeOptions: defaultRouteRateLimitOptions, requireBridge: requireCliBrowserBridgeContext,
+    audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "user_mcp", targetId, metadata }) });
   registerSignatureAgentRoutes(app, { store, requireBridge: requireCliBrowserBridgeContext });
   if (deps.vault) registerVaultAgentBridge(app, deps.vault, { store, requireBridge: requireCliBrowserBridgeContext });
   registerTaskAgentRoutes(app, {
     store,
+    mailReadToken: (taskId, webhookTokenHash) => { const secret = agentTokenSecret(config); return secret ? issueTaskMailReadToken(secret, taskId, webhookTokenHash) : null; },
     routeOptions: defaultRouteRateLimitOptions,
     requireBridge: requireCliBrowserBridgeContext,
+    bridgePaneId: (request) => verifyCliBrowserBridgeToken(config, headerString(request.headers[cliBrowserBridgeTokenHeader]))?.paneId ?? null,
     parseBody,
     parseQuery,
     audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "task_item", targetId, metadata })
@@ -455,7 +536,12 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       lastFrameAt: session.lastFrameAt
     };
   }
-  app.get("/api/browser/status", defaultRouteRateLimitOptions, async () => browserSessionManager.status());
+  app.get("/api/browser/status", defaultRouteRateLimitOptions, async () => {
+    const status = browserSessionManager.status();
+    // The desktop app looks for a browser only when it starts (find_browser in the supervisor).
+    return status.enabled || !process.env.SPACE_LOCAL_AUTH_SECRET ? status
+      : { ...status, statusReason: "Browser panes need Chrome, Edge or Brave. Install one, then quit SpaceApp and open it again." };
+  });
   app.post("/api/cli/agent-files", defaultRouteRateLimitOptions, async (request, reply) => {
     const bridge = await requireCliAgentFilesContext(request, reply);
     if (!bridge) return undefined;
@@ -535,7 +621,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     const bridge = await requireCliBrowserBridgeContext(request, reply);
     if (!bridge) return undefined;
     // Another running agent's copilot browser is not listed: its id as targetPaneId drove that agent's browser (15/11, Jack on Max's).
-    const panes = await store.listPanes(bridge.claims.roomId, false);
+    const panes = await store.listPanes(bridge.claims.roomId, false, true);
     const browserSessions: PaneBrowserSession[] = [];
     for (const session of await store.listActivePaneBrowserSessions(bridge.claims.roomId)) {
       const pane = panes.find((entry) => entry.id === session.paneId);
@@ -571,13 +657,38 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       }))
     });
   });
-  app.post("/api/cli/browser/session", defaultRouteRateLimitOptions, async (request, reply) => {
+  app.post("/api/cli/browser/session", defaultRouteRateLimitOptions, logFailure("session")(async (request, reply) => {
     const bridge = await requireCliBrowserBridgeContext(request, reply);
     if (!bridge) return undefined;
     const input = parseBody(spaceCliBrowserSessionStartRequestSchema, request.body ?? {});
-    const panes = await store.listPanes(bridge.claims.roomId, false);
+    const roomFull = async (error: unknown): Promise<never> => {
+      throw isRoomFullRefusal(error) ? await roomFullBrowserError(error, { store, notice: async (owner, key, line) => deps.nous?.current?.service?.notice(owner, key, line) }, bridge.claims) : error;
+    };
+    if (input.slot && !input.targetPaneId) {
+      const actor = { holderType: "AGENT" as const, holderId: `cli:${bridge.claims.cliSessionId}` };
+      const slot = await startBrowserSlot({ store, manager: browserSessionManager, driverOf: (paneId) => controlActivity?.agentFor(paneId)?.paneId ?? null,
+        flowHolder: (paneId) => deps.vault?.protection.flowHold(paneId)?.holder ?? null },
+      { roomId: bridge.claims.roomId, cliPaneId: bridge.claims.paneId, actor, isolate: input.isolate === true, targetUrl: input.targetUrl ?? null,
+        viewport: input.viewport, streamMode: input.streamMode, traceId: request.requestIdForSpace }).catch(roomFull);
+      controlActivity?.noteAgent(slot.paneId, bridge.claims.paneId);
+      // Operator 14/12: each placement and why, so TABS_BEFORE_NEW_BROWSER can be tuned from real use (space-browser-usage-report).
+      await recordAudit(store, request, { action: "pane.cli.browser_slot", targetType: "pane", targetId: slot.paneId,
+        metadata: { roomId: bridge.claims.roomId, cliPaneId: bridge.claims.paneId, cliSessionId: bridge.claims.cliSessionId, pageId: slot.pageId,
+          placement: slot.placement, reason: slot.reason, tabsBefore: slot.tabsBefore, roomBrowsers: slot.roomBrowsers, ...slot.limits,
+          isolate: input.isolate === true, site: siteOf(input.targetUrl), ms: slot.ms } });
+      return spaceCliBrowserSessionStartResponseSchema.parse({ session: summarizeCliBrowserSession(slot.session),
+        slot: { paneId: slot.paneId, pageId: slot.pageId, placement: slot.placement, reason: slot.reason } });
+    }
+    // Subagent Browsers are for slots: a plain start never takes one (their active tab is whichever subagent acted last).
+    const panes = (await store.listPanes(bridge.claims.roomId, false, true)).filter((pane) => pane.id === input.targetPaneId || !isSlotBrowser(pane));
     // No target: this pane's own browser, else one another terminal agent of the room is done with, else a new one; never a browser another agent drives.
-    let browserPane = input.targetPaneId ? panes.find((pane) => pane.id === input.targetPaneId) : ownBrowserPane(panes, bridge.claims.paneId, controlActivity);
+    let browserPane = input.targetPaneId ? panes.find((pane) => pane.id === input.targetPaneId) : input.newPane ? undefined : ownBrowserPane(panes, bridge.claims.paneId, controlActivity);
+    if (input.targetPaneId && !browserPane) {
+      const closed = await getPaneById(store, input.targetPaneId).catch(() => null);
+      if (closed?.isClosed && await reopenable(closed, bridge.claims)) {
+        browserPane = await Promise.resolve().then(() => store.updatePane(closed.id, { isClosed: false, status: "IDLE", categoryColor: reopenedColor(closed.categoryColor, request.requestIdForSpace) }, request.requestIdForSpace)).catch(roomFull);
+      }
+    }
     if (input.targetPaneId && !browserPane) {
       throw new SpaceNotFoundError(`Browser pane ${input.targetPaneId} was not found in room ${bridge.claims.roomId}; ${OPEN_FRESH_BROWSER}`);
     }
@@ -586,15 +697,16 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       await assertNotOtherAgentsBrowser(store, browserPane, bridge.claims.paneId);
       await flowStep(browserPane, bridge.claims.cliSessionId, request.requestIdForSpace);
     } else {
-      const idle = await deps.idleBrowser?.(bridge.claims.roomId).catch(() => null);
-      browserPane = panes.find((pane) => pane.id === idle) ?? await store.createPane(
+      // newPane: never an idle browser, which subagents starting together would all be handed.
+      const idle = input.newPane ? null : await deps.idleBrowser?.(bridge.claims.roomId).catch(() => null);
+      browserPane = panes.find((pane) => pane.id === idle) ?? await Promise.resolve().then(() => store.createPane(
         {
           roomId: bridge.claims.roomId,
-          title: "CLI Browser",
+          title: CLI_BROWSER_TITLE,
           mode: "BROWSER"
         },
         request.requestIdForSpace
-      );
+      )).catch(roomFull);
     }
 
     const response = await browserSessionManager.startOrRestore({
@@ -625,34 +737,36 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     return spaceCliBrowserSessionStartResponseSchema.parse({
       session: summarizeCliBrowserSession(response.session)
     });
-  });
-  app.post("/api/cli/browser/actions", defaultRouteRateLimitOptions, async (request, reply) => {
+  }));
+  app.post("/api/cli/browser/actions", defaultRouteRateLimitOptions, logFailure("actions")(tabTurn.releasing(async (request, reply) => {
     const bridge = await requireCliBrowserBridgeContext(request, reply);
     if (!bridge) return undefined;
     const input = parseBody(spaceCliBrowserActionBridgeRequestSchema, request.body ?? {});
+    // How long this request waited for its tab's turn on a shared browser (logged with each action).
+    let turnWaitMs: number | null = null;
+    const tabUse = () => (input.pageId ? { pageId: input.pageId, turnWaitMs } : {});
+    if (input.pageId) {
+      if (new Set(input.actions.map((action) => action.targetPaneId)).size > 1) throw new SpaceConflictError("pageId names one tab: send the actions of one Browser pane. Nothing was done.");
+      const tabPane = await openBridgePane(input.actions[0]!.targetPaneId, bridge.claims);
+      await assertNotOtherAgentsBrowser(store, tabPane, bridge.claims.paneId);
+      await assertNoForeignHandoff(tabPane.id, bridge.claims.cliSessionId);
+      // Another agent's Vault flow refuses before any tab moves under it.
+      await flowStep(tabPane, bridge.claims.cliSessionId, request.requestIdForSpace, input.pageId);
+      const waitFrom = Date.now();
+      tabTurn.hold(request, await takeTab(tabPane, input.pageId, { holderType: "AGENT", holderId: `cli:${bridge.claims.cliSessionId}` }, request.requestIdForSpace));
+      turnWaitMs = Date.now() - waitFrom;
+      await checkNamedVaultTab(request);
+    }
     const results = [];
     for (const actionRequest of input.actions) {
       try {
-        // Process audit 6/12: agents retried a reaped or closed browser pane over and over; tell them to open a fresh one.
-        const browserPane = await getPaneById(store, actionRequest.targetPaneId).catch((error: unknown) => {
-          throw error instanceof SpaceNotFoundError ? new SpaceNotFoundError(closedBrowserPaneReason(actionRequest.targetPaneId)) : error;
-        });
-        if (browserPane.isClosed) throw new SpaceConflictError(closedBrowserPaneReason(browserPane.id));
-        assertBrowserPaneCompatible(browserPane);
-        if (browserPane.roomId !== bridge.claims.roomId) {
-          throw new SpaceNotFoundError(`Browser pane ${browserPane.id} was not found in room ${bridge.claims.roomId}.`);
-        }
+        const browserPane = await openBridgePane(actionRequest.targetPaneId, bridge.claims);
+        if (!input.pageId && isSlotBrowser(browserPane)) throw new SpaceConflictError(slotRefusal(browserPane.id));
         await assertNotOtherAgentsBrowser(store, browserPane, bridge.claims.paneId);
         await assertBrowserHostPressKey(browserSessionManager, actionRequest.action);
         await assertNoForeignHandoff(browserPane.id, bridge.claims.cliSessionId);
-        await flowStep(browserPane, bridge.claims.cliSessionId, request.requestIdForSpace);
-        // Process audit 6/12: a copilot whose own browser session ended failed every action until it called space_browser_start; restore it first.
-        if (browserPane.id === bridge.claims.paneId && !(await store.getActivePaneBrowserSession(browserPane.id))) {
-          await browserSessionManager.startOrRestore({ pane: browserPane, ownerAgentId: `cli:${bridge.claims.cliSessionId}`, traceId: request.requestIdForSpace },
-            { holderType: "AGENT", holderId: `cli:${bridge.claims.cliSessionId}` });
-          await recordAudit(store, request, { action: "pane.cli.browser_session", targetType: "pane", targetId: browserPane.id,
-            metadata: { roomId: bridge.claims.roomId, cliPaneId: bridge.claims.paneId, cliSessionId: bridge.claims.cliSessionId, restoredForAction: true } });
-        }
+        await flowStep(browserPane, bridge.claims.cliSessionId, request.requestIdForSpace, input.pageId);
+        await restoreOwnBrowser(request, browserPane, bridge.claims);
         // A site whose sign-in lives in another Google account opens in that account's browser, not in the pane's default one.
         let accountNote: string | null = null;
         const gmailNote = actionRequest.action.type === "navigate" ? gmailWebNote(actionRequest.action.url) : "";
@@ -684,7 +798,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
               });
               await recordAudit(store, request, { action: "pane.cli.browser_action.executed", targetType: "pane", targetId: browserPane.id,
                 metadata: { roomId: bridge.claims.roomId, cliPaneId: bridge.claims.paneId, cliSessionId: bridge.claims.cliSessionId, sessionId: moved.sessionId,
-                  actionType: actionRequest.action.type, siteAccount: site.check.wanted.email, site: site.check.site } });
+                  actionType: actionRequest.action.type, siteAccount: site.check.wanted.email, site: site.check.site, ...tabUse() } });
               continue;
             }
           } else if (site) accountNote = siteAccountLine(site.check, false);
@@ -727,7 +841,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
             cliPaneId: bridge.claims.paneId,
             cliSessionId: bridge.claims.cliSessionId,
             sessionId: actionResult.session.sessionId,
-            actionType: actionRequest.action.type
+            actionType: actionRequest.action.type,
+            ...tabUse()
           }
         });
       } catch (error) {
@@ -752,26 +867,31 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
             // Process audit 5/12: 155 failures in 7 d, none said why; the caller's own redacted reason makes them countable.
             reason: statusReason,
             // Process audit 7/12: "The Browser Host is unavailable." (19 of 39 failures) hides a timeout vs a host that is down.
-            hostCode: (error as { details?: { hostCode?: unknown } } | null)?.details?.hostCode ?? null
+            hostCode: (error as { details?: { hostCode?: unknown } } | null)?.details?.hostCode ?? null,
+            ...tabUse()
           }
         });
       }
     }
     return spaceCliBrowserActionBridgeResponseSchema.parse({ results });
-  });
-  app.post("/api/cli/browser/commands", defaultRouteRateLimitOptions, withCdpConflict(async (request: FastifyRequest, reply: FastifyReply) => {
+  })));
+  app.post("/api/cli/browser/commands", defaultRouteRateLimitOptions, logFailure("commands")(tabTurn.releasing(async (request: FastifyRequest, reply: FastifyReply) => {
     const bridge = await requireCliBrowserBridgeContext(request, reply);
     if (!bridge) return undefined;
     const input = parseBody(spaceCliBrowserCommandRequestSchema, request.body ?? {});
-    const pane = await getPaneById(store, input.targetPaneId);
-    assertBrowserPaneCompatible(pane);
-    if (pane.roomId !== bridge.claims.roomId) {
-      throw new SpaceNotFoundError(`Browser pane ${pane.id} was not found in room ${bridge.claims.roomId}.`);
-    }
+    const pane = await openBridgePane(input.targetPaneId, bridge.claims);
     await assertNotOtherAgentsBrowser(store, pane, bridge.claims.paneId);
     if (!handoffReadCommands.has(input.command.type)) {
       await assertNoForeignHandoff(pane.id, bridge.claims.cliSessionId);
-      await flowStep(pane, bridge.claims.cliSessionId, request.requestIdForSpace);
+      await flowStep(pane, bridge.claims.cliSessionId, request.requestIdForSpace, input.pageId);
+    }
+    if (!input.pageId && isSlotBrowser(pane) && !PAGELESS_COMMANDS.has(input.command.type)) throw new SpaceConflictError(slotRefusal(pane.id));
+    let turnWaitMs: number | null = null;
+    if (input.pageId) {
+      const waitFrom = Date.now();
+      tabTurn.hold(request, await takeTab(pane, input.pageId, { holderType: "AGENT", holderId: `cli:${bridge.claims.cliSessionId}` }, request.requestIdForSpace));
+      turnWaitMs = Date.now() - waitFrom;
+      await checkNamedVaultTab(request);
     }
     if (input.command.type === "LIST_ACCOUNTS" || input.command.type === "SELECT_ACCOUNT") {
       // Saved Google sign-ins belong to the room's owner and, as in the pane's account menu, need the ADMIN role.
@@ -835,6 +955,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         metadata: { roomId: pane.roomId, cliPaneId: bridge.claims.paneId, cliSessionId: bridge.claims.cliSessionId, route: result.route, restarted: result.restarted } });
       return { ...result, note: "The Browser Host applies the route when it starts the pane's Chrome; a route that is down fails closed (pages do not load)." };
     }
+    // Reading a capture, an artifact or a handoff starts no Chrome.
+    if (input.command.type === "LIST_PAGES" || !handoffReadCommands.has(input.command.type)) await restoreOwnBrowser(request, pane, bridge.claims);
     const session = await getActiveBrowserSessionForPane(store, pane);
     controlActivity?.noteAgent(pane.id, bridge.claims.paneId);
     const actorId = `cli:${bridge.claims.cliSessionId}`;
@@ -843,7 +965,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       if (!current || current.sessionId !== session.sessionId || current.activePageId !== session.activePageId) {
         throw new SpaceConflictError("The active browser tab/session changed; inspect the CAPTCHA again.");
       }
-      if (await store.getActiveBrowserControlLease(session.sessionId)) throw new SpaceConflictError("An operator holds browser control; wait for the handoff to finish.");
+      if (await store.getActiveBrowserControlLease(session.sessionId)) throw new SpaceConflictError(OPERATOR_HOLDS);
     };
     // Operator rule 13/11 (focus-need.ts): each run is recorded on both panes, so a CAPTCHA card can show the solver could not pass it.
     const recordChallengeAttempt = async (solver: string) => {
@@ -1070,9 +1192,10 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
           }, namedAccounts(input.command.reason, target.hintEmail));
           if (step) { result = {status: "READ_BACK_FIRST", message: step}; break; }
         }
-        // nous_msg:243370cb: a check, code or other hands handoff whose page asks for an e-mailed code is the agent's (an unread page: its reason).
+        // nous_msg:243370cb: a check, code or other hands handoff whose page asks for an e-mailed code is the agent's (an unread page: the operator's).
+        const pageWants = await pageAsk(page, deps.classifyPage);
         if (input.command.kind !== "LOGIN") {
-          const mailCode = mailCodeHandoff(page, input.command.reason, target.site);
+          const mailCode = mailCodeHandoff(pageWants, page, input.command.mailboxRead);
           if (mailCode) { result = {status: "MAIL_CODE", message: mailCode}; break; }
         }
         // nous_msg:2b5890bf (5/12 SaaSHub): a CAPTCHA handoff only after its own solver ran on this tab. A Vault-fenced page refuses the solvers' CDP, so it passes.
@@ -1080,9 +1203,10 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
           const since = new Date(Date.now() - SOLVER_FIRST_MS).toISOString();
           const attempts = (await store.listAuditEventsSince?.({ actions: [CHALLENGE_ATTEMPT_ACTION], since }) ?? [])
             .filter((event) => event.targetId === pane.id).map((event) => ({ ...event.metadata as Omit<ChallengeAttempt, "at">, at: event.createdAt }));
-          const tool = solverFirst({ widgets: page?.kinds ?? [], text: input.command.reason, pageId: session.activePageId ?? null, attempts });
-          if (tool) {
-            result = {status: "RUN_SOLVER_FIRST", tool, message: `Nothing raised: run ${tool} on this page first (targetPaneId ${pane.id}). Request the handoff again only if it cannot pass.`};
+          // An unread page (its CDP is closed) refuses the solvers too, so it passes.
+          const tools = solversFirst({ widgets: page?.kinds ?? [], unknownCheck: page !== null && input.command.kind === "CAPTCHA", pageId: session.activePageId ?? null, attempts });
+          if (tools.length) {
+            result = {status: "RUN_SOLVER_FIRST", tool: tools[0], message: `Nothing raised: run ${tools.join(" or ")}${tools.length > 1 ? " (the one for the check it shows)" : ""} on this page first (targetPaneId ${pane.id}). Request the handoff again only if it cannot pass.`};
             break;
           }
         }
@@ -1099,13 +1223,13 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
           if (repeat) { result = { status: "PHONE_ASK_REPEAT", message: repeat }; break; }
         }
         // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): a handoff says which job waits on the operator, so the card asks more than "sign in".
-        const asked = handoffReasonWithPurpose(input.command.reason, input.command.purpose);
-        if (!asked) {
+        if (!input.command.purpose) {
           result = { status: "PURPOSE_MISSING", message: "Nothing raised: say which job waits on this handoff, so the operator knows what the sign-in, code or check is for. "
-            + "Give `purpose` (10-200 characters), e.g. \"submit the March VAT return on the tax portal\"; a tool without that field ends `reason` with it, "
-            + "e.g. \"… so that I can submit the March VAT return\" (also \"in order to …\", \"to continue …\", «για να …»)." };
+            + "Give `purpose` (10-200 characters), e.g. \"submit the March VAT return on the tax portal\"; a session whose tool has no such field calls it "
+            + "through `space-capability call --compact`." };
           break;
         }
+        const asked = handoffReasonWithPurpose(input.command.reason, input.command.purpose);
         const night = await ownerQuietNow(owner ? await store.getUserSettings(owner) : null, owner);
         // At night the browser stays open with its form until the morning (Nous goal 91e45be1, 16/11); the card names the page should it close anyway.
         const nightLine = night.quiet ? nightHandoffLine(liveUrl) : "";
@@ -1114,7 +1238,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         if (earlier) await store.updateBrowserHandoffRequest(earlier.handoffRequestId, { status: "CANCELLED" });
         // Operator 30/11 00:06: the agent's steps first, so the 500-character cap cuts Space's context line (account addresses, stored method), never them.
         const context = `${accountLine ? `${accountLine} ` : ""}${recipe.signin ? `Stored method ${recipe.signin.method}, account ${recipe.signin.googleAccountEmail ?? recipe.signin.siteAccountEmail ?? "main"}.` : ""}`.trim();
-        const reason = `${input.command.kind}: ${recipe.site ? `[site:${recipe.site}] ` : ""}${page && authenticatorCodeAsk(page.text) ? "The page asks for the code from your authenticator app or MFA device. " : ""}${asked}${context ? `${HANDOFF_CONTEXT_MARK}${context}` : ""}`;
+        const reason = `${input.command.kind}: ${recipe.site ? `[site:${recipe.site}] ` : ""}${pageWants === "DEVICE_CODE" ? "The page asks for the code from your authenticator app or MFA device. " : ""}${asked}${context ? `${HANDOFF_CONTEXT_MARK}${context}` : ""}`;
         const handoff = await store.createBrowserHandoffRequest({
           sessionId: session.sessionId,
           paneId: pane.id,
@@ -1129,7 +1253,11 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         const handoffEvent = (await store.listEvents(pane.roomId)).find((event) => event.traceId === handoff.handoffRequestId);
         if (handoffEvent) eventBus.publish(handoffEvent);
         deps.dropOtherAgents?.(pane.id, bridge.claims.cliSessionId);
-        if (!night.quiet) { result = { handoff, operator: ownerHandsAnswer(night) }; break; }
+        if (!night.quiet) {
+          result = { handoff, operator: ownerHandsAnswer(night), message: "Go on with work that does not need this browser, or end your turn: you are prompted here once the operator gives it back, "
+            + "or if nobody took it in time. Then read the page yourself and continue the task." };
+          break;
+        }
         result = { handoff, operator: ownerHandsAnswer(night), message: `It is night for the operator (${night.local}), quiet until ${night.wakeLocal}: `
           + "this browser stays open on this page with what you filled in, and the card waits for their morning. Stop here and do not close the tab; "
           + "you are prompted once they did it, or if the card runs out after their morning." };
@@ -1178,7 +1306,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       }
       case "UPLOAD_FILE": {
         // Like the CDP proxy: no automation while an operator holds the browser.
-        if (await store.getActiveBrowserControlLease(session.sessionId)) throw new SpaceConflictError("An operator holds browser control; wait for the handoff to finish.");
+        if (await store.getActiveBrowserControlLease(session.sessionId)) throw new SpaceConflictError(OPERATOR_HOLDS);
         const owner = (await store.getRoom(pane.roomId)).ownerUserId;
         const job = owner && deps.jobApplyService ? await deps.jobApplyService.uploadableFiles(owner) : null;
         const paths = await uploadablePaths(input.command.paths, { roots: [NOUS_FILES_ROOT, ...(job ? [job.dir] : [])], files: job?.files ?? [] });
@@ -1186,7 +1314,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         break;
       }
       case "PAGE_READOUT": {
-        if (await store.getActiveBrowserControlLease(session.sessionId)) throw new SpaceConflictError("An operator holds browser control; wait for the handoff to finish.");
+        if (await store.getActiveBrowserControlLease(session.sessionId)) throw new SpaceConflictError(OPERATOR_HOLDS);
         const owner = (await store.getRoom(pane.roomId)).ownerUserId;
         const readout = await pageReadout({ config, pane, session });
         // The read-back a sign-in handoff or card and the next password reset wait for (signin-readback.ts).
@@ -1195,7 +1323,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         break;
       }
       case "PAGE_FORMS": {
-        if (await store.getActiveBrowserControlLease(session.sessionId)) throw new SpaceConflictError("An operator holds browser control; wait for the handoff to finish.");
+        if (await store.getActiveBrowserControlLease(session.sessionId)) throw new SpaceConflictError(OPERATOR_HOLDS);
         result = await pageForms({ config, pane, session });
         break;
       }
@@ -1235,9 +1363,10 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         cliPaneId: bridge.claims.paneId,
         cliSessionId: bridge.claims.cliSessionId,
         sessionId: session.sessionId,
-        commandType: input.command.type
+        commandType: input.command.type,
+        ...(input.pageId ? { pageId: input.pageId, turnWaitMs } : {})
       }
     });
     return safeBrowserPagesForResponse(result);
-  }));
+  })));
 }

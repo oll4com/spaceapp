@@ -1,11 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { FilesystemError } from "./filesystem-error.js";
-import { descriptorPath } from "./workspace-filesystem.js";
+import { descriptorPath, openDirectory } from "./workspace-filesystem.js";
 
 export const fileUploadLimits = { fileBytes: 100 * 1024 * 1024, requestBytes: 250 * 1024 * 1024, files: 10, concurrent: 4 };
 let activeUploads = 0;
@@ -41,7 +40,7 @@ export async function stageFileUpload(options: {
   if (!filename || filename === "." || filename === ".." || /[\x00-\x1f\x7f]/.test(filename)) {
     throw new FilesystemError("Invalid upload filename.", 400, "INVALID_FILENAME");
   }
-  const parent = await open(options.directory, constants.O_RDONLY | constants.O_DIRECTORY);
+  const parent = await openDirectory(options.directory);
   const temporary = `${descriptorPath(parent)}/.space-upload-${randomUUID()}`;
   const destination = `${descriptorPath(parent)}/${filename}`;
   let file: FileHandle | undefined;

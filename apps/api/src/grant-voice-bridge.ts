@@ -2,7 +2,7 @@ import { WebSocket as WsClient, type RawData, type WebSocket } from "ws";
 import { LIVEKIT_INFERENCE_WS, liveKitInferenceToken, type GrantVoicePlan } from "./voice-grants.js";
 
 /**
- * Startup grant Live providers (LiveKit Inference, Cartesia, Murf AI, AssemblyAI; plan clipboard:dwUAko_YB9yG): the same
+ * Startup grant Live providers (LiveKit Inference, Cartesia, Murf AI, AssemblyAI, Deepgram; plan clipboard:dwUAko_YB9yG): the same
  * browser protocol as the Fish bridge (binary 16 kHz PCM in, binary 24 kHz PCM out; JSON `say`/`stop`/`agent_speaking` in,
  * `session_started`/`user_turn_taken`/`committed`/`tts_done` out), with the grant's speech to text and voice behind it.
  * Keys stay on the server; provider texts never reach logs or close reasons, only `<grant>_<http status>` codes.
@@ -10,6 +10,7 @@ import { LIVEKIT_INFERENCE_WS, liveKitInferenceToken, type GrantVoicePlan } from
 export type GrantConnect = (url: string, headers: Record<string, string>) => WebSocket;
 const connectGrant: GrantConnect = (url, headers) => new WsClient(url, { headers, maxPayload: 4 * 1024 * 1024, handshakeTimeout: 15_000 });
 export const ASSEMBLYAI_STREAM_URL = "wss://streaming.assemblyai.com/v3/ws";
+export const DEEPGRAM_FLUX_URL = "wss://api.deepgram.com/v2/listen";
 export const CARTESIA_STT_URL = "wss://api.cartesia.ai/stt/websocket";
 export const CARTESIA_TTS_URL = "https://api.cartesia.ai/tts/bytes";
 export const MURF_STREAM_URL = "https://api.murf.ai/v1/speech/stream";
@@ -24,11 +25,10 @@ const asBuffer = (data: RawData) => Array.isArray(data) ? Buffer.concat(data) : 
 const parse = (data: RawData): Record<string, unknown> | null => {
   try { const value = JSON.parse(asBuffer(data).toString("utf8")); return value && typeof value === "object" ? value : null; } catch { return null; }
 };
-/** "Unexpected server response: 401" (ws) or an HTTP status becomes `<grant>_401`; anything else `<grant>_unreachable`. */
-const failureCode = (grant: string, error: unknown) => {
-  const status = typeof error === "number" ? String(error) : /Unexpected server response: (\d{3})/.exec(error instanceof Error ? error.message : "")?.[1];
-  return status ? `${grant}_${status}` : `${grant}_unreachable`;
-};
+/** A refused handshake becomes `<grant>_<HTTP status>`; any other failure `<grant>_unreachable`. */
+const onFailure = (socket: WebSocket, grant: string, fail: (reason: string) => void) => socket
+  .on("unexpected-response", (_request, response) => fail(`${grant}_${response.statusCode}`))
+  .on("error", () => fail(`${grant}_unreachable`));
 /** The voice the browser asked for when it fits this voice engine; otherwise the model's default. */
 export function grantVoice(tts: GrantVoicePlan["tts"], requested: unknown): string {
   const voice = typeof requested === "string" ? requested : "";
@@ -72,6 +72,18 @@ function openSpeech(plan: GrantVoicePlan, connect: GrantConnect, on: Events): Sp
     });
     return { socket, audio: (pcm) => socket.send(pcm), end: () => socket.send("done") };
   }
+  if (engine === "deepgram") {
+    // v1.5 is pinned: the alias still serves v1.0, which has no Greek. With no hint Flux detects the language.
+    const query = new URLSearchParams({ model: "flux-general-multi-v1.5", encoding: "linear16", sample_rate: "16000", ...(language ? { language_hint: language } : {}) });
+    const socket = connect(`${DEEPGRAM_FLUX_URL}?${query}`, { Authorization: `Token ${plan.keys.deepgramVoice ?? ""}` });
+    socket.on("message", (data: RawData) => {
+      const message = parse(data);
+      if (message?.type === "Connected") on.started();
+      else if (message?.type === "TurnInfo") { if (message.event === "EndOfTurn") final(message.transcript); else partial(message.transcript); }
+      else if (message?.type === "Error") on.fail("deepgram_error");
+    });
+    return { socket, audio: (pcm) => socket.send(pcm), end: () => socket.send(JSON.stringify({ type: "CloseStream" })) };
+  }
   const model = plan.stt.model ?? "deepgram/nova-3";
   const socket = connect(`${LIVEKIT_INFERENCE_WS}/stt?model=${encodeURIComponent(model)}`, { Authorization: `Bearer ${liveKitInferenceToken(plan.keys.livekit!)}` });
   socket.on("open", () => socket.send(JSON.stringify({ type: "session.create", model,
@@ -107,7 +119,7 @@ function speak(plan: GrantVoicePlan, text: string, voice: string, deps: { connec
       else if (message?.type === "done") done("stop");
       else if (message?.type === "error") done("livekit_error");
     });
-    socket.on("error", (error) => done(failureCode("livekit", error)));
+    onFailure(socket, "livekit", done);
     socket.on("close", () => done("livekit_closed"));
     return () => { if (socket.readyState < 2) socket.terminate(); };
   }
@@ -121,10 +133,10 @@ function speak(plan: GrantVoicePlan, text: string, voice: string, deps: { connec
   void (async () => {
     const response = await deps.fetch(request.url, { method: "POST", signal: controller.signal,
       headers: { ...request.headers, "Content-Type": "application/json" }, body: JSON.stringify(request.body) });
-    if (!response.ok || !response.body) { done(failureCode(engine, response.status)); return; }
+    if (!response.ok || !response.body) { done(`${engine}_${response.status}`); return; }
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) audio(Buffer.from(chunk));
     done("stop");
-  })().catch((error) => { if (!controller.signal.aborted) done(failureCode(engine, error)); });
+  })().catch(() => { if (!controller.signal.aborted) done(`${engine}_unreachable`); });
   return () => controller.abort();
 }
 
@@ -136,12 +148,15 @@ export function bridgeGrantVoice(client: WebSocket, options: {
   onClose?: (metadata: { reason: string; replies: number }) => void;
   /** LiveKit Inference use, for the grant's meter (livekit-meter.ts): the session's speech seconds at its end, each reply's characters as it is sent. */
   meter?: (use: { kind: "stt" | "tts"; model: string; seconds?: number; characters?: number }) => void;
+  /** The seconds an AssemblyAI session was open, once it closed (assemblyai-meter.ts). */
+  meterAssemblyAi?: (seconds: number) => void;
 }): () => void {
   const deps = { connect: options.connect ?? connectGrant, fetch: options.fetch ?? fetch };
   const { plan } = options;
   let stopped = false;
   let replies = 0;
   let speechBytes = 0;
+  let speechSince = 0;
   let cancelReply: (() => void) | null = null;
   const toClient = (data: Buffer | string) => {
     if (stopped || client.readyState !== 1) return;
@@ -180,13 +195,14 @@ export function bridgeGrantVoice(client: WebSocket, options: {
   };
 
   const speech = openSpeech(plan, deps.connect, {
-    started: () => event({ type: "session_started" }),
+    started: () => { speechSince = Date.now(); event({ type: "session_started" }); },
     turn: () => event({ type: "user_turn_taken" }),
     commit: (text) => event({ type: "committed", text, user_turn: true }),
     fail: (reason) => stop(reason)
   });
-  speech.socket.on("error", (error) => stop(failureCode(plan.stt.engine, error)));
+  onFailure(speech.socket, plan.stt.engine, stop);
   speech.socket.on("close", () => stop(`${plan.stt.engine}_closed`));
+  if (plan.stt.engine === "assemblyai") speech.socket.once("close", () => { if (speechSince) options.meterAssemblyAi?.((Date.now() - speechSince) / 1000); });
 
   client.on("message", (data: RawData, isBinary: boolean) => {
     if (stopped) return;

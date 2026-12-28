@@ -16,6 +16,7 @@ export const hashApiToken = (token: string) => createHash("sha256").update(token
 
 /** The token's owner limited to its scopes, or null when the request carries no live personal API token. */
 export async function apiTokenSessionUser(store: TokenStore, request: FastifyRequest): Promise<AuthUser | null> {
+  // format: http-header
   const token = /^Bearer (spaceapp_pat_[A-Za-z0-9_-]{43})$/.exec(String(request.headers.authorization ?? ""))?.[1];
   const found = token ? await store.useUserApiToken?.(hashApiToken(token)) : null;
   if (!found) return null;

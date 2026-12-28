@@ -23,9 +23,10 @@ export function relaySetCookie(value) {
   });
 }
 
-// Sign-in routes reachable from the internet: the API limits each address; this adds one budget for all relayed browsers together.
+// Sign-in routes reachable from the internet: the API limits each address (5-10 per 15 minutes); this adds one ceiling for all relayed
+// browsers together, high enough that a stranger with a few addresses cannot lock the owner out (security review B1, 14/12).
 export const RELAY_SIGN_IN_PATHS = new Set(["/api/auth/login", "/api/setup/claim", "/api/auth/invites/accept", "/api/auth/password-reset/complete"]);
-export const RELAY_SIGN_IN_LIMIT = { max: 30, windowMs: 15 * 60_000 };
+export const RELAY_SIGN_IN_LIMIT = { max: 300, windowMs: 15 * 60_000 };
 
 /** A sliding-window counter over every relayed sign-in attempt; `take()` is false once the window is full. */
 export function createSignInBudget({ max, windowMs } = RELAY_SIGN_IN_LIMIT, now = Date.now) {

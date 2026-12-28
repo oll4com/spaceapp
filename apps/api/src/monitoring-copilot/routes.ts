@@ -7,6 +7,7 @@ import {
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { MonitoringCopilotService } from "./service.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 
 export interface MonitoringCopilotRouteDependencies {
   store: Pick<SpaceStore, "getPane">;
@@ -58,7 +59,7 @@ export function registerMonitoringCopilotRoutes(app: FastifyInstance, service: M
   // Everything the pane shows in one read (targets are a separate, bounded collector read).
   app.get(`${base}/state`, routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
-    const [run, summary, alerts, actions, events] = await Promise.all([service.runView(owner, pane), service.summary(owner), service.alerts(owner, { firing: false, limit: 300 }),
+    const [run, summary, alerts, actions, events] = await Promise.all([service.runView(owner, pane), service.summary(owner), service.alerts(owner, { firing: false }),
       service.actions(owner, { limit: 50 }), service.events(owner, pane, 150)]);
     return { metadata: service.metadata(pane), collectorConfig: service.collectorConfig(), run, summary, alerts, actions, events };
   });
@@ -131,7 +132,7 @@ export function registerMonitoringCopilotRoutes(app: FastifyInstance, service: M
   for (const action of ["start", "pause", "stop"] as const) {
     app.post(`${base}/run/${action}`, routeOptions, async (request) => {
       const { owner, pane } = await paneOf(request);
-      const view = await service.setRun(owner, pane, action);
+      const view = await service.setRun(owner, pane, action, requestRunStarter(request));
       await deps.audit(request, `monitoring_copilot.run.${action}`, pane.id, { kickoffSent: view.kickoffSent });
       return view;
     });

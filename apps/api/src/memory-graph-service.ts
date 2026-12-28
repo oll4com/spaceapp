@@ -1,10 +1,10 @@
 import { createMemorySourceTopology } from "./memory-source-topology.js";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { spawn } from "./safe-child-process.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MemoryGraphSnapshot, MemoryGraphSource } from "@space/memory-graph";
-import { MONTHLY_MEMORY_FILE_PATTERN, monthOfMemoryFile } from "@space/runtime";
+import { MONTHLY_MEMORY_FILE_PATTERN, monthOfMemoryFile, readMemoryFile } from "@space/runtime";
 
 export interface MemoryGraphApiService {
   withSourceTopology?(snapshot: MemoryGraphSnapshot): Promise<MemoryGraphSnapshot>;
@@ -66,7 +66,20 @@ export function createMemoryGraphService(options: CreateMemoryGraphServiceOption
     read.catch(() => { if (parsedSnapshots.get(path)?.read === read) parsedSnapshots.delete(path); });
     return read;
   };
+  // A fresh install may not have its memory files yet: create them empty on first use instead of failing every view.
+  let sourceFilesReady: Promise<void> | null = null;
+  const ensureSourceFiles = (): Promise<void> => {
+    sourceFilesReady ??= (async () => {
+      await mkdir(memoryDir, { recursive: true, mode: 0o700 });
+      await mkdir(dirname(options.monthlyPath), { recursive: true, mode: 0o700 });
+      // Append mode never truncates a file another writer created meanwhile; 0660 like the canonical writers (shared-state.ts).
+      await writeFile(options.indexPath, "", { flag: "a", mode: 0o660 });
+      await writeFile(options.monthlyPath, "", { flag: "a", mode: 0o660 });
+    })().catch((error: unknown) => { sourceFilesReady = null; throw error; });
+    return sourceFilesReady;
+  };
   const listMonthlyPaths = async (): Promise<string[]> => {
+    await ensureSourceFiles();
     const entries = await readdir(memoryDir, { withFileTypes: true });
     return entries
       .filter((entry) => entry.isFile() && MONTHLY_MEMORY_FILE_PATTERN.test(entry.name))
@@ -76,8 +89,8 @@ export function createMemoryGraphService(options: CreateMemoryGraphServiceOption
   const readArchiveSources = async (): Promise<MemoryGraphSource[]> => {
     const monthlyPaths = await listMonthlyPaths();
     const [indexContent, ...monthlyContents] = await Promise.all([
-      readFile(options.indexPath, "utf8"),
-      ...monthlyPaths.map((path) => readFile(path, "utf8"))
+      readMemoryFile(options.indexPath),
+      ...monthlyPaths.map((path) => readMemoryFile(path))
     ]);
     return [
       { path: options.indexPath, kind: "INDEX", content: indexContent },
@@ -97,12 +110,13 @@ export function createMemoryGraphService(options: CreateMemoryGraphServiceOption
       await store.write(built);
       return built;
     }
-    return buildArchiveSnapshotOutOfProcess(graph.ALL_MONTHS_SNAPSHOT_FILENAME);
+    return buildSnapshotOutOfProcess(graph.ALL_MONTHS_SNAPSHOT_FILENAME);
   };
-  // The all-months build walks every canonical source and can take minutes, so it must never run on
-  // the API event loop: the build runs in a child process and the request only waits for its result.
-  const buildArchiveSnapshotOutOfProcess = async (filename: string): Promise<MemoryGraphSnapshot> => {
+  // A build can take minutes, so it must never run on the API event loop: it runs in a child process and the request
+  // only waits for its result. Also for one monthly file: a public install keeps all its memory in one (23/12: 3.8 min frozen).
+  const buildSnapshotOutOfProcess = async (filename: string, monthlyPath?: string): Promise<MemoryGraphSnapshot> => {
     const graph = await loadGraphModule();
+    await ensureSourceFiles();
     const cli = fileURLToPath(new URL("./archive-build-cli.js", import.meta.resolve("@space/memory-graph")));
     const status = await new Promise<number>((resolve, reject) => {
       const child = spawn(process.execPath, [
@@ -110,6 +124,7 @@ export function createMemoryGraphService(options: CreateMemoryGraphServiceOption
         "--memory-dir", memoryDir,
         "--index", options.indexPath,
         "--root", options.rootDir,
+        ...(monthlyPath ? ["--monthly", monthlyPath] : []),
         "--filename", filename,
         "--generated-at", (options.now?.() ?? new Date()).toISOString()
       ], { stdio: ["ignore", "ignore", "pipe"] });
@@ -120,33 +135,26 @@ export function createMemoryGraphService(options: CreateMemoryGraphServiceOption
       child.once("error", reject);
       child.once("exit", (code) => {
         if (code === 0) resolve(0);
-        else reject(new Error(stderr.trim() || `Memory archive build exited with code ${code ?? "null"}.`));
+        else reject(new Error(stderr.trim() || `Memory graph build exited with code ${code ?? "null"}.`));
       });
     });
-    if (status !== 0) throw new Error("Memory archive build failed.");
+    if (status !== 0) throw new Error("Memory graph build failed.");
     const built = await graph.createMemoryGraphSnapshotStore({
       rootDir: options.rootDir,
       filename
     }).read();
-    if (!built || !isCurrentSnapshot(built)) throw new Error("Memory archive snapshot is unavailable after its build.");
+    if (!built || !isCurrentSnapshot(built)) throw new Error("Memory graph snapshot is unavailable after its build.");
     return built;
   };
-  const readSources = async (): Promise<MemoryGraphSource[]> => [
-    { path: options.indexPath, kind: "INDEX", content: await readFile(options.indexPath, "utf8") },
-    { path: options.monthlyPath, kind: "MONTHLY", content: await readFile(options.monthlyPath, "utf8") }
-  ];
-  const buildAndPersistSnapshot = async (
-    sources: MemoryGraphSource[],
-    previousSnapshot: MemoryGraphSnapshot | null
-  ): Promise<MemoryGraphSnapshot> => {
-    const graph = await loadGraphModule();
-    const store = graph.createMemoryGraphSnapshotStore({ rootDir: options.rootDir });
-    const built = graph.buildMemoryGraphSnapshot({
-      sources,
-      generatedAt: (options.now?.() ?? new Date()).toISOString(),
-      previousSnapshot
-    });
-    await store.write(built);
+  const readSources = async (): Promise<MemoryGraphSource[]> => {
+    await ensureSourceFiles();
+    return [
+      { path: options.indexPath, kind: "INDEX", content: await readMemoryFile(options.indexPath) },
+      { path: options.monthlyPath, kind: "MONTHLY", content: await readMemoryFile(options.monthlyPath) }
+    ];
+  };
+  const buildAndPersistSnapshot = async (): Promise<MemoryGraphSnapshot> => {
+    const built = await buildSnapshotOutOfProcess("snapshot.json", options.monthlyPath);
     invalidatedSourceHash = null;
     return built;
   };
@@ -157,7 +165,8 @@ export function createMemoryGraphService(options: CreateMemoryGraphServiceOption
       if (sourcePath !== options.indexPath && sourcePath !== options.monthlyPath) {
         throw new Error("Canonical memory source is outside the configured source allowlist.");
       }
-      return readFile(sourcePath, "utf8");
+      await ensureSourceFiles();
+      return readMemoryFile(sourcePath);
     },
     async getCachedSnapshot() {
       const graph = await loadGraphModule();
@@ -212,7 +221,7 @@ export function createMemoryGraphService(options: CreateMemoryGraphServiceOption
       if (isCurrentSnapshot(persisted) && invalidatedSourceHash !== "*" && persisted.sourceHash !== invalidatedSourceHash) {
         snapshot = persisted;
       } else if (!isCurrentSnapshot(snapshot)) {
-        initialLoad ??= buildAndPersistSnapshot(sources, persisted).finally(() => { initialLoad = null; });
+        initialLoad ??= buildAndPersistSnapshot().finally(() => { initialLoad = null; });
         snapshot = await initialLoad;
       }
       return {

@@ -638,6 +638,19 @@ describe("DesignPane", () => {
     expect(apiMock.designRequests.mock.calls.length).toBeGreaterThan(loads);
   });
 
+  it("reads requests and the library a page at a time; Load earlier keeps one more page on every refresh (18/12 lag)", async () => {
+    apiMock.designRequests.mockResolvedValue({ requests: [request], hasMore: true });
+    apiMock.designAssets.mockResolvedValue({ assets: [asset("dasset:banner01", "linkedin-banner", 1584, 396)], hasMore: true });
+    render(<DesignPane pane={pane} isVisible terminal={<div>terminal</div>} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Requests/ }));
+    fireEvent.click(await within(screen.getByRole("tabpanel", { name: /Requests/ })).findByRole("button", { name: "Load earlier" }));
+    await waitFor(() => expect(apiMock.designRequests).toHaveBeenLastCalledWith(pane.id, 2));
+    fireEvent.click(screen.getByRole("tab", { name: /Library/ }));
+    fireEvent.click(await within(screen.getByRole("tabpanel", { name: /Library/ })).findByRole("button", { name: "Load earlier" }));
+    await waitFor(() => expect(apiMock.designAssets).toHaveBeenLastCalledWith(pane.id, { pages: 2 }));
+    expect(apiMock.designRequests).toHaveBeenLastCalledWith(pane.id, 2);
+  });
+
   it("searches the library on the server by its words and stars favourites (plan clipboard:eomyn4R-tqpn stage 10)", async () => {
     const launch = asset("dasset:launch01", "x", 1600, 900, { description: "Spring launch banner" });
     const careers = asset("dasset:career01", "x", 1600, 900, { description: "Careers post", favorite: true });

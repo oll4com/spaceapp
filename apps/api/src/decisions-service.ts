@@ -26,10 +26,10 @@ import {
   resolveJevConfig,
   type JevResolvedConfig
 } from "./room-decisions.js";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { pathPattern, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 /** A Space install's paths (this one's and the public image's), /etc, Proxmox and "production" count as production when no classifier answers. */
-const PRODUCTION_PATH = new RegExp(`${SPACE_INSTALL_ROOT.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\/opt\\/spaceapp|\\/etc\\/|pve|production`, "i");
+const PRODUCTION_PATH = new RegExp(`${pathPattern(SPACE_INSTALL_ROOT)}|\\/opt\\/spaceapp|\\/etc\\/|pve|production`, "i");
 
 /** JEV answers are unknown JSON: read a question's numeric field, or null when the model sent something else. */
 function answerNumber(answer: unknown, key: "noul" | "score"): number | null {
@@ -183,6 +183,7 @@ export function createDecisionsService(options: DecisionsServiceOptions = {}) {
       });
       if (!raw.available) {
         const lower = `${action} ${target}`.toLowerCase();
+        // format: source-code
         const matchesDestructive = /rm\s+-r|drop\s+table|mkfs|truncate\s+table|delete\s+from|git\s+reset\s+--hard|pveceph/i.test(lower);
         const matchesProd = PRODUCTION_PATH.test(lower);
         return {
@@ -227,14 +228,7 @@ export function createDecisionsService(options: DecisionsServiceOptions = {}) {
         }
       });
       if (!raw.available) {
-        const matchesFail = /(?:Traceback \(most recent call last\)|Fatal error|Unhandled rejection|ECONNREFUSED|ETIMEDOUT|panic:|0 items processed)/i.test(outputSnippet);
-        return {
-          available: false,
-          hasSilentFailure: matchesFail,
-          confidence: matchesFail ? 0.9 : 0.0,
-          reason: raw.reason,
-          degraded: true
-        };
+        return { available: false, hasSilentFailure: false, confidence: 0, reason: raw.reason, degraded: true };
       }
       const answer = raw.answers.has_silent_failure;
       const confidence = answerNumber(answer, "noul") ?? 0;
@@ -379,13 +373,7 @@ export function createDecisionsService(options: DecisionsServiceOptions = {}) {
         }
       });
       if (!raw.available) {
-        const lower = prompt.toLowerCase();
-        const isComplex = lower.length > 500 || /(architect|refactor|security|crypto|orchestrat|concurrent|kernel|driver)/i.test(lower);
-        return {
-          tier: isComplex ? "frontier" : "standard",
-          score: isComplex ? 4 : 3,
-          recommendedModel: isComplex ? "claude-3.5-sonnet" : "gemini-3.8-flash"
-        };
+        return { tier: "standard", score: 3, recommendedModel: "gemini-3.8-flash" };
       }
       const scoreObj = raw.answers.complexity;
       let score = 3;
@@ -422,19 +410,8 @@ export function createDecisionsService(options: DecisionsServiceOptions = {}) {
       });
 
       if (!raw.available) {
-        // Without the classifier, keep browser tools for anything that looks
-        // like browsing or web research in English or Greek (accents ignored,
-        // misspellings such as "πλιροφοριες" included); drop them otherwise.
-        const folded = prompt.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-        const needsBrowser = /https?:\/\/|www\.|navigate|screenshot|browser|playwright|chrome|render web|web ?page|website|search|research|look up|find|compare|price|google|ψαξ|βρες|βρειτε|ερευν|συγκριν|τιμ[εηω]|πληροφορ|πλιροφορ|ιστοσελιδ|σελιδα/.test(folded);
-        return {
-          available: false,
-          needsBrowser,
-          filteredTools: needsBrowser ? availableTools : availableTools.filter((t) => !browserToolPattern.test(t)),
-          confidence: needsBrowser ? 0.8 : 0.0,
-          reason: raw.reason,
-          degraded: true
-        };
+        // A filter that cannot decide filters nothing.
+        return { available: false, needsBrowser: true, filteredTools: availableTools, confidence: 0, reason: raw.reason, degraded: true };
       }
 
       const answer = raw.answers.needs_browser;

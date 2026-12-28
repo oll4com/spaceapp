@@ -9,6 +9,25 @@ export interface ClientErrorReport {
   name: string;
   locations: Array<{ file: string; line: number; column?: number }>;
   repeats: number;
+  /** A fixed class told here from the event, the error name or a fixed browser message; the message itself never leaves (PROBLEMS Π8: reports with no location said nothing). */
+  category?: ClientErrorCategory;
+}
+
+export type ClientErrorCategory = "resize-observer" | "chunk-load" | "fetch" | "react" | "cross-origin-script" | "other";
+
+/** The errors Vite named as a failed bundle load (`vite:preloadError`) before throwing them. */
+const chunkErrors = new Set<unknown>();
+
+export function clientErrorCategory(error: unknown): ClientErrorCategory {
+  const message = clientErrorMessage(error);
+  if (chunkErrors.has(error)) return "chunk-load";
+  if (error instanceof Error && error.name === "AbortError") return "fetch";
+  // The ResizeObserver and HTML specs fix these two messages; such events carry no error object.
+  if (message === "ResizeObserver loop completed with undelivered notifications.") return "resize-observer";
+  // format: url
+  if (/https:\/\/react\.dev\/errors\/\d+/.test(message)) return "react";
+  if (message === "Script error." || message === "Script error") return "cross-origin-script";
+  return "other";
 }
 
 /** Distinct errors reported per page load; repeats of one error are counted, not resent. */
@@ -60,7 +79,7 @@ export function clientErrorReport(
 
 function fingerprint(report: ClientErrorReport): string {
   const top = report.locations[0];
-  return `${report.kind}|${report.name}|${top ? `${top.file}:${top.line}:${top.column ?? 0}` : "-"}`;
+  return `${report.kind}|${report.name}|${report.category ?? "-"}|${top ? `${top.file}:${top.line}:${top.column ?? 0}` : "-"}`;
 }
 
 /**
@@ -85,6 +104,7 @@ export function installClientErrorReporter(options: {
   const origin = options.origin ?? window.location.origin;
   const reported = new Map<string, ClientErrorReport>();
   const report = (next: ClientErrorReport, error: unknown) => {
+    next.category = clientErrorCategory(error);
     const key = fingerprint(next);
     const known = reported.get(key);
     if (known) {
@@ -111,10 +131,13 @@ export function installClientErrorReporter(options: {
     const error: unknown = (event as CustomEvent<unknown>).detail;
     report(clientErrorReport("error", error, origin), error);
   };
+  const onPreloadError = (event: Event) => { chunkErrors.add((event as Event & { payload?: unknown }).payload); };
+  target.addEventListener("vite:preloadError", onPreloadError);
   target.addEventListener("space:surface-error", onSurfaceError);
   target.addEventListener("error", onError);
   target.addEventListener("unhandledrejection", onRejection);
   return () => {
+    target.removeEventListener("vite:preloadError", onPreloadError);
     target.removeEventListener("space:surface-error", onSurfaceError);
     target.removeEventListener("error", onError);
     target.removeEventListener("unhandledrejection", onRejection);

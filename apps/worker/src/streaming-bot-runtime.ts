@@ -10,10 +10,8 @@ import {
   StreamingProviderError,
   canReply,
   decideStreamingModeration,
-  isModerationCandidate,
   getStreamingBotLlmConfig,
   isSpam,
-  isViewerQuestion,
   resolveStreamingBotModel,
   publicSpaceappContext,
   runBotTurn,
@@ -22,6 +20,7 @@ import {
   type BotPromptContext,
   type BotTurnMessage,
   type BotTurnTools,
+  type ModerationVerdict,
   type StreamingChatMessage
 } from "@space/streaming";
 import {
@@ -283,12 +282,11 @@ async function pollPlatform(
   for (let offset = 0; offset < candidates.length; offset += 50) {
     const batch = candidates.slice(offset, offset + 50);
     const handled = settings.moderationEnabled
-      ? await Promise.all(batch.map(candidate => moderateCandidate(platform, account, auth, chatId, token, candidate, settings, context)))
+      ? await Promise.all(batch.map(candidate => moderateCandidate(platform, account, auth, chatId, token, candidate, context)))
       : batch.map(() => false);
     for (let index = 0; index < batch.length; index++) {
       const candidate = batch[index]!;
       if (!handled[index] && replyCandidates.length < 20 &&
-        (!settings.guardrails.replyToQuestionsOnly || isViewerQuestion(candidate.message)) &&
         !isSpam(candidate, replyCandidates)) replyCandidates.push(candidate);
     }
   }
@@ -411,18 +409,18 @@ async function pollPlatform(
   return finish({ polled: { platform, live: fetchResult.live, newMessages: candidates.length }, replies, skipped, errors });
 }
 
-async function jevModerationVerdict(message: string, options: StreamingBotRuntimeOptions): Promise<"SAFE" | "ABUSE" | "SEVERE" | "AMBIGUOUS" | null> {
+async function moderationVerdict(message: string, options: StreamingBotRuntimeOptions): Promise<ModerationVerdict | null> {
   if (!options.internalApiToken) return null;
   try {
     const response = await fetch(`${options.internalApiBaseUrl.replace(/\/$/, "")}/api/internal/streaming/bot/moderation-triage`, {
-      method: "POST", signal: AbortSignal.timeout(1_500),
+      method: "POST", signal: AbortSignal.timeout(12_000),
       headers: { "content-type": "application/json", "x-space-internal-token": options.internalApiToken },
       body: JSON.stringify({ message: message.slice(0, 2_000) })
     });
     if (!response.ok) { await response.body?.cancel().catch(() => undefined); return null; }
     const payload = await response.json() as { available?: boolean; verdict?: unknown };
     return payload.available && ["SAFE", "ABUSE", "SEVERE", "AMBIGUOUS"].includes(String(payload.verdict))
-      ? payload.verdict as "SAFE" | "ABUSE" | "SEVERE" | "AMBIGUOUS" : null;
+      ? payload.verdict as ModerationVerdict : null;
   } catch { return null; }
 }
 
@@ -433,10 +431,15 @@ async function moderateCandidate(
   chatId: string,
   token: Awaited<ReturnType<StreamingTokenManager["getToken"]>>,
   message: StreamingChatMessage,
-  settings: StreamingBotSettings,
   context: PollContext & StreamingBotRuntimeOptions
 ): Promise<boolean> {
-  if (!message.authorId) return false;
+  if (!message.authorId || message.protectedAccount === true || message.authorId === account.externalAccountId) return false;
+  // Asked before the author's lock, so one viewer's burst is read in parallel and only the strikes are counted in turn.
+  const verdict = await moderationVerdict(message.message, context);
+  if (!verdict) {
+    context.log?.({ status: "MODERATION_UNAVAILABLE", platform });
+    return false;
+  }
   const key = `${platform}\u0000${account.id}\u0000${chatId}\u0000${message.authorId}`;
   const previous = moderationLocks.get(key) ?? Promise.resolve();
   let release!: () => void;
@@ -444,7 +447,7 @@ async function moderateCandidate(
   moderationLocks.set(key, current);
   await previous;
   try {
-    return await moderateCandidateUnlocked(platform, account, auth, chatId, token, message, settings, context);
+    return await moderateCandidateUnlocked(platform, account, auth, chatId, token, message, message.authorId, verdict, context);
   } finally {
     release();
     if (moderationLocks.get(key) === current) moderationLocks.delete(key);
@@ -458,18 +461,13 @@ async function moderateCandidateUnlocked(
   chatId: string,
   token: Awaited<ReturnType<StreamingTokenManager["getToken"]>>,
   message: StreamingChatMessage,
-  settings: StreamingBotSettings,
+  userId: string,
+  verdict: ModerationVerdict,
   context: PollContext & StreamingBotRuntimeOptions
 ): Promise<boolean> {
-  const userId = message.authorId;
-  if (!userId) return false;
-  const protectedAccount = message.protectedAccount === true || userId === account.externalAccountId;
-  if (protectedAccount) return false;
-  if (!isModerationCandidate(message.message)) return false;
   const since = new Date(context.now().getTime() - 24 * 60 * 60 * 1_000).toISOString();
   const strikes = await context.botRepository.moderationStrikes(platform, account.id, chatId, userId, since);
-  const verdict = settings.jevEnabled ? await jevModerationVerdict(message.message, context) : null;
-  const decision = decideStreamingModeration({ message: message.message, previousStrikes: strikes, protectedAccount, jevVerdict: verdict });
+  const decision = decideStreamingModeration({ previousStrikes: strikes, verdict });
   if (decision.decision === "ALLOW") return false;
   const record = await context.botRepository.recordModerationAction({
     id: `moderation:${randomUUID()}`, platform, accountId: account.id, channelId: chatId,

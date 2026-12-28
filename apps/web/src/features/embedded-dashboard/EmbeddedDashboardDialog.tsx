@@ -1,3 +1,4 @@
+import { pressedBackdrop } from "../ui-controls/backdrop.js";
 import { useWorkspaceSurface } from "../ui-theme/WorkspaceSurface.js";
 import { ExternalLink, Loader2, RefreshCw, X } from "../ui-theme/app-icons.js";
 import { useEffect, useRef, useState } from "react";
@@ -23,7 +24,7 @@ export function EmbeddedDashboardDialog({ link, onClose }: { link: UserLink; onC
     };
   }, [embedded]);
 
-  return <dialog ref={dialogRef} className="embedded-dashboard-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={dialogRef} className="embedded-dashboard-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (pressedBackdrop(event)) onClose(); }}>
     <header className="embedded-dashboard-header">
       <div><h2 id={titleId}>{link.title}</h2>{link.description ? <p>{link.description}</p> : null}</div>
       <div className="embedded-dashboard-actions">

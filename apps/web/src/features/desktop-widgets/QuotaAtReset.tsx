@@ -20,7 +20,7 @@ export function QuotaAtReset({ atReset: { entries, unknown }, clock }: { atReset
         const percent = Math.round(entry.percent);
         return (
           <span key={entry.scope ?? "all"} title={`At the current pace, ${percent}% of the ${entry.scope ? `${entry.scope} ` : ""}weekly quota is still free when it resets ${when} (${paceText[entry.pace]}).${entry.resetCredits ? ` Plus ${quotaResetCreditsText(entry.resetCredits).slice(1)}: each reset credit gives a fresh week.` : ""} API keys are not counted.`}>
-            {entry.scope ? `${entry.scope} ` : ""}<b style={{ color: entry.percent >= 1 ? cliAccountAvailabilityColor(entry.percent) : CLI_ACCOUNT_BLOCKED_COLOR }}>{percent}%</b> free {when} · {paceText[entry.pace]}{entry.resetCredits ? ` · ${quotaResetCreditsText(entry.resetCredits)}` : ""}
+            {entry.scope ? `${entry.scope} ` : ""}<b style={{ color: entry.percent >= 1 ? cliAccountAvailabilityColor(entry.percent) : `var(--aiq-red, ${CLI_ACCOUNT_BLOCKED_COLOR})` }}>{percent}%</b> free {when} · {paceText[entry.pace]}{entry.resetCredits ? ` · ${quotaResetCreditsText(entry.resetCredits)}` : ""}
           </span>
         );
       }) : <span>unknown{unknown ? ` (${unknown})` : ""}</span>}</span>

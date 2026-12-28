@@ -49,7 +49,8 @@ export function AlarmLogModal({ isOpen, onClose }: AlarmLogModalProps) {
     src === "manual_test" ? "Manual test" : src === "claude_api_key_fallback" ? "Claude API key used (fallback)" : "Quota became available";
 
   return (
-    <div className="widget-alarm-log-overlay" role="dialog" aria-modal="true" aria-label="Alarm History & Conditions Log">
+    <div className="widget-alarm-log-overlay" role="dialog" aria-modal="true" aria-label="Alarm History & Conditions Log"
+      onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="widget-alarm-log-card">
         <header className="widget-alarm-log-header">
           <div className="widget-alarm-log-title-group">

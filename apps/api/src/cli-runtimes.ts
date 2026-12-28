@@ -1,3 +1,4 @@
+import { publicImageMissingReason } from "./cli-public-image.js";
 import { execFile } from "./safe-child-process.js";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
@@ -14,6 +15,7 @@ import {
 import { nowIso } from "@space/runtime";
 import type { SpaceApiConfig } from "./config.js";
 import { cliRuntimeDescriptors, findCliRuntimeDescriptor, type CliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
+import { launcherHasCli } from "./desktop-cli-adapter.js";
 import { describeCliAdapter } from "./cli-run-lifecycle-adapters.js";
 import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
 import { readVerifiedFreeModel } from "./verified-free-model.js";
@@ -198,12 +200,14 @@ function commandNameIsSafe(commandName: string): boolean {
   return commandName === basename(commandName) && !commandName.includes("..") && commandName.trim().length > 0;
 }
 
-async function detectCommand(commandPath: string, commandName: string): Promise<string | null> {
+export async function detectCommand(commandPath: string, commandName: string, platform = process.platform): Promise<string | null> {
   if (!commandNameIsSafe(commandName)) return null;
   const root = resolve(commandPath);
   const candidate = resolve(root, commandName);
   if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) return null;
   try {
+    // SpaceApp Native on Windows: a `.cmd` launcher, named by its extensionless forward-slash path (windows-cli.ts).
+    if (platform === "win32") return await access(`${candidate}.cmd`).then(() => candidate.replaceAll("\\", "/"));
     await access(candidate, constants.X_OK);
     return candidate;
   } catch {
@@ -353,7 +357,7 @@ async function cliRuntime(
   const adapterEnabled = Boolean(config.cliEnabled && commandRoot && detectedCommandPath && commandIsDirectParity);
   const adapterStatus: AgentRuntime["adapterStatus"] = adapterEnabled
     ? "ENABLED"
-    : config.cliEnabled && commandRoot && commandNameIsSafe(commandName) && commandIsDirectParity && !detectedCommandPath
+    : config.cliEnabled && commandRoot && commandNameIsSafe(commandName) && commandIsDirectParity && !detectedCommandPath && !config.publicDistribution
       ? "ERROR"
       : "DISABLED";
   const credentialsNotManagedBySpace = definition.authMode === "NONE";
@@ -365,8 +369,12 @@ async function cliRuntime(
   // The public distribution runs its CLIs in the CLI container, where the API cannot run the wrapper.
   const cliMissing = adapterEnabled && credentialsNotManagedBySpace && !staticallyVerified && !config.publicDistribution &&
     await readInstalled(detectedCommandPath as string) === null;
+  // The desktop app runs the user's own CLIs: a missing one stays openable (its pane offers the install), but is not called ready.
+  const desktopMissing = Boolean(process.env.SPACE_LOCAL_AUTH_SECRET) && adapterEnabled &&
+    await readInstalled(detectedCommandPath as string) === null;
   const credentialVerified = (credentialsNotManagedBySpace && !cliMissing) || staticallyVerified ||
     (dynamicCredentialStatus !== null && !noPlan);
+  const notInstalled = Boolean(config.cliEnabled && commandRoot && config.publicDistribution && commandIsDirectParity && commandNameIsSafe(commandName) && !detectedCommandPath);
   const adapterReason = !config.cliEnabled
     ? "SPACE_CLI_ENABLED=true is required before CLI runtimes can start."
     : !commandRoot
@@ -375,6 +383,8 @@ async function cliRuntime(
         ? "Configured command must be a command name inside SPACE_CLI_COMMAND_PATH, not a path."
         : !commandIsDirectParity
           ? `${definition.commandEnv} must be ${definition.commandName} for direct ${definition.key === "codex" ? "VS Code/Codex" : "operator"} parity.`
+        : notInstalled
+          ? publicImageMissingReason(definition.key, definition.agentName)
         : !detectedCommandPath
           ? `Command ${commandName} was not executable inside SPACE_CLI_COMMAND_PATH for the space service user.`
           : definition.credentialVerifiedReason;
@@ -385,14 +395,16 @@ async function cliRuntime(
       : noPlan
         ? "UNAVAILABLE"
         : definition.missingAuthState;
+  const quotaExhausted = authState === "READY" && dynamicCredentialStatus === "READY_QUOTA_EXHAUSTED";
+  const desktopMissingReason = desktopMissing ? `${definition.agentName} is not installed on this computer yet. Open it for the next step.` : null;
   const authReason = authState === "READY"
-    ? dynamicCredentialStatus === "READY_QUOTA_EXHAUSTED"
+    ? quotaExhausted
       ? `${definition.agentName} credentials are valid, but the current billing-cycle quota is exhausted (no available tokens). The CLI remains available and usage will resume when the provider refreshes the quota.`
-      : definition.credentialVerifiedReason
+      : desktopMissingReason ?? definition.credentialVerifiedReason
     : adapterStatus === "ENABLED"
       ? noPlan
         ? `${definition.agentName} is signed in, but the ${definition.providerName} plan has no access to it. Upgrade the plan with the provider, then check it again in Setup; signing in again will not help.`
-        : definition.missingAuthReason
+        : desktopMissingReason ?? definition.missingAuthReason
       : adapterReason;
   const status: AgentRuntime["status"] = adapterStatus === "ERROR"
     ? "ERROR"
@@ -412,6 +424,8 @@ async function cliRuntime(
     displayName: definition.agentName,
     capabilities: ["CLI"],
     adapterStatus,
+    ...(notInstalled ? { notInstalled } : {}),
+    ...(quotaExhausted ? { quotaExhausted } : {}),
     authMode: definition.authMode,
     authState,
     authReason,
@@ -526,8 +540,11 @@ export function createCliRuntimeRegistryCache(
   const credentials = createCliCredentialStatusCache({ probe: options.probeCredentialStatus, now: options.now, generation: options.credentialGeneration });
   // Same re-probe policy as credentials; a CLI installed through CLI maintenance invalidates it at once.
   const installed = createCliCredentialStatusCache({ probe: readInstalledStatus, now: options.now });
+  // On the desktop a pane installs the CLI itself: a file check needs no cache, so the list is right at once.
+  const readInstalled: CliCredentialStatusReader = process.env.SPACE_LOCAL_AUTH_SECRET
+    ? async (commandPath) => launcherHasCli(commandPath) ? "READY" : null : installed.read;
   return createAgentRuntimeRegistryCache(
-    () => discoverAgentRuntimes(config, { readCredentialStatus: credentials.read, readInstalledStatus: installed.read }),
+    () => discoverAgentRuntimes(config, { readCredentialStatus: credentials.read, readInstalledStatus: readInstalled }),
     { ttlMs: options.ttlMs, now: options.now, onInvalidate: () => { credentials.invalidate(); installed.invalidate(); } }
   );
 }

@@ -24,6 +24,7 @@ export type LinkGrantScope = z.infer<typeof linkGrantScopeSchema>;
 // ---- The pairing QR (design §2.1): plain text the app scans with its own camera, never a deep link. ----
 
 export const MOBILE_PAIR_PREFIX = "SPACEAPP-PAIR:1:";
+// format: url
 const PRIVATE_HOST = /^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|\[(?:::1|f[cd][0-9a-f]{0,2}:[0-9a-f:]*)\])$/i;
 /** `https:` anywhere; `http:` only on private and loopback addresses (lab installs). An origin only: no path, query or credentials. */
 export const mobileOriginSchema = z.string().max(200).refine((value) => {
@@ -55,7 +56,7 @@ export function encodeMobilePairQr(qr: MobilePairQr): string {
 export function decodeMobilePairQr(text: string, now: number): MobilePairQr {
   if (!text.startsWith(MOBILE_PAIR_PREFIX)) throw new Error("Not a SpaceApp pairing code.");
   const qr = mobilePairQrSchema.parse(JSON.parse(new TextDecoder().decode(vaultBase64url.decode(text.slice(MOBILE_PAIR_PREFIX.length)))));
-  if (qr.x <= now) throw new Error("This pairing code has expired; show a new one.");
+  if (qr.x <= now) throw Object.assign(new Error("This pairing code has expired; show a new one."), { code: "PAIR_CODE_EXPIRED" });
   return qr;
 }
 
@@ -124,6 +125,8 @@ const frameHeaderSchemas = {
     // x-space-client: where the operator writes from (nous-client.ts); it only describes, the device session's app claim decides.
     h: z.object({ "content-type": z.string().max(200).optional(), accept: z.string().max(200).optional(), range: z.string().max(100).optional(),
       "x-space-client": z.string().max(300).optional(),
+      // The protection PIN's one-use grant with the repeated request (VAULT_PIN_GRANT_HEADER); its sealed payload holds about 12 KB.
+      "x-space-pin-grant": z.string().max(20_000).optional(),
       // A linked SpaceApp's id for one act, audited under the same trace on both sides (Space Link Λ4); lnk: never names this side's own req: ids.
       "x-space-link-request": z.string().regex(/^lnk:[A-Za-z0-9_-]{16,64}$/).optional(),
       // A model request a linked SpaceApp lends its Gateway for (plan step 6): the Anthropic API's own headers, never a key.
@@ -223,14 +226,18 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "GET /api/nous/goals": read, "GET /api/nous/goals/:id/history": read, "GET /api/nous/pane-board": read, "GET /api/nous/requests": read, "GET /api/nous/shared-files": read,
   // The Startup programs page (plan clipboard:17yLAnH5ZpyF): the Nous app reads it as the dock does.
   "GET /api/nous/programs": read,
+  "GET /api/nous/unboxexpert": read,
   // Nous › Contacts (plan clipboard:D-VJNPQKyV41): companies, addresses and the mail exchanged, read as the dock reads them; pin, note and merge by a person.
   "GET /api/nous/contacts": read, "GET /api/nous/contacts/companies/:id": read, "GET /api/nous/contacts/messages": read, "POST /api/nous/contacts/sync": act,
   "POST /api/nous/contacts/companies": actPerson, "PATCH /api/nous/contacts/companies/:id": actPerson, "POST /api/nous/contacts/companies/:id/domains": actPerson,
   "POST /api/nous/contacts/companies/:id/merge": actPerson, "POST /api/nous/contacts/addresses": actPerson, "PATCH /api/nous/contacts/addresses": actPerson,
+  // Nous app «Σύνδεσμοι» (plan clipboard:JcCA0tqzFUvL): the owner's saved links, their analysis and discussion.
+  "GET /api/nous/link-library": read, "GET /api/nous/link-library/:id": read, "POST /api/nous/link-library": act, "POST /api/nous/link-library/:id/retry": act,
+  "POST /api/nous/link-library/:id/material": act, "POST /api/nous/link-library/:id/messages": act, "DELETE /api/nous/link-library/:id": act,
   // The box's capability list for the Nous app's generic cards (plan clipboard:lIJvTm_bz0ck step Β1).
   "GET /api/nous/capabilities": read,
   // The phone's "I learned something" card deletes a skill (plan clipboard:lIJvTm_bz0ck step Δ6).
-  "DELETE /api/nous/skills/:name": act,
+  "GET /api/nous/memory": read, "DELETE /api/nous/skills/:name": act,
   // App parity lets paired phones edit their owner's photos and alarms with act scope.
   "GET /api/nous/media": read, "GET /api/nous/media/:id": read, "GET /api/alarms": read,
   "POST /api/nous/media": act, "POST /api/nous/media/:id/copy": act, "DELETE /api/nous/media/:id": act,
@@ -303,6 +310,8 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "POST /api/panes/:id/browser/teach": actPerson,
   "POST /api/panes/:id/browser/control/acquire": actPerson, "POST /api/panes/:id/browser/control/heartbeat": actPerson,
   "POST /api/panes/:id/browser/control/release": actPerson,
+  // AI twin (plan clipboard:fw0GHvjEV5z_ step 9): the phone makes the owner's twin video (money and their face: the person, decide) and follows its job.
+  "POST /api/panes/:id/video/twin": { scope: "decide", person: true }, "GET /api/panes/:id/video/jobs/:jobId": read, "GET /api/panes/:id/video/settings": read,
   // Go to pane from the phone (operator 14/11 nous_msg:8596b29a): a browser the idle reaper closed starts again as it was (its tabs), nothing else set.
   "POST /api/panes/:id/browser/session": { scope: "act", person: true, body: "startAsWas" },
   // Go to pane opens a CLI pane in the Nous app as SpaceApp Android does (operator 15/11 nous_msg:8f6f7226): its screen's text, one pane at a time.
@@ -311,6 +320,9 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "DELETE /api/nous/shared-files/:shareId": act,
   "PATCH /api/nous/settings": { scope: "act", person: true, body: "settingsEnabledAndTabs", autonomySignature: true },
   "POST /api/nous/away": { scope: "act", person: true, body: "awayNoGrant" },
+  // The protection PIN's window on the phone (docs/agents/protection-pin.md): the broker's public key, a challenge and the sealed digits; no other Vault route.
+  "GET /api/space-vault/broker": { scope: "decide", person: true }, "POST /api/space-vault/pin/challenge": { scope: "decide", person: true },
+  "POST /api/space-vault/pin/verify": { scope: "decide", person: true },
   "POST /api/nous/decisions/:id/answer": { scope: "decide", person: true, body: "noAlways", decisionSignature: true },
   "DELETE /api/nous/goals/:id": { scope: "decide", person: true, goalSignature: true },
   "DELETE /api/clipboard-items/:id": { scope: "decide", person: true, planDeleteSignature: true },
@@ -400,7 +412,7 @@ export function mobileBodyProblem(rule: MobileBodyRule, body: unknown, scopes: r
   // dockTabs only shows or hides the dock's tabs (operator nous_msg:5b21060a: the Nous app's Settings › Tabs); mediaPresets are the Media
   // tab's YouTube chips (nous_msg:e90fdeaf). The route's schema checks their values.
   // liveVoice is Nous Live's voice picker (nous_msg:7f739948).
-  if (rule === "settingsEnabledAndTabs") return Object.keys(object).every((key) => ["enabled", "dockTabs", "mediaPresets", "liveVoice", "autonomy", "characterMode"].includes(key)) ? null : "From a phone, Nous's settings take only enabled, dockTabs, mediaPresets, liveVoice, autonomy and characterMode.";
+  if (rule === "settingsEnabledAndTabs") return Object.keys(object).every((key) => ["enabled", "dockTabs", "mediaPresets", "liveVoice", "autonomy", "characterMode", "turboMode"].includes(key)) ? null : "From a phone, Nous's settings take only enabled, dockTabs, mediaPresets, liveVoice, autonomy, characterMode and turboMode.";
   // Language parity must not open the rest of the account settings to a phone.
   if (rule === "languageOnly") return Object.keys(object).every((key) => ["uiLanguage", "agentLanguage"].includes(key)) ? null : "From a phone, user settings take only uiLanguage and agentLanguage.";
   if (rule === "startAsWas") return Object.keys(object).length ? "From a phone a pane browser starts as it was; set its address by touch." : null;

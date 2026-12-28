@@ -20,7 +20,7 @@ const HOLD_CHECK_MS = 250;
 // Answered or resolved elsewhere (another tab, the list, the pane), it leaves the window.
 const waiting = (item: SpaceNotification) => (item.status === "OPEN" || item.status === "READ") && !item.payload?.answer;
 
-export function NeedsYouPeek() {
+export function NeedsYouPeek({ onShownChange }: { onShownChange?: (shown: boolean) => void }) {
   const queued = useNeedsYouPeekQueue();
   const { items } = useNotificationStore();
   const language = useUiLanguage();
@@ -52,11 +52,18 @@ export function NeedsYouPeek() {
   }, [empty, shown]);
   // A new card in the window starts closed and unheld: a window gone under his pointer (Go, resolved elsewhere) gets no pointer-leave.
   useEffect(() => { setOpen(false); setHeld(false); }, [firstId]);
+  // Operator 17/12: the answer runs in the background; the window leaves once its Sent moment and the request are both done, a failure keeps the card with its reason.
+  const sending = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     if (!answeredId) return;
-    const timer = window.setTimeout(() => { setAnsweredId(null); setHeld(false); dropNeedsYouPeek(answeredId); }, PEEK_SENT_MS);
-    return () => window.clearTimeout(timer);
+    let live = true;
+    const shownFor = new Promise((resolve) => window.setTimeout(resolve, PEEK_SENT_MS));
+    Promise.all([shownFor, sending.current]).then(() => { if (live) { setAnsweredId(null); setHeld(false); dropNeedsYouPeek(answeredId); } },
+      () => { if (live) setAnsweredId(null); });
+    return () => { live = false; };
   }, [answeredId]);
+  const visible = !empty && shown;
+  useEffect(() => { onShownChange?.(visible); }, [visible, onShownChange]);
   if (!first || !shown) return null;
   const later = () => {
     if (first.status === "OPEN" && needsYou(first)) { void markNotificationRead(first.id); putOffNeedsYouPeek(first); } else dropNeedsYouPeek(first.id);
@@ -70,7 +77,7 @@ export function NeedsYouPeek() {
       onBlur={(event) => { if (!box.current?.contains(event.relatedTarget as Node | null)) setHeld(false); }}
       onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); later(); } }}>
       {/* nous_msg:8e7e6c25: the files the card names open their Agent Files preview here too. */}
-      <AgentFileMentions><NeedsYouCard key={first.id} variant="peek" item={first} open={open} onOpenChange={setOpen} onLater={later} onAnswered={() => setAnsweredId(first.id)} /></AgentFileMentions>
+      <AgentFileMentions><NeedsYouCard key={first.id} variant="peek" item={first} open={open} onOpenChange={setOpen} onLater={later} onSend={(work) => { sending.current = work; setAnsweredId(first.id); }} onAnswered={() => setAnsweredId(first.id)} /></AgentFileMentions>
       {more > 0 ? (
         <div className="ny-peek-more">
           <span>{uiText(language, "{count} more wait for you", { count: more })}</span>

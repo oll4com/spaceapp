@@ -93,9 +93,12 @@ describe("Daily Nous errors 30/11: a pane's blocked or needs-decision report nob
 
   it("operator 3/12: lists a done answer that ends on a question nobody carried to the operator", async () => {
     const asks = { ...blocked, source: "AUTO", status: "TURN_END", summary: "Report written.", body: "Report written.\nShould I start the EIC proposal for January?" } as unknown as PaneReport;
-    const items = await waits().due(owner, [input({ report: asks })], T0 + 40 * MIN);
+    // Φ1.5 (operator 19/12): the answer's question is never read; the pane carries it as its own needs-decision report, and that one is listed.
+    expect(await waits(-Infinity, null).due(owner, [input({ report: asks })], T0 + 40 * MIN)).toEqual([]);
+    const decision = { ...blocked, status: "NEEDS_DECISION", summary: "Should I start the EIC proposal for January?" } as unknown as PaneReport;
+    const items = await waits(-Infinity, decision).due(owner, [input({ report: asks })], T0 + 40 * MIN);
     expect(items).toHaveLength(1);
-    expect(items[0]!.line).toContain('its last answer asks the operator ("Should I start the EIC proposal for January?") at 19:07 UTC');
+    expect(items[0]!.line).toContain('reported needs decision at 19:07 UTC ("Should I start the EIC proposal for January?")');
     const done = { ...asks, body: "Report written. Nothing was sent." } as unknown as PaneReport;
     expect(await waits(-Infinity, done).due(owner, [input({ report: done })], T0 + 40 * MIN)).toEqual([]);
   });

@@ -44,7 +44,7 @@ describe("room work overlaps", () => {
       work("pane:jack", "Jack", "/wt/b", ["apps/web/src/x.ts"]),
       work("pane:max", "Max", "/wt/c", [], { tickets: [ticket("q-2", "CONFLICT"), ticket("q-3", "DEPLOYED", { updatedAt: "2026-10-15T08:00:00.000Z" })] })
     ], []);
-    expect(overlaps).toEqual([{ title: "Finn's queue ticket q-1 hit a merge conflict", paneIds: ["pane:finn", "pane:jack"], files: ["apps/web/src/x.ts"],
+    expect(overlaps).toEqual([{ title: "Finn's queue ticket q-1 hit a merge conflict", paneIds: ["pane:finn", "pane:jack"], files: ["apps/web/src/x.ts"], conflict: true,
       detail: "Conflicting files: apps/web/src/x.ts. Also changed by Jack." }]);
   });
 

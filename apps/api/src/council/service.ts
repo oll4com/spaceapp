@@ -1,11 +1,11 @@
 import {
   COUNCIL_CLAIM_MAX_CHARS, COUNCIL_MAX_CLAIMS, COUNCIL_MAX_EVIDENCE, COUNCIL_MAX_MEMBERS, COUNCIL_MAX_POSITIONS,
   COUNCIL_MAX_QUESTION_ROUNDS, COUNCIL_MAX_REVIEW_ROUNDS, COUNCIL_MAX_SEARCHES, COUNCIL_MAX_TOTAL_ROUNDS, COUNCIL_PERSONAL_CONTEXT_MAX_CHARS, COUNCIL_TOP,
-  councilPlanSchema, councilVerdictSchema,
+  councilModelVoice, councilPlanSchema, councilVerdictSchema,
   type CouncilAnswer, type CouncilApproveInput, type CouncilEvidence, type CouncilModel, type CouncilPlan, type CouncilPosition, type CouncilReview,
   type CouncilRound, type CouncilRun, type CouncilRunSummary, type CreateCouncilRunInput
 } from "@space/contracts";
-import { CouncilActiveRunError, newCouncilRunId, type CouncilRepository } from "@space/db";
+import { newCouncilRunId, type CouncilRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { extractJsonObject } from "../asteroids-arena/protocol.js";
 import { buildAnswerPrompt, buildClipboardPlanPrompt, buildFinalPrompt, buildMergePrompt, buildPlanPrompt, buildReviewPrompt } from "./prompts.js";
@@ -13,8 +13,11 @@ import { anonymizeModelText, clip, councilAgreementReached, councilTopEntries, d
 
 /** A run gives up after this long, whatever stage it reached. */
 const RUN_DEADLINE_MS = 30 * 60_000;
-/** Models the plan falls back to, in this order, when the coordinator names too few available ones. */
-const PREFERRED_MEMBERS = ["codex/gpt-6-astra", "claude/claude-opus-5-5", "claude/claude-fable-5-1", "antigravity/gemini-3.8-flash-medium", "codex/gpt-6.1-sol", "codex/gpt-5.6-sol"];
+/** After this, a review round no longer waits for free models once most members have scored. */
+const FREE_REVIEW_WAIT_MS = 60_000;
+/** The newest Opus, else the strongest GPT model: the catalog lists each Claude family's newest model and GPT strongest first. */
+const defaultCoordinator = (models: readonly CouncilModel[]): string | null =>
+  (models.find((model) => model.available && model.id.startsWith("claude/claude-opus-")) ?? models.find((model) => model.available && model.providerId === "codex"))?.id ?? null;
 
 export interface CouncilServiceDeps {
   repository: CouncilRepository;
@@ -29,7 +32,6 @@ export interface CouncilServiceDeps {
   personalData(owner: string, question: string, memoryQueries: readonly string[]): Promise<string>;
   /** Saves the coordinator's plan as a PLAN record in the owner's clipboard. */
   savePlan(owner: string, plan: CouncilClipboardPlanDraft & { text: string }): Promise<{ id: string }>;
-  coordinatorDefault: string;
   /** Told of each new status of a run (null once it is deleted), one after another; notifications hang off it. */
   onStatus?(owner: string, id: string, run: CouncilRun | null): Promise<void>;
   now?: () => Date;
@@ -88,18 +90,21 @@ export function estimateCouncil(plan: CouncilPlan): { calls: number; minutes: nu
   return { calls, minutes };
 }
 
-/** Turns the coordinator's raw plan into a valid one: only available models, bounded lists, scrubbed personal context. */
+/** Turns the coordinator's raw plan into a valid one: only available models, each once, bounded lists, scrubbed personal context. */
 export function normalizeCouncilPlan(raw: Record<string, unknown>, available: readonly CouncilModel[], webSearch: boolean): CouncilPlan {
   const availableIds = new Set(available.filter((model) => model.available).map((model) => model.id));
   const members: CouncilPlan["members"] = [];
+  const heard = (modelId: string) => members.some((member) => councilModelVoice(member.modelId) === councilModelVoice(modelId));
   for (const entry of Array.isArray(raw.members) ? raw.members : []) {
     const modelId = typeof (entry as { modelId?: unknown })?.modelId === "string" ? (entry as { modelId: string }).modelId.trim() : "";
-    if (!availableIds.has(modelId) || members.some((member) => member.modelId === modelId)) continue;
+    if (!availableIds.has(modelId) || heard(modelId)) continue;
     members.push({ modelId, reason: clip(String((entry as { reason?: unknown }).reason ?? "").trim(), 300) });
   }
-  for (const modelId of [...PREFERRED_MEMBERS, ...availableIds]) {
+  // Too few named: the default coordinator's model, the strongest GPT and a Gemini first.
+  const strongest = [defaultCoordinator(available), ...["codex/", "antigravity/gemini-"].map((prefix) => available.find((model) => model.available && model.id.startsWith(prefix))?.id)];
+  for (const modelId of [...strongest, ...availableIds]) {
     if (members.length >= 3) break;
-    if (availableIds.has(modelId) && !members.some((member) => member.modelId === modelId)) members.push({ modelId, reason: "Added so the council has enough voices." });
+    if (modelId && availableIds.has(modelId) && !heard(modelId)) members.push({ modelId, reason: "Added so the council has enough voices." });
   }
   const criteria = (Array.isArray(raw.criteria) ? raw.criteria : []).flatMap((entry, index) => {
     const label = clip(String((entry as { label?: unknown })?.label ?? "").trim(), 80);
@@ -115,7 +120,8 @@ export function normalizeCouncilPlan(raw: Record<string, unknown>, available: re
     reviewRounds: Number.isInteger(rounds) ? Math.min(COUNCIL_MAX_REVIEW_ROUNDS, Math.max(1, rounds)) : 1,
     agreementTarget: Number.isFinite(target) ? Math.min(1, Math.max(0.5, target)) : 0.67,
     criteria: criteria.length ? criteria : [{ id: "accuracy", label: "Accurate and realistic" }, { id: "usefulness", label: "Useful for the operator" }],
-    searchQueries: webSearch ? strings(raw.searchQueries, Math.min(4, COUNCIL_MAX_SEARCHES), 200).filter((query) => query.length >= 3) : []
+    searchQueries: webSearch ? strings(raw.searchQueries, Math.min(4, COUNCIL_MAX_SEARCHES), 200).filter((query) => query.length >= 3) : [],
+    ...(raw.aboutModels === true ? { aboutModels: true } : {})
   });
 }
 
@@ -129,6 +135,7 @@ export function parseCouncilAnswer(text: string): { text: string; claims: string
   }
   // Broken JSON (quotes inside the text not escaped): take the answer between its key and the claims.
   // The broken claims array cannot be trusted either, so the claims come from the answer itself.
+  // format: source-code
   const loose = /"answer"\s*:\s*"([\s\S]+?)"\s*,\s*"claims"\s*:/.exec(text);
   if (loose?.[1]) {
     const answerText = loose[1].replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim();
@@ -138,20 +145,21 @@ export function parseCouncilAnswer(text: string): { text: string; claims: string
   return plain.length >= 40 && !plain.startsWith("{") ? { text: plain, claims: deriveClaims(plain) } : null;
 }
 
-export function parseCouncilMerge(text: string): { merged: string; positions: CouncilPosition[] } | null {
+export function parseCouncilMerge(text: string, aboutModels = false): { merged: string; positions: CouncilPosition[] } | null {
+  const clean = aboutModels ? (value: string) => value : anonymizeModelText;
   const json = jsonReply(text);
   if (!json || typeof json.merged !== "string" || !Array.isArray(json.positions)) return null;
   const positions = json.positions.flatMap((raw) => {
     const entry = raw as Record<string, unknown>;
-    const title = clip(anonymizeModelText(String(entry.title ?? "").trim()), 160);
-    return title ? [{ title, summary: clip(anonymizeModelText(String(entry.summary ?? "").trim()), 600), support: Math.max(0, Math.round(Number(entry.support) || 0)), id: String(entry.id ?? "") }] : [];
+    const title = clip(clean(String(entry.title ?? "").trim()), 160);
+    return title ? [{ title, summary: clip(clean(String(entry.summary ?? "").trim()), 600), support: Math.max(0, Math.round(Number(entry.support) || 0)), id: String(entry.id ?? "") }] : [];
   }).slice(0, COUNCIL_MAX_POSITIONS);
   if (!positions.length) return null;
   // Keep the coordinator's ids when they are valid and unique (revisions keep them); renumber otherwise.
   const ids = positions.map((position) => position.id);
   const keep = ids.every((id) => /^P[0-9]{1,2}$/.test(id)) && new Set(ids).size === ids.length;
   return {
-    merged: clip(anonymizeModelText(json.merged.trim()), 8_000),
+    merged: clip(clean(json.merged.trim()), 8_000),
     positions: positions.map((position, index) => ({ ...position, id: keep ? position.id : `P${index + 1}` }))
   };
 }
@@ -191,8 +199,8 @@ export function parseCouncilClipboardPlan(text: string): CouncilClipboardPlanDra
   const steps = (Array.isArray(json?.steps) ? json.steps : []).flatMap((raw) => {
     const entry = (raw ?? {}) as Record<string, unknown>;
     const stepTitle = clip(String(entry.title ?? "").trim(), 120);
-    return stepTitle ? [{ title: stepTitle, instructions: clip(String(entry.instructions ?? "").trim(), 1_500), completionCriteria: strings(entry.completionCriteria, 5, 300) }] : [];
-  }).slice(0, 12);
+    return stepTitle ? [{ title: stepTitle, instructions: clip(String(entry.instructions ?? "").trim(), 1_500), completionCriteria: strings(entry.completionCriteria, 30, 300) }] : [];
+  });
   if (!title || !steps.length) return null;
   const reasoning = String(json?.minimumReasoning ?? "").toLowerCase();
   return { title, summary: clip(String(json?.summary ?? "").trim(), 1_000), minimumModel: clip(String(json?.minimumModel ?? "").trim(), 80),
@@ -389,7 +397,7 @@ export function createCouncilService(deps: CouncilServiceDeps) {
       previous: previous ? { merged: previous.merged, positions: previous.positions, ranking: previous.ranking, reviews: previous.reviews } : null });
     await w.update((current) => current, previous ? `The coordinator revises the merged answer (round ${previous.round + 1}).` : "The coordinator merges the answers without names.");
     let merged: ReturnType<typeof parseCouncilMerge> = null;
-    for (let attempt = 0; attempt < 2 && !merged; attempt += 1) merged = parseCouncilMerge(await deps.callModel({ runId: w.current.id, modelId: run.coordinatorModelId, prompt, role: "coordinator", signal }));
+    for (let attempt = 0; attempt < 2 && !merged; attempt += 1) merged = parseCouncilMerge(await deps.callModel({ runId: w.current.id, modelId: run.coordinatorModelId, prompt, role: "coordinator", signal }), run.plan!.aboutModels);
     if (!merged) throw new Error("The coordinator did not return a usable merge.");
     const round: CouncilRound = { round: (previous?.round ?? 0) + 1, merged: merged.merged, positions: merged.positions, reviews: [], ranking: [] };
     await w.update((current) => ({ ...current, stage: "REVIEW", rounds: [...current.rounds, round] }), `Merged into ${round.positions.length} positions.`);
@@ -408,21 +416,33 @@ export function createCouncilService(deps: CouncilServiceDeps) {
     }), `Every model reviews and scores the merged answer (round ${round.round}).`);
     const prompt = buildReviewPrompt({ question: run.question, plan: run.plan!, evidence: run.evidence, merged: round.merged, positions: round.positions });
     const pending = w.current.rounds.at(-1)!.reviews.filter((entry) => entry.status !== "DONE");
+    // Only free models (OpenCode, OpenRouter) are left behind: Gemini and GPT often need 1-3 minutes and their vote is worth the wait.
+    const free = new Set(models.filter((model) => model.providerId === "opencode" || model.providerId === "openrouter").map((model) => model.id));
+    const enough = new AbortController();
+    let waited = false;
+    const stopWaiting = () => {
+      const reviews = w.current.rounds.at(-1)!.reviews;
+      if (waited && reviews.filter((entry) => entry.status === "DONE").length * 2 > reviews.length
+        && reviews.every((entry) => entry.status !== "PENDING" || free.has(entry.modelId))) enough.abort();
+    };
+    const timer = setTimeout(() => { waited = true; stopWaiting(); }, FREE_REVIEW_WAIT_MS);
+    const callSignal = AbortSignal.any([signal, enough.signal]);
     await Promise.all(pending.map(async ({ modelId }) => {
       let result: CouncilReview;
       try {
         let parsed: ReturnType<typeof parseCouncilReview> = null;
-        for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) parsed = parseCouncilReview(await deps.callModel({ runId: w.current.id, modelId, prompt, role: "member", signal }), round.positions);
+        for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) parsed = parseCouncilReview(await deps.callModel({ runId: w.current.id, modelId, prompt, role: "member", signal: callSignal }), round.positions);
         result = parsed ? { modelId, status: "DONE", ...parsed, error: null } : { modelId, status: "FAILED", scores: [], corrections: [], missing: [], error: "No usable review." };
       } catch (error) {
         if (signal.aborted) return;
-        result = { modelId, status: "FAILED", scores: [], corrections: [], missing: [], error: errorText(error) };
+        result = { modelId, status: "FAILED", scores: [], corrections: [], missing: [], error: enough.signal.aborted ? "Too slow; the other members had scored." : errorText(error) };
       }
       await w.update((current) => ({
         ...current,
         rounds: current.rounds.map((item) => item.round !== round.round ? item : { ...item, reviews: item.reviews.map((entry) => entry.modelId === modelId ? result : entry) })
       }), result.status === "DONE" ? `${displayName(models, modelId)} reviewed.` : `${displayName(models, modelId)} could not review: ${result.error}`);
-    }));
+      stopWaiting();
+    })).finally(() => clearTimeout(timer));
     throwIfAborted(signal);
     const reviews = w.current.rounds.at(-1)!.reviews;
     if (!reviews.some((entry) => entry.status === "DONE")) throw new Error("No model returned a usable review.");
@@ -436,7 +456,7 @@ export function createCouncilService(deps: CouncilServiceDeps) {
     await w.update((current) => ({ ...current, stage: "FINAL" }), "The coordinator writes the final answer.");
     const prompt = buildFinalPrompt({ question: run.question, plan: run.plan!, evidence: run.evidence, merged: round.merged, positions: round.positions,
       ranking: round.ranking, reviews: round.reviews, top: COUNCIL_TOP });
-    const text = anonymizeModelText((await deps.callModel({ runId: w.current.id, modelId: run.coordinatorModelId, prompt, role: "coordinator", signal })).trim());
+    const text = (await deps.callModel({ runId: w.current.id, modelId: run.coordinatorModelId, prompt, role: "coordinator", signal })).trim();
     if (text.length < 40) throw new Error("The coordinator returned no final answer.");
     const byId = new Map(round.positions.map((position) => [position.id, position]));
     const top = councilTopEntries(round.ranking, COUNCIL_TOP).map((entry) => ({
@@ -450,7 +470,7 @@ export function createCouncilService(deps: CouncilServiceDeps) {
   async function writeClipboardPlan(w: Writer, signal: AbortSignal): Promise<void> {
     const run = w.current;
     try {
-      const prompt = buildClipboardPlanPrompt({ question: run.question, personalContext: run.plan?.personalContext ?? "", final: run.final?.text ?? "" });
+      const prompt = buildClipboardPlanPrompt({ question: run.question, personalContext: run.plan?.personalContext ?? "", final: run.final?.text ?? "", aboutModels: run.plan?.aboutModels });
       let parsed: CouncilClipboardPlanDraft | null = null;
       for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) parsed = parseCouncilClipboardPlan(await deps.callModel({ runId: w.current.id, modelId: run.coordinatorModelId, prompt, role: "coordinator", signal }));
       if (!parsed) throw new Error("The coordinator did not return a usable plan.");
@@ -496,14 +516,14 @@ export function createCouncilService(deps: CouncilServiceDeps) {
   return {
     async models() {
       const models = await catalog();
-      return { models, coordinatorDefault: deps.coordinatorDefault, webSearch: deps.webSearchAvailable };
+      return { models, coordinatorDefault: defaultCoordinator(models), webSearch: deps.webSearchAvailable };
     },
 
     async create(owner: string, input: CreateCouncilRunInput): Promise<CouncilRun> {
       const models = await catalog();
-      const available = (id: string | undefined) => (id && models.some((model) => model.id === id && model.available) ? id : null);
-      const coordinator = available(input.coordinatorModelId) ?? available(deps.coordinatorDefault)
-        ?? available("codex/gpt-6-astra") ?? models.find((model) => model.available && model.id.startsWith("codex/"))?.id ?? null;
+      const asked = input.coordinatorModelId;
+      if (asked && !models.some((model) => model.id === asked && model.available)) throw new SpaceConflictError(`Not available on this instance: ${asked}.`);
+      const coordinator = asked ?? defaultCoordinator(models);
       if (!coordinator) throw new SpaceConflictError("No Council model is available on this instance.");
       const at = now();
       const run: CouncilRun = {
@@ -511,13 +531,7 @@ export function createCouncilService(deps: CouncilServiceDeps) {
         plan: null, estimate: null, qa: [], changeRequests: [], evidence: [], answers: [], rounds: [], final: null,
         events: [{ at, text: clip(`${displayName(models, coordinator)} coordinates and prepares a plan.`, 300) }], error: null, createdAt: at, updatedAt: at
       };
-      let created: CouncilRun;
-      try {
-        created = await deps.repository.create(run);
-      } catch (error) {
-        if (error instanceof CouncilActiveRunError) throw new SpaceConflictError(error.message);
-        throw error;
-      }
+      const created = await deps.repository.create(run);
       launch(created, plan);
       return created;
     },
@@ -566,15 +580,11 @@ export function createCouncilService(deps: CouncilServiceDeps) {
         if (unavailable.length) throw new SpaceConflictError(`Not available on this instance: ${unavailable.join(", ")}.`);
         members = [...new Set(edits.members)].map((modelId) => current.members.find((member) => member.modelId === modelId) ?? { modelId, reason: "Added by you." });
       }
+      const repeated = members.find((member, index) => members.findIndex((other) => councilModelVoice(other.modelId) === councilModelVoice(member.modelId)) < index);
+      if (repeated) throw new SpaceConflictError(`The same model is in the council twice: ${repeated.modelId}. Remove one.`);
       const approved = councilPlanSchema.parse({ ...current, members, personalContext: edits.personalContext ?? current.personalContext, reviewRounds: edits.reviewRounds ?? current.reviewRounds });
-      let saved: CouncilRun;
-      try {
-        saved = await save({ ...run, status: "RUNNING", stage: "RESEARCH", plan: approved, estimate: estimateCouncil(approved), error: null,
-          events: [...run.events, { at: now(), text: "You approved the plan." }], updatedAt: now() });
-      } catch (error) {
-        if (error instanceof CouncilActiveRunError) throw new SpaceConflictError(error.message);
-        throw error;
-      }
+      const saved = await save({ ...run, status: "RUNNING", stage: "RESEARCH", plan: approved, estimate: estimateCouncil(approved), error: null,
+        events: [...run.events, { at: now(), text: "You approved the plan." }], updatedAt: now() });
       launch(saved, (w, signal) => execute(w, signal));
       return saved;
     },
@@ -607,14 +617,8 @@ export function createCouncilService(deps: CouncilServiceDeps) {
       assertStatus(run, ["INTERRUPTED", "FAILED"], "resume");
       if (running.has(id)) throw new SpaceConflictError("This Council run is already working.");
       const planning = run.plan === null || run.stage === "PLAN";
-      let saved: CouncilRun;
-      try {
-        saved = await save({ ...run, status: planning ? "PLANNING" : "RUNNING", error: null,
-          events: [...run.events, { at: now(), text: "Resumed where it stopped." }], updatedAt: now() });
-      } catch (error) {
-        if (error instanceof CouncilActiveRunError) throw new SpaceConflictError(error.message);
-        throw error;
-      }
+      const saved = await save({ ...run, status: planning ? "PLANNING" : "RUNNING", error: null,
+        events: [...run.events, { at: now(), text: "Resumed where it stopped." }], updatedAt: now() });
       launch(saved, planning ? plan : (w, signal) => execute(w, signal));
       return saved;
     },
@@ -624,14 +628,8 @@ export function createCouncilService(deps: CouncilServiceDeps) {
       assertStatus(run, ["COMPLETED"], "run another review round");
       if (run.rounds.length >= COUNCIL_MAX_TOTAL_ROUNDS) throw new SpaceConflictError(`A council run stops at ${COUNCIL_MAX_TOTAL_ROUNDS} review rounds.`);
       if (running.has(id)) throw new SpaceConflictError("This Council run is already working.");
-      let saved: CouncilRun;
-      try {
-        saved = await save({ ...run, status: "RUNNING", stage: "MERGE", error: null,
-          events: [...run.events, { at: now(), text: "You asked for another review round." }], updatedAt: now() });
-      } catch (error) {
-        if (error instanceof CouncilActiveRunError) throw new SpaceConflictError(error.message);
-        throw error;
-      }
+      const saved = await save({ ...run, status: "RUNNING", stage: "MERGE", error: null,
+        events: [...run.events, { at: now(), text: "You asked for another review round." }], updatedAt: now() });
       launch(saved, (w, signal) => execute(w, signal, true));
       return saved;
     },

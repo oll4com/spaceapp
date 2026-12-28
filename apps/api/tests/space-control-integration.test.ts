@@ -13,6 +13,7 @@ const panes: Record<string, { id: string; roomId: string; mode: string; terminal
   "pane:shell": { id: "pane:shell", roomId: "room:one", mode: "TERMINAL" },
   "pane:away": { id: "pane:away", roomId: "room:two", mode: "BROWSER" },
   "pane:closed": { id: "pane:closed", roomId: "room:one", mode: "BROWSER", title: "CLI Browser", isClosed: true },
+  "pane:tab": { id: "pane:tab", roomId: "room:one", mode: "TERMINAL", engineerCopilotMetadata: { role: "WORKER", projectId: "engproj:abcdef12" } },
   "pane:security": { id: "pane:security", roomId: "room:one", mode: "SECURITY_COPILOT" }
 };
 
@@ -100,6 +101,12 @@ describe("Space Control integration", () => {
     }
   });
 
+  it("23/12: never drives a CLI tab of the Engineer Copilot, and names the way to its project", async () => {
+    const { run, controlInvoke } = fixture();
+    await expect(run({ operation: "panes.move", id: "pane:tab", input: { targetRoomId: "room:two" } })).rejects.toThrow("space_copilot_answer with engproj:abcdef12");
+    expect(controlInvoke).not.toHaveBeenCalled();
+  });
+
   it("names the room a pane from another room is in (9/12 REVIEW, panes.move 'Pane is outside this room.')", async () => {
     const { run, controlInvoke } = fixture();
     await expect(run({ operation: "panes.move", id: "pane:away", input: { targetRoomId: "room:one" } })).rejects.toThrow("Pane is outside this room: it is in room:two; send room room:two with this action.");
@@ -125,6 +132,14 @@ describe("Space Control integration", () => {
     const { run, controlInvoke } = fixture();
     await run({ operation: "browser.navigate", id: "browser", input: { url: "https://example.com" } });
     expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "POST", expect.stringContaining("pane%3Abrowser"), { url: "https://example.com" });
+  });
+
+  it("takes a bare task id as the task (17/12: tasks.get id SqPeWsxcaERf 'Task item was not found', task:SqPeWsxcaERf exists)", async () => {
+    const { run, controlInvoke } = fixture();
+    await run({ operation: "tasks.get", id: "SqPeWsxcaERf" });
+    expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "GET", "/api/task-items/task%3ASqPeWsxcaERf", undefined);
+    await run({ operation: "tasks.update", input: { id: "task:x", title: "t" } });
+    expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "PATCH", "/api/task-items/task%3Ax", { title: "t" });
   });
 
   it("maps protected ops to their tools and refuses Asteroids actions it cannot do", async () => {

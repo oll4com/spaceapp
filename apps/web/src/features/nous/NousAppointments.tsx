@@ -10,10 +10,11 @@ import {
 import { APPOINTMENT_FORMAT_LABELS, AppointmentBadges } from "../appointments/AppointmentBadges.js";
 import { DockSearch, useDockConfirm } from "../dock-kit/DockKit.js";
 import { dayLabel, monthDays, shiftDay, shiftMonth, weekDays } from "../task-dock/calendar-days.js";
-import { CalendarDays, ChevronLeft, ChevronRight, Columns3, ExternalLink, List, Timer, type LucideIcon } from "../ui-theme/app-icons.js";
+import { CalendarDays, ChevronLeft, ChevronRight, Columns3, ExternalLink, List, Send, Timer, type LucideIcon } from "../ui-theme/app-icons.js";
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { useNousUiState } from "./nous-ui-state.js";
+import { requestNousCompose } from "./nous-done-events.js";
 
 /**
  * The fullscreen Nous view's Appointments card (operator 2/11 15:22 BKK), at the top of the right column above Live: every upcoming one with
@@ -34,7 +35,7 @@ const WEEK_CHIPS = 4;
 // -1 back, 1 on, 0 when the move is short or mostly vertical (the page and the list below keep their vertical scroll).
 const horizontalStep = (dx: number, dy: number) => (Math.abs(dx) >= 50 && Math.abs(dx) > 2 * Math.abs(dy) ? Math.sign(dx) : 0);
 const kindStyle = (kind: Appointment["kind"]) => ({ "--appt-kind": APPOINTMENT_KIND_COLORS[kind] }) as CSSProperties;
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ς/g, "σ");
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ς", "σ");
 
 /** Keyword search (operator 7/11 11:57 BKK, nous_msg:a36ca9d47a2f4a349f5fc378): every word, case- and accent-free, somewhere in the title, the
  * place or link, the notes (company, contacts, links), the source, or the kind and format names in English or the interface language. */
@@ -130,12 +131,15 @@ export function NousAppointments() {
           </Fragment>
         ))}
       </dl>
-      {item.status === "UPCOMING" ? (
-        <div className="nous-appointments-actions">
+      <div className="nous-appointments-actions">
+        {item.status === "UPCOMING" ? <>
           <button type="button" disabled={busy} onClick={() => void mark(item, "DONE")} aria-label={t("Mark {title} completed", { title: item.title })}>{t("Completed")}</button>
           <button type="button" disabled={busy} onClick={() => void mark(item, "CANCELLED")} aria-label={t("Cancel {title}", { title: item.title })}>{t("Cancel")}</button>
-        </div>
-      ) : null}
+        </> : null}
+        {/* Operator 14/12: the id goes to Nous's field and the operator writes the rest before sending. */}
+        <button type="button" className="nous-appointments-ask" onClick={() => requestNousCompose(`${t("About appointment")} ${item.id} «${item.title}»: `)}
+          aria-label={t("Send {title} to Nous", { title: item.title })}><Send aria-hidden="true" />{t("Send to Nous")}</button>
+      </div>
       {item.status !== "CANCELLED" ? <AppointmentFollowUp key={item.id} item={item} hours={hours} settings={settings}
         onChanged={() => Promise.all([upcoming.reload(), view === "list" ? null : every.reload()])}
         onRecontact={(created, message) => { const day = appointmentDay(created.startsAt, zone); setCursor(day); setSelected(day); setOpenId(created.id); setNotice(message); }} /> : null}

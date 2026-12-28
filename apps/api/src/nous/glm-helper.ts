@@ -18,12 +18,22 @@ export const glmPane = (pane: { modelId?: string | null }): boolean => /(?:^|[/:
 
 /** space_open_panes: whether its OpenCode panes open on GLM (an OpenCode type asked and the grant serves). */
 export async function glmOpening(types: string[], rooms: () => Promise<Rooms> | undefined): Promise<boolean> {
-  return types.some((type) => /^open ?code$/i.test(type.trim())) && glmGrantOpen(await Promise.resolve().then(rooms).catch(() => undefined) ?? []);
+  return types.some((type) => ["opencode", "open code"].includes(type.trim().toLowerCase())) && glmGrantOpen(await Promise.resolve().then(rooms).catch(() => undefined) ?? []);
 }
 
-/** A new OpenCode pane starts on big-pickle: each one opened gets the GLM model (held until its CLI starts; freeZenGuard holds work until then). */
-export async function withGlmModel<T extends { ok: boolean; result: string }>(glm: boolean, outcome: T, setModel: (pane: string) => Promise<{ result: string }>): Promise<T> {
-  if (!glm || !outcome.ok) return outcome;
+/** space_open_panes: the model its new panes get: an OpenCode open takes the caller's modelId (freeZenOpenRefusal checks it), else GLM while the grant serves. */
+export async function openPaneModel(types: string[], modelId: string | undefined, rooms: () => Promise<Rooms> | undefined): Promise<{ glm: boolean; model: string | null }> {
+  const glm = !modelId && await glmOpening(types, rooms), openCode = types.some((type) => ["opencode", "open code"].includes(type.trim().toLowerCase()));
+  return { glm, model: openCode ? modelId ?? (glm ? GLM_HELPER_MODEL : null) : null };
+}
+
+/** The paid Space Gateway models a new OpenCode pane may open on (operator 15/12): Azure, Bedrock and Z.ai. */
+// format: id-prefix
+export const PAID_OPEN_MODEL = /^space-gateway-(?:azure|bedrock|zai)\/[\w.:-]+$/;
+
+/** A new OpenCode pane starts on big-pickle: each one opened gets `model` (GLM or the caller's paid modelId), held until its CLI starts; freeZenGuard holds work until then. */
+export async function withPaneModel<T extends { ok: boolean; result: string }>(model: string | null, outcome: T, setModel: (pane: string) => Promise<{ result: string }>): Promise<T> {
+  if (!model || !outcome.ok) return outcome;
   const set = await Promise.all([...new Set(outcome.result.match(/pane:[\w-]+/g) ?? [])].map(async (pane) => `${pane}: ${(await setModel(pane)).result}`));
-  return { ...outcome, result: `${outcome.result}\nGLM helper model ${GLM_HELPER_MODEL} (non-code work only):\n${set.join("\n")}` };
+  return { ...outcome, result: `${outcome.result}\n${model === GLM_HELPER_MODEL ? `GLM helper model ${model} (non-code work only)` : `Model ${model}`}:\n${set.join("\n")}` };
 }

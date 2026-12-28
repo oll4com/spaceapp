@@ -65,7 +65,7 @@ describe("E: an approved PANE_TEXT for a pane without an AI CLI", () => {
       inspectPane, answerCli: async () => undefined, held: null, executeAction: async () => "", warn: () => undefined });
     const held = await delivery.heldCheck(owner, decision.id, shell.id);
     expect(held).toMatchObject({ ok: false, dropped: true, result: expect.stringContaining("needs a pane with a CLI") });
-    expect(setDecisionOutcome).toHaveBeenCalledWith(owner, decision.id, expect.stringMatching(/^Failed: Emma has no AI CLI/));
+    expect(setDecisionOutcome).toHaveBeenCalledWith(owner, decision.id, expect.stringMatching(/^Failed: Emma has no AI CLI/), "FAILED");
     expect(inspectPane).not.toHaveBeenCalled();
   });
 });

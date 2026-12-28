@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowLeft, X } from "../ui-theme/app-icons.js";
-import type { MemoryGraphNodeDetail } from "@space/contracts";
+import { memoryEntryText, type MemoryGraphNodeDetail } from "@space/contracts";
 
 export function MemoryNodeDetail({ detail, loading, onClose, onSelectNode, backLabel }: {
   detail: MemoryGraphNodeDetail | null;
@@ -32,7 +32,7 @@ export function MemoryNodeDetail({ detail, loading, onClose, onSelectNode, backL
       {record ? <>
         <div className="memory-atlas-record-meta"><time dateTime={record.createdAt}>{new Date(record.createdAt).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" })}</time><span>{record.scope.toLowerCase()}</span></div>
         {!!record.tags?.length && <ul className="memory-tag-list" aria-label="Tags">{record.tags.map(tag => <li key={tag}>#{tag}</li>)}</ul>}
-        <div className="memory-atlas-prose"><ReactMarkdown remarkPlugins={[remarkGfm]}>{record.body}</ReactMarkdown></div>
+        <div className="memory-atlas-prose"><ReactMarkdown remarkPlugins={[remarkGfm]}>{memoryEntryText(record.body).text}</ReactMarkdown></div>
         {!!record.topics?.length && <section className="memory-detail-section"><h4>Discovered topics</h4><ul className="memory-tag-list">{record.topics.filter(topic => topic.origin === "DERIVED_TFIDF").map(topic => <li key={topic.label} title={`${Math.round(topic.confidence * 100)}% confidence`}>{topic.label}</li>)}</ul></section>}
       </> : <p>{detail.node.type === "SOURCE" ? "A canonical file. Its connections show referenced files and the memories it contains." : "Explore the memories connected to this theme."}</p>}
       {detail.node.type === "SOURCE" && detail.node.sourcePath ? <p className="memory-atlas-source">{detail.node.sourcePath}</p> : null}

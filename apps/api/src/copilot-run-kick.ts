@@ -1,4 +1,5 @@
 import type { Pane, Room } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { atEmptyPrompt } from "./room-agent-autopilot.js";
 import { noteModelState } from "./model-unavailable.js";
 import type { RoomPaneObservation } from "./room-pane-control.js";
@@ -23,7 +24,7 @@ export const COPILOT_KICK_WAIT_NOTICE_MS = 30 * 60_000;
  */
 export const COPILOT_RUN_END_DELAY_MS = 10 * 60_000;
 /** Why a wanted kick or start was not typed into the pane. */
-export type CopilotKickWait = "NO_CLI" | "MODEL_UNAVAILABLE" | "WAITS_ON_OPERATOR" | "CLI_BUSY";
+export type CopilotKickWait = "NO_CLI" | "MODEL_UNAVAILABLE" | "WAITS_ON_OPERATOR" | "CLI_BUSY" | "PROMPT_NOT_READY";
 
 export type CopilotRunEnd = "PANE_CLOSED" | "NOTHING_LEFT";
 
@@ -36,7 +37,8 @@ export const copilotKickWaitReason = (reason: CopilotKickWait): string => ({
   NO_CLI: "its terminal has no running CLI",
   MODEL_UNAVAILABLE: "its model is unavailable or at a usage limit",
   WAITS_ON_OPERATOR: "it waits on you for a side task",
-  CLI_BUSY: "its CLI is busy with other work"
+  CLI_BUSY: "its CLI is busy with other work",
+  PROMPT_NOT_READY: "its CLI is idle but its prompt is not empty or not readable"
 })[reason];
 
 /**
@@ -99,8 +101,12 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
     try {
       for (const room of await deps.store.listRooms()) {
         if (!room.ownerUserId) continue;
+        let panes: Pane[];
         // Closed panes too: nobody works on their run, and without an end it reads RUNNING for good.
-        for (const pane of (await deps.store.listPanes(room.id, true)).filter((candidate) => candidate.mode === deps.mode)) {
+        try { panes = await deps.store.listPanes(room.id, true); }
+        // A temporary room may be deleted between the two reads.
+        catch (error) { if (error instanceof SpaceNotFoundError) continue; throw error; }
+        for (const pane of panes.filter((candidate) => candidate.mode === deps.mode)) {
           try {
             if (pane.isClosed) {
               const { run } = await deps.runView(room.ownerUserId, pane);
@@ -148,7 +154,9 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
             // R11-5: an unavailable model holds the kick, and Nous hears it once per outage.
             const unavailable = noteModelState(room.ownerUserId, pane, observed.screenText ?? observed.text) || observed.usageLimited;
             if (unavailable || !atEmptyPrompt(observed)) {
-              await wait(room.ownerUserId, pane, unavailable ? "MODEL_UNAVAILABLE" : !observed.sessionId || observed.state === "EXITED" || observed.state === "ERROR" ? "NO_CLI" : "CLI_BUSY");
+              // Report audit 20/12 (flrun:5867U6Qst9jr): an IDLE CLI whose prompt held text or could not be read was reported "busy" for 5 hours.
+              await wait(room.ownerUserId, pane, unavailable ? "MODEL_UNAVAILABLE" : !observed.sessionId || observed.state === "EXITED" || observed.state === "ERROR" ? "NO_CLI"
+                : observed.state === "IDLE" ? "PROMPT_NOT_READY" : "CLI_BUSY");
               continue;
             }
             // Report audit 10/12 (jobrun:P4WdU6I3-Yx4 read RUNNING 14:30-17:12Z, no reason): every kick's turn met Space Gateway's 'no_accounts'.

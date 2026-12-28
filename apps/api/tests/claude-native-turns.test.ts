@@ -121,6 +121,17 @@ it("keeps a turn Space Gateway's pace cap refused out of COMPLETED, with the pac
 });
 
 // Managed plans read each stage's end and final answer here (plan clipboard:t_7CKCjc3C7r).
+it("returns every turn's answer until they pass a million characters together, the newest always (23/12: only the newest 8)", () => {
+  const turn = (index: number, size: number) => {
+    const at = (second: number) => `2026-10-21T01:${String(index).padStart(2, "0")}:0${second}.000Z`;
+    return [prompt(at(0), `turn ${index}`), line({ type: "assistant", timestamp: at(1), message: { id: `m${index}`, model: "claude-haiku-4-5", content: [{ type: "text", text: "x".repeat(size) }] } }), turnDuration(at(2), 2_000)];
+  };
+  const answers = (...sizes: number[]) => claudeTaskTimeline(sizes.flatMap((size, index) => turn(index, size)), false, observedAt).turnResults!.map((result) => result.answer?.length);
+  expect(answers(...Array.from({ length: 20 }, () => 10))).toHaveLength(20);
+  expect(answers(10, 600_000, 400_000)).toEqual([600_000, 400_000]);
+  expect(answers(10, 1_200_000)).toEqual([1_200_000]);
+});
+
 it("returns the newest turns' ends and final answers, and keeps an auto-compacted turn as one turn", () => {
   const said = (timestamp: string, id: string, text: string, extra: Record<string, unknown> = {}) =>
     line({ type: "assistant", timestamp, effort: "low", message: { id, model: "claude-haiku-4-5", content: [{ type: "text", text }] }, ...extra });
@@ -148,6 +159,7 @@ it("returns the newest turns' ends and final answers, and keeps an auto-compacte
   // 31/10 Cleo/Andy: Space Gateway's pool 429 has no quotaLimits; its wait is read from its words.
   const pool = claudeTaskTimeline([...lines, prompt("2026-10-31T07:06:51.000Z", "Mail Copilot run started"),
     said("2026-10-31T07:09:55.579Z", "m4", "API Error: Request rejected (429) · All 5 Claude accounts in Space Gateway reached their usage limit. The first one is back in 2h 5m (at 11:15).", { isApiErrorMessage: true, error: "rate_limit" })], false, observedAt);
+  expect(pool.poolHold).toMatchObject({ taskId: "prompt-2026-10-31T07:06:51.000Z", stoppedAt: "2026-10-31T07:09:55.579Z" });
   expect(pool.rateLimit).toEqual({ at: "2026-10-31T07:09:55.579Z", resetsAt: "2026-10-31T09:14:55.579Z" });
 });
 

@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { run } from '../src/cli.mjs';
+import { run as launch } from '../src/cli.mjs';
 import { initializeInstallation } from '../src/index.mjs';
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 function io() {
   let output = '';
@@ -131,12 +134,35 @@ test('an empty database checkpoint prevents upgrade even when pg_dump exits zero
   assert.ok(f.calls.some(x=>x.args.includes('up'))); // Resume the old version after checkpoint failure.
 });
 
+test('an upgrade checkpoints a database dump over 2 GiB (review 2026-12-24)',async(t)=>{
+  const f=await fixture(t);await initializeInstallation(f.root,{version:'0.1.29'});
+  f.options.execute=async(spec,io)=>{
+    // Sparse: no disk is used; readFile refuses this size.
+    if(spec.args?.includes('pg_dump'))await truncate(io.stdout.path,2**31+10);
+    return 0;
+  };
+  assert.equal(await run(['install','--non-interactive','--answers','{"confirm":true,"open":false}'],f.options),0);
+  assert.notEqual(JSON.parse(await readFile(join(f.root,'config.json'),'utf8')).version,'0.1.29');
+});
+
 test('local image mode never downloads registry images and requires preloaded images at startup',async(t)=>{
   const f=await fixture(t);
   assert.equal(await run(['install','--local-images','--non-interactive','--answers','{"confirm":true,"open":false}'],f.options),0);
   assert.ok(!f.calls.some(x=>x.command==='docker' && x.args.at(-1)==='pull'));
   const up=f.calls.find(x=>x.command==='docker' && x.args.includes('up'));
   assert.deepEqual(up.args.slice(up.args.indexOf('up'),up.args.indexOf('up')+3),['up','--pull','never']);
+});
+
+test('local image mode stops before startup and names each image Docker has not loaded (rc4 Windows 18/12 j)',async(t)=>{
+  const f=await fixture(t);
+  f.options.execute=async(spec,io)=>{ f.calls.push(spec);
+    if(spec.args?.at(-1)==='--images'){io.stdout.write('ghcr.io/oll4com/spaceapp-core:1.3.0\nghcr.io/oll4com/spaceapp-cli:1.3.0\n');return 0;}
+    if(spec.args?.[0]==='image')return spec.args.at(-1).includes('spaceapp-cli')?1:0;
+    return 0; };
+  await run(['install','--local-images','--non-interactive','--answers','{"confirm":true,"open":false}'],f.options);
+  assert.match(f.out.text(),/no local copy of ghcr\.io\/oll4com\/spaceapp-cli:1\.3\.0\. Load each one/);
+  assert.doesNotMatch(f.out.text(),/spaceapp-core:1\.3\.0\. Load/);
+  assert.ok(!f.calls.some(x=>x.command==='docker' && x.args.includes('up')));
 });
 
 test('failed upgrade retains writes made after cutover and preserves its checkpoint without database rollback',async(t)=>{

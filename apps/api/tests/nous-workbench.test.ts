@@ -1,6 +1,7 @@
 // Nous's workbench (operator request 2026-10-21, plan clipboard:GZNzxm7FNwjM): its own folder, Agent Files from it, public pages,
 // web search, network checks, git read only and the Space reads it used to ask panes for. No shell, GET only, public hosts only.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, statSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { createSocket } from "node:dgram";
@@ -9,13 +10,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createTlsServer } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { SPACE_INSTALL_ROOT, type DeployQueueReport, type GatewayAccount, type NousDecision, type Room } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, withHoldCode, type DeployQueueReport, type GatewayAccount, type NousDecision, type Room } from "@space/contracts";
 import { isPublicAddress } from "../src/public-url-fetch.js";
-import { createNousFiles } from "../src/nous/files.js";
+import { createNousFiles, NOUS_FILES_ROOT } from "../src/nous/files.js";
 import { createNousGit } from "../src/nous/git.js";
 import { createNousWeb } from "../src/nous/web.js";
 import { readThroughSharpSearch } from "../src/nous/sharp-search-read.js";
-import { poolSearchFindings } from "../src/council/web-search.js";
+import { createPoolSearch, poolSearchFindings } from "../src/council/web-search.js";
 import { poolBackAt } from "../src/nous/tokens.js";
 import { decisionActionFailed, nousQueueText } from "../src/nous/workbench.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps, type NousToolOutcome } from "../src/nous/tools.js";
@@ -42,7 +43,8 @@ describe("Nous's own folder (space_files_write) and Agent Files (space_agent_fil
     const wrote = await nous.execute("space_files_write", { path: "research/dns.md", text: "# DNS\n" }, ctx);
     expect(wrote).toMatchObject({ ok: true });
     expect(wrote.result).toContain(`${root}/nous/research/dns.md`);
-    expect((await nous.execute("space_files_write", { path: "nous/research/dns.md", text: "again" }, ctx)).result).toContain("exists: replace it");
+    // Φ1.1 9: files.ts codes the answer (FILE_EXISTS), so it is a refusal naming the mode, not a failed call.
+    expect(await nous.execute("space_files_write", { path: "nous/research/dns.md", text: "again" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("exists: replace it") });
     expect((await nous.execute("space_files_write", { path: `${root}/nous/research/dns.md`, text: "MX ok\n", mode: "append" }, ctx)).ok).toBe(true);
     expect(readFileSync(join(ownRoot, "research", "dns.md"), "utf8")).toBe("# DNS\nMX ok\n");
     // 27/11: panes (space group) can edit what Nous writes, e.g. mark a nous/upgrades/queue.md line DONE.
@@ -81,9 +83,9 @@ describe("Nous's own folder (space_files_write) and Agent Files (space_agent_fil
     writeFileSync(join(root, "reports", "big.log"), line.repeat(Math.ceil(9 * 1024 * 1024 / Buffer.byteLength(line))));
     const text = line.repeat(Math.ceil(9 * 1024 * 1024 / Buffer.byteLength(line)));
     const total = text.length;
-    // 50,000-61,500 crosses the first 64 KiB read.
-    expect((await tools().execute("space_files_read", { path: "reports/big.log", offset: 50_000 }, ctx)).result).toContain(`characters 50000-61500 of ${total};`);
-    expect((await tools().execute("space_files_read", { path: "reports/big.log", offset: 50_000 }, ctx)).result).toContain(text.slice(50_000, 61_500));
+    // 50,000-89,000 crosses the first 64 KiB read.
+    expect((await tools().execute("space_files_read", { path: "reports/big.log", offset: 50_000 }, ctx)).result).toContain(`characters 50000-89000 of ${total};`);
+    expect((await tools().execute("space_files_read", { path: "reports/big.log", offset: 50_000 }, ctx)).result).toContain(text.slice(50_000, 89_000));
     const read = await tools().execute("space_files_read", { path: "reports/big.log", offset: total - 13 }, ctx);
     expect(read).toMatchObject({ ok: true });
     expect(read.result).toContain(`characters ${total - 13}-${total} of ${total} (end)`);
@@ -185,7 +187,7 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
       if (request.url === "/page") {
         hits += 1;
         response.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": "sid=supersecret" });
-        response.end(`<html><head><title>Olla &amp; Co</title><script>alert(1)</script></head><body><h1>Hello</h1><p>${"word ".repeat(4_000)}</p><p>Authorization: Bearer abc.def.ghi</p></body></html>`);
+        response.end(`<html><head><title>Olla &amp; Co</title><script>alert(1)</script></head><body><h1>Hello</h1><p>${"word ".repeat(10_000)}</p><p>Authorization: Bearer abc.def.ghi</p></body></html>`);
         return;
       }
       if (request.url === "/slow" || request.url === "/stuck") {
@@ -200,6 +202,11 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
       if (request.url === "/packages") { response.writeHead(200, { "content-type": "application/octet-stream" }); response.end("Package: nginx\nVersion: 1.27\n"); return; }
       if (request.url === "/guarded") { response.writeHead(403, { "content-type": "text/html" }); response.end("<html><body>Just a moment...</body></html>"); return; }
       if (request.url === "/image") { response.writeHead(200, { "content-type": "image/png" }); response.end(Buffer.from([137, 80, 78, 71, 0, 0])); return; }
+      if (request.url === "/readyz") { response.writeHead(200, { "content-type": "application/json" }); response.end('{"ok":true}'); return; }
+      if (request.url === "/version") { response.writeHead(200, { "content-type": "application/json" }); response.end('{"instance":"stable","version":"0.2.5"}'); return; }
+      if (request.url === "/api/desktop/latest") { response.writeHead(200, { "content-type": "application/json" }); response.end('{"version":"0.2.0"}'); return; }
+      if (request.url === "/api/desktop/download/latest.yml") { response.writeHead(200, { "content-type": "application/zip" }); response.end("version: 0.2.0\n"); return; }
+      if (request.url === "/api/desktop/download/SpaceApp-Setup-0.2.0.exe") { response.writeHead(200, { "content-type": "application/vnd.microsoft.portable-executable", "content-length": "173682292", "content-disposition": 'attachment; filename="SpaceApp-Setup-0.2.0.exe"' }); response.end("MZ"); return; }
       response.writeHead(404, { "content-type": "text/plain" });
       response.end("missing");
     });
@@ -332,16 +339,16 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
     const first = await nous.execute("space_web_search", { query: "LinkedIn restricted account appeal form" }, ctx);
     expect(first.ok).toBe(true);
     expect(first.result).toContain("https://www.linkedin.com/help/linkedin/ask/RA");
-    expect(searcher.searchOutLine()).toBe("Web search: the Codex pool is out until 2026-11-11 05:35 UTC; space_web_search runs on the free search (Groq) meanwhile.");
+    expect(searcher.searchOutLine()).toBe("Web search: the Codex pool is out until 2026-11-11 05:35 UTC; space_web_search runs on the fallback search (Groq, Claude, Azure) meanwhile.");
     clock += 3_600_000;
     expect((await nous.execute("space_web_search", { query: "LinkedIn appeal" }, ctx)).ok).toBe(true);
     expect(search).toHaveBeenCalledTimes(1);
     expect(fallbackSearch).toHaveBeenCalledTimes(2);
-    fallbackSearch.mockRejectedValueOnce(new Error("Space Gateway found no route with room: openai/gpt-oss-120b 429."));
+    fallbackSearch.mockRejectedValueOnce(new Error("no search route answered: groq openai/gpt-oss-120b 429, claude claude-haiku-4-5 429, azure gpt-5.4-mini 503"));
     const both = await nous.execute("space_web_search", { query: "LinkedIn appeal" }, ctx);
     expect(both.ok).toBe(false);
     expect(both.result).toContain("out of quota until 2026-11-11 05:35 UTC");
-    expect(both.result).toContain("the free search failed too: Space Gateway found no route with room: openai/gpt-oss-120b 429.");
+    expect(both.result).toContain("the fallback search (Groq, Claude, Azure) failed too: no search route answered: groq openai/gpt-oss-120b 429, claude claude-haiku-4-5 429, azure gpt-5.4-mini 503.");
   });
 
   it("Daily Nous errors 21/11 (×2 at 40 s): a slow search answers with the free search's findings, else a free hold naming a shorter query", async () => {
@@ -363,6 +370,37 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
     expect(slow.result).toBe('The search took longer than 40 s; search again with fewer words (e.g. "examplevc VC fund II"), or read a page you know with space_web_read.');
     expect(await tools({ web: web({ search }) }).execute("space_web_search", { query: "examplevc fund" }, ctx)).toMatchObject({ ok: false, refused: true });
     expect((await tools({ web: web({ search: vi.fn(async () => { throw new Error("HTTP 500"); }) }) }).execute("space_web_search", { query: "examplevc fund" }, ctx)).refused).toBeFalsy();
+  });
+
+  it("Operator 19/12 (web search closed while Groq answered 503): the fallback chain asks the next route that can search, then Azure, and names every route it tried", async () => {
+    const calls: string[] = [];
+    const reply = (status: number, body: unknown) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+    const claude = { content: [{ type: "web_search_tool_result", content: [{ type: "web_search_result", url: "https://nodejs.org/en/blog/release", title: "Releases" }] },
+      { type: "text", text: "Node.js 26.15.1 came out on 17 December.", citations: [{ url: "https://nodejs.org/en/blog/release", title: "Node.js releases" }] }] };
+    let claudeStatus = 200;
+    let azureUp = true;
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      calls.push(path);
+      // The Claude route stays on the Max accounts, never the paid API key.
+      if (path === "/v1/messages") expect(init?.headers).toMatchObject({ "x-space-gateway-route": "CLAUDE_SUBSCRIPTION" });
+      if (path.startsWith("/pools/groq/")) return reply(503, { message: "no_accounts" });
+      if (path === "/v1/messages") return reply(claudeStatus, claudeStatus === 200 ? claude : { message: "rate limited" });
+      return azureUp ? reply(200, `data: ${JSON.stringify({ type: "response.output_item.done", item: { type: "message", content: [{ type: "output_text",
+        text: "26.15.1 is the newest.", annotations: [{ type: "url_citation", url: "https://nodejs.org/en/blog/release/v26.15.1", title: "Node.js 26.15.1", start_index: 0, end_index: 22 }] }] } })}\n`)
+        : reply(503, { message: "no_accounts" });
+    }) as unknown as typeof fetch;
+    const search = createPoolSearch({ fetch: fetchImpl, key: async () => "test-key" });
+    expect(await search("node release", "which version", AbortSignal.timeout(5_000))).toEqual([{ title: "Node.js releases", url: "https://nodejs.org/en/blog/release",
+      finding: "Node.js 26.15.1 came out on 17 December." }]);
+    expect(calls).toEqual(["/pools/groq/v1/chat/completions", "/v1/messages"]);
+    claudeStatus = 429;
+    expect(await search("node release", "which version", AbortSignal.timeout(5_000))).toEqual([{ title: "Node.js 26.15.1", url: "https://nodejs.org/en/blog/release/v26.15.1",
+      finding: "Node.js 26.15.1" }]);
+    expect(calls.slice(2)).toEqual(["/pools/groq/v1/chat/completions", "/v1/messages", "/pools/azure/v1/responses"]);
+    azureUp = false;
+    await expect(search("node release", "which version", AbortSignal.timeout(5_000))).rejects.toThrow(
+      "no search route answered: groq openai/gpt-oss-120b 503, claude claude-haiku-4-5 429, azure gpt-5.4-mini 503");
   });
 
   it("Groq's search answer gives the prompt's JSON findings without its source marks (plan clipboard:VypZ4sl7NR04 step 4)", () => {
@@ -500,6 +538,53 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
       await new Promise<void>((done) => tlsServer.close(() => done()));
     }
   });
+
+  it("checks Space's own unauthenticated endpoints over loopback (space_self_check) and guides split-DNS refusals without loosening SSRF (goal 401b115b)", async () => {
+    const devServer = createHttpServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"instance":"dev","version":"0.2.5"}');
+    });
+    await new Promise<void>((done) => devServer.listen(0, "127.0.0.1", done));
+    const devPort = (devServer.address() as { port: number }).port;
+    try {
+      const splitResolve = async (host: string) => host === "spaceapp.example" ? [{ address: "192.0.2.209", family: 4 }] : resolve(host);
+      const nous = tools({ web: web({ resolve: splitResolve, self: { selfPort: port, stablePort: port, devPort, instance: "stable" } }) });
+
+      expect(await nous.execute("space_self_check", { path: "/readyz" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining('{"ok":true}') });
+      expect(await nous.execute("space_self_check", { path: "http://127.0.0.1:4911/api/desktop/latest" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining('"version":"0.2.0"') });
+      expect(await nous.execute("space_self_check", { path: "/api/desktop/download/latest.yml" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining("version: 0.2.0") });
+      const exe = await nous.execute("space_self_check", { path: "/api/desktop/download/SpaceApp-Setup-0.2.0.exe" }, ctx);
+      expect(exe).toMatchObject({ ok: true, result: expect.stringContaining("content-length: 173682292") });
+      expect(exe.result).not.toContain("MZ");
+      expect(await nous.execute("space_self_check", { path: "http://127.0.0.1:4940/version" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining('"instance":"dev"') });
+
+      expect(await nous.execute("space_self_check", { path: "/api/version" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('path "/version"') });
+      expect(await nous.execute("space_self_check", { path: "/api/artifacts/artifact:IKJ7sBn42pZC/download" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_files_read ({"artifactId":"artifact:IKJ7sBn42pZC"})') });
+      expect(await nous.execute("space_self_check", { path: "/api/rooms" }, ctx)).toMatchObject({ ok: false, refused: true });
+      expect(await nous.execute("space_self_check", { path: "/api/desktop/../rooms" }, ctx)).toMatchObject({ ok: false, refused: true });
+      expect(await nous.execute("space_self_check", { path: "https://example.com/readyz" }, ctx)).toMatchObject({ ok: false, refused: true });
+
+      const selfHosted = tools({ web: web({ self: { selfPort: port, publicDistribution: true } }) });
+      expect(await selfHosted.execute("space_self_check", { path: "/readyz", instance: "dev" }, ctx)).toMatchObject({ ok: false, refused: true });
+
+      // Split-DNS refusals on space_web_read / space_net_check still refuse private IPs (SSRF unchanged) and name the right tool.
+      // A public export rewrites Space's own https origins to http://127.0.0.1 (no split DNS there), so these run only here.
+      if ("http://127.0.0.1:4911".startsWith("https:")) {
+        expect(await nous.execute("space_web_read", { url: "http://127.0.0.1:4911/api/desktop/latest" }, ctx))
+          .toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_self_check ({"path":"/api/desktop/latest"})') });
+        expect(await nous.execute("space_web_read", { url: "http://127.0.0.1:4911/api/artifacts/artifact:IKJ7sBn42pZC/download" }, ctx))
+          .toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_files_read ({"artifactId":"artifact:IKJ7sBn42pZC"})') });
+        expect(await nous.execute("space_net_check", { check: "http", host: "http://127.0.0.1:4911/readyz" }, ctx))
+          .toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_self_check ({"path":"/readyz"})') });
+        expect(await nous.execute("space_net_check", { check: "tcp", host: "spaceapp.example", port }, ctx))
+          .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("split DNS") });
+        expect((await nous.execute("space_net_check", { check: "http", host: "http://private.example/" }, ctx)).result)
+          .not.toContain("space_self_check");
+      }
+    } finally {
+      await new Promise<void>((done) => devServer.close(() => done()));
+    }
+  });
 });
 
 describe("Nous reads git (space_git)", () => {
@@ -592,6 +677,28 @@ describe("Nous reads git (space_git)", () => {
   });
 });
 
+describe("Φ3 (30): space_git reads a failure from git's exit codes", () => {
+  it("names a short id several objects share", async () => {
+    const repo = join(base, "ambiguous");
+    mkdirSync(repo);
+    const g = (args: string[], input?: string) => execFileSync("git", ["-C", repo, "-c", "user.name=Bob", "-c", "user.email=bob@example.com", ...args], { encoding: "utf8", input }).trim();
+    g(["init", "-q", "-b", "main"]);
+    g(["commit", "-q", "--allow-empty", "-m", "First commit"]);
+    const seen = new Map<string, string>();
+    let short = "";
+    for (let index = 0; !short; index += 1) {
+      const text = `text ${index}`;
+      const prefix = createHash("sha1").update(`blob ${text.length}\0${text}`).digest("hex").slice(0, 4);
+      const twin = seen.get(prefix);
+      if (twin) { for (const blob of [twin, text]) g(["hash-object", "-w", "--stdin"], blob); short = prefix; }
+      seen.set(prefix, text);
+    }
+    const nous = tools({ git: createNousGit({ stable: repo, dev: repo, worktrees: join(base, "worktrees") }) });
+    expect(await nous.execute("space_git", { repo: "stable", op: "show", rev: short }, ctx))
+      .toMatchObject({ ok: false, refused: true, result: expect.stringContaining(`${short} names several objects: call again with a longer id`) });
+  });
+});
+
 describe("R51-3: space_git names the repository that has what the other lacks", () => {
   const [stable, dev] = [join(base, "r51-stable"), join(base, "r51-dev")];
   const g = (repo: string, ...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=Bob", "-c", "user.email=bob@example.com", ...args], { encoding: "utf8" }).trim();
@@ -617,6 +724,9 @@ describe("R51-3: space_git names the repository that has what the other lacks", 
     expect((await run({ op: "show", rev: commit })).result).toContain(`${commit} is in dev (`);
     // 3/11 10:51 UTC: "stable..dev" read as main..dev.
     expect((await run({ op: "log", rev: "dev..stable" })).ok).toBe(true);
+    // Φ3 (30): what is missing comes from git's exit codes; a path or a revision that only reads like one of git's errors keeps its own answer.
+    expect(await run({ op: "blame", path: "app.ts", lines: "40,50" })).toMatchObject({ ok: false, result: expect.not.stringContaining("Nearest paths") });
+    expect(await run({ op: "log", rev: "command-line", grep: "unknown revision" })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("No branch, tag or commit command-line") });
     // Nowhere: the error alone.
     expect((await run({ op: "file", path: "missing.ts" })).result).not.toContain("call again with repo");
     // 14/11 (14/11 01:54, 8/11 06:30 blame): no near miss either, so the answer names how to list a folder, and a blame's "no such path" is the same.
@@ -632,6 +742,12 @@ describe("R51-3: space_git names the repository that has what the other lacks", 
     // reveal.ts is only on dev: stable answers where it is, dev answers its text.
     for (const repo of ["space", "main", "Stable", stable, `${stable}/`]) expect(await file(repo), repo).toContain('call again with repo "dev"');
     for (const repo of ["space-dev", "DEV", dev]) expect(await file(repo), repo).toContain("export const shown = true;");
+    // Slice 31 (×31 in 7 days to 17/12): a project folder in the agent workspace names the tools that read it; other folders do not.
+    for (const repo of [`${NOUS_FILES_ROOT}/20261214-nous-yt-default-server`, "~/agent-workspace/active/site"]) {
+      expect(await nous.execute("space_git", { repo, op: "log" }, ctx), repo).toMatchObject({ ok: false,
+        result: expect.stringContaining(`\n${repo} is in the agent workspace, which git is not read in: space_files_list {path: "${repo}"}`) });
+    }
+    expect((await nous.execute("space_git", { repo: "/opt/elsewhere", op: "log" }, ctx)).result).not.toContain("agent workspace");
   });
 });
 
@@ -656,25 +772,30 @@ describe("Nous's Space reads and limits", () => {
   });
 
   it("step log 30/11 (promote put off three times behind dev tickets): the stable queue's line says when a promote may run and that a dev batch never blocks it", () => {
-    const promote = (status: string, since: string) => ({ ...ticket("q-20261130-050547-b56c", status), summary: "Promote dev 1b0c317d7e to stable", statusSince: since });
+    const promote = (status: string, since: string) => ({ ...ticket("q-20261130-050547-b56c", status), branch: "dev", summary: "Promote dev 1b0c317d7e to stable", statusSince: since });
     const dev = { name: "dev", report: report([ticket("q-20261130-062113-0fdb", "VERIFYING")], []) };
     const text = (stable: DeployQueueReport, at: string) => nousQueueText([{ name: "stable", report: stable }, dev], undefined, Date.parse(at));
-    expect(text(report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]), "2026-11-30T06:22:00Z"))
-      .toContain("Promote: may run now (the last went live 05:20 UTC, over an hour ago). A dev batch still verifying or deploying never blocks it");
-    expect(text(report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]), "2026-11-30T06:00:00Z")).toContain("Promote: the next may run from 06:20 UTC (one an hour; the last went live 05:20 UTC).");
+    expect(text(report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]), "2026-11-30T11:22:00Z"))
+      .toContain("Promote: may run now (the last went live 05:20 UTC, over 6 hours ago). A dev batch still verifying or deploying never blocks it");
+    expect(text(report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]), "2026-11-30T06:00:00Z")).toContain("Promote: the next may run from 11:20 UTC (one every 6 hours; the last went live 05:20 UTC).");
     expect(text(report([promote("VERIFYING", "2026-11-30T06:22:10Z")], []), "2026-11-30T06:23:00Z")).toContain("Promote: q-20261130-050547-b56c is in flight (VERIFYING)");
     expect(text({ ...report([], []), paused: { at: "2026-11-30T05:50:00Z", reason: "disk-guard" } } as unknown as DeployQueueReport, "2026-11-30T06:23:00Z")).toContain("Promote: held while this queue is PAUSED.");
+    // Turbo (operator 18/12): within the hour the allowed promote runs now with --urgent.
+    expect(nousQueueText([{ name: "stable", report: report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]) }, dev], undefined, Date.parse("2026-11-30T06:00:00Z"), true))
+      .toContain("Promote: TURBO ON, so an allowed promote runs now with space-queue promote --urgent (no 6-hour gap; the last went live 05:20 UTC).");
+    // A ticket whose summary only mentions a promote is not one: the branch decides.
+    expect(text(report([{ ...ticket("q-20261130-050547-b56c", "VERIFYING"), summary: "Promote dev faster" }], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]), "2026-11-30T11:22:00Z")).toContain("Promote: may run now");
     // An instance with one queue has nothing to promote.
     expect(nousQueueText([{ name: "stable", report: report([], []) }])).not.toContain("Promote:");
   });
 
   it("lists its decisions with their outcome, approved actions that failed first", async () => {
-    const decision = (id: string, status: NousDecision["status"], outcome: string | null, createdAt: string) => ({ id, ownerUserId: owner, category: "DESTRUCTIVE", title: `Decision ${id}`,
-      body: "", options: [], recommendation: null, refs: {}, action: { type: "PANE_TEXT", roomId: "room:y", paneId: "pane:x", text: "go", mode: "PROMPT" }, status, answer: null, outcome,
+    const decision = (id: string, status: NousDecision["status"], outcome: string | null, createdAt: string, outcomeCode: NousDecision["outcomeCode"] = null) => ({ id, ownerUserId: owner, category: "DESTRUCTIVE", title: `Decision ${id}`,
+      body: "", options: [], recommendation: null, refs: {}, action: { type: "PANE_TEXT", roomId: "room:y", paneId: "pane:x", text: "go", mode: "PROMPT" }, status, answer: null, outcome, outcomeCode,
       createdAt, answeredAt: createdAt }) as NousDecision;
     const now = new Date().toISOString();
-    const listed = [decision("nous_decision:ok", "APPROVED", "Sent to Bob in Cleo.", now), decision("nous_decision:bad", "APPROVED", "Failed: That pane is not in one of your rooms.", now),
-      decision("nous_decision:old", "APPROVED", "Failed: x", "2026-09-01T00:00:00.000Z")];
+    const listed = [decision("nous_decision:ok", "APPROVED", "Sent to Bob in Cleo, which had refused before.", now, "OK"), decision("nous_decision:bad", "APPROVED", "Failed: That pane is not in one of your rooms.", now, "FAILED"),
+      decision("nous_decision:old", "APPROVED", "Failed: x", "2026-09-01T00:00:00.000Z", "FAILED")];
     expect(listed.map(decisionActionFailed)).toEqual([false, true, true]);
     const nous = tools({ decisions: async () => listed });
     const result = (await nous.execute("space_nous_decisions", {}, ctx)).result;
@@ -692,7 +813,7 @@ describe("Nous's Space reads and limits", () => {
     expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
     expect(add).toHaveBeenCalledTimes(30);
     const definitions = nousToolDefinitions({ copilots: false }).map((tool) => tool.name);
-    expect(definitions).toEqual(expect.arrayContaining(["space_files_write", "space_agent_files_add", "space_web_read", "space_web_search", "space_net_check", "space_git",
+    expect(definitions).toEqual(expect.arrayContaining(["space_files_write", "space_agent_files_add", "space_web_read", "space_web_search", "space_net_check", "space_self_check", "space_git",
       "space_queue_status", "space_nous_decisions", "space_nous_turn_costs"]));
   });
 });
@@ -843,9 +964,9 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     expect((await nousFor({ files: { read } as never }).execute("space_files_read", {}, ctx)).ok).toBe(false);
     const notify = vi.fn(async () => ({ ok: true, display: "Card", result: "Card" }));
     expect((await nousFor({ paneNotices: { notify } as never }).execute("space_notify_operator", { room: "Cleo", pane: "Andy", title: "Sign in",
-      items: [{ text: `Sign in: ${"x".repeat(251)}` }, { text: "Solve the CAPTCHA" }], checked: ["Vault: no login for this site"] }, ctx)).ok).toBe(true);
+      items: [{ hands: "SIGN_IN", text: `Sign in: ${"x".repeat(251)}` }, { hands: "SIGN_IN", text: "Solve the CAPTCHA" }], checked: ["Vault: no login for this site"] }, ctx)).ok).toBe(true);
     expect((notify.mock.calls[0] as unknown[])[3]).toMatchObject({ items: [{ text: `Sign in: ${"x".repeat(190)}…` }, { text: "Solve the CAPTCHA" }] });
-    const roomTool = vi.fn(async () => ({ ok: false, display: "Could not change Andy's model",
+    const roomTool = vi.fn(async () => ({ ok: false, display: "Could not change Andy's model", holdCode: "DRAFT_PENDING" as const,
       result: JSON.stringify({ status: "FAILED", results: [{ paneId: andy.id, status: "FAILED", detail: "Send or clear the current CLI draft before changing model settings." }] }) }));
     expect((await nousFor({ roomTool: roomTool as never }).execute("space_set_pane_model", { room: "Cleo", pane: "Andy", modelId: "claude-opus-5-5" }, ctx)).result).toContain("space_clear_pane_draft");
   });
@@ -870,14 +991,14 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
   });
 
   it("treats a copilot question that was already closed as done and sends an answer to a pane back at its prompt as its next prompt", async () => {
-    const answerQuestion = vi.fn(async () => { throw new Error("That Job Copilot question is not waiting any more."); });
+    const answerQuestion = vi.fn(async () => { throw withHoldCode(new Error("Closed."), "NOT_WAITING"); });
     const closed = await nousFor({ copilots: { answerQuestion } as never }).execute("space_copilot_answer", { copilot: "JOB", question: "q1", answer: "Yes, remote only." }, ctx);
     expect(closed).toMatchObject({ ok: true, result: expect.stringContaining("not waiting any more") });
     // 7/11 REVIEW item 2: 14 of 15 failures named the question by its words ("BlooMind draft …: A, B or C?"), not its mailq: id.
     const question = (id: string, text: string) => ({ copilot: "MAIL", kind: "QUESTION", id, paneId: null, title: `Needs you: ${text}`, detail: text });
     const items = vi.fn(async () => [question("mailq:bloo", "BlooMind draft (thread 1a1a6dd84e85adcd): A, B or C?"), question("mailq:pp1", "PayPal: which card?"),
       question("mailq:pp2", "PayPal: which account?"), { ...question("jobq:1", "BlooMind draft"), copilot: "JOB" }]);
-    const byId = vi.fn(async (_owner: string, input: { questionId: string }) => { if (!input.questionId.startsWith("mailq:")) throw new Error("The question was not found."); return "Answered."; });
+    const byId = vi.fn(async (_owner: string, input: { questionId: string }) => { if (!input.questionId.startsWith("mailq:")) throw withHoldCode(new Error("The question was not found."), "QUESTION_GONE"); return "Answered."; });
     const words = nousFor({ copilots: { items, answerQuestion: byId } as never });
     expect(await words.execute("space_copilot_answer", { copilot: "MAIL", question: "BlooMind draft (thread 1a1a6dd84e85adcd): A, B or C?", answer: "C" }, ctx))
       .toMatchObject({ ok: true, result: "[mailq:bloo] Answered." });
@@ -910,38 +1031,89 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
       { copilot: "ENGINEER", kind: "NEEDS_DECISION", id: "engproj:4zQ8", paneId: "pane:_Twg", title: "Funnel/launch 5 fixes: run-spaceapp telemetry re-entry, await install_started", detail: "Only the operator releases it." }
     ]);
     const engAnswer = vi.fn(async (_owner: string, input: { questionId: string }) => {
-      if (input.questionId !== "engevt:H7bc") throw new Error(`Question ${input.questionId} was not found.`);
+      if (!["engevt:H7bc", "engevt:Pb0F6r4oWjM5"].includes(input.questionId)) throw withHoldCode(new Error(`Question ${input.questionId} was not found.`), "QUESTION_GONE");
       return "Answered; the copilot continues with it.";
     });
     const eng = nousFor({ copilots: { items: engItems, answerQuestion: engAnswer } as never });
     expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "RELEASE: Qwen 0.29.4-space.1 rebase pins-only hotfix before the promote", answer: "Prepare the hotfix." }, ctx))
       .toMatchObject({ ok: true, result: "[engevt:H7bc] Answered; the copilot continues with it." });
     expect(engAnswer).toHaveBeenLastCalledWith(owner, expect.objectContaining({ questionId: "engevt:H7bc" }));
+    // 21/12: the id with words after it is that question.
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:H7bc Qwen hotfix A/B", answer: "A." }, ctx))
+      .toMatchObject({ ok: true, result: "[engevt:H7bc] Answered; the copilot continues with it." });
+    // A non-question id inside text is refused and never acted on, even under the warm allowance; it beats an open question's title; two named open ids are ambiguous.
+    const releaseProject = vi.fn(async () => "Released");
+    const warmEng = nousFor({ copilots: { items: engItems, answerQuestion: engAnswer, releaseProject } as never, allowances: async () => ({ promote: false, warm: true }) });
+    for (const question of ["engproj:4zQ8 A or B", "engevt:Gone01 about project engproj:4zQ8", "engproj:4zQ8 RELEASE: Qwen 0.29.4-space.1 rebase (commit b1e119c3f9) needs a pins-only --hotfix before the promote"])
+      expect(await warmEng.execute("space_copilot_answer", { copilot: "ENGINEER", question, answer: "B." }, ctx))
+        .toMatchObject({ ok: false, refused: true, display: "Not an open question id", result: expect.stringContaining("engproj:4zQ8") });
+    expect(releaseProject).not.toHaveBeenCalled();
+    const twoOpen = nousFor({ copilots: { items: async () => [...await engItems(), { copilot: "ENGINEER", kind: "QUESTION", id: "engevt:K2xy", paneId: "pane:j91F", title: "Other", detail: "project engproj:OfWJ" }], answerQuestion: engAnswer } as never });
+    expect(await twoOpen.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:H7bc or engevt:K2xy", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, display: "Several questions match" });
+    // The 21/12 input shape; a named id beats another open question's title.
+    const realShape = nousFor({ copilots: { items: async () => [...await engItems(), { copilot: "ENGINEER", kind: "QUESTION", id: "engevt:Pb0F6r4oWjM5", paneId: "pane:j91F", title: "Gemini reviewer id for the panel", detail: "project engproj:OfWJ", projectId: "engproj:OfWJ" }], answerQuestion: engAnswer } as never });
+    expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:Pb0F6r4oWjM5 Gemini reviewer id", answer: "A." }, ctx)).toMatchObject({ ok: true, result: "[engevt:Pb0F6r4oWjM5] Answered; the copilot continues with it." });
+    expect(engAnswer).toHaveBeenLastCalledWith(owner, expect.objectContaining({ questionId: "engevt:Pb0F6r4oWjM5" }));
+    expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:Pb0F6r4oWjM5 RELEASE: Qwen 0.29.4-space.1 rebase (commit b1e119c3f9) needs a pins-only --hotfix before the promote", answer: "A." }, ctx)).toMatchObject({ ok: true, result: "[engevt:Pb0F6r4oWjM5] Answered; the copilot continues with it." });
+    expect(engAnswer).toHaveBeenLastCalledWith(owner, expect.objectContaining({ questionId: "engevt:Pb0F6r4oWjM5" }));
+    // A stale or closed id with words, also one whose words fit another open question, is refused here; pane ids and host:port are plain words; ids stay case-sensitive.
+    const answeredBefore = engAnswer.mock.calls.length;
+    expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:Gone01 Gemini reviewer id for the panel", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "Not an open question id", result: expect.stringContaining("engevt:Gone01 is not an open ENGINEER question") });
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:Gone01 or engevt:Gone02 for pane:j91F", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "Not an open question id", result: expect.stringContaining("engevt:Gone01, engevt:Gone02 are not an open ENGINEER question (closed, stale or another kind of item). Open now: [engevt:H7bc]") });
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:h7bc A", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "Not an open question id", result: expect.stringContaining("engevt:h7bc is not an open") });
+    // An open id beside a closed one is held; ids are nanoids, so a hyphen suffix is another (stale) id.
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:H7bc not engevt:Gone01", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "Not an open question id", result: expect.stringContaining("engevt:Gone01 is not an open") });
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:H7bc-related A", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "Not an open question id", result: expect.stringContaining("engevt:H7bc-related is not an open") });
+    expect(engAnswer.mock.calls.length).toBe(answeredBefore);
+    for (const question of ["engevt:Pb0F6r4oWjM5 for project engproj:OfWJ on pane:j91F", "engevt:Pb0F6r4oWjM5 - localhost:3000", "engevt:Pb0F6r4oWjM5- yes"]) {
+      expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question, answer: "A." }, ctx)).toMatchObject({ ok: true, result: "[engevt:Pb0F6r4oWjM5] Answered; the copilot continues with it." });
+      expect(engAnswer).toHaveBeenLastCalledWith(owner, expect.objectContaining({ questionId: "engevt:Pb0F6r4oWjM5" }));
+    }
+    // 23/12: the open list says what each Engineer question asks, not only its project.
+    expect(await realShape.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Link library: review HOLD, options A/B/C", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "No such question", result: expect.stringContaining("[engevt:Pb0F6r4oWjM5] Gemini reviewer id for the panel (project engproj:OfWJ)") });
+    // A bare closed engevt id is refused here too; an id after another prefix is still read.
+    const bareBefore = engAnswer.mock.calls.length;
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: " engevt:Gone01 ", answer: "A." }, ctx)).toMatchObject({ ok: false, refused: true, display: "Not an open question id" });
+    expect(engAnswer.mock.calls.length).toBe(bareBefore);
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "re:engevt:H7bc yes", answer: "A." }, ctx))
+      .toMatchObject({ ok: true, result: "[engevt:H7bc] Answered; the copilot continues with it." });
+    // An id glued inside another token is no id.
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Xengevt:Gone01 2engevt:H7bc", answer: "A." }, ctx)).toMatchObject({ ok: false, display: "No such question" });
     expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engproj:4zQ8", answer: "Superseded." }, ctx))
       .toMatchObject({ ok: false, refused: true, display: "Not an open question", result: expect.stringContaining("ENGINEER NEEDS_DECISION") });
     expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Funnel/launch 5 fixes: run-spaceapp telemetry re-entry, await install_started", answer: "Superseded." }, ctx))
       .toMatchObject({ ok: false, refused: true, display: "Not an open question", result: expect.stringContaining("[engproj:4zQ8]") });
     expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Create developer apps for X, LinkedIn, Meta", answer: "Do it yourselves." }, ctx))
       .toMatchObject({ ok: false, refused: true, display: "No such question", result: expect.stringContaining("Open now: [engevt:H7bc]") });
-    // 7/12 step log (8 refusals): a worker that reported NEEDS_DECISION gets the answer as its next prompt; a protected-code hold still refuses.
-    const sends: Array<Record<string, unknown>> = [];
-    const sendTool = vi.fn(async (name: string, args: Record<string, unknown>) => { if (name === "send_to_pane") sends.push(args); return { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" }; });
+    // 7/12 step log (8 refusals): an answer to a worker's NEEDS_DECISION goes to its project (23/12: a CLI tab reads it next); a protected-code hold still refuses.
+    const answerProject = vi.fn(async (_owner: string, id: string) => `Your answer is on ${id}.`);
     const held = { copilot: "ENGINEER", kind: "NEEDS_DECISION", id: "engproj:T6Ty", paneId: andy.id, title: "Compare page: publish?", detail: "Prepared + previewed, not published." };
-    const toWorker = nousFor({ roomTool: sendTool as never, copilots: { items: vi.fn(async () => [held]), answerQuestion: engAnswer } as never });
+    const toWorker = nousFor({ copilots: { items: vi.fn(async () => [held]), answerQuestion: engAnswer, answerProject } as never });
     expect(await toWorker.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engproj:T6Ty", answer: "Approved (decision 0f0425ee): it is live, mark the project done." }, ctx))
-      .toMatchObject({ ok: true, result: expect.stringContaining("went to its worker Andy as its next prompt") });
-    expect(sends).toEqual([expect.objectContaining({ panes: [andy.id], text: "Nous answers your NEEDS_DECISION on engproj:T6Ty: Approved (decision 0f0425ee): it is live, mark the project done." })]);
-    const protectedHold = nousFor({ roomTool: sendTool as never, copilots: { items: vi.fn(async () => [{ ...held, detail: "Area x touches User-Protected Code (Warm)" }]), answerQuestion: engAnswer } as never });
+      .toMatchObject({ ok: true, result: "Your answer is on engproj:T6Ty." });
+    expect(answerProject).toHaveBeenLastCalledWith(owner, "engproj:T6Ty", "Approved (decision 0f0425ee): it is live, mark the project done.");
+    const protectedHold = nousFor({ copilots: { items: vi.fn(async () => [{ ...held, detail: "Area x touches User-Protected Code (Warm)" }]), answerQuestion: engAnswer, answerProject: async () => null } as never });
     expect(await protectedHold.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engproj:T6Ty", answer: "Go." }, ctx)).toMatchObject({ ok: false, display: "Not an open question" });
-    expect(sends).toHaveLength(1);
     const engEmpty = nousFor({ copilots: { items: vi.fn(async () => []), answerQuestion: engAnswer } as never });
     expect(await engEmpty.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Create developer apps for X, LinkedIn, Meta", answer: "Do it yourselves." }, ctx))
       .toMatchObject({ ok: true, display: "Nothing open, already handled" });
+    // With nothing open, an engevt id with words is refused here, never sent on with them.
+    const emptyCalls = engAnswer.mock.calls.length;
+    expect(await engEmpty.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engevt:Gone01 Gemini reviewer id", answer: "A." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "Not an open question id", result: expect.stringContaining("engevt:Gone01 is not an open ENGINEER question") });
+    expect(engAnswer.mock.calls.length).toBe(emptyCalls);
     const calls: Array<[string, Record<string, unknown>]> = [];
     const roomTool = vi.fn(async (name: string, args: Record<string, unknown>) => {
       calls.push([name, args]);
       return name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
-        result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead." }
+        result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead.", holdCode: "PANE_NOT_READY" as const, paneState: "IDLE" }
         : { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" };
     });
     const answered = await nousFor({ roomTool: roomTool as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database for this step" }, ctx);
@@ -961,7 +1133,7 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     const running = vi.fn(async (name: string, args: Record<string, unknown>) => {
       calls.push([name, args]);
       return name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
-        result: "Andy is not waiting for an answer (state RUNNING). Its turn is still running: send the answer with send_to_pane (after its turn)." }
+        result: "Andy is not waiting for an answer (state RUNNING). Its turn is still running: send the answer with send_to_pane (after its turn).", holdCode: "PANE_NOT_READY" as const, paneState: "RUNNING" }
         : { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" };
     });
     expect(await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx)).toMatchObject({ ok: true });
@@ -971,16 +1143,27 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     expect((await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "continue" }, ctx)).ok).toBe(true);
     // Daily Nous errors 14/11: "yes" or "1" while the turn runs goes after it as its next prompt too.
     expect((await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "yes" }, ctx))).toMatchObject({ ok: true, display: "SENT_AS_PROMPT" });
-    expect(calls.map(([name]) => name)).toEqual(["send_to_pane", "answer_pane_prompt", "send_to_pane"]);
+    // Φ1.3 (6): "continue" is one word like "yes", read by no word list: both try the prompt first and go after the running turn.
+    expect(calls.map(([name]) => name)).toEqual(["answer_pane_prompt", "send_to_pane", "answer_pane_prompt", "send_to_pane"]);
+    // Φ1.1 review: Space Control's own "not waiting" (no fingerprint, screen not on a question) sends a sentence answer as a prompt too.
+    calls.length = 0;
+    const notWaiting = vi.fn(async (name: string, args: Record<string, unknown>) => {
+      calls.push([name, args]);
+      return name === "answer_pane_prompt" ? { ok: false, display: "Answering Andy failed", result: "The pane is not waiting for an answer; inspect it again.", holdCode: "NOT_WAITING" as const }
+        : { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" };
+    });
+    expect(await nousFor({ roomTool: notWaiting as never, inspectPane: (async () => ({ sessionId: "cli:s1", state: "UNKNOWN" })) as never })
+      .execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx)).toMatchObject({ ok: true });
+    expect(calls.map(([name]) => name)).toEqual(["answer_pane_prompt", "send_to_pane"]);
     // Daily Nous errors 3/12 (Oscar ×4): the prompt closed and the turn started before the fallback send; a refusal naming the pane's state.
     const busySend = vi.fn(async (name: string) => name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
-      result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead." }
-      : { ok: false, display: "Send failed", result: JSON.stringify({ results: [{ paneId: andy.id, status: "FAILED", detail: "OpenCode already has an active turn." }] }) });
+      result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead.", holdCode: "PANE_NOT_READY" as const, paneState: "IDLE" }
+      : { ok: false, display: "Send failed", holdCode: "PANE_BUSY" as const, result: JSON.stringify({ results: [{ paneId: andy.id, status: "FAILED", detail: "OpenCode already has an active turn.", evidence: { code: "PANE_BUSY" } }] }) });
     const late = await nousFor({ roomTool: busySend as never, inspectPane: (async () => ({ sessionId: "cli:s1", runtimeId: "cli:opencode", state: "RUNNING" })) as never })
       .execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx);
     expect(late).toMatchObject({ ok: false, refused: true, display: "Andy's prompt had closed", result: expect.stringContaining("its turn runs now (state RUNNING), so nothing was typed") });
     // 13/11 05:59 UTC: the guard that keeps an answer off a question that changed since it was inspected is a refusal with the next step.
-    const changed = vi.fn(async () => ({ ok: false, display: "Answering Andy failed", result: "The pane's question changed since it was inspected; inspect it again before answering." }));
+    const changed = vi.fn(async () => ({ ok: false, display: "Answering Andy failed", result: "The pane's question changed since it was inspected; inspect it again before answering.", holdCode: "PROMPT_CHANGED" as const }));
     const stale = await nousFor({ roomTool: changed as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "2" }, ctx);
     expect(stale).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Read the pane (space_read_pane)") });
     // 14/11: with the held queue the answer waits for the pane's first empty prompt instead, never typed into the new question.

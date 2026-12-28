@@ -1,17 +1,23 @@
 import { randomBytes } from "node:crypto";
 import {
-  effectiveMarketingAutonomy, MARKETING_CAMPAIGN_TEMPLATES, MARKETING_CHANNEL_LABELS, marketingRuleMatches, marketingUrlMatchesChannel, marketingWordingIssues, resolveMarketingCopilotPaneMetadata,
+  effectiveMarketingAutonomy, MARKETING_CAMPAIGN_TEMPLATES, MARKETING_CHANNEL_LABELS, marketingRuleMatches, marketingUrlMatchesChannel, resolveMarketingCopilotPaneMetadata,
   type MarketingBookmark, type MarketingBookmarkCreate, type MarketingCampaign, type MarketingCampaignCreate, type MarketingEvent, type MarketingMetric, type MarketingEventType, type MarketingMemoryCreate, type MarketingMemoryQuery, type MarketingPendingItem,
   type MarketingAsset, type MarketingAssetInput, type MarketingPost, type MarketingPostCreate, type MarketingPostReviewDecision, type MarketingPostUpdate, type MarketingRule, type MarketingRuleProposal, type MarketingRun,
-  type MarketingRunView, type Pane
+  type MarketingRunView, type Pane,
+  marketingRunCountersSchema
 } from "@space/contracts";
-import type { NeedsYouStated } from "@space/contracts";
+import { runTotalsSince, sumRunCounters } from "../copilot-run-totals.js";
+import { latestRunStart } from "../copilot-run-starter.js";
+import { withHoldCode, type CopilotNextStart, type CopilotRunStarter, type NeedsYouStated } from "@space/contracts";
 import type { MarketingCopilotRepository, MarketingPostFilter } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
-import { marketingStaleReviewDetail } from "../nous/copilot-actions.js";
+import { marketingStale, marketingStaleReviewDetail } from "../nous/copilot-actions.js";
 import { operatorOrder, operatorOrderOverride, type OperatorMessageRefs } from "../copilot-operator-order.js";
+import { keptWording, WORDING_NOT_CHECKED, wordingClaims } from "../copilot-wording.js";
+import { ruleReader } from "../rule-memory-reading.js";
+import type { TextRead } from "../text-classifier.js";
 import { PaneCloseRefusedError } from "../pane-guards.js";
 import type { BrowserHostActorContext } from "@space/browser-host";
 
@@ -27,11 +33,17 @@ export interface MarketingCopilotServiceOptions {
   /** The operator's messages to Nous: a review's operatorOrder is checked against them. */
   operatorMessages?: OperatorMessageRefs;
   /** Nous's inbox: a stale post goes there once (marketingPostStale). */
-  notice?(owner: string, key: string, line: string): Promise<void> | void;
+  notice?(owner: string, key: string, line: string, items?: Array<{ key: string; kind: "REVIEW"; line: string; review: string }>): Promise<void> | void;
   /** Nous Cloud Connections (social-connections.ts): publishes a post through the network's API after the same gates as a browser publish. */
   social?: { post(owner: string, input: { network: "X" | "LINKEDIN" | "REDDIT"; text: string; title: string | null; target: string | null }): Promise<string> } | null;
+  /** The scheduler and the pane's CLI agent run and it is the owner's only open Marketing pane: posts are owner-wide, so with two the header cannot know which one starts. Asked only while a scheduled post lies ahead of an idle pane. */
+  onlyAgent?(owner: string, pane: Pane): Promise<boolean>;
+  /** What a post claims (copilot-wording.ts) and what a rule memory forbids (rule-memory-reading.ts) are typed answers of the model; unset or unanswered, no post goes out without the operator's approval. */
+  read?: TextRead;
   now?(): string;
 }
+
+const postText = (post: Pick<MarketingPost, "title" | "body">) => `${post.title ?? ""}\n${post.body}`;
 
 const NEXT_POLL_MS = 2_000;
 const NEXT_MAX_WAIT_MS = 120_000;
@@ -57,6 +69,9 @@ async function paceRepeat(paneId: string, postId: string) {
   lastServed.set(paneId, { postId, at: Date.now() });
 }
 
+/** The panes that reported they cannot reach the post's account (publish/failed `otherPane`). */
+const notFromPanes = (evidence: Record<string, unknown>) => Array.isArray(evidence.notFromPanes) ? evidence.notFromPanes as string[] : [];
+
 interface EventInput { paneId?: string | null; runId?: string | null; postId?: string | null; campaignId?: string | null; type: MarketingEventType; status?: "PENDING" | "TAKEN" | "DONE" | null; message: string; payload?: Record<string, unknown> }
 
 /**
@@ -79,6 +94,7 @@ const askPayload = ({ ask, options, recommended, stated }: MarketingAsk) => ({ .
 export function createMarketingCopilotService(options: MarketingCopilotServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const { repository } = options;
+  const rules = ruleReader(options.read);
   const settingsOf = (pane: Pane | null) => resolveMarketingCopilotPaneMetadata(pane?.mode === "MARKETING_COPILOT" ? pane.marketingCopilotMetadata : null).settings;
 
   async function record(owner: string, input: EventInput): Promise<MarketingEvent> {
@@ -108,10 +124,16 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
   }
   /** R12-5: a review or question the copilot's own memory forbids (scoped to the channel, or about the same words) is never raised. */
   async function refuseForbidden(owner: string, item: string, channel?: MarketingPost["channel"], itemId?: string, order?: string, review = false): Promise<string | undefined> {
-    const memory = await forbiddingMemory((query) => repository.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE", "CHANNEL_RULE"], channel }), item,
+    const memory = await forbiddingMemory((query) => repository.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE", "CHANNEL_RULE"], channel }), rules, item,
       (found) => Boolean(channel && found.channel), itemId ? [itemId] : [], review);
     if (memory && !order) throw new SpaceConflictError(forbiddenByMemoryText("Marketing Copilot", memory));
     return memory && order ? operatorOrderOverride(order, memory.id) : undefined;
+  }
+  async function briefItem(owner: string, brief: MarketingEvent, autonomy: ReturnType<typeof settingsOf>["autonomy"]) {
+    const post = brief.postId ? await repository.getPost(owner, brief.postId) : null;
+    const campaign = brief.campaignId ? await repository.getCampaign(owner, brief.campaignId) : null;
+    const memories = await service.recallMemory(owner, { query: brief.message.slice(0, 300) });
+    return { done: false as const, kind: "BRIEF" as const, item: brief, post, campaign, memories, autonomy };
   }
   async function bumpRun(owner: string, paneId: string, counter: keyof MarketingRun["counters"]): Promise<string | null> {
     const run = await repository.getActiveRun(paneId);
@@ -125,10 +147,15 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     const channel = settingsOf(pane).channels[post.channel];
     const since = new Date(Date.parse(now()) - channel.perDays * DAY_MS).toISOString();
     if (await repository.countPublications(owner, post.channel, since) < channel.posts) return null;
-    const recent = await repository.listPosts(owner, { status: ["PUBLISHED"], channel: post.channel, excludeKinds: ["REPLY"], limit: Math.max(1, channel.posts) });
-    const oldest = recent.map((entry) => entry.publishedAt ?? entry.updatedAt).sort()[0];
+    // By publish time: a later reading of an old post renews its updatedAt, not its place in the window.
+    const recent = (await repository.listPosts(owner, { status: ["PUBLISHED"], channel: post.channel, excludeKinds: ["REPLY"] })).map((entry) => entry.publishedAt ?? entry.updatedAt)
+      .filter((at) => at >= since).sort().slice(-Math.max(1, channel.posts));
+    const oldest = recent[0];
     return oldest ? new Date(Date.parse(oldest) + channel.perDays * DAY_MS).toISOString() : now();
   }
+
+  /** The pane's channel is on and the post is not kept from this pane: the rule of duePosts and of the header's next start. */
+  const takesPost = (pane: Pane | null, post: MarketingPost) => settingsOf(pane).channels[post.channel].enabled && !(pane && notFromPanes(post.evidence).includes(pane.id));
 
   const approvalOf = async (owner: string, postId: string) => (await repository.listEvents(owner, { postId, types: ["REVIEW_DECIDED"] }))
     .find((event) => event.payload.decision === "approve" || event.payload.decision === "edit") ?? null;
@@ -149,9 +176,15 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     const action = { type: "COPILOT", copilot: "MARKETING", item: "REVIEW", itemId: back.id, paneId: back.paneId, decision: "reject" };
     await options.notice?.(owner, `marketing-stale:${back.id}`, `Marketing ${label} post ${back.id} is stale: ${when}, ${post.status === "FAILED" ? `failed: ${failure ?? "no reason recorded"}` : `never published (${post.status.toLowerCase()})`}. `
       + `Text: "${back.body.replace(/\s+/g, " ").trim()}". Operator 13/11: it goes out only if you decide so. Decide with space_ask_operator category EXTERNAL, action ${JSON.stringify(action)} `
-      + `(reject), or decision "edit" with text and scheduledAt (your version, back through review), or decision "approve" with a new future scheduledAt (a retry at a fresh time).`);
+      + `(reject), or decision "edit" with text and scheduledAt (your version, back through review), or decision "approve" with a new future scheduledAt (a retry at a fresh time).`,
+      // Step log 18-19/12 (mktpost:_nFkXOmEoLNB): a words-only stale line was passed for days; as a REVIEW item it is held until an act names it.
+      [{ key: `review:${back.id}`, kind: "REVIEW", line: `Marketing review ${back.id} (stale ${label} post): reject, edit or approve with a new future time.`, review: back.id }]);
     return true;
   }
+
+  /** The claims a post makes; a post approved meanwhile is left as it is (a later change would undo its approval). */
+  const wordingOf = (owner: string, post: MarketingPost) => wordingClaims(options.read, post.evidence, postText(post), async (wording) =>
+    repository.updatePost(owner, post.id, { evidence: { ...(await postOf(owner, post.id)).evidence, wording } }, ["DRAFT", "FAILED", "IN_REVIEW"]));
 
   /**
    * An unscheduled approved post publishes at once only on a fresh approval: given in the last 24 hours, the post unchanged since
@@ -168,7 +201,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     if (!back) return false;
     await record(owner, { paneId: pane?.id ?? back.paneId, postId: back.id, campaignId: back.campaignId, type: "REVIEW_REQUESTED",
       message: `Review again: the ${MARKETING_CHANNEL_LABELS[back.channel]} post has no schedule and ${reason}; approve it again to publish it`,
-      payload: { wordingIssues: marketingWordingIssues(`${back.title ?? ""}\n${back.body}`), staleApproval: reason } });
+      payload: { wordingIssues: await wordingOf(owner, back), staleApproval: reason } });
     return true;
   }
 
@@ -183,20 +216,21 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       throw new SpaceConflictError(`MARKETING_NOT_DUE: this post is scheduled for ${post.scheduledAt}; it publishes then, not before (it comes back as a PUBLISH item when due).`);
     }
     // A CLI's direct publish meets the same 24-hour rule as the duePosts sweep (scheduled time, else approval; nous_msg:1b054fa1).
-    if (await sendStaleToNous(owner, pane, post)) throw new SpaceConflictError("MARKETING_STALE: this post did not go out within 24 hours of its time; it went to Nous, who rejects it, edits it or approves it with a new time.");
+    if (await sendStaleToNous(owner, pane, post)) throw marketingStale("this post did not go out within 24 hours of its time; it went to Nous, who rejects it, edits it or approves it with a new time.");
     const slot = await nextSlot(owner, pane, post);
     if (slot) throw new SpaceConflictError(`MARKETING_LIMIT: ${label} allows ${settings.channels[post.channel].posts} post(s) per ${settings.channels[post.channel].perDays} day(s); the next slot opens at ${slot}.`);
     if (await sendStaleApprovalBack(owner, pane, post)) throw new SpaceConflictError("MARKETING_NEEDS_REVIEW: the approval is older than 24 hours or the post changed since; it went back to review.");
     if (post.status === "APPROVED") return { ruleId: null };
     // Plan 20261113-marketing-90 step 5.6 (Reddit removals 26-28/10, then a shadow limit 2/11): after a removal the account may be limited, so only the operator publishes there for 7 days.
     const since = Date.parse(now()) - 7 * DAY_MS;
-    // A site that removes the post at submit ("removed by Reddit filters", 6/11) leaves a FAILED post, not a PUBLISHED one.
+    // A site that removes the post at submit (publish_failed `removed`, 6/11) leaves a FAILED post, not a PUBLISHED one.
     const removed = (await repository.listPosts(owner, { status: ["PUBLISHED", "FAILED"], channel: post.channel }))
       .find((entry) => entry.status === "PUBLISHED"
         ? entry.metrics.removed! > 0 && Date.parse(entry.publishedAt ?? entry.updatedAt) > since
-        : /\bremoved by\b/i.test(String(entry.evidence.failure ?? "")) && Date.parse(String(entry.evidence.failedAt ?? entry.updatedAt)) > since);
+        : entry.evidence.removed === true && Date.parse(String(entry.evidence.failedAt ?? entry.updatedAt)) > since);
     if (removed) throw new SpaceConflictError(`MARKETING_NEEDS_REVIEW: ${label} removed ${removed.id} in the last 7 days, so the account may be limited; until then every ${label} post needs the operator's review.`);
-    const issues = marketingWordingIssues(`${post.title ?? ""}\n${post.body}`);
+    const issues = await wordingOf(owner, post);
+    if (issues.includes(WORDING_NOT_CHECKED)) throw new SpaceConflictError("MARKETING_NEEDS_REVIEW: the model did not answer what this post claims; try again in some minutes or ask for a review.");
     if (issues.length) throw new SpaceConflictError(`MARKETING_NEEDS_REVIEW: the post makes unqualified claims (${issues.join(", ")}); rephrase it or ask for a review.`);
     const autonomy = effectiveMarketingAutonomy(settings, post.channel);
     if (autonomy === "FULL") return { ruleId: null };
@@ -275,7 +309,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
         evidence: {}, metrics: {} });
       const runId = pane ? await bumpRun(owner, pane.id, "drafted") : null;
       await record(owner, { paneId: pane?.id ?? null, runId, postId: post.id, campaignId: post.campaignId, type: "POST_DRAFTED", message: `Drafted a ${MARKETING_CHANNEL_LABELS[post.channel]} ${post.kind.toLowerCase().replace("_", " ")}${post.title ? `: ${post.title}` : ""}` });
-      return { post, wordingIssues: marketingWordingIssues(`${post.title ?? ""}\n${post.body}`) };
+      return { post, wordingIssues: await wordingOf(owner, post) };
     },
     /**
      * The agent edits its own drafts (and posts sent back for changes). An approved post not yet published is taken back:
@@ -288,7 +322,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
         takeBack ? ["APPROVED"] : ["DRAFT", "FAILED"]);
       if (!post) throw new SpaceConflictError("Only a draft, a failed post or an approved post not yet published can be edited; a post in review waits for the operator.");
       if (takeBack) await record(owner, { paneId: post.paneId, postId: post.id, campaignId: post.campaignId, type: "NOTE", message: `The copilot took back the approved ${MARKETING_CHANNEL_LABELS[post.channel]} post; it needs review again` });
-      return { post, wordingIssues: marketingWordingIssues(`${post.title ?? ""}\n${post.body}`) };
+      return { post, wordingIssues: await wordingOf(owner, post) };
     },
     /**
      * An approved post the copilot's own pacing holds (27/10 15:44 UTC: one Reddit reply held to 28/10 08:10 by the agent's 5-a-day rule
@@ -321,9 +355,9 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       const vouched = (await repository.listRules(owner, ["APPROVED"])).some((rule) => marketingRuleMatches(rule, draft)) ? "RULE"
         : (await repository.listEvents(owner, { paneId: pane?.id ?? draft.paneId, types: ["BRIEF"] })).some((brief) => brief.payload.from === "NOUS"
           && (brief.status === "TAKEN" || brief.postId === draft.id)) ? "NOUS" : null;
+      const wordingIssues = await wordingOf(owner, draft);
       const post = await repository.updatePost(owner, input.postId, { reviewNote: null }, ["DRAFT", "FAILED"]).then((updated) => updated && repository.updatePost(owner, input.postId, { status: "IN_REVIEW" }));
       if (!post) throw new SpaceConflictError("Only a draft (or a failed post) can be sent for review.");
-      const wordingIssues = marketingWordingIssues(`${post.title ?? ""}\n${post.body}`);
       await record(owner, { paneId: pane?.id ?? post.paneId, postId: post.id, campaignId: post.campaignId, type: "REVIEW_REQUESTED",
         message: `Review: ${input.summary ?? `${MARKETING_CHANNEL_LABELS[post.channel]} ${post.kind.toLowerCase().replace("_", " ")}${post.title ? ` "${post.title}"` : ""}`}${overrides ? ` (${overrides})` : ""}`,
         payload: { wordingIssues, ...(order ? { operatorOrder: order } : {}), ...(vouched ? { vouched } : {}) } });
@@ -334,7 +368,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       const current = await postOf(owner, postId);
       const scheduledAt = input.scheduledAt !== undefined ? input.scheduledAt : current.scheduledAt;
       if ((input.decision === "approve" || input.decision === "edit") && scheduledAt && marketingPostStale({ ...current, scheduledAt }, null, now())) {
-        throw new SpaceConflictError(`MARKETING_STALE: this post's time ${scheduledAt} is more than 24 hours past; approve it with a new future scheduledAt (or null to publish now).`);
+        throw marketingStale(`this post's time ${scheduledAt} is more than 24 hours past; approve it with a new future scheduledAt (or null to publish now).`);
       }
       const patch = input.decision === "approve" || input.decision === "edit"
         ? { status: "APPROVED" as const, reviewNote: input.note ?? null, ...(input.decision === "edit" ? { ...(input.body !== undefined ? { body: input.body } : {}), ...(input.title !== undefined ? { title: input.title } : {}),
@@ -345,7 +379,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       // An approved post not yet published can still be rejected (an "Always approve" let one through the operator did not want).
       const rejectApproved = input.decision === "reject" && current.status === "APPROVED" && !current.publishedAt;
       const post = await repository.updatePost(owner, postId, patch, rejectApproved ? ["APPROVED"] : ["DRAFT", "IN_REVIEW", "FAILED"]);
-      if (!post) throw new SpaceConflictError("This post is no longer waiting for a decision.");
+      if (!post) throw withHoldCode(new SpaceConflictError("This post is no longer waiting for a decision."), "ITEM_DECIDED");
       const label = MARKETING_CHANNEL_LABELS[post.channel];
       if (input.decision === "edit" && (post.body !== current.body || post.title !== current.title)) {
         await repository.upsertMemory({ ownerUserId: owner, kind: "LESSON", key: null, channel: post.channel, tags: ["review-edit"], source: "LEARNED", pinned: false,
@@ -401,7 +435,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       const post = await postOf(owner, postId);
       if (!["APPROVED", "DRAFT", "FAILED"].includes(post.status)) throw new SpaceConflictError(`This post is ${post.status.toLowerCase().replace("_", " ")}; it cannot be published now.`);
       const { ruleId } = await authorize(owner, pane, post);
-      const publishing = await repository.updatePost(owner, postId, { status: "PUBLISHING", ruleId }, [post.status]);
+      const publishing = await repository.updatePost(owner, postId, { status: "PUBLISHING", ruleId, evidence: { ...post.evidence, publishingPaneId: pane.id } }, [post.status]);
       if (!publishing) throw new SpaceConflictError("The post changed meanwhile; read it again.");
       const runId = await bumpRun(owner, pane.id, "taken");
       await record(owner, { paneId: pane.id, runId, postId, campaignId: post.campaignId, type: "PUBLISHING", message: `Publishing on ${MARKETING_CHANNEL_LABELS[post.channel]}${post.title ? `: ${post.title}` : ""}` });
@@ -410,16 +444,21 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     /** A publication counts only with its URL on the channel's site (and, when taken, a screenshot of it). */
     async finishPublish(owner: string, pane: Pane, input: { postId: string; url: string; screenshotPath?: string }) {
       const post = await postOf(owner, input.postId);
-      if (post.status !== "PUBLISHING") throw new SpaceConflictError("Begin the publication first (space_marketing_publish_begin).");
+      // A failed post that is found live after all (21/12 mktpost:bGkTOKT4-IIo) is published, never a retry that posts it twice.
+      if (post.status !== "PUBLISHING" && post.status !== "FAILED") throw new SpaceConflictError("Begin the publication first (space_marketing_publish_begin).");
       if (!marketingUrlMatchesChannel(input.url, post.channel)) throw new SpaceConflictError(`MARKETING_EVIDENCE: ${input.url} is not an https page of ${MARKETING_CHANNEL_LABELS[post.channel]}; report the published post's own URL.`);
       const published = (await repository.updatePost(owner, post.id, { status: "PUBLISHED", publishedUrl: input.url, publishedAt: now(),
-        evidence: { ...post.evidence, url: input.url, screenshotPath: input.screenshotPath ?? null, reportedAt: now() } }, ["PUBLISHING"]))!;
+        evidence: { ...post.evidence, url: input.url, screenshotPath: input.screenshotPath ?? null, reportedAt: now() } }, ["PUBLISHING", "FAILED"]))!;
       const runId = await bumpRun(owner, pane.id, "published");
       await record(owner, { paneId: pane.id, runId, postId: post.id, campaignId: post.campaignId, type: "PUBLISHED", message: `Published on ${MARKETING_CHANNEL_LABELS[post.channel]}${post.title ? `: ${post.title}` : ""}`, payload: { url: input.url } });
       return published;
     },
-    async failPublish(owner: string, pane: Pane, input: { postId: string; reason: string }) {
-      const post = await repository.updatePost(owner, input.postId, { status: "FAILED", evidence: { failure: input.reason, failedAt: now() } }, ["PUBLISHING"]);
+    async failPublish(owner: string, pane: Pane, input: { postId: string; reason: string; otherPane?: boolean | undefined; removed?: boolean | undefined }) {
+      const { evidence } = await postOf(owner, input.postId);
+      if (evidence.publishingPaneId && evidence.publishingPaneId !== pane.id) throw new SpaceConflictError(`Pane ${String(evidence.publishingPaneId)} is publishing this post; only it reports the failure.`);
+      // otherPane: this pane's browser cannot reach the account; the post keeps its approval and another open pane takes it (duePosts).
+      const post = await repository.updatePost(owner, input.postId, { status: input.otherPane ? "APPROVED" : "FAILED", evidence: { ...evidence, failure: input.reason, failedAt: now(), removed: input.removed === true,
+        ...(input.otherPane ? { notFromPanes: [...notFromPanes(evidence), pane.id] } : {}) } }, ["PUBLISHING"]);
       if (!post) throw new SpaceConflictError("This post is not being published.");
       const runId = await bumpRun(owner, pane.id, "failed");
       await record(owner, { paneId: pane.id, runId, postId: post.id, campaignId: post.campaignId, type: "PUBLISH_FAILED", message: `Publishing on ${MARKETING_CHANNEL_LABELS[post.channel]} failed: ${input.reason}`, payload: { reason: input.reason } });
@@ -436,7 +475,8 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       if (current.channel !== "X" && current.channel !== "LINKEDIN" && current.channel !== "REDDIT") throw new SpaceConflictError(`MARKETING_API_UNAVAILABLE: ${MARKETING_CHANNEL_LABELS[current.channel]} has no API publishing; publish through the browser.`);
       if (current.kind === "REPLY" || current.assets.length) throw new SpaceConflictError("MARKETING_API_UNAVAILABLE: API publishing takes a new text post without media; publish replies and media through the browser.");
       const network = current.channel;
-      const post = await service.beginPublish(owner, pane, postId);
+      // Begun by this pane for the browser: its gates have passed already.
+      const post = current.status === "PUBLISHING" && current.evidence.publishingPaneId === pane.id ? current : await service.beginPublish(owner, pane, postId);
       let url: string;
       try { url = await social.post(owner, { network, text: post.body, title: post.title, target: post.target }); } catch (error) {
         await service.failPublish(owner, pane, { postId, reason: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
@@ -446,9 +486,9 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     },
     /** The operator retries a failed post: approved again, so the next run publishes it. A stale one (marketingPostStale) only with a new future time. */
     async retryPost(owner: string, pane: Pane | null, postId: string, scheduledAt?: string) {
-      if (scheduledAt !== undefined && Date.parse(scheduledAt) <= Date.parse(now())) throw new SpaceConflictError("MARKETING_STALE: a retry's new time must be in the future.");
+      if (scheduledAt !== undefined && Date.parse(scheduledAt) <= Date.parse(now())) throw marketingStale("a retry's new time must be in the future.");
       if (scheduledAt === undefined && await isStale(owner, await postOf(owner, postId))) {
-        throw new SpaceConflictError("MARKETING_STALE: this post did not go out within 24 hours of its time; retry it with a new future scheduledAt.");
+        throw marketingStale("this post did not go out within 24 hours of its time; retry it with a new future scheduledAt.");
       }
       const post = await repository.updatePost(owner, postId, { status: "APPROVED", ...(scheduledAt ? { scheduledAt } : {}) }, ["FAILED"]);
       if (!post) throw new SpaceConflictError("Only a failed post can be retried.");
@@ -490,11 +530,11 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       return { questionId };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */
-    async answerQuestion(owner: string, pane: Pane | null, input: { questionId: string; answer: string }, by: "USER" | "NOUS" = "USER") {
+    async answerQuestion(owner: string, pane: Pane | null, input: { questionId: string; answer: string }, by: "USER" | "NOUS" = "USER", railBy?: RailAnswerBy) {
       const question = (await repository.listEvents(owner, { types: ["QUESTION"] })).find((event) => event.payload.questionId === input.questionId);
-      if (!question) throw new SpaceNotFoundError("The question was not found.");
+      if (!question) throw withHoldCode(new SpaceNotFoundError("The question was not found."), "QUESTION_GONE");
       const memory = await repository.upsertMemory({ ownerUserId: owner, kind: "FACT", key: String(question.payload.question).toLowerCase().slice(0, 300), text: input.answer, channel: null, tags: ["question"], source: by === "NOUS" ? "AGENT" : "USER", pinned: false });
-      await record(owner, { paneId: pane?.id ?? question.paneId, postId: question.postId, type: "ANSWERED", message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by } });
+      await record(owner, { paneId: pane?.id ?? question.paneId, postId: question.postId, type: "ANSWERED", message: `${by === "NOUS" ? "Nous" : "You"} answered: ${input.answer.slice(0, 200)}`, payload: { questionId: input.questionId, answer: input.answer, memoryId: memory.id, answeredBy: by, ...(railBy ? { by: railBy } : {}) } });
       return { memory };
     },
     async waitForAnswer(owner: string, input: { questionId: string; waitMs: number }) {
@@ -522,19 +562,18 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       return updated;
     },
     // ---- activity, pending items and runs ------------------------------------------------------
-    listEvents: (owner: string, filter: { paneId?: string; types?: string[]; limit?: number }) => repository.listEvents(owner, filter),
+    listEvents: (owner: string, filter: { paneId?: string; types?: string[]; limit?: number; before?: string }) => repository.listEvents(owner, filter),
     async pendingItems(owner: string, paneId: string | null): Promise<MarketingPendingItem[]> {
       const [reviews, questions, campaigns, rules] = await Promise.all([
         repository.listPosts(owner, { status: ["IN_REVIEW"] }),
-        repository.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED"] }),
+        repository.listOpenQuestions(owner, paneId),
         repository.listCampaigns(owner, ["PROPOSED"]),
         repository.listRules(owner, ["PROPOSED"])
       ]);
-      const answered = new Set(questions.filter((event) => event.type === "ANSWERED").map((event) => String(event.payload.questionId)));
       return [
         ...reviews.map((post) => ({ kind: "REVIEW" as const, id: post.id, message: `Review the ${MARKETING_CHANNEL_LABELS[post.channel]} post${post.title ? ` "${post.title}"` : ""}`,
-          payload: { post, wordingIssues: marketingWordingIssues(`${post.title ?? ""}\n${post.body}`), ...(post.scheduledAt && marketingPostStale(post, null, now()) ? { summary: marketingStaleReviewDetail(post.scheduledAt) } : {}) }, createdAt: post.updatedAt })),
-        ...questions.filter((event) => event.type === "QUESTION" && !answered.has(String(event.payload.questionId))).map((event) => ({ kind: "QUESTION" as const, id: String(event.payload.questionId), message: event.message, payload: event.payload, createdAt: event.createdAt })),
+          payload: { post, wordingIssues: keptWording(post.evidence, postText(post)) ?? [], ...(post.scheduledAt && marketingPostStale(post, null, now()) ? { summary: marketingStaleReviewDetail(post.scheduledAt) } : {}) }, createdAt: post.updatedAt })),
+        ...questions.map((event) => ({ kind: "QUESTION" as const, id: String(event.payload.questionId), message: event.message, payload: event.payload, createdAt: event.createdAt })),
         ...campaigns.map((campaign) => ({ kind: "CAMPAIGN" as const, id: campaign.id, message: `Campaign proposed: ${campaign.name}`, payload: { campaign }, createdAt: campaign.createdAt })),
         ...rules.map((rule) => ({ kind: "RULE" as const, id: rule.id, message: `Rule proposed: ${rule.name}`, payload: { rule }, createdAt: rule.createdAt }))
       ].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
@@ -557,7 +596,6 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     },
     /** Approved posts whose time has come, on channels that are on and have a free slot. */
     async duePosts(owner: string, pane: Pane | null) {
-      const settings = settingsOf(pane);
       const at = now();
       // Failed posts are listed too: a stale one (marketingPostStale) goes to Nous like an approved one, and neither is due.
       // Report audit 8/12 (mktpost:K17VidVh8wV9): its pane closed 3 min after publish_begin, and the post read Publishing for hours with nothing posted.
@@ -570,7 +608,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       }
       const fresh: MarketingPost[] = [];
       for (const post of await repository.listPosts(owner, { status: ["APPROVED", "FAILED"] })) if (!await sendStaleToNous(owner, pane, post) && post.status === "APPROVED") fresh.push(post);
-      const due = fresh.filter((post) => settings.channels[post.channel].enabled && (!post.scheduledAt || post.scheduledAt <= at))
+      const due = fresh.filter((post) => takesPost(pane, post) && (!post.scheduledAt || post.scheduledAt <= at))
         .sort((left, right) => (left.scheduledAt ?? left.updatedAt).localeCompare(right.scheduledAt ?? right.updatedAt));
       const open: MarketingPost[] = [];
       for (const post of due) if (!await sendStaleApprovalBack(owner, pane, post) && !await nextSlot(owner, pane, post)) open.push(post);
@@ -586,23 +624,43 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       const own = briefs.filter((brief) => !brief.paneId || brief.paneId === pane.id);
       return own.length + (await service.duePosts(owner, pane)).length;
     },
-    async runView(owner: string, pane: Pane): Promise<MarketingRunView> {
+    /** The hour of the soonest scheduled post this pane will publish; null when anything could change it (a post already waiting or going out, a second pane, no slot by then). */
+    async nextStart(owner: string, pane: Pane): Promise<CopilotNextStart | null> {
+      const settings = settingsOf(pane);
+      if (settings.paused) return null;
+      const posts = await repository.listPosts(owner, { status: ["APPROVED", "PUBLISHING"] });
+      const hour = Math.min(...posts.map((post) => post.status === "APPROVED" && post.scheduledAt ? Date.parse(post.scheduledAt) : 0));
+      if (!posts.length || hour <= Date.parse(now()) || !await options.onlyAgent?.(owner, pane)) return null;
+      for (const post of posts) {
+        const channel = settings.channels[post.channel];
+        if (Date.parse(post.scheduledAt!) !== hour || !takesPost(pane, post)) continue;
+        const slot = await nextSlot(owner, pane, post);
+        // A channel set to 0 posts never opens a slot.
+        if (!slot || (channel.posts > 0 && Date.parse(slot) < hour)) return { reason: "SCHEDULED_POST", at: new Date(hour).toISOString() };
+      }
+      return null;
+    },
+    /** `withNext`: the header's next start; the scheduler and Nous read the view without its queries. */
+    async runView(owner: string, pane: Pane, withNext = false): Promise<MarketingRunView> {
       const run = await repository.getActiveRun(pane.id);
       const mine = run && run.ownerUserId === owner ? run : null;
-      return { run: mine, status: mine?.status ?? "IDLE", pending: await service.pendingItems(owner, pane.id), backlog: await service.backlog(owner, pane) };
+      const backlog = await service.backlog(owner, pane);
+      return { run: mine, status: mine?.status ?? "IDLE", pending: await service.pendingItems(owner, pane.id), backlog, next: !withNext || mine || backlog ? null : await service.nextStart(owner, pane),
+        last24h: sumRunCounters(marketingRunCountersSchema.shape, (await repository.listRunsSince(pane.id, runTotalsSince())).filter((entry) => entry.ownerUserId === owner)),
+        started: await latestRunStart(mine?.id, () => repository.listEvents(owner, { paneId: pane.id, types: ["RUN_STARTED", "RUN_RESUMED"], limit: 1 })) };
     },
     activeRun: (paneId: string) => repository.getActiveRun(paneId),
-    async startRun(owner: string, paneId: string): Promise<{ run: MarketingRun; kickoff: boolean }> {
+    async startRun(owner: string, paneId: string, startedBy: CopilotRunStarter): Promise<{ run: MarketingRun; kickoff: boolean }> {
       const active = await repository.getActiveRun(paneId);
       if (active && active.ownerUserId !== owner) throw new SpaceConflictError("Another user's run is active in this pane.");
       if (active?.status === "RUNNING") return { run: active, kickoff: !active.kickoffSentAt };
       if (active?.status === "PAUSED") {
         const resumed = (await repository.updateRun(owner, active.id, { status: "RUNNING", lastActivityAt: now() }))!;
-        await record(owner, { paneId, runId: resumed.id, type: "RUN_RESUMED", message: "Run resumed" });
+        await record(owner, { paneId, runId: resumed.id, type: "RUN_RESUMED", message: "Run resumed", payload: { startedBy } });
         return { run: resumed, kickoff: !resumed.kickoffSentAt };
       }
       const run = await repository.createRun({ ownerUserId: owner, paneId });
-      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message: "Run started: the copilot works through your briefs and publishes approved posts that are due" });
+      await record(owner, { paneId, runId: run.id, type: "RUN_STARTED", message: "Run started: the copilot works through your briefs and publishes approved posts that are due", payload: { startedBy } });
       return { run, kickoff: true };
     },
     async markKickoff(owner: string, runId: string) { await repository.updateRun(owner, runId, { kickoffSentAt: now() }); },
@@ -637,10 +695,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
           const brief = await repository.takeNextBrief(owner, pane.id, TAKEN_STALE_MS);
           if (brief) {
             await bumpRun(owner, pane.id, "taken");
-            const post = brief.postId ? await repository.getPost(owner, brief.postId) : null;
-            const campaign = brief.campaignId ? await repository.getCampaign(owner, brief.campaignId) : null;
-            const memories = await service.recallMemory(owner, { query: brief.message.slice(0, 300) });
-            return { done: false as const, kind: "BRIEF" as const, item: brief, post, campaign, memories, autonomy: settings.autonomy };
+            return briefItem(owner, brief, settings.autonomy);
           }
           const [due] = await service.duePosts(owner, pane);
           if (due) {
@@ -651,6 +706,12 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
           if (measure) {
             await paceRepeat(pane.id, measure.id);
             return { done: false as const, kind: "MEASURE" as const, post: measure };
+          }
+          // A brief this pane took and never reported comes back before the run ends (it waited 30 minutes, then cost another run).
+          const taken = (await repository.listEvents(owner, { types: ["BRIEF"], status: ["TAKEN"] })).findLast((event) => event.payload.takenByPaneId === pane.id);
+          if (taken) {
+            await paceRepeat(pane.id, taken.id);
+            return briefItem(owner, taken, settings.autonomy);
           }
           await service.stopRun(owner, pane.id, "Run finished");
           return { done: true as const, reason: "QUEUE_EMPTY" as const };

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { JobApplication, JobApplyEvent, JobApplyPendingItem, JobApplyStats, JobApplyTargetMiss } from "@space/contracts";
 import { api } from "../../api.js";
@@ -96,6 +96,7 @@ const TARGET_MISS_LABELS: Record<JobApplyTargetMiss, string> = {
   QUEUE_EMPTY: "Nothing queued",
   QUEUE_DEFERRED: "Every posting deferred",
   CLI_BUSY: "CLI busy with other work",
+  PROMPT_NOT_READY: "CLI idle, prompt not empty or unreadable",
   WAITS_ON_OPERATOR: "Waited on you",
   NO_CLI: "No CLI running",
   MODEL_UNAVAILABLE: "Model unavailable",
@@ -174,7 +175,7 @@ export function ActivityTab({ events, pending, applications, stats = null, selec
 }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const byId = new Map(applications.map((application) => [application.id, application]));
+  const byId = useMemo(() => new Map(applications.map((application) => [application.id, application])), [applications]);
   const visible = selectedId ? events.filter((event) => event.applicationId === selectedId) : events;
   const [shot, setShot] = useState<JobApplyEvent | null>(null);
   return (

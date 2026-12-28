@@ -8,10 +8,13 @@ import {
   type GatewayFreeLedger,
   type GatewayProvider,
   type GatewaySettings,
+  type GatewaySharedCredit,
   gatewayFreeLedgerLine
 } from "@space/contracts";
+import { readAzureAccountCredits } from "./gateway/azure-account-credits.js";
 import { GATEWAY_FREE_POOL_NAMES } from "./gateway/free-ledger.js";
-import { anthropicMonthSpendUsd } from "./claude-usage-services.js";
+import type { GatewayAccountRecord } from "@space/db";
+import { anthropicMonthSpendUsd, claudeApiKeyStopped } from "./claude-usage-services.js";
 import { getLastKnownJevCredits } from "./room-decisions.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -1015,12 +1018,12 @@ async function queryMake(apiKey: string): Promise<ApiProviderAccount[]> {
  * The Claude API (operator request 2026-10-24) from Space Gateway's Anthropic bill sync: a day Anthropic has not posted yet
  * counts the gateway's estimate. Anthropic's Admin API has no credit balance, so with the credits set in Space Gateway the
  * balance is those credits minus the recorded bill (`postedUsd`: every posted cost row); without them `usage` is this UTC
- * month's spend and `limit` the monthly budget.
+ * month's spend and `limit` the monthly budget. `stopped`: Anthropic refuses the key now, so the budget set in Space is not shown as money left.
  * shortcut: every recorded day counts against the credits, so a bill paid by card before the grants would lower the balance;
  * add a start date to the credits if that happens.
  */
 export function anthropicProviderAccount(report: GatewayAnthropicBillingReport, settings: { budgetUsd: number | null; creditsUsd: number | null },
-  postedUsd: number, nowMs: number): ApiProviderAccount {
+  postedUsd: number, nowMs: number, stopped: { statusReason?: string | null } | null = null): ApiProviderAccount {
   const base = { id: "anthropic", providerId: "anthropic", label: "Claude API (Anthropic)", currency: "USD" } as const;
   if (!report.status.configured) {
     return { ...base, status: "UNCONFIGURED", balance: null,
@@ -1032,7 +1035,8 @@ export function anthropicProviderAccount(report: GatewayAnthropicBillingReport, 
   const weekStart = new Date(nowMs - 6 * 86_400_000).toISOString().slice(0, 10);
   const spent = (keep: (day: string) => boolean) => report.days.filter((day) => keep(day.day))
     .reduce((sum, day) => sum + (day.reported ? day.organizationUsd : day.gatewayEstimateUsd), 0);
-  const { budgetUsd, creditsUsd } = settings;
+  const { creditsUsd } = settings;
+  const budgetUsd = stopped ? null : settings.budgetUsd;
   const month = anthropicMonthSpendUsd(report, nowMs) ?? 0;
   const budgetLeft = budgetUsd === null ? null : budgetUsd - month;
   const used = postedUsd + report.days.filter((day) => !day.reported).reduce((sum, day) => sum + day.gatewayEstimateUsd, 0);
@@ -1046,8 +1050,10 @@ export function anthropicProviderAccount(report: GatewayAnthropicBillingReport, 
   return {
     ...base,
     ...meter,
-    status: (creditsLeft !== null && creditsLeft <= 0) || (budgetLeft !== null && budgetLeft <= 0) ? "EXHAUSTED" : "CONNECTED",
+    ...(stopped ? { remainingPercent: 0 } : {}),
+    status: stopped || (creditsLeft !== null && creditsLeft <= 0) || (budgetLeft !== null && budgetLeft <= 0) ? "EXHAUSTED" : "CONNECTED",
     detail: [
+      ...(stopped ? [`Stopped by Anthropic: ${stopped.statusReason ?? "usage limit reached"}`] : []),
       ...(creditsUsd !== null ? [`Credits used ${money(used)}`] : []),
       `Today ${money(spent((day) => day === today))}${posted ? "" : " (estimate)"}`,
       `7 days ${money(spent((day) => day >= weekStart))}`,
@@ -1067,10 +1073,15 @@ const GATEWAY_POOL_LABELS: Partial<Record<GatewayProvider, string>> = GATEWAY_FR
  * from the accounts Space Gateway serves. Its Pause/Resume is the switch: a paused or deactivated account stays out, a resumed one comes back by itself.
  * With the free-token ledger (nous_msg:d9b67550) each row says what was granted, what is spent and what is left, the same line Nous reads.
  */
-export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null }>, sampledAt: string, ledger: GatewayFreeLedger | null = null): ApiProviderAccount[] {
+export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null; label?: string; id?: string }>, sampledAt: string, ledger: GatewayFreeLedger | null = null, credits: ReadonlyMap<string, GatewaySharedCredit> = new Map()): ApiProviderAccount[] {
   const states = new Map<GatewayProvider, Array<GatewayAccount["status"]>>();
   const reasons = new Map<GatewayProvider, string>();
-  for (const { provider, status, statusReason } of accounts) {
+  // The Codex profile routes through one pool, even when its resources spend different grants.
+  // The Accounts & quotas card lists every account, paused ones included, so nothing spending a credit reading is hidden.
+  const azure: NonNullable<ApiProviderAccount["pooledAccounts"]> = [];
+  for (const { provider, status, statusReason, label, id } of accounts) {
+    if (provider === "AZURE_OPENAI" && label && status !== "DEACTIVATED") azure.push({ label, ...(id && /^gw_account:[0-9a-f]{32}$/.test(id) ? { accountId: id } : {}), ...(id && credits.has(id) ? { credit: credits.get(id) } : {}),
+      status: status === "PAUSED" ? "PAUSED" : status === "ACTIVE" || status === "RATE_LIMITED" ? "CONNECTED" : status === "QUOTA_EXCEEDED" ? "EXHAUSTED" : "ERROR" });
     // OpenRouter's own row is its paid key's balance (the OpenRouter card); its free models are the ledger's row.
     if (GATEWAY_POOL_LABELS[provider] && provider !== "OPENROUTER" && status !== "PAUSED" && status !== "DEACTIVATED") states.set(provider, [...states.get(provider) ?? [], status]);
     if (statusReason && status !== "ACTIVE" && !reasons.has(provider)) reasons.set(provider, statusReason.slice(0, 200));
@@ -1084,23 +1095,29 @@ export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount,
     const meter = row ? { balance: usd && row.left !== null ? `$${row.left.toFixed(2)}${row.spent.estimated ? " (estimate)" : ""}` : null, currency: usd ? "USD" : null,
       usage: row.spent.tokens ? `${row.spent.tokens} tokens` : null,
       limit: row.granted?.amount != null ? (usd ? `$${row.granted.amount.toFixed(2)}` : `${row.granted.amount} tokens`) : null,
-      remainingPercent: row.leftPercent, ...(row.models.length ? { models: row.models.slice(0, 30) } : {}),
+      remainingPercent: row.leftPercent, ...(row.models.length ? { models: row.models } : {}),
       // The real billing balance of the whole shared credit is the card (nous_msg:d6183c9a, e5dcac0f); the pool's own $200 stop stays in the detail.
       ...(row.sharedCredit ? { sharedBalance: row.sharedCredit, currency: row.sharedCredit.currency, balance: money(row.sharedCredit.left),
         usage: money(Math.max(0, row.sharedCredit.granted - row.sharedCredit.left)), limit: money(row.sharedCredit.granted),
         remainingPercent: Math.max(0, Math.min(100, Math.round((row.sharedCredit.left / row.sharedCredit.granted) * 1000) / 10)) } : {}) } : { balance: null, currency: null };
     // The provider's own words beside ours (7/12: Inception said "Free tier limit reached" while the 100M grant ledger showed 89M left).
     const said = reasons.get(provider) ? ` (provider said: ${reasons.get(provider)})` : "";
-    // AMD Token Lab's 403 access_expired (6/12): the key is fine, the access period ended (key-pools.ts keeps it QUOTA_EXCEEDED).
-    const ended = spent && /access_expired|access period has ended/i.test(reasons.get(provider) ?? "")
-      ? ` · Access period ended${row?.validUntil ? ` (${Number(row.validUntil.slice(8, 10))}/${Number(row.validUntil.slice(5, 7))})` : ""}, waiting for ${GATEWAY_POOL_LABELS[provider]} to add points` : null;
+    // AMD Token Lab's 403 access_expired (6/12): the key is fine, its grant's last day passed (key-pools.ts keeps it QUOTA_EXCEEDED).
+    const ended = spent && row?.validUntil && row.validUntil < sampledAt.slice(0, 10)
+      ? ` · Access period ended (${Number(row.validUntil.slice(8, 10))}/${Number(row.validUntil.slice(5, 7))}), waiting for ${GATEWAY_POOL_LABELS[provider]} to add points` : null;
     // Space Gateway refuses a dollar grant at 90% spent (key-pools.ts CREDIT_STOP; 11/12: Z.AI $270.58 of $300 refused while advice said "use now").
     const stopped = usd && row.left !== null && row.left <= row.granted!.amount! * 0.1;
     const state = serving ? (stopped ? " · at Space Gateway's 90% stop: it sends nothing more there" : "")
       : ended ?? (spent ? ` · out of credits${said}` : ` · its key needs replacing in Space Gateway${said}`);
+    // Operator 17/12: the Azure headline sums the non-paused accounts' billing readings, one per billing scope (as codexProviderForecasts).
+    const live = provider === "AZURE_OPENAI" ? [...new Map(azure.flatMap((member) => member.status !== "PAUSED" && member.credit ? [[member.credit.scope, member.credit] as const] : [])).values()] : [];
+    const left = live.reduce((sum, credit) => sum + credit.left, 0), granted = live.reduce((sum, credit) => sum + credit.granted, 0);
+    const pooled = granted > 0 ? { balance: money(left), currency: "USD", usage: money(Math.max(0, granted - left)), limit: money(granted),
+      remainingPercent: Math.max(0, Math.min(100, Math.round((left / granted) * 1000) / 10)) } : {};
     return { id: `gateway-${provider.toLowerCase()}`, providerId: provider.toLowerCase(), label: GATEWAY_POOL_LABELS[provider]!,
-      status: serving ? (row?.left === 0 || stopped ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter,
-      detail: (row ? `${gatewayFreeLedgerLine(row)}${state}` : `Space Gateway key pool${state}`).slice(0, 500), sampledAt };
+      status: serving ? (row?.left === 0 || stopped ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter, ...pooled,
+      detail: (row ? `${gatewayFreeLedgerLine(row)}${state}` : `Space Gateway key pool${state}`).slice(0, 500),
+      ...(provider === "AZURE_OPENAI" && azure.length > 0 ? { pooledAccounts: azure } : {}), sampledAt };
   });
 }
 
@@ -1127,16 +1144,18 @@ export function createApiProviderAccountProvider(
       configured: () => Promise<boolean>;
     };
     /** Space Gateway's accounts; its key pools join the list (gatewayPoolProviderAccounts). */
-    gatewayAccounts?: () => Promise<Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null }>>;
+    gatewayAccounts?: () => Promise<Array<Pick<GatewayAccount, "provider" | "status"> & Partial<Pick<GatewayAccountRecord, "statusReason" | "label" | "id" | "source" | "blockedUntil">>>>;
     /** The free-token ledger the pool rows show (granted, spent, left). */
     freeLedger?: () => Promise<GatewayFreeLedger>;
   } = {}
-): (() => Promise<ApiProviderAccountList>) & { peek: () => ApiProviderAccountList | null } {
+): (() => Promise<ApiProviderAccountList>) & { peek: () => ApiProviderAccountList | null; invalidate: () => void } {
   const now = options.now ?? (() => new Date());
   const { anthropic } = options;
 
   let cached: { value: ApiProviderAccountList; collectedAtMs: number } | null = null;
   let inFlight: Promise<ApiProviderAccountList> | null = null;
+  // A provider account switched on or off: reads wait for a sample taken after the change, not one already in flight.
+  let fresh: Promise<ApiProviderAccountList> | null = null;
 
   function refresh(): Promise<ApiProviderAccountList> {
     if (inFlight) {
@@ -1150,10 +1169,11 @@ export function createApiProviderAccountProvider(
         const queries: Promise<ApiProviderAccount | ApiProviderAccount[]>[] = [];
 
         if (anthropic) {
-          queries.push(Promise.all([anthropic.billing(), anthropic.settings(), anthropic.usage()])
-            .then(([report, settings, rows]) => anthropicProviderAccount(report,
+          queries.push(Promise.all([anthropic.billing(), anthropic.settings(), anthropic.usage(), options.gatewayAccounts?.().catch(() => []) ?? []])
+            .then(([report, settings, rows, accounts]) => anthropicProviderAccount(report,
               { budgetUsd: settings.anthropicMonthlyBudgetUsd ?? null, creditsUsd: settings.anthropicCreditsUsd ?? null },
-              rows.filter((row) => row.source === "COST").reduce((sum, row) => sum + row.value, 0) / 100, now().getTime()))
+              rows.filter((row) => row.source === "COST").reduce((sum, row) => sum + row.value, 0) / 100, now().getTime(),
+              claudeApiKeyStopped(accounts, now().getTime())))
             // A clean install (no key) whose read fails, e.g. before the gateway is ready, stays hidden as UNCONFIGURED (1.2.0 lab).
             .catch(async (err: unknown): Promise<ApiProviderAccount> => ({
               id: "anthropic", providerId: "anthropic", label: "Claude API (Anthropic)", balance: null, currency: "USD",
@@ -1213,10 +1233,13 @@ export function createApiProviderAccountProvider(
         }
 
         // A Gateway read that fails lists no pools this time (the gateway's own pages show why); the other rows stay.
-        let gateway: Array<Pick<GatewayAccount, "provider" | "status">> = [];
+        let gateway: Array<Pick<GatewayAccount, "provider" | "status"> & { label?: string }> = [];
         if (options.gatewayAccounts) {
-          queries.push(Promise.all([options.gatewayAccounts(), options.freeLedger?.().catch(() => null) ?? null]).then(([accounts, ledger]) => { gateway = accounts;
-            return gatewayPoolProviderAccounts(accounts, now().toISOString(), ledger); }, () => []));
+          queries.push(Promise.all([options.gatewayAccounts(), options.freeLedger?.().catch(() => null) ?? null]).then(async ([accounts, ledger]) => { gateway = accounts;
+            const at = now();
+            const credits = await readAzureAccountCredits(accounts.flatMap((a) => a.provider === "AZURE_OPENAI" && a.id ? [a.id] : []),
+              ledger?.rows.find((row) => row.provider === "AZURE_OPENAI")?.sharedCredit, at.getTime());
+            return gatewayPoolProviderAccounts(accounts, at.toISOString(), ledger, credits); }, () => []));
         }
 
         // No Make key (self-hosted installs): no Make row anywhere.
@@ -1266,8 +1289,10 @@ export function createApiProviderAccountProvider(
   // quota views never wait for their remote balance calls.
   // `peek` reads the last sample only, never a provider (Nous's provider advice, plan clipboard:mjpENip0ilmC: no new remote polling).
   return Object.assign(async (): Promise<ApiProviderAccountList> => {
+    if (fresh) return fresh;
     if (!cached) return refresh();
     if (now().getTime() - cached.collectedAtMs >= CACHE_TTL_MS) void refresh();
     return cached.value;
-  }, { peek: (): ApiProviderAccountList | null => cached?.value ?? null });
+  }, { peek: (): ApiProviderAccountList | null => cached?.value ?? null,
+    invalidate: () => { const after = (inFlight ?? Promise.resolve()).catch(() => null).then(() => refresh()); fresh = after.finally(() => { if (fresh === after) fresh = null; }); } });
 }

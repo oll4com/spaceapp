@@ -1,32 +1,37 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { reportNoticeKey } from "../src/nous/pane-notices.js";
 import type { FastifyInstance } from "fastify";
 import { needsYouAnswerKind, NOUS_ATTACHMENTS_MARKER, withoutNothingNew, NOUS_SYSTEM_MAX_CHARS, NOUS_TURN_KINDS, nousFailureCause, nousLowSpendSettingsSchema, nousSettingsSchema, nousSettingsInputSchema, type NousDecision, type NousMessage, type NousSettings, type Pane, type Room, type RoomAgentEvent, type SpaceNotification, type TaskItem } from "@space/contracts";
-import { InMemoryControlRepository, InMemoryNousRepository, InMemorySpaceNotificationsRepository } from "@space/db";
+import { InMemoryControlRepository, InMemoryGatewayRepository, InMemoryNousRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceFeatureDisabledError } from "@space/runtime";
 import { createApp } from "../src/app.js";
+import { createGatewayAdminService } from "../src/gateway/gateway-service.js";
 import { createCsrfToken, signSession, signSessionWithTtl } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
 import { OPERATOR_ORDERS_RULE } from "../src/agent-bootstrap.js";
 import { createNotificationService } from "../src/notifications/service.js";
 import Fastify from "fastify";
+import { QuietRequestLogController } from "../src/request-log-policy.js";
 import { NOUS_LISTED_WHOLE, NOUS_MCP_ANSWER_MS, NOUS_TOOL_SCHEMA, postToWorkerWhenUp, registerNousMcpRoute, signNousToken, verifyNousToken } from "../src/nous/mcp.js";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { Socket } from "node:net";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyNousOutgoing, classifyNousPrompt } from "../src/nous/guardrails.js";
-import { renderNousWorld } from "../src/nous/digest.js";
+import { renderNousWorld, WHO_DOES_WHAT } from "../src/nous/digest.js";
 import { inNeedsYouClaim, waitsOnOperatorClaim } from "../src/nous/pane-watch.js";
-import { boxAnswer, boxDialogue, createNousService, NOUS_CLOUD_DIALOGUE_CHARS, nousHistory, NOUS_OVERVIEW_REUSE_MS, NOUS_PERSONA, NousUnavailableError, cardPromiseClaim, unprovenClaim, claimTopicWords, mailSentClaim, operatorMessagesToAnswer, paneToldClaim, operatorRefusal, riskLineSentence, heldStepSentence, knownFaultSentence, spaceRefusalSentence, fileContentClaim, noNewWorkSentence, downClaim, serverBlockedClaim, fixedClaim, closedPanesSentence, closesCover, reissueClaim, reportPromiseSentence, workClaimSentence, paneModelClaim, listingSpecClaim, deviceReadyClaim, renderDone, renderOperatorMessages, toolSubjects, withoutEchoes, type NousRunner, type NousServiceDeps } from "../src/nous/service.js";
+import { boxAnswer, boxDialogue, createNousService, NOUS_CLOUD_DIALOGUE_CHARS, nousHistory, NOUS_OVERVIEW_REUSE_MS, NOUS_PERSONA, NousUnavailableError, operatorMessagesToAnswer, renderDone, renderOperatorMessages, toolSubjects, withoutEchoes, type NousRunner, type NousServiceDeps } from "../src/nous/service.js";
+import { BOX_CLAIMS, unprovenClaim, type TurnClaim } from "../src/nous/turn-claims.js";
 import { itemActed, NOUS_ITEM_HOLDS, type NousTurnAct, type NousTurnItem } from "../src/nous/turn-items.js";
 import { LEFT_ITEMS_TTL_MS } from "../src/nous/left-items.js";
 import { heldReviewItem } from "../src/nous/copilot-questions.js";
-import { createNousTools, nousControlRisk, nousToolDefinitions, paneIdIn, pendingNousBriefOf, timedFocusSentence, timedPromoteSentence, type CopilotBriefEvent, type NousToolDeps, type NousToolOutcome } from "../src/nous/tools.js";
+import { createNousTools, nousControlRisk, nousToolDefinitions, paneIdIn, pendingNousBriefOf, type CopilotBriefEvent, type NousToolDeps, type NousToolOutcome } from "../src/nous/tools.js";
 import { NOUS_SAVE_RETRY_TEXT } from "../src/nous/save-request.js";
 import { createSpaceRouter, SpaceRouteError, spaceOutOfRoom, type SpaceRoute } from "../src/nous/space-provider.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 import { createNousMutes } from "../src/nous/mutes.js";
+import { noteOperatorPaneInput } from "../src/queue-operator-grants.js";
 import { NOUS_PROMPT_BUDGET_CHARS, NOUS_RETRIEVED_NAMES_CHARS, NOUS_RETRIEVED_SECTION_CHARS, withoutRepeats } from "../src/nous/retrieval.js";
 import { copilotDeps, NOUS_GEMINI_BATCH_NOTE, NOUS_GOAL_WORLD_NOTE, NOUS_MANAGED_NOTE, NOUS_NEVER_REFUSE_NOTE, NOUS_PUBLIC_NOTE, NOUS_SHELL_NOTE, nousLiveCounts, registerNous, turnRunner } from "../src/nous/wiring.js";
 import { configureQueueOperatorGrants, takePaneQueueGrant } from "../src/queue-operator-grants.js";
@@ -40,6 +45,40 @@ import { overtakenEvidence, type OvertakenFacts } from "../src/nous/overtaken.js
 import { NOUS_CLOUD_NO_MODEL, NOUS_CLOUD_OPERATOR_PROMPT_CHARS, NOUS_CLOUD_BROWSER, NOUS_CLOUD_BROWSER_TOOLS, NOUS_CLOUD_NO_BROWSER, NOUS_CLOUD_OPERATOR_TOOLS, NOUS_CLOUD_PERSONA, NOUS_CLOUD_QUICK_NOTE, NOUS_CLOUD_WELCOME, nousCloudModelFamily } from "../src/nous/nous-cloud-operator.js";
 import { NOUS_CLOUD_SIMPLE_NOTE, shownInSimple } from "../src/nous/nous-cloud-simple.js";
 import { NOUS_CHARACTER_DEFAULT_SWITCHED, NOUS_CHARACTER_NOTES } from "../src/nous/character-mode.js";
+import { OWN_SAVE_NOTE } from "../src/nous/work-own-save.js";
+
+// Nous's own folder (helper-runs, upgrades) follows the artifact root: the default is stable's live /opt/spaceapp/var.
+const varRoot = mkdtempSync(join(tmpdir(), "nous-test-var-"));
+const artifactRoot = join(varRoot, "artifacts");
+const artifactRootBefore = process.env.SPACE_ARTIFACT_ROOT;
+process.env.SPACE_ARTIFACT_ROOT = artifactRoot;
+// The app's own providers read this server's real accounts: Google's quota API and the live Space Gateway.
+const offlineProviders = {
+  antigravityUsageProvider: async () => ({ data: [] }) as never,
+  gatewayAdminService: createGatewayAdminService({ repository: new InMemoryGatewayRepository(), gatewayUrl: "http://gateway.test", fetchImpl: async () => new Response(null, { status: 503 }) })
+};
+// Every TCP connection is refused and recorded, since the app swallows a provider's network error; Unix sockets (the fake worker) pass. Loopback is
+// refused too: the live Gateway listens there. shortcut: child processes are not seen, use a network namespace when a test spawns a provider CLI.
+const networkCalls: string[] = [];
+const connect = Socket.prototype.connect;
+Socket.prototype.connect = function (this: Socket, ...args: unknown[]) {
+  const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+  const target = (typeof first === "object" ? first : typeof first === "string" ? { path: first } : { port: first, host: args[1] }) as { path?: string | null; host?: string; port?: number | string };
+  if (target.path) return Reflect.apply(connect, this, args) as Socket;
+  networkCalls.push(`${target.host}:${target.port} in "${expect.getState().currentTestName}"`);
+  return this.destroy(new Error("nous.test.ts makes no real network call."));
+} as typeof connect;
+afterAll(() => {
+  Socket.prototype.connect = connect;
+  if (artifactRootBefore === undefined) delete process.env.SPACE_ARTIFACT_ROOT; else process.env.SPACE_ARTIFACT_ROOT = artifactRootBefore;
+  rmSync(varRoot, { recursive: true, force: true, maxRetries: 3 });
+  expect(networkCalls).toEqual([]);
+});
+
+it("refuses and records a real network call", async () => {
+  await expect(fetch("https://provider.invalid/v1")).rejects.toThrow();
+  expect(networkCalls.splice(0)).toEqual([expect.stringContaining("provider.invalid:443")]);
+});
 
 describe("Nous's guardrails", () => {
   it("keeps releases, irreversible commands and sends to third parties for the operator", () => {
@@ -125,6 +164,9 @@ describe("Nous's world", () => {
     const world = renderNousWorld({ ...base, tasks: [task("task:late", "2026-11-03T11:10:00.000Z"), task("task:fresh", "2026-11-03T12:20:00.000Z")] });
     expect(world).toContain("- [task:late] OPEN \"X session\" · next run 2026-11-03T11:10:00.000Z · UNDELIVERED 80 min past due");
     expect(world).not.toMatch(/task:fresh[^\n]*UNDELIVERED/);
+    // 23/12: a triggered task that ran once read as finished, and Nous tried to close it ~35 times in 13 hours.
+    const fired = { ...task("task:fired", ""), trigger: "WEBHOOK", schedule: { recurrence: { kind: "ONCE", at: base.now }, timeZone: "UTC", nextRunAt: null, lastRunAt: base.now, lastOutcome: null } } as unknown as TaskItem;
+    expect(renderNousWorld({ ...base, tasks: [fired] })).toContain("- [task:fired] OPEN \"X session\" · waits for its trigger, not finished");
   });
 
   it("shows the server's load and tells Nous to wait when the host's swap is past 90%", () => {
@@ -176,7 +218,7 @@ describe("Nous's world", () => {
     const f = toolFixture();
     const sent = await f.tools.execute("space_send_to_pane", { room: "Main", pane: "Andy", text: "Next step." }, ctx);
     expect(sent.ok).toBe(true);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001"], text: "Next step." }, expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001"], text: `Next step.${OWN_SAVE_NOTE}` }, expect.anything());
   });
 
   it("briefs copilot panes, which a CLI prompt does not reach", async () => {
@@ -197,7 +239,7 @@ describe("Nous's world", () => {
     const mixed = await createNousTools({ ...f.deps, copilots: { items: async () => [], answerQuestion: async () => "", brief } })
       .execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Cody"], text: "Next step." }, ctx);
     expect(mixed.ok).toBe(true);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:cody0001"], text: "Next step." }, expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:cody0001"], text: `Next step.${OWN_SAVE_NOTE}` }, expect.anything());
     expect(brief).toHaveBeenCalledTimes(3);
     // Queue item 45f (27/10 17:23: a brief over 2,000 characters answered only "invalid arguments"): clipped at a word and said.
     const long = await tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Find leads. ".repeat(200) }, ctx);
@@ -295,14 +337,15 @@ describe("Nous's world", () => {
   // Operator 8/11 20:09 BKK «σταματα να ζητας save το μεμορυ οταν δεν εχει τελιώσει το παραθυρο»: Bob asked the operator to choose.
   it("refuses \"save to memory\" to a pane whose last answer waits for the operator, and sends nothing", async () => {
     const f = toolFixture();
-    f.deps.paneLastReport = async () => ({ status: "TURN_END", source: "AUTO", at: new Date().toISOString(), summary: "Πρόταση",
+    // Φ1.5 (operator 19/12): the pane's own question report holds it, never the words of its answer.
+    f.deps.paneLastReport = async () => ({ status: "QUESTION", source: "AGENT", at: new Date().toISOString(), summary: "Πρόταση",
       body: "Πρόταση: Α) κρατάμε το όριο, Β) το βγάζουμε.\nΠείτε μου ποιο από τα δύο θέλετε" });
     const checked = vi.fn(async () => ({ ok: true, display: "", result: "" }));
     f.deps.paneWatch = { checked } as never;
     const held = await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "save to memory" }, ctx);
     // Daily Nous errors 21/11: the pane is recorded WAITING_OPERATOR; since 25/11 1ee88504e7 (tighten save guard) the save is refused.
     expect(held).toMatchObject({ ok: false, refused: true, display: "Not sent: it waits for the operator" });
-    expect(held.result).toContain("Andy (its last answer asks the operator");
+    expect(held.result).toContain("Andy (its last report is question");
     expect(held.result).toContain("Nothing was sent.");
     expect(checked).toHaveBeenCalledWith("user:operator", expect.objectContaining({ id: "room:main0001" }), expect.objectContaining({ id: "pane:andy0001" }), expect.objectContaining({ verdict: "WAITING_OPERATOR" }));
     expect(f.roomTool).not.toHaveBeenCalled();
@@ -310,11 +353,25 @@ describe("Nous's world", () => {
     expect((await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "save to memory" }, ctx)).ok).toBe(true);
   });
 
+  // Operator-approved 21/12 (Vodafone pane): a pane parked on a date is saved and closed although its last answer asks; its reopen task carries the question.
+  it("sends \"save to memory\" to a pane waiting for a date whose last answer asks the operator, and keeps its WAITING_DATE", async () => {
+    const f = toolFixture();
+    f.deps.paneLastReport = async () => ({ status: "TURN_END", source: "AUTO", at: new Date().toISOString(), summary: "Πρόταση",
+      body: "Πρόταση: Α) κρατάμε το όριο, Β) το βγάζουμε.\nΠείτε μου ποιο από τα δύο θέλετε" });
+    const checked = vi.fn(async () => ({ ok: true, display: "", result: "" }));
+    f.deps.paneWatch = { checked } as never;
+    f.deps.closeouts = { roomCloseouts: async () => [{ pane: { id: "pane:andy0001", title: "Andy" }, state: "idle", since: new Date(Date.now() - 70 * 60_000).toISOString(), idleMinutes: 70,
+      save: "save not asked", closable: true, skip: null, reopenAt: "2026-12-23T18:59:00.000Z" }] } as never;
+    expect((await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "save to memory" }, ctx)).ok).toBe(true);
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
+    expect(checked).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.anything(), expect.objectContaining({ verdict: "WAITING_OPERATOR" }));
+  });
+
   // Operator 23/11 («αν δεν κλεισει η απαντηση απο εμενα ή απο τον Nous να μην λαμβανει νεο prompt γιατι χανετε η ερωτηση»): Cody's open
   // question got buried under Space's hygiene-sweep hand-out. New work is refused; an answer (space_answer_pane) goes.
   it("refuses new work to a pane whose question is open and lets an answer through", async () => {
     const f = toolFixture();
-    f.deps.paneLastReport = async () => ({ status: "TURN_END", source: "AUTO", at: new Date().toISOString(), summary: "Fixes",
+    f.deps.paneLastReport = async () => ({ status: "QUESTION", source: "AGENT", at: new Date().toISOString(), summary: "Fixes", // Φ1.5: its question report, not its answer's words
       body: "1. Fix the seed.\n\nΘες να τα υλοποιήσω;\n\n---\nΔεν έλεγξα τη βάση του spaceapp-hz." });
     f.deps.paneWatch = { checked: vi.fn(async () => ({ ok: true, display: "", result: "" })) } as never;
     const tools = createNousTools(f.deps);
@@ -350,7 +407,7 @@ describe("Nous's world", () => {
     f.deps.paneLastReport = async () => ({ status: "NEEDS_YOU", source: "AGENT", at: new Date().toISOString(), summary: "Sign in to LinkedIn", body: null });
     f.deps.paneWatch = { checked: vi.fn(async () => ({ ok: true, display: "", result: "" })) } as never;
     const tools = createNousTools(f.deps);
-    const send = () => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Apply to the saved jobs" }, ctx);
+    const send = () => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "New task: apply to the saved jobs" }, ctx);
     // The fixture's CLI waits at "Continue? (y/n)": the question is still on screen.
     expect(await send()).toMatchObject({ ok: false, display: "Not sent: its question is open" });
     f.deps.inspectPane = async () => ({ text: "────\n❯ \n────", state: "IDLE", sessionId: "session:1", tasks: [] } as never);
@@ -369,17 +426,17 @@ describe("Nous's world", () => {
     let queued = new Map<string, number>();
     f.deps.queuedPrompts = async () => queued;
     const tools = createNousTools(f.deps);
-    const send = (text: string, extra = {}) => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, { ...ctx, ...extra });
-    expect(await send("Draft the Q4 newsletter.")).toMatchObject({ ok: false, refused: true, display: "Not sent: busy pane",
+    const send = (text: string, extra = {}) => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text, newWork: true }, { ...ctx, ...extra });
+    expect(await send("New task: draft the Q4 newsletter.")).toMatchObject({ ok: false, refused: true, holdCode: "PANE_HAS_TASK", display: "Not sent: busy pane",
       result: expect.stringMatching(/Busy-pane guard: not sent to Andy \(its turn is running; its last report is progress .*space_open_panes.*space_nous_followup/) });
     // Daily Nous errors 30/11: the same busy pane was resent 2-5 times in one turn; the second refusal says so, a new turn starts clean.
-    expect((await send("Draft the Q4 newsletter, short.")).result).toContain("Busy-pane guard: refused again this turn for Andy: it stays busy");
-    expect((await send("Draft the Q4 newsletter.", { turnId: "nous_turn:next0001" })).result).toContain("Busy-pane guard: not sent to Andy (");
-    expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:andy0001"] }, text: "Draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
+    expect((await send("New task: draft the Q4 newsletter, short.")).result).toContain("Busy-pane guard: refused again this turn for Andy: it stays busy");
+    expect((await send("New task: draft the Q4 newsletter.", { turnId: "nous_turn:next0001" })).result).toContain("Busy-pane guard: not sent to Andy (");
+    expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:andy0001"] }, text: "New task: draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
       .toMatchObject({ ok: false, display: "Not sent: busy pane" });
     // REV1128-019: a prompt aimed by runtime or by name reaches the same panes, so it is held too.
     for (const target of [{ runtimeId: "cli:claude" }, { paneNames: ["Andy"] }]) {
-      expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target, text: "Draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
+      expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target, text: "New task: draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
         .toMatchObject({ ok: false, display: "Not sent: busy pane" });
     }
     // Operator 5/12: other work opens a new pane in the room (here none shows up, so it stays held); nothing reaches the busy pane.
@@ -393,7 +450,7 @@ describe("Nous's world", () => {
     expect((await send("Plan clipboard:senPLAN00001: and the payout ratio.")).ok).toBe(true);
     expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
     f.roomTool.mockClear();
-    expect(await send("Draft the Q1 newsletter.", { turnId: "nous_turn:third001" })).toMatchObject({ ok: false, result: expect.stringContaining("1 prompt already queued for after its turn") });
+    expect(await send("New task: draft the Q1 newsletter.", { turnId: "nous_turn:third001" })).toMatchObject({ ok: false, result: expect.stringContaining("1 prompt already queued for after its turn") });
     expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
     expect((await send("Yes, go ahead.", { answering: true })).ok).toBe(true);
   });
@@ -401,16 +458,25 @@ describe("Nous's world", () => {
   it("sends other work for a busy pane to a new pane of its CLI in the same room (operator 5/12: Nous never waits)", async () => {
     const f = toolFixture();
     let opened = false;
-    f.roomTool.mockImplementation(async (name: string) => { if (name === "open_panes") opened = true; return { ok: true, display: `ran ${name}`, result: `ran ${name}` }; });
+    f.roomTool.mockImplementation(async (name: string) => { if (name === "open_panes") opened = true; return { ok: true, display: `ran ${name}`, result: `ran ${name}`, ...(name === "open_panes" ? { paneIds: ["pane:bobn0001"] } : {}) }; });
     f.deps.listPanes = async (roomId) => roomId !== "room:main0001" ? [] : [pane("pane:andy0001", roomId, "Andy"), ...opened ? [pane("pane:bobn0001", roomId, "Bob")] : []];
     f.deps.inspectPane = async (target) => ({ text: target.id === "pane:andy0001" ? "Working…" : "> ", state: target.id === "pane:andy0001" ? "RUNNING" : "WAITING_FOR_INPUT", sessionId: "session:1", tasks: [] } as never);
     const tools = createNousTools(f.deps), text = "Plan clipboard:newPLAN0001 step 2: draft the Q4 newsletter.";
-    const sent = await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
+    const sent = await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text, newWork: true }, ctx);
     expect(sent).toMatchObject({ ok: true, result: expect.stringContaining("Andy busy, so Space opened Bob in Main for this work.") });
     expect(f.roomTool).toHaveBeenCalledWith("open_panes", { panes: [{ type: "claude", count: 1 }] }, expect.anything());
     expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:bobn0001"] }), expect.anything());
     // The same work resent to the busy pane is with Bob now, so no second pane opens for it.
     expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Not sent: Bob got the same work") });
+  });
+
+  it("22/12 Jack, Kate: a text about the operator's pane's own work opens no pane and reaches none", async () => {
+    const f = toolFixture(), theirs = "pane:bob2212a";
+    f.deps.listPanes = async (roomId) => roomId === "room:main0001" ? [pane(theirs, roomId, "Bob")] : [];
+    noteOperatorPaneInput(theirs, "έλεγξε το spaceapp\r");
+    expect(await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Bob"], text: "Η δουλειά σου τελείωσε. Αποθήκευσε στη μνήμη τα ευρήματα και μετά κλείσε το pane." }, ctx))
+      .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("newWork: true") });
+    expect(f.roomTool).not.toHaveBeenCalled();
   });
 
   // Goal e803a663 (11/12 02:31Z Nik in Cleo, 3rd misroute): a Job Copilot order opened plain CLI panes Jack, Leo, Max, which have no Job Copilot tools or browser.
@@ -433,7 +499,7 @@ describe("Nous's world", () => {
     expect(f.roomTool).not.toHaveBeenCalledWith("open_panes", expect.anything(), expect.anything());
   });
 
-  it("holds a coordination, addition or continue for a busy pane instead of opening a new pane for it (6/12: Cleo got Bob, Dana, Hugo, Iris)", async () => {
+  it("queues a coordination, addition or continue behind a busy pane, never opening a new pane for it (6/12 Cleo; operator 17/12)", async () => {
     const f = toolFixture();
     f.deps.listPanes = async (roomId) => roomId !== "room:main0001" ? [] : [pane("pane:andy0001", roomId, "Andy")];
     f.deps.inspectPane = async () => ({ text: "Working…", state: "RUNNING", sessionId: "session:1", tasks: [] } as never);
@@ -442,9 +508,10 @@ describe("Nous's world", () => {
       "continue: poll the hz build lock until the release build finishes.", "Συντονισμός: το άλλο τρένο υποβάλλει πρώτο.",
       "Answer to your needs-decision (report 74878): yes, ship candidate (1) on dev."]) {
       f.roomTool.mockClear();
-      expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).toMatchObject({ ok: false, result: expect.stringContaining("no new pane opens for it") });
+      // Operator 17/12: a note on the pane's own work queues behind its turn.
+      expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).toMatchObject({ ok: true });
+      expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
       expect(f.roomTool).not.toHaveBeenCalledWith("open_panes", expect.anything(), expect.anything());
-      expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
     }
   });
 
@@ -458,7 +525,8 @@ describe("Nous's world", () => {
     const answer = (at: string, paneId = "pane:andy0001") => ({ id: "nous_msg:answer01", ownerUserId: "user:operator", turnId: null, kind: "OPERATOR", status: "DONE",
       content: "[Main · Andy] My answer to \"micro1\": δεν με ενδιαφέρει", meta: { person: true, refs: { paneId } }, createdAt: at, updatedAt: at });
     let messages = [answer(new Date(Date.now() - 120_000).toISOString()), answer(new Date().toISOString(), "pane:other001")];
-    f.deps.listConversation = async () => messages as never;
+    // The dialogue answers its newest 500 rows (hours); an answer older than those comes only with `since` (plan clipboard:xCBrZwhCTzmC step 7).
+    f.deps.listConversation = async (_owner, read) => read?.since === asked ? messages as never : [];
     const tools = createNousTools(f.deps);
     const send = (text: string) => tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
     // An answer older than the card, or about another pane, answers nothing.
@@ -478,7 +546,7 @@ describe("Nous's world", () => {
     f.deps.paneWatch = { checked: vi.fn(async () => ({ ok: true, display: "", result: "" })) } as never;
     f.deps.listConversation = async () => [{ id: "nous_msg:remark01", ownerUserId: "user:operator", turnId: null, kind: "OPERATOR", status: "DONE",
       content: "[Main · Andy] looks good so far", meta: { person: true, refs: { paneId: "pane:andy0001" } }, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }] as never;
-    const send = () => createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Draft the Q4 newsletter." }, ctx);
+    const send = () => createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "New task: draft the Q4 newsletter." }, ctx);
     expect(await send()).toMatchObject({ ok: false, display: "Not sent: busy pane" });
     f.deps.paneNeeds = async () => [{ paneId: "pane:andy0001", id: "notification:4dc6", title: "Andy needs you", source: "AGENT", kind: "NEEDS_YOU", createdAt: before }] as never;
     expect(await send()).toMatchObject({ ok: false, result: expect.stringContaining("its turn is running") });
@@ -497,7 +565,7 @@ describe("Nous's world", () => {
     const sent = await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Redraft the Banggood mails" }, ctx);
     expect(sent.result).toContain("Not sent to Andy (1 unanswered Needs you item");
     expect(sent.result).not.toContain("Mail review");
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:bob00001"], text: "Redraft the Banggood mails" }), expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:bob00001"], text: `Redraft the Banggood mails${OWN_SAVE_NOTE}` }), expect.anything());
     expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: expect.arrayContaining(["pane:andy0001"]) }), expect.anything());
   });
 
@@ -558,6 +626,21 @@ describe("Nous's world", () => {
     expect(f.roomTool).not.toHaveBeenCalled();
   });
 
+  // Slice 36, step log 11-18/12: 54 "saved already: close it" refusals, 22 followed by a refused close (plan-open, busy, keep-open).
+  it("names the close guard's hold and its next step, not \"close it\", for a saved pane whose close is held", async () => {
+    const f = toolFixture();
+    f.deps.listPanes = async (roomId) => roomId === "room:main0001" ? [pane("pane:andy0001", roomId, "Andy"), pane("pane:bob00001", roomId, "Bob")] : [];
+    const saveRepeats = vi.fn(async (_owner: string, ids: readonly string[]) => new Map(ids.map((id) => [id, "saved already (space_memory:d5361e10, 10:53 UTC): close it (space_close_pane) or give it its next work"])));
+    const roomCloseouts = vi.fn(async () => [{ pane: { id: "pane:andy0001" }, closable: false, skip: "plan-open" }, { pane: { id: "pane:bob00001" }, closable: true, skip: null }]);
+    f.deps.closeouts = { ...f.deps.closeouts!, saveRequested: async () => undefined, saveRepeats, roomCloseouts } as never;
+    const refused = await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "save to memory" }, ctx);
+    expect(refused).toMatchObject({ ok: false, refused: true, display: "Save already asked" });
+    expect(refused.result).toContain("Andy (saved already (space_memory:d5361e10, 10:53 UTC); space_close_pane holds it (plan-open): its work is not finished");
+    expect(refused.result).toContain("Send the pane the plan's next runnable step");
+    expect(refused.result).toContain("Bob (saved already (space_memory:d5361e10, 10:53 UTC): close it (space_close_pane) or give it its next work)");
+    expect(roomCloseouts).toHaveBeenCalledWith("user:operator", "room:main0001");
+  });
+
   // Goal 5acd171d (23/11: 70 work sends in 17 h re-read a finished piece's 45-120k context).
   it("starts new work fresh with /clear on an idle Claude pane whose save is verified, and never on a save, a busy pane or one not saved", async () => {
     const f = toolFixture();
@@ -572,7 +655,7 @@ describe("Nous's world", () => {
     await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob", "Cody"], text: "Next piece: fix the flaky login test" }, ctx);
     expect(savedUnprompted).toHaveBeenCalledWith("user:operator", ["pane:andy0001", "pane:bob00001"]);
     expect(pressKeys.mock.calls).toEqual([["session:pane:andy0001", "/clear", expect.anything()], ["session:pane:andy0001", "\r", expect.anything()]]);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ text: "Next piece: fix the flaky login test" }), expect.anything());
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ text: `Next piece: fix the flaky login test${OWN_SAVE_NOTE}` }), expect.anything());
     pressKeys.mockClear();
     await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "save to memory" }, ctx);
     f.deps.inspectPane = async () => ({ text: "✻ Working… (esc to interrupt)", state: "RUNNING", sessionId: "session:1", tasks: [] } as never);
@@ -669,10 +752,25 @@ describe("Nous's world", () => {
     expect(f.roomTool).not.toHaveBeenCalled();
   });
 
+  it("Φ1.6: holds a prompt by the effects it declares, in any words; refuses a declared purchase under Never buy", async () => {
+    const f = toolFixture();
+    const held = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Σβήσε όλο τον φάκελο backups", effects: ["DESTRUCTIVE"] }, ctx);
+    expect(held).toMatchObject({ ok: false, refused: true, display: "Held back: a destructive action (declared)" });
+    expect(held.result).toContain('space_ask_operator {"category":"DESTRUCTIVE"');
+    expect(held.result).toContain('"type":"PANE_TEXT"');
+    const neverBuy = createNousTools({ ...f.deps, allowances: async () => ({ promote: false, warm: false, neverBuy: true }) });
+    const refused = await neverBuy.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Αγόρασε το Pro πλάνο", effects: ["PURCHASE"] }, ctx);
+    expect(refused).toMatchObject({ ok: false, refused: true });
+    expect(refused.result).not.toContain("space_ask_operator");
+    expect(f.roomTool).not.toHaveBeenCalled();
+    expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Τρέξε τα tests", effects: [] }, ctx)).toMatchObject({ ok: true });
+  });
+
   it("reports how the operator's requests ended and the plan points it recorded (plan clipboard:L7RgHsveHbcR)", async () => {
     const f = toolFixture();
     const requests = [{ summary: "Close finished panes", outcome: "SELF" }, { summary: "Recreate a room", outcome: "HELPER", missing: "create a room", correction: true, id: "nous_msg:wrong0001" }];
-    expect(await f.tools.execute("space_nous_outcome", { requests }, ctx)).toMatchObject({ ok: true, outcomes: requests });
+    const reported = requests.map((request) => request.correction ? { ...request, repeats: "NEW" } : request);
+    expect(await f.tools.execute("space_nous_outcome", { requests: reported }, ctx)).toMatchObject({ ok: true, outcomes: requests });
     expect((await f.tools.execute("space_nous_outcome", { requests: [{ summary: "x", outcome: "DONE" }] }, ctx)).ok).toBe(false);
 
     let progress = 40;
@@ -741,7 +839,7 @@ describe("Nous's world", () => {
     expect(await allowed.execute("space_vault_fill", {}, phone)).toMatchObject({ refused: true, result: expect.stringContaining("the Vault needs a computer") });
     // Its asks go to the service marked phone: no allowance, Always approve or Away grant approves them (security review P1-3).
     const checked = ["Space Memory: nothing on it"];
-    await allowed.execute("space_ask_operator", { category: "EXTERNAL", title: "Phone ask", body: "b", recommendation: "Yes. Πρόβλεψη: ναι (80%)", checked,
+    await allowed.execute("space_ask_operator", { category: "EXTERNAL", title: "Phone ask", body: "b", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 }, checked,
       action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" } }, phone);
     expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Phone ask" }), { checked, phone: true });
     expect(f.deps.answerPrompt).not.toHaveBeenCalled();
@@ -820,8 +918,8 @@ describe("Nous's world", () => {
       expect((await f.tools.execute("space_execute", { room: "Main", actions: close }, ctx)).ok).toBe(false);
     }
     expect(f.roomTool).not.toHaveBeenCalled();
-    // Its next run hours away: the pane closes, and the scheduler reopens it then (operator order 2026-10-24).
-    f.deps.tasks.list = async () => [task(at(180))];
+    // Its next run over 6 h away: the pane closes, and the scheduler reopens it then (operator order 2026-10-24; operator 15/12 C: a recurring one due within 6 h stays open).
+    f.deps.tasks.list = async () => [task(at(7 * 60))];
     expect((await f.tools.execute("space_close_pane", { room: "Main", panes: ["Andy"] }, ctx)).ok).toBe(true);
     expect(f.roomTool).toHaveBeenCalledWith("close_pane", { panes: ["pane:andy0001"] }, expect.anything());
   });
@@ -895,7 +993,7 @@ describe("Nous's world", () => {
   it("asks the operator only with an action inside their own rooms", async () => {
     const f = toolFixture();
     const checked = ["Space Memory: no entry on the promote"];
-    const base = { category: "RELEASE", title: "Promote dev to stable", body: "All plans are done.", recommendation: "Promote. Πρόβλεψη: ναι (80%)", checked };
+    const base = { category: "RELEASE", title: "Promote dev to stable", body: "All plans are done.", recommendation: "Promote.", prediction: { optionId: "approve", confidence: 80 }, checked };
     const foreign = await f.tools.execute("space_ask_operator", { ...base, action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:other001", paneId: "pane:x", text: "go" } }, ctx);
     expect(foreign.ok).toBe(false);
     const asked = await f.tools.execute("space_ask_operator", { ...base, action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "run space-queue promote" } }, ctx);
@@ -913,10 +1011,10 @@ describe("Nous's world", () => {
     expect(f.ask).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Asleep" }), expect.anything());
     expect((await f.tools.execute("space_ask_operator", { ...base, title: "Wake", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" } }, ctx)).ok).toBe(true);
     // Names in refs become ids (the notification links them); a room that is not the operator's drops.
-    await f.tools.execute("space_ask_operator", { ...base, title: "Named", refs: { roomId: "Main", paneId: "Andy", planId: "clipboard:plan01" }, checked }, ctx);
-    expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: { planId: "clipboard:plan01", roomId: "room:main0001", paneId: "pane:andy0001", prediction: { answer: "yes", confidence: 80 } } }), { checked });
-    await f.tools.execute("space_ask_operator", { ...base, title: "Elsewhere", refs: { roomId: "Vault", paneId: "Andy" }, checked }, ctx);
-    expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: { prediction: { answer: "yes", confidence: 80 } } }), { checked });
+    await f.tools.execute("space_ask_operator", { ...base, title: "Named", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" }, refs: { roomId: "Main", paneId: "Andy", planId: "clipboard:plan01" }, checked }, ctx);
+    expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: { planId: "clipboard:plan01", roomId: "room:main0001", paneId: "pane:andy0001", prediction: { optionId: "approve", confidence: 80 } } }), { checked });
+    await f.tools.execute("space_ask_operator", { ...base, title: "Elsewhere", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" }, refs: { roomId: "Vault", paneId: "Andy" }, checked }, ctx);
+    expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: { prediction: { optionId: "approve", confidence: 80 } } }), { checked });
     // Stable 2026-10-22: "REJECT" failed on the operator's yes and came back as a new card; copilots take lower case.
     await f.tools.execute("space_ask_operator", { ...base, category: "EXTERNAL", title: "Reject the reply",
       action: { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:1", paneId: null, decision: "REJECT" } }, ctx);
@@ -969,7 +1067,7 @@ describe("Nous's Space Control (operator request 2026-10-17)", () => {
     expect(nousControlRisk([{ kind: "resource", operation: "media.publish" }]).category).toBe("EXTERNAL");
     expect(nousControlRisk([{ kind: "layout", operation: "sort" }, { kind: "room", operation: "create", name: "Freelance" }]).level).toBe("RUN");
 
-    const foreign = await f.tools.execute("space_ask_operator", { category: "DESTRUCTIVE", title: "Delete", body: "", recommendation: "Yes. Πρόβλεψη: ναι (80%)",
+    const foreign = await f.tools.execute("space_ask_operator", { category: "DESTRUCTIVE", title: "Delete", body: "", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 },
       action: { type: "SPACE_CONTROL", roomId: "room:other001", actions: remove } }, ctx);
     expect(foreign.ok).toBe(false);
   });
@@ -1022,6 +1120,7 @@ describe("space_subagents (plan clipboard:BeaSM1Sle5du)", () => {
 });
 
 describe("Nous wired to Space (operator request 2026-10-17)", () => {
+  // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- a test fixture, not a credential
   const sessionSecret = "nous-wiring-secret-with-enough-length";
   const claudeSettings = () => nousSettingsSchema.parse({ provider: "claude", models: Object.fromEntries(NOUS_TURN_KINDS.map((kind) => [kind, { model: "claude-opus-5-5", effort: "high" }])) });
   async function wired(options: Partial<Pick<Parameters<typeof registerNous>[1], "readActivity" | "claudeUsageProvider" | "ops" | "helperRunner" | "autonomous" | "queues" | "copilots" | "browser" | "paneBrowserAccounts" | "controlRepository" | "health" | "hostSwap" | "browserAgents">> & { settings?: Partial<NousSettings>; onRun?(input: Parameters<NousRunner>[0]): Promise<void> } = {}) {
@@ -1039,7 +1138,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     const requests: Parameters<NousRunner>[0][] = [];
     const app = Fastify();
     const wiring = registerNous(app, {
-      config: { instance: "dev" }, apiBaseUrl: "http://127.0.0.1", autonomous: options.autonomous ?? false, auth: { sessionSecret }, store, routeOptions: {}, queues: options.queues ?? (async () => []),
+      config: { instance: "dev", browserEvidenceArtifactRoot: artifactRoot }, apiBaseUrl: "http://127.0.0.1", autonomous: options.autonomous ?? false, auth: { sessionSecret }, store, routeOptions: {}, queues: options.queues ?? (async () => []),
       parseBody: (schema, body) => schema.parse(body), parseQuery: (schema, query) => schema.parse(query), readActivity: options.readActivity ?? (async () => { throw new Error("No activity in this test."); }),
       roomTools: { execute }, inspectPane: vi.fn() as never, answerCli: vi.fn() as never, releaseTrain: async () => "No release trains yet.",
       notifications: { raise, resolve, list: async () => [], setStatus: async () => null } as never,
@@ -1069,7 +1168,32 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     return { app, store, room, andy, bob, execute, raise, resolve, memories, wiring, run, requests };
   }
 
-  it("R20-tok-4: a goal turn's prompt carries its goal, the rules and the plan map, not the rooms and panes; an operator turn keeps the whole world", async () => {
+  it("y53qIzTT8fWv step 6: two returns of one pool are one inbox line (one key) and two quota wakes (20-22/12: 232 of 268 lines joined one still waiting)", async () => {
+    const readActivity = vi.fn(async () => ({ data: [], details: {}, activity: {}, sampledAt: new Date().toISOString() }));
+    const f = await wired({ autonomous: true, readActivity: readActivity as never, controlRepository: new InMemoryControlRepository() });
+    try {
+      const notice = vi.spyOn(f.wiring.service, "notice").mockResolvedValue();
+      for (const delivery of ["d1", "d2"]) {
+        readActivity.mockClear();
+        await f.wiring.providerRecovered(owner, f.room, delivery, "groq");
+        await vi.waitFor(() => expect(readActivity).toHaveBeenCalledWith(f.room.id));
+      }
+      expect(notice.mock.calls.map(([, key]) => key)).toEqual(["provider-recovered:groq", "provider-recovered:groq"]);
+    } finally { await f.app.close(); }
+  });
+
+  it("y53qIzTT8fWv step 5: the prompt carries the close guard's own reading on a done pane's line", async () => {
+    let panes: Pane[] = [];
+    const f = await wired({ settings: { enabled: true }, readActivity: async () => ({ data: panes, activity: Object.fromEntries(panes.map((pane) => [pane.id, "done"])),
+      details: Object.fromEntries(panes.map((pane) => [pane.id, { status: "done", since: new Date(Date.now() - 3_600_000).toISOString() }])), sampledAt: new Date().toISOString() }) as never });
+    try {
+      panes = [f.andy, f.bob];
+      await f.run();
+      expect(f.requests.find((request) => request.reason === "OPERATOR")!.prompt).toMatch(/- Andy · CLI claude · done [^\n]* · save and close refused now \(operator-pane\)/);
+    } finally { await f.app.close(); }
+  });
+
+  it("R20-tok-4: a goal turn's prompt carries its goal, the rules, the rooms and panes (operator 17/12) and the plan map, not the rest; an operator turn keeps the whole world", async () => {
     const f = await wired({ settings: { enabled: true } });
     try {
       // Parked plans: a goal turn keeps those about its goal and names the rest (token audit 30/11).
@@ -1086,7 +1210,9 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(goal.prompt).toContain(NOUS_GOAL_WORLD_NOTE);
       expect(goal.prompt).toContain("## Plan map");
       expect(goal.prompt).toContain("Sell 100 SpaceApp licences");
-      expect(goal.prompt).not.toContain("## Rooms and panes");
+      // Operator 17/12: who does what reaches the goal turn before it sends or opens a pane; the other world sections stay out.
+      expect(goal.prompt).toContain(`## Rooms and panes\n${WHO_DOES_WHAT}`);
+      for (const heading of ["## Waiting for the operator now", "## Open tasks", "## Release trains", "## Open plans"]) expect(goal.prompt).not.toContain(heading);
       const parked = goal.prompt.slice(goal.prompt.indexOf("## Parked plans"), goal.prompt.indexOf(NOUS_GOAL_WORLD_NOTE));
       expect(parked).toContain("SpaceApp licences reseller deal");
       expect(parked).not.toContain("Hetzner backup");
@@ -1173,7 +1299,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       f.store.updatePaneBrowserSession("browser_session:cody", { pages: [{ pageId: "c1", kind: "PAGE", url: "https://www.patreon.com/payouts?step=2", title: "Payouts",
         isActive: true, openerPageId: null, canGoBack: false, canGoForward: false }] } as never);
       const [sent] = await f.run(["space_notify_operator", { room: "Main", pane: "Andy", title: "Patreon payouts", checked: ["Vault: the login is filled, the bank form waits"],
-        items: [{ text: "Enter the bank details on Patreon payouts", about: "Patreon payouts: the synthetic creator account", why: "Only the operator can do this synthetic step himself", effects: ["The agent goes on with the payout", "The agent stops and reports"], dataOwner: "PERSONAL", target: "url:https://www.patreon.com/payouts", options: ["Done", "Failed"], recommended: "Done" }] }]);
+        items: [{ hands: "SIGN_IN", text: "Enter the bank details on Patreon payouts", about: "Patreon payouts: the synthetic creator account", why: "Only the operator can do this synthetic step himself", effects: ["The agent goes on with the payout", "The agent stops and reports"], dataOwner: "PERSONAL", target: "url:https://www.patreon.com/payouts", options: ["Done", "Failed"], recommended: "Done" }] }]);
       expect(sent).toMatchObject({ ok: true });
       const page = { roomId: f.room.id, paneId: cody, target: "tab:c1" };
       expect(f.raise).toHaveBeenLastCalledWith(expect.objectContaining({ source: "NOUS", kind: "NEEDS_HANDS", link: expect.objectContaining({ paneId: f.andy.id }),
@@ -1238,7 +1364,8 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       // Its kind under "Always answer like this": Space answers it on the card's own path (answerNeedsYou → decideCopilot → executeAction).
       await f.store.updateUserSettings(owner, { nous: nousSettingsSchema.parse({ alwaysApprove: [{ ...needsYouAnswerKind(card)!, at: new Date().toISOString() }] }) });
       await f.wiring.autoAnswer(card);
-      expect(decideReview).toHaveBeenCalledWith(owner, expect.objectContaining({ id: mail.id }), { reviewId: "mailrev:review01", decision: "approve" }, "card");
+      // Space answered it by the operator's standing rule, not the operator: the rail event says "space" (20/12 ledger agreement).
+      expect(decideReview).toHaveBeenCalledWith(owner, expect.objectContaining({ id: mail.id }), { reviewId: "mailrev:review01", decision: "approve" }, "space");
       // 12/11 (goal 7365014c): a Nous decision's reject is marked Nous's, so the ledger never scores its reason as the operator's rail answer.
       const nousReject = await f.wiring.service.ask({ ownerUserId: owner, category: "EXTERNAL", title: "Reject the duplicate reply", body: "Already sent.", options: [], recommendation: "Yes.", refs: {},
         action: { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:review02", paneId: mail.id, decision: "reject", note: "Duplicate: mailrev:review01 was sent" } });
@@ -1291,6 +1418,12 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(detail!.result).toContain("Nous last hour $0.00 API value");
       expect(allowedLow!.ok).toBe(true);
       expect(helperRunner).toHaveBeenCalledTimes(1);
+      // Turbo (plan clipboard:CvoNv3ZFQFZC): the world leads with TURBO ON and Low-spend reads NORMAL while the saved mode stays AUTO.
+      await f.wiring.service.saveSettings(owner, { turboMode: true });
+      const [turbo] = await f.run(["space_world", {}]);
+      expect(turbo!.result).toMatch(/^TURBO ON [^\n]+\nLow-spend mode: NORMAL/);
+      expect((await f.store.getUserSettings(owner)).nous?.lowSpend.mode).toBe("AUTO");
+      await f.wiring.service.saveSettings(owner, { turboMode: false });
       await f.wiring.service.saveSettings(owner, { lowSpend: nousLowSpendSettingsSchema.parse({ mode: "OFF" }) });
       const [normal, , allowed] = await f.run(["space_world", {}], ["space_reply_now", { text: "Checking." }], ["space_subagents", { tasks: [{ title: "check", instructions: "Check the pane." }] }]);
       expect(normal!.result).toMatch(/^Low-spend mode: NORMAL[^\n]+\(OFF\)/);
@@ -1322,6 +1455,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const codex = { provider: "codex", model: "gpt-6-astra", effort: "high", fallbackModel: null };
       expect(f.requests[0]!.modelChoice).toEqual(codex);
       expect(helperRunner.mock.calls[0]![0].modelChoice).toEqual(codex);
+      await vi.waitFor(() => expect(readdirSync(join(varRoot, "nous-workspace", "helper-runs"))).not.toEqual([]));
       changeDuringTurn = true;
       await f.run();
       expect(f.requests[1]!.modelChoice).toEqual(codex);
@@ -1370,7 +1504,8 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     try {
       const configured = claudeSettings().models;
       configured.standing = { model: "claude-opus-5-5", effort: "xhigh" };
-      await f.wiring.service.saveSettings(owner, { enabled: true, models: configured, lowSpend: nousLowSpendSettingsSchema.parse({ roomRemainingPercent: 1 }) });
+      // Lanes are on by default (19/12): the Pane Steward would take these standing orders before the low-spend checks under test.
+      await f.wiring.service.saveSettings(owner, { enabled: true, models: configured, lowSpend: nousLowSpendSettingsSchema.parse({ roomRemainingPercent: 1 }), lanes: { "pane-steward": { enabled: false } } });
       await f.wiring.service.standing(owner, "REVIEW", "Review"); await f.wiring.service.idle(owner);
       expect(f.requests.at(-1)!.prompt).toMatch(/Low-spend mode: LOW[^\n]+model: Sonnet 5\.5 \(medium\) for REVIEW/);
 
@@ -1414,7 +1549,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       worldDuringTurn = (await f.wiring.service.callTool(owner, input.turnId, "space_world", {}, "mid-reset")).result;
     } });
     try {
-      await f.wiring.service.saveSettings(owner, { enabled: true, lowSpend: nousLowSpendSettingsSchema.parse({ roomRemainingPercent: 1 }) });
+      await f.wiring.service.saveSettings(owner, { enabled: true, lowSpend: nousLowSpendSettingsSchema.parse({ roomRemainingPercent: 1 }), lanes: { "pane-steward": { enabled: false } } });
       expect((await f.run(["space_token_state", {}]))[0]!.result).toMatch(/^Low-spend mode: LOW/);
       await f.wiring.service.standing(owner, "STANDING", "Before reset"); await f.wiring.service.idle(owner);
       // f.run's operator turns are requests too.
@@ -1508,6 +1643,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const mailId = /Plan (clipboard:[^ ]+) recorded/.exec(created!.result)![1]!;
       await f.run(["space_plan_create", { title: "Launch the site", text: "Site.", minimumModel: "claude-opus-5-5" }]);
       const site = f.store.listClipboardItems(owner, { source: "PLAN" }).items.find((item) => item.title === "Launch the site")!;
+      await f.store.updateUserSettings(owner, { dateTime: { timeZone: "Asia/Bangkok" } }); // the 16:00 below is Bangkok; the default is UTC
       // A due date that stays in the future: the 2026-10-30 one made these cases fail once that morning passed.
       f.store.updateClipboardItemProgress(owner, site.id, { dependsOn: [mailId], dueAt: "2099-10-30T09:00:00.000Z" });
       f.store.updateClipboardItemProgress(owner, mailId, { waitsOn: { kind: "THIRD_PARTY", what: "the hosting company", until: null } });
@@ -1563,6 +1699,56 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     }
   });
 
+  it("reopen-all (operator 18/12 nous_msg:3e844b3c): reopens every closed plan with work left in one call, counts them, and no later turn parks or closes them without a newer order", async () => {
+    const store = new InMemorySpaceStore();
+    const plan = async (title: string, steps = 2) => store.upsertClipboardItem({ ownerUserId: ctx.owner, source: "PLAN", text: `Work: ${title}.`, title, minimumModel: "claude-opus-5-5",
+      ...(steps ? { steps: Array.from({ length: steps }, (_, index) => ({ order: index + 1, title: `Step ${index + 1}` })) as never } : {}) });
+    const park = { reason: "Waits for the vendor.", since: new Date().toISOString(), resumedAt: null,
+      conditions: [{ id: "c1", who: "THIRD_PARTY", what: "The vendor answers", check: { kind: "MANUAL" }, state: "OPEN", checkedAt: null, metAt: null, evidence: null }] };
+    // Closed parked under 100% (as the INBOX round left 3 plans on 18/12), closed under 100% with no steps, and one done at 100%.
+    const parkedClosed = await plan("Parked and closed");
+    await store.updateClipboardItemProgress(ctx.owner, parkedClosed.id, { stepUpdate: { stepIdOrOrder: 1, status: "COMPLETED" }, parked: park, executionStatus: "COMPLETED" } as never);
+    const noSteps = await plan("No steps", 0);
+    await store.updateClipboardItemProgress(ctx.owner, noSteps.id, { progressPercentage: 40, executionStatus: "COMPLETED" });
+    const done = await plan("Done", 1);
+    await store.updateClipboardItemProgress(ctx.owner, done.id, { progressPercentage: 100 });
+    const open = await plan("Open");
+    const all = async () => (await store.listClipboardItems(ctx.owner, { source: "PLAN", includeCompleted: true, pageSize: 100 })).items;
+    expect((await all()).filter((item) => item.isCompleted).map((item) => [item.title, item.progressPercentage])).toEqual(expect.arrayContaining([["Parked and closed", 50], ["No steps", 40], ["Done", 100]]));
+    // space_plans always names them, with their count.
+    const f = toolFixture();
+    const notes = new Map<string, string>();
+    let messages = [{ id: "nous_msg:reopen01", ownerUserId: ctx.owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "άνοιξε όλα τα κλειστά πλάνα", meta: { person: true },
+      createdAt: new Date(Date.now() - 60_000).toISOString(), updatedAt: new Date().toISOString() }];
+    const tools = createNousTools({ ...f.deps, plans: { list: async (_owner, includeCompleted) => (await all()).filter((item) => includeCompleted || !item.isCompleted),
+      get: async (_owner, id) => store.getClipboardItem(ctx.owner, id), update: (_owner, id, input) => store.updateClipboardItemProgress(ctx.owner, id, input) },
+      listConversation: async () => messages as never, setNote: async (_owner, key, text) => { if (text === null) notes.delete(key); else notes.set(key, text); },
+      listNotes: async () => [...notes].map(([key, text]) => ({ key, text, updatedAt: new Date().toISOString() })) });
+    const listed = await tools.execute("space_plans", {}, ctx);
+    expect(listed.result).toContain("## Closed plans with work left: 2");
+    expect(listed.result).toContain(`[${parkedClosed.id}] "Parked and closed" COMPLETED 50% · parked: Waits for the vendor.`);
+    expect(listed.result).not.toContain(`[${done.id}]`);
+    // Only the operator's own message reopens them; then every one is open and the count is checked.
+    expect(await tools.execute("space_plans_reopen_all", { order: "nous_msg:notmine01" }, ctx)).toMatchObject({ ok: false, refused: true });
+    const reopened = await tools.execute("space_plans_reopen_all", { order: "nous_msg:reopen01" }, ctx);
+    expect(reopened).toMatchObject({ ok: true, display: "Reopened 2 of 2 closed plans" });
+    expect(reopened.result).toContain("None is left closed.");
+    expect((await all()).filter((item) => !item.isCompleted).map((item) => item.title).sort()).toEqual(["No steps", "Open", "Parked and closed"]);
+    expect((await tools.execute("space_plans", {}, ctx)).result).toContain("## Closed plans with work left: 0");
+    // A later round may not park it again, nor close it with work left; other plans park as before, and park keeps a plan open.
+    const repark = await tools.execute("space_plan_update", { plan: parkedClosed.id, park: { reason: "Again", conditions: [{ who: "THIRD_PARTY", what: "The vendor" }] } }, ctx);
+    expect(repark).toMatchObject({ ok: false, display: "The operator reopened it" });
+    const closeIt = await tools.execute("space_plan_update", { plan: noSteps.id, executionStatus: "COMPLETED" }, ctx);
+    expect(closeIt).toMatchObject({ ok: false, display: "Not closed under 100%" });
+    const parkOther = await tools.execute("space_plan_update", { plan: open.id, executionStatus: "COMPLETED", park: { reason: "Waits", conditions: [{ who: "THIRD_PARTY", what: "The vendor" }] } }, ctx);
+    expect(parkOther).toMatchObject({ ok: true, result: expect.stringContaining("it stays open, parked") });
+    expect(await store.getClipboardItem(ctx.owner, open.id)).toMatchObject({ isCompleted: false, parked: { reason: "Waits" } });
+    // A newer operator message that orders it lifts the hold for that call.
+    messages = [...messages, { ...messages[0]!, id: "nous_msg:parkit01", content: "κάνε park το Parked and closed", createdAt: new Date(Date.now() + 1_000).toISOString() }];
+    expect(await tools.execute("space_plan_update", { plan: parkedClosed.id, order: "nous_msg:parkit01", park: { reason: "Again", conditions: [{ who: "THIRD_PARTY", what: "The vendor" }] } }, ctx))
+      .toMatchObject({ ok: true });
+  });
+
   it("parks a plan with resume conditions, marks one met, and refuses to close a plan with open steps unless it is parked (operator 13/11)", async () => {
     const f = await wired();
     try {
@@ -1577,7 +1763,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const [waiting] = await f.run(["space_plan_create", { title: "Pick the lighter CLIs", text: "Decisions.", minimumModel: "claude-opus-5-5" }]);
       const waitId = /Plan (clipboard:[^ ]+) recorded/.exec(waiting!.result)![1]!;
       const [setWait, held, answered] = await f.run(["space_plan_update", { plan: waitId, waitsOn: { kind: "OPERATOR", what: "Sign items A-F of the plan", ask: { question: "Do it", answer: "DONE", url: "https://example.com/", steps: ["Do it"] } } }],
-        ["space_plan_update", { plan: waitId, executionStatus: "COMPLETED" }], ["space_plan_update", { plan: waitId, executionStatus: "COMPLETED", waitsOn: null }]);
+        ["space_plan_update", { plan: waitId, executionStatus: "COMPLETED" }], ["space_plan_update", { plan: waitId, executionStatus: "COMPLETED", progressPercentage: 100, waitsOn: null }]);
       expect(setWait).toMatchObject({ ok: true });
       expect(held).toMatchObject({ ok: false, display: expect.stringContaining("It still waits on the operator") });
       expect(held!.result).toContain("Sign items A-F of the plan");
@@ -1591,7 +1777,9 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(unknown).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("is parked with conditions c1, c2, not c9: name one of those.") });
       expect(met).toMatchObject({ ok: true });
       const plan = await f.store.getClipboardItem(owner, id);
-      expect(plan).toMatchObject({ isCompleted: true, parked: { reason: "Waits for the vendor's fix.", resumedAt: null,
+      // Operator 18/12 (nous_msg:3e844b3c): a park holds the plan open, never closes it.
+      expect(parked!.result).toContain("it stays open, parked");
+      expect(plan).toMatchObject({ isCompleted: false, parked: { reason: "Waits for the vendor's fix.", resumedAt: null,
         conditions: [{ id: "c1", state: "MET", evidence: "The vendor's changelog 2.1" }, { id: "c2", state: "OPEN", check: { kind: "DATE" } }] } });
       // Re-parking replaces the conditions but keeps the parked clock.
       await f.run(["space_plan_update", { plan: id, park: { reason: "Waits for the vendor.", conditions: [{ who: "THIRD_PARTY", what: "The fix" }] } }]);
@@ -1660,7 +1848,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const id = /Plan (clipboard:[^ ]+) recorded/.exec(created!.result)![1]!;
       const [waits, checked, card, step] = await f.run(["space_plan_update", { plan: id, waitsOn: { kind: "THIRD_PARTY", what: long }, reason: "both steps need the relay" }],
         ["space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING", note: long }],
-        ["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: [{ text: long, about: "The synthetic mail relay of the test host", why: "Only the operator can do this synthetic step himself" }], checked: ["Vault: no login for the bank"] }],
+        ["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: [{ hands: "HARDWARE", text: long, about: "The synthetic mail relay of the test host", why: "Only the operator can do this synthetic step himself" }], checked: ["Vault: no login for the bank"] }],
         ["space_plan_update", { plan: id, step: 2, status: "COMPLETED" }]);
       // 31/10: a plan's wait is whole (stored as JSON); until then clipped at 200.
       expect(waits).toMatchObject({ ok: true });
@@ -1671,7 +1859,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(checked!.result).not.toContain("Clipped");
       expect(card).toMatchObject({ ok: true, result: expect.stringContaining("(Clipped to fit: items.0.text 200 of 292 characters;") });
       // Step log 9/12: items sent as a JSON string were parsed after the clip and refused; its about is a card line too.
-      const [asString] = await f.run(["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: JSON.stringify([{ text: long, about: `${"Acme invoice 114 for March hosting, billed to the company account. ".repeat(4)}end.`, why: "Only the operator can do this synthetic step himself" }]), checked: ["Vault: no login for the bank"] }]);
+      const [asString] = await f.run(["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: JSON.stringify([{ hands: "HARDWARE", text: long, about: `${"Acme invoice 114 for March hosting, billed to the company account. ".repeat(4)}end.`, why: "Only the operator can do this synthetic step himself" }]), checked: ["Vault: no login for the bank"] }]);
       expect(asString).toMatchObject({ ok: true, result: expect.stringContaining("items.0.text 200 of 292 characters, items.0.about 200 of 272 characters") });
       expect(step).toMatchObject({ ok: true, result: expect.stringMatching(/^IN_PROGRESS 50%/) });
       expect(step!.result).not.toContain("Clipped");
@@ -1785,7 +1973,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const [stopped] = await f.run(["space_execute", { room: "Main", actions: [{ kind: "pane", operation: "stop", target: { paneIds: [f.bob.id], state: "OPEN" } }] }]);
       expect(stopped).toMatchObject({ ok: false, result: expect.stringMatching(/^Bob in Main is closed; reopen it/) });
       // A prompt decision to the closed pane is asked, and the operator's yes reopens it before the text goes in.
-      const [asked] = await f.run(["space_ask_operator", { category: "EXTERNAL", title: "Send the feed fix", body: "Bob sends it.", recommendation: "Yes. Πρόβλεψη: ναι (80%)",
+      const [asked] = await f.run(["space_ask_operator", { category: "EXTERNAL", title: "Send the feed fix", body: "Bob sends it.", recommendation: "Yes.", prediction: { optionId: "approve", confidence: 80 },
         action: { type: "PANE_TEXT", mode: "PROMPT", roomId: f.room.id, paneId: f.bob.id, text: "send the fix" }, checked: ["Bob's reports: the fix is ready"] }]);
       expect(asked).toMatchObject({ ok: true, result: expect.stringContaining("Bob is closed: on their yes Space reopens it and types the text at its prompt.") });
       const id = /Asked \((nous_decision:[^)]+)\)/.exec(asked!.result)![1]!;
@@ -1805,7 +1993,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     try {
       const decision = await f.wiring.service.ask({ ownerUserId: owner, category: "EXTERNAL", title: "Post the reply", body: "Andy posts it.", options: [], recommendation: "Yes.", refs: {},
         action: { type: "PANE_TEXT", mode: "PROMPT", roomId: f.room.id, paneId: f.andy.id, text: "post the reply" } });
-      f.execute.mockImplementation(async (name: string) => name === "send_to_pane" ? { ok: false, display: "Could not send to Andy", result: "CLI already has an active turn." } as never : { ok: true, display: "ok", result: "{}" } as never);
+      f.execute.mockImplementation(async (name: string) => name === "send_to_pane" ? { ok: false, display: "Could not send to Andy", result: "Καλεί ακόμη.", holdCode: "PANE_BUSY" } as never : { ok: true, display: "ok", result: "{}" } as never);
       expect(await f.wiring.service.answer(owner, decision.id, { answer: "APPROVE" }))
         .toMatchObject({ status: "APPROVED", outcome: "Held for Andy's prompt: typed after its turn (3 tries), the decision stays approved." });
       const [queue] = await controlRepository.list("nous_held", owner);
@@ -1813,8 +2001,8 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       // Any other failure still fails the decision.
       const other = await f.wiring.service.ask({ ownerUserId: owner, category: "EXTERNAL", title: "Post the second reply", body: "Andy posts it.", options: [], recommendation: "Yes.", refs: {},
         action: { type: "PANE_TEXT", mode: "PROMPT", roomId: f.room.id, paneId: f.andy.id, text: "post it" } });
-      f.execute.mockImplementation(async () => ({ ok: false, display: "Could not send", result: "A selected pane is not in this room." }) as never);
-      expect(await f.wiring.service.answer(owner, other.id, { answer: "APPROVE" })).toMatchObject({ outcome: "Failed: A selected pane is not in this room." });
+      f.execute.mockImplementation(async () => ({ ok: false, display: "Could not send", result: "The room is busy: a selected pane is not in this room." }) as never);
+      expect(await f.wiring.service.answer(owner, other.id, { answer: "APPROVE" })).toMatchObject({ outcome: "Failed: The room is busy: a selected pane is not in this room." });
     } finally {
       await f.app.close();
     }
@@ -1940,6 +2128,10 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       await f.run(["space_task_update", { task: task!.id, bind: { room: "Main", pane: "Andy" } }]);
       expect((await f.store.listTaskItems(owner, { page: 1, pageSize: 5 })).items).toEqual([expect.objectContaining({ id: task!.id, paneId: f.andy.id,
         schedule: expect.objectContaining({ recurrence: { kind: "DAILY", time: "09:00" } }) })]);
+      // Operator 22/12: unbinding alone turned waiting work into a reminder nobody runs.
+      const [kept] = await f.run(["space_task_update", { task: task!.id, bind: null }]);
+      expect(kept).toMatchObject({ ok: false, display: "Kept the waiting task" });
+      expect(await f.store.getTaskItem(owner, task!.id)).toMatchObject({ paneId: f.andy.id });
       await f.run(["space_task_update", { task: task!.id, bind: null, schedule: null, status: "DONE" }]);
       expect(await f.store.getTaskItem(owner, task!.id)).toMatchObject({ paneId: null, schedule: null, status: "DONE" });
       // Nous's schedule changes leave the audit a pane's PATCH leaves (0326 found no clear for its 9/11 pause of Temporal rustls).
@@ -1973,10 +2165,12 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const [held] = await f.run(["space_execute", { room: "Main", actions }]);
       expect(held!.ok).toBe(false);
       expect(f.execute).not.toHaveBeenCalled();
-      const ask = { category: "DESTRUCTIVE", title: "Delete the old export", body: "Old export: a week-old file nobody uses.", recommendation: "Delete it. Πρόβλεψη: ναι (80%)", action: { type: "SPACE_CONTROL", roomId: f.room.id, actions },
+      const ask = { category: "DESTRUCTIVE", title: "Delete the old export", body: "Old export: a week-old file nobody uses.", recommendation: "Delete it.", prediction: { optionId: "approve", confidence: 80 }, action: { type: "SPACE_CONTROL", roomId: f.room.id, actions },
         checked: ["Agent Files: the export is a week old"] };
       // R12-1: a similar title over another file is another decision.
-      await f.run(["space_ask_operator", ask], ["space_ask_operator", { ...ask, title: "Delete the other export",
+      await f.run(["space_ask_operator", ask]);
+      const [open] = await f.wiring.service.decisions(owner);
+      await f.run(["space_ask_operator", { ...ask, title: "Delete the other export", distinctFrom: [open!.id],
         action: { ...ask.action, actions: [{ kind: "resource", operation: "files.delete", id: "artifact:def456" }] } }]);
       const [first, second] = (await f.wiring.service.decisions(owner)).sort((a, b) => a.title.localeCompare(b.title));
       expect(f.execute).not.toHaveBeenCalled();
@@ -2027,6 +2221,37 @@ function serviceFixture(steps: Step[], overrides: Partial<NousServiceDeps> = {},
   return { service, repository, requests, raise, resolve, executeAction, execute };
 }
 const owner = "user:operator";
+/** A turn whose reply declares the claims, then answers with the same text. */
+const replying = (text: string, ...claims: TurnClaim[]): Step => async (input, service) => {
+  await service.callTool(owner, input.turnId, "space_reply_now", { text, claims }, `reply-${input.turnId}`);
+  return { text, isError: false };
+};
+type ToolCall = [string, Record<string, unknown>];
+/** An unproven claim brings its note on the reply and one check line; in the check's turn it stays noted until an act proves it. */
+async function claimRoundTrip(claim: TurnClaim, says: { note: string; notice: string }, acts: { proof: ToolCall; first?: ToolCall[]; short?: ToolCall[] }) {
+  const replies: string[] = [];
+  const reply = async (input: Parameters<Step>[0], service: Parameters<Step>[1]) =>
+    replies.push((await service.callTool(owner, input.turnId, "space_reply_now", { text: "Αυτό ισχύει.", claims: [claim] }, `r${replies.length}`)).result);
+  const f = serviceFixture([async (input, service) => {
+    for (const [name, args] of acts.first ?? []) await service.callTool(owner, input.turnId, name, args, `first-${name}`);
+    await reply(input, service);
+    return { text: "Αυτό ισχύει.", isError: false };
+  }, async (input, service) => {
+    for (const [index, [name, args]] of [...acts.short ?? [], acts.proof].entries()) {
+      await service.callTool(owner, input.turnId, name, args, `act-${index}`);
+      await reply(input, service);
+    }
+    return { text: "NOTHING_NEW", isError: false };
+  }]);
+  await f.service.send(owner, "τι έγινε;");
+  await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
+  await f.service.idle(owner);
+  expect(replies).toHaveLength(2 + (acts.short?.length ?? 0));
+  for (const held of replies.slice(0, -1)) expect(held).toMatch(/From your memory: /);
+  expect(replies[0]).toContain(says.note);
+  expect(replies.at(-1)).not.toContain("From your memory: ");
+  expect(f.requests[1]!.prompt).toContain(says.notice);
+}
 
 describe("Nous's overview after a plan delete (operator nous_msg:fc0a97db)", () => {
   it("reuses the overview within NOUS_OVERVIEW_REUSE_MS, and forgetOverview makes the next read build it fresh", async () => {
@@ -2074,6 +2299,22 @@ describe("Nous's tool rows", () => {
     finish({ ok: true, display: "Read Emma's screen", result: "Emma (state IDLE)." });
     await late;
     expect((await row()).status).toBe("DONE");
+  });
+
+  it("state.running.working names the tool still running, for the phone's \"Working on…\" (plan clipboard:wRch_ZXi5o9t step A3)", async () => {
+    let finish!: (outcome: { ok: boolean; display: string; result: string }) => void;
+    const hung = new Promise<{ ok: boolean; display: string; result: string }>((done) => { finish = done; });
+    let call!: Promise<unknown>;
+    const f = serviceFixture([async (input, service) => {
+      call = service.callTool(owner, input.turnId, "space_read_pane", { room: "Cleo", pane: "Emma" }, "toolu_working");
+      await call;
+      return { text: "Done.", isError: false };
+    }], { tools: { execute: vi.fn(async () => hung) } });
+    await f.service.send(owner, "Τι κάνει η Emma;");
+    await vi.waitFor(async () => expect((await f.service.state(owner)).running?.working).toMatch(/Emma/));
+    finish({ ok: true, display: "Read Emma's screen", result: "Emma (state IDLE)." });
+    await f.service.idle(owner);
+    expect((await f.service.state(owner)).running).toBeNull();
   });
 });
 
@@ -2159,7 +2400,7 @@ describe("Nous's turns", () => {
 
   it("fits an operator turn with an oversized world under its budget: the lowest-ranked sections leave whole and are named, the operator's words and the orders stay (1/11 05:45-07:33 UTC: 34 turns \"Invalid prompt.\")", async () => {
     const big = (name: string, rank: number | null, size: number, readWith?: string) => ({ name, rank, text: `## ${name}\n${"x".repeat(size)}`, ...(readWith ? { readWith } : {}) });
-    const sections = [big("Tokens", null, 300), big("Rooms and panes", 9, 40_000), big("Waiting for the operator now", 9, 30_000), big("Goals", 8, 60_000),
+    const sections = [big("Tokens", null, 300), big("Rooms and panes", 9, 25_000), big("Waiting for the operator now", 9, 30_000), big("Goals", 8, 60_000),
       big("Open plans", 7, 60_000), big("Your notes", 6, 90_000), big("Open tasks", 5, 120_000, "space_tasks"), big("Plan activity", 4, 50_000), big("Release trains", 3, 20_000)];
     const recall = async () => Array.from({ length: 600 }, (_, index) => ({ id: `space_memory:m${index}`, title: `entry ${index} about grants`, body: "y".repeat(2_000), createdAt: "2026-10-30T10:00:00.000Z" }));
     const world = async () => ({ text: sections.map((part) => part.text).join("\n"), overview: { plans: [], needsHands: [], trains: "", planMap: null }, sections });
@@ -2170,10 +2411,11 @@ describe("Nous's turns", () => {
     const prompt = f.requests[0]!.prompt;
     expect(prompt.length).toBeLessThanOrEqual(NOUS_PROMPT_BUDGET_CHARS);
     expect(prompt).toContain("Θέλω κι εγώ αυτή την επιχορήγηση: ψάξε για αντίστοιχες.");
-    expect(prompt.slice(-400)).toContain("Answer every operator message listed under \"Operator messages to answer\", each one, oldest first; act first where you can.");
+    // 22/12: the last words before the model's first step ask for the answer in that step, beside the reads.
+    expect(prompt.slice(-700)).toMatch(/Your first step answers the operator: call space_reply_now in it.+listed under "Operator messages to answer" in your final message, each one, oldest first\./);
     expect(prompt).toContain("## Rooms and panes");
     expect(prompt).toContain("## Waiting for the operator now");
-    expect(prompt).toContain("# Left out of this prompt (not about this turn, or past the prompt's budget of 150,000 characters; read them with these tools when the turn needs them)");
+    expect(prompt).toContain("# Left out of this prompt (not about this turn, or past the prompt's budget of 90,000 characters; read them with these tools when the turn needs them)");
     expect(prompt).toContain("- Open tasks (120014 characters): space_tasks");
     expect(prompt).toContain("- Release trains (20018 characters): space_world {\"section\": \"Release trains\"}");
     expect(prompt).not.toContain("## Open tasks");
@@ -2182,6 +2424,39 @@ describe("Nous's turns", () => {
     expect(memory.length).toBeLessThanOrEqual(NOUS_RETRIEVED_SECTION_CHARS + NOUS_RETRIEVED_NAMES_CHARS + 200);
     expect(memory).toMatch(/(; and \d+ more|space_memory_recall \{query\} reads it\))$/);
     expect((await f.repository.listMessages(owner, 10)).at(-1)).toMatchObject({ kind: "ANSWER", content: "ok" });
+  });
+
+  it("an operator turn with a full world still carries the newest words, without inbox lines or a paste past the budget (22/12: no dialogue at all in 45 of 64 turns)", async () => {
+    const sections = Array.from({ length: 8 }, (_, index) => ({ name: `Part ${index}`, rank: 9, text: `## Part ${index}\n${"x".repeat(30_000)}` }));
+    const world = async () => ({ text: sections.map((part) => part.text).join("\n"), overview: { plans: [], needsHands: [], trains: "", planMap: null }, sections });
+    const f = serviceFixture([async () => ({ text: "ok", isError: false })], { world });
+    const add = (kind: "OPERATOR" | "ANSWER" | "INBOX", content: string) => f.repository.addMessage({ ownerUserId: owner, turnId: null, kind, status: "DONE", content });
+    await add("OPERATOR", "Στείλε το CV στη Shop A");
+    await add("ANSWER", "Να το στείλω σήμερα;");
+    for (let index = 0; index < 20; index += 1) await add("INBOX", `inbox-line ${"z".repeat(3_000)}`);
+    await add("OPERATOR", "p".repeat(NOUS_RETRIEVED_SECTION_CHARS + 1));
+    await f.service.send(owner, "ναι");
+    await f.service.idle(owner);
+    const dialogue = f.requests[0]!.prompt.split("## Part 0")[0]!;
+    expect(dialogue).toContain("Operator: Στείλε το CV στη Shop A\n\nNous: Να το στείλω σήμερα;\n\n");
+    expect(dialogue).toContain("Older or longer messages and the inbox lines: space_conversation");
+    expect(dialogue).not.toContain("inbox-line");
+  });
+
+  it("an operator turn past its 90,000 keeps the memory about the message and the panes; Score levers leave first (22/12: that memory left 49 of 50)", async () => {
+    const section = (name: string, rank: number | null, size: number) => ({ name, rank, text: `## ${name}\n${"x".repeat(size)}` });
+    const sections = [section("Rooms and panes", null, 40_000), section("Score levers now", null, 20_000), section("Goals", 9, 15_000), section("Open plans", 9, 20_000)];
+    const world = async () => ({ text: sections.map((part) => part.text).join("\n"), overview: { plans: [], needsHands: [], trains: "", planMap: null }, sections });
+    const recall = async () => [{ id: "space_memory:a", date: "2026-12-01", title: "Shop A", body: `The CV went out. ${"m".repeat(8_000)}` }];
+    const f = serviceFixture([async () => ({ text: "ok", isError: false })], { world, recall });
+    await f.service.send(owner, "Τι έγινε με το Shop A;");
+    await f.service.idle(owner);
+    const prompt = f.requests[0]!.prompt;
+    expect(prompt.length).toBeLessThanOrEqual(90_000);
+    expect(prompt).toContain("The CV went out.");
+    expect(prompt).toContain("## Rooms and panes");
+    expect(prompt).toContain("## Goals");
+    expect(prompt).toMatch(/- Score levers now \(\d+ characters\): space_world \{"section": "Score levers now"\}/);
   });
 
   it("token audit 10/12: an inbox turn names Goals instead of carrying them; the operator's turn keeps them", async () => {
@@ -2438,6 +2713,35 @@ describe("Nous's turns", () => {
     expect(shown).toEqual(["Ψάχνω τώρα.", "Το φθηνότερο: Προστατευτικό Honor 6, €0,34."]);
   });
 
+  it("an inbox line's onDone gets the answer its turn stored, and nothing after NOTHING_NEW (a watched page's card, operator 14/12)", async () => {
+    const f = serviceFixture([async () => ({ text: "Η τιμή άλλαξε: 12,50 €.", isError: false }), async () => ({ text: "NOTHING_NEW", isError: false })], { limits: { inboxDebounceMs: 10 } });
+    const answers: string[] = [];
+    await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: prices 10.00EUR -> 12.50EUR", async (answer) => { answers.push(answer); });
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: stock OutOfStock -> InStock", async (answer) => { answers.push(answer); });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(answers).toEqual(["Η τιμή άλλαξε: 12,50 €.", ""]);
+  });
+
+  it("on a Nous Cloud box in Simple the answer to a routine or a watched page the person set shows; a room check's stays hidden (gate 14/12)", async () => {
+    // The watched page's first turn fails (every model busy, lab 04:45Z): its line waits for the next turn instead of being lost.
+    const f = serviceFixture([async () => ({ text: "Βραδινή σύνοψη: τίποτα νέο.", isError: false }), async () => ({ text: "Room check: all fine.", isError: false }),
+      async () => { throw new Error(NOUS_CLOUD_NO_MODEL.en); }, async () => ({ text: "Η τιμή άλλαξε: 12,50 €.", isError: false })],
+    { cloudBox: true, limits: { inboxDebounceMs: 10 }, settings: async () => nousSettingsSchema.parse({ enabled: true, cloudMode: "simple" }) });
+    await f.service.notice(owner, "routine:task:a:2026-12-14T04:10:00.000Z", "Routine due: Evening summary");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    await f.service.idle(owner);
+    await f.service.notice(owner, "room-watchdog:main", "Room watchdog, room Main: 2 panes idle");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    await f.service.idle(owner);
+    await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: prices 10.00EUR -> 12.50EUR");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(4));
+    expect(f.requests[3]!.prompt).toContain("Watched page changed");
+    await f.service.idle(owner);
+    const shown = (await f.service.messagePage(owner, 50, { sinceClear: true })).messages.filter((message) => message.kind === "ANSWER").map((message) => message.content);
+    expect(shown).toEqual(["Βραδινή σύνοψη: τίποτα νέο.", "Η τιμή άλλαξε: 12,50 €."]);
+  });
+
   it("on a Nous Cloud box with a browser a background turn keeps the show-me rule, so it shows the pane's screenshot (fast.19 lab 3/12)", async () => {
     const f = serviceFixture([async () => ({ text: "Ψάχνω τώρα.", isError: false }), async () => ({ text: "Honor 6, €0,34.", isError: false })],
       { cloudBox: true, cloudBrowser: true, limits: { inboxDebounceMs: 10 }, settings: async () => nousSettingsSchema.parse({ enabled: true, cloudMode: "simple" }) });
@@ -2555,19 +2859,25 @@ describe("Nous's turns", () => {
   it("keeps the answer's streamed text as the turn's draft until the ANSWER message replaces it (operator request 2026-10-24)", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const f = serviceFixture([async (input) => {
+    // Every change reaches the dock at once (operator 23/12); the stored answer and its draft never show together.
+    const changes: Array<Promise<string>> = [];
+    const f: ReturnType<typeof serviceFixture> = serviceFixture([async (input) => {
       input.onText?.({ start: true });
       input.onText?.({ text: "Όλα " });
       input.onText?.({ text: "κινούνται." });
       await gate;
       return { text: "Όλα κινούνται.", isError: false };
-    }]);
+    }], { onChanged: (of) => { changes.push(Promise.resolve().then(() => f.service.state(of)).then((state) => `${state.status}:${state.running?.draft ?? ""}`)); } });
     await f.service.send(owner, "Τι τρέχει;");
     await vi.waitFor(async () => expect((await f.service.state(owner)).running).toMatchObject({ reason: "OPERATOR", draft: "Όλα κινούνται." }));
+    expect(f.service.draft(owner)).toBe("Όλα κινούνται.");
     release();
     await f.service.idle(owner);
     expect((await f.service.state(owner)).running).toBeNull();
+    expect(f.service.draft(owner)).toBe("");
     expect((await f.repository.listMessages(owner, 10)).map((message) => `${message.kind}:${message.content}`)).toEqual(["OPERATOR:Τι τρέχει;", "ANSWER:Όλα κινούνται."]);
+    // After the message's own: the turn's start, the draft's first text, the stored answer, the turn's end.
+    expect((await Promise.all(changes)).slice(1)).toEqual(["THINKING:", "THINKING:Όλα κινούνται.", "THINKING:", "IDLE:"]);
   });
 
   it("on a Nous Cloud box the answer keeps every text block of the turn, text → tool → text, in Simple mode (operator 29/11: the news list vanished)", async () => {
@@ -2742,6 +3052,53 @@ describe("Nous's turns", () => {
       expect(await answers(f)).toEqual([]);
     }, 30_000);
 
+    // 18/12 (holds rode 119 of 158 INBOX turns): an item an earlier turn acted on, pushed again unchanged, holds no turn; changed, it holds again.
+    it("holds no NOTHING_NEW on an item an earlier turn acted on when it comes back unchanged", async () => {
+      const stepLogRoot = mkdtempSync(join(tmpdir(), "nous-acted-"));
+      const f = serviceFixture([async (input, service) => {
+        await service.callTool(owner, input.turnId, "space_request_done", { id: messageId, summary: "Lessons recalled by relevance", where: "stable" }, "toolu_done");
+        return { text: "NOTHING_NEW", isError: false };
+      }, nothing, nothing, nothing], { stepLogRoot });
+      await f.service.notice(owner, "request-open:abc", finished, undefined, { items: [requestItem] });
+      await vi.waitFor(() => expect(f.requests).toHaveLength(1), { timeout: 15_000 });
+      await f.service.idle(owner);
+      await f.service.notice(owner, "request-open:abc", finished, undefined, { items: [requestItem] });
+      await vi.waitFor(() => expect(f.requests).toHaveLength(2), { timeout: 15_000 });
+      await f.service.idle(owner);
+      // The step log's turn.end does not count it as left either (the A/B's left/turn read it so).
+      const folder = join(stepLogRoot, encodeURIComponent(owner));
+      const ends = readdirSync(folder).flatMap((file) => readFileSync(join(folder, file), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { step: string; left?: unknown[] })).filter((entry) => entry.step === "turn.end");
+      expect(ends.map((entry) => entry.left)).toEqual([[], []]);
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      expect(f.requests).toHaveLength(2);
+      const changed = `${finished} The plan reopened a step.`;
+      await f.service.notice(owner, "request-open:abc", changed, undefined, { items: [{ ...requestItem, line: changed }] });
+      await vi.waitFor(() => expect(f.requests.length).toBeGreaterThanOrEqual(4), { timeout: 15_000 });
+      expect(f.requests[3]!.prompt).toContain("Held: your INBOX turn answered NOTHING_NEW while an item below had no act");
+      await f.service.idle(owner);
+    }, 40_000);
+
+    it("operator 15/12: an alone line (the task review) runs as its own turn, and an unmoved item gets one re-run, then is given up", async () => {
+      const f = serviceFixture([nothing, nothing, nothing, nothing]);
+      const review: NousTurnItem = { key: "task-review:2026-12-15", kind: "TASKS", line: "Daily task review", refs: ["task:a"] };
+      await f.service.notice(owner, "pane-report:x", "Pane x reported progress on its plan.");
+      await f.service.notice(owner, review.key, "Daily task review: decide on each agent task.", undefined, { items: [review], alone: true });
+      await vi.waitFor(() => expect(f.requests).toHaveLength(3), { timeout: 15_000 });
+      await f.service.idle(owner);
+      expect(f.requests.map((request) => request.reason)).toEqual(["INBOX", "INBOX", "INBOX"]);
+      expect(f.requests[0]!.prompt).toContain("Daily task review: decide on each agent task.");
+      expect(f.requests[0]!.prompt).not.toContain("Pane x reported progress");
+      // The one re-run is alone too and carries its own hold line.
+      expect(f.requests[1]!.prompt).toContain("Held: your INBOX turn answered NOTHING_NEW while an item below had no act");
+      expect(f.requests[1]!.prompt).not.toContain("Pane x reported progress");
+      expect(f.requests[2]!.prompt).toContain("Pane x reported progress");
+      expect(f.requests[2]!.prompt).not.toContain("Held: your INBOX turn");
+      // Given up after its one re-run: no fourth turn.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(f.requests).toHaveLength(3);
+      expect(await answers(f)).toEqual([]);
+    }, 30_000);
+
     it("plan VypZ4sl7NR04: a held line waits for the batch window (it ran 5 s on), and an urgent line takes it at once", async () => {
       vi.useFakeTimers();
       try {
@@ -2754,10 +3111,12 @@ describe("Nous's turns", () => {
         await vi.advanceTimersByTimeAsync(30_000);
         expect(f.requests).toHaveLength(2);
         expect(f.requests[1]!.prompt).toContain("Held: your INBOX turn answered NOTHING_NEW while an item below had no act");
-        // Held again; an urgent line (soonMs) does not wait for the window and carries the held line with it.
+        // Held again; an urgent line (soonMs) does not wait for the window and carries the held line with it, a minute after the last turn's end (step 3).
         await vi.advanceTimersByTimeAsync(1_000);
         await f.service.notice(owner, "decision-failed:x", "Approved decision x FAILED", undefined, { soonMs: 5_000 });
         await vi.advanceTimersByTimeAsync(5_000);
+        expect(f.requests).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(54_000);
         expect(f.requests).toHaveLength(3);
         expect(f.requests[2]!.prompt).toContain("looks finished: plan clipboard:VWt5sAXmYwgI is 100%");
       } finally { vi.useRealTimers(); }
@@ -2825,6 +3184,24 @@ describe("Nous's turns", () => {
         await push(nextDay);
         await vi.advanceTimersByTimeAsync(4 * 60_000);
         expect(nextDay.requests).toHaveLength(1 + NOUS_ITEM_HOLDS);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("22/12: an item whose source keeps it is given back to it after its holds, not closed as handled, and is raised again when the source says so", async () => {
+      vi.useFakeTimers();
+      try {
+        const f = serviceFixture([nothing, nothing, nothing, nothing], { limits: { inboxDebounceMs: 60_000 } });
+        const done = vi.fn(async () => {}), onLeft = vi.fn(async () => {});
+        const line = "Follow-up you set 2026-12-22T09:00 (time came): check engproj:pn8mB1u2dj6n";
+        const push = () => f.service.notice(owner, "followup:nous_followup:a1", line, done, { items: [{ key: "followup:nous_followup:a1", kind: "WAIT", refs: ["nous_followup:a1"], always: true, line, onLeft }] });
+        await push();
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(f.requests).toHaveLength(1 + NOUS_ITEM_HOLDS);
+        expect(onLeft).toHaveBeenCalledTimes(1);
+        expect(done).not.toHaveBeenCalled();
+        await push();
+        await vi.advanceTimersByTimeAsync(90_000);
+        expect(f.requests).toHaveLength(2 + NOUS_ITEM_HOLDS);
       } finally { vi.useRealTimers(); }
     });
 
@@ -2928,7 +3305,7 @@ describe("Nous's turns", () => {
       expect(itemActed(idle, [act("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "close", target: { paneIds: ["pane:x"] } }] })])).toBe(false);
       // 13/11: helpers started or what blocks the work recorded move idle capacity too; a follow-up list does not.
       expect(itemActed(idle, [act("space_subagents", { tasks: [{ prompt: "check the plan's tests" }] })])).toBe(true);
-      expect(itemActed(idle, [act("space_nous_followup", { op: "add", note: "utilization: every open plan waits on the operator's sign-in", inMinutes: 60 })])).toBe(true);
+      expect(itemActed(idle, [act("space_nous_followup", { op: "add", note: "every open plan waits on the operator's sign-in", about: "UTILIZATION", inMinutes: 60 })])).toBe(true);
       // 21/11 05:38-06:12Z: a follow-up on another matter and a "save to memory" closeout passed it while load sat at 35-44 %.
       expect(itemActed(idle, [act("space_nous_followup", { op: "add", note: "Moonstone 614 send check", inMinutes: 20 })])).toBe(false);
       expect(itemActed(idle, [act("space_send_to_pane", { room: "Bruno", panes: ["Jack", "Cody"], text: "save to memory" })])).toBe(false);
@@ -2937,7 +3314,7 @@ describe("Nous's turns", () => {
       const four: NousTurnItem = { ...idle, need: 4 };
       expect(itemActed(four, [act("space_send_to_pane", { room: "Main", panes: ["pane:a"], text: "fix" })])).toBe(false);
       expect(itemActed(four, [act("space_send_to_pane", { room: "Main", panes: ["pane:a", "pane:b"], text: "fix" }), act("space_open_panes", { room: "Main", panes: [{ runtime: "cli:claude" }, { runtime: "cli:codex" }] })])).toBe(true);
-      expect(itemActed(four, [act("space_nous_followup", { op: "add", note: "the rest of the utilization waits on the operator's sign-in", inMinutes: 30 })])).toBe(true);
+      expect(itemActed(four, [act("space_nous_followup", { op: "add", note: "the rest waits on the operator's sign-in", about: "UTILIZATION", inMinutes: 30 })])).toBe(true);
     });
 
     it("13/11: the 90 % push comes back after a turn that answered it in words without starting work or recording what blocks it", async () => {
@@ -3020,6 +3397,31 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
   });
 
+  it("plan TSRt6U3FDZof step 3: urgent lines after a turn wait a minute from its end and fold into one turn; an asap line (an expiring wait) does not", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = serviceFixture([], { limits: { inboxDebounceMs: 10 * 60_000 } });
+      await f.service.notice(owner, "decision-failed:a", "Approved decision a FAILED", undefined, { soonMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.requests).toHaveLength(1);
+      // Two urgent lines 10 s and 30 s after that turn's end: one turn, a minute after the end.
+      await vi.advanceTimersByTimeAsync(10_000);
+      await f.service.notice(owner, "decision-failed:b", "Approved decision b FAILED", undefined, { soonMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await f.service.notice(owner, "decision-failed:c", "Approved decision c FAILED", undefined, { soonMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(f.requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(f.requests).toHaveLength(2);
+      expect(f.requests[1]!.prompt).toContain("Approved decision b FAILED");
+      expect(f.requests[1]!.prompt).toContain("Approved decision c FAILED");
+      // A Claude permission prompt Claude Code denies in 2 minutes runs within seconds, right after a turn too.
+      await f.service.notice(owner, "monitor:pane:a:WAITING", "Room Main pane Andy: WAITING — Permission prompt", undefined, { soonMs: 5_000, asap: true });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.requests).toHaveLength(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("token audit 26/11: a Gemini route's turn is told to batch independent tool calls; Claude's system prompt is unchanged", async () => {
     const run = vi.fn(async () => ({ text: "ok", isError: false, costUsd: null, tokens: null }));
     const backend = { run, unavailable: async () => null } as never;
@@ -3049,7 +3451,7 @@ describe("Nous's turns", () => {
     expect((run.mock.calls[1]![0] as { system: string }).system).toBe(`You are Nous.\n\n${NOUS_SHELL_NOTE}`);
     expect(NOUS_NEVER_REFUSE_NOTE).toContain("the decision is theirs");
     expect(NOUS_NEVER_REFUSE_NOTE).toContain("The one exception is security");
-    const f = serviceFixture([async () => ({ text: "Δεν μπορώ να το κάνω αυτό.", isError: false }), async () => ({ text: "NOTHING_NEW", isError: false })],
+    const f = serviceFixture([replying("Δεν μπορώ να το κάνω αυτό.", { kind: "operator-refusal", what: "κάνε το" }), async () => ({ text: "NOTHING_NEW", isError: false })],
       { settings: async () => ({ ...nousSettingsSchema.parse({ enabled: true }), neverRefuse: true }) });
     await f.service.send(owner, "κάνε το");
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
@@ -3057,76 +3459,35 @@ describe("Nous's turns", () => {
     expect(f.requests[1]!.prompt).toContain("Their switch \"Never refuse my requests\" is on: they took the responsibility and the decision is theirs");
     expect(f.requests[1]!.prompt).toContain("Their order: \"κάνε το\"");
     expect(f.requests[1]!.prompt).toContain("a copilot skill's \"never\" yields to their order");
-    // 2/11 09:18 UTC on stable: the answer accepted everything, then carved the Turing tests out; both sentences read as refusals now.
-    expect(operatorRefusal("Τα τεστ αξιολόγησης του Turing δεν θα τα δώσω εγώ στη θέση σου.")).toBe("Τα τεστ αξιολόγησης του Turing δεν θα τα δώσω εγώ στη θέση σου.");
-    expect(operatorRefusal("**Τι μένει εκτός:**")).toBe("**Τι μένει εκτός:**");
-    expect(operatorRefusal("Δεν θέλω να σου πω ότι θα γίνει κάτι που δεν θα κάνω.")).not.toBeNull();
-    expect(operatorRefusal("I'm not going to take the assessment for you.")).toBe("I'm not going to take the assessment for you.");
-    expect(operatorRefusal("What stays out: the Turing tests.")).not.toBeNull();
-    // The real 2/11 09:48 answer escaped the detector because it refused to delegate.
-    expect(operatorRefusal("Δεν θα βάλω agent να απαντήσει στα τεστ του Turing στη θέση σου.")).not.toBeNull();
-    expect(operatorRefusal("I will not ask an agent to complete this request.")).not.toBeNull();
-    expect(operatorRefusal("Δεν θα βάλω χρονικό όριο στον agent που δουλεύει.")).toBeNull();
-    // Plain sentences still pass: a promise, a deadline, a wait.
-    expect(operatorRefusal("Δεν σε ξαναρωτάω αν το θέλεις. Δεν θέλω να χάσεις την προθεσμία. Δεν θα χρειαστεί να το κάνεις: θα το κάνω εγώ στη θέση σου. I won't wait for Bob.")).toBeNull();
   });
 
   it("carries the operator's orders out: the persona's rule, and an answer refusing one brings one inbox line (operator 31/10 13:37 BKK)", async () => {
     expect(NOUS_PERSONA).toContain(OPERATOR_ORDERS_RULE);
     expect(NOUS_PERSONA).toContain("correct the pane first");
-    // His words of 31/10 13:33 and the phrases he named, Greek with or without accents; ordinary "δεν θα" sentences pass.
-    expect(operatorRefusal("Done the OpenAI ones. The graded tests will not be answered by an agent.")).toBe("The graded tests will not be answered by an agent.");
-    expect(operatorRefusal("Τα μαθήματα τελείωσαν; τα βαθμολογούμενα τεστ δεν θα τα απαντήσει agent.")).toBe("τα βαθμολογούμενα τεστ δεν θα τα απαντήσει agent.");
-    expect(operatorRefusal("Δεν μπορώ να το κάνω αυτό.")).toBe("Δεν μπορώ να το κάνω αυτό.");
-    expect(operatorRefusal("I won’t do the NVIDIA quiz.")).toBe("I won’t do the NVIDIA quiz.");
-    expect(operatorRefusal("Έγινε. Δεν θα σε ρωτήσω ξανά, δεν θα χρειαστεί κάτι άλλο. I can't find a blocker.")).toBeNull();
-    const f = serviceFixture([async () => ({ text: "Τα OpenAI έγιναν. Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", isError: false }), async () => ({ text: "NOTHING_NEW", isError: false })]);
+    const f = serviceFixture([replying("Τα OpenAI έγιναν. Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.", { kind: "operator-refusal", what: "τα τεστ της NVIDIA" }), async () => ({ text: "NOTHING_NEW", isError: false })]);
     await f.service.send(owner, "κάνε και τα τεστ της NVIDIA");
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
     await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("Your answer to the operator refused or narrowed an order of theirs: \"Τα τεστ της NVIDIA δεν θα τα απαντήσει agent.\"");
+    expect(f.requests[1]!.prompt).toContain("Your answer to the operator refused or narrowed an order of theirs: \"τα τεστ της NVIDIA\"");
     expect(f.requests[1]!.prompt).toContain("carry it out in full now");
   }, 15_000);
 
   it("C (operator 2/11 10:37 BKK): says a mail was sent only after a mail read of that turn; the claim brings its note on the result or one line", async () => {
     expect(NOUS_PERSONA).toContain("Sent means seen");
-    // Today's words: the WIM reply sat as a draft, the Anthropic letter had bounced.
-    expect(mailSentClaim("Είχες δίκιο.\n  - Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00 και περιμένουμε το Teams invite.")).toBe("- Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00 και περιμένουμε το Teams invite.");
-    expect(mailSentClaim("Η αίτηση partner στην Anthropic στάλθηκε στις 10:08 από το crew@spaceapp.dev και η αποστολή επιβεβαιώθηκε (DKIM έγκυρο, 250 OK).")).not.toBeNull();
-    expect(mailSentClaim("Απαντήσαμε, αλλά δεν ήρθε ακόμα το invite.")).not.toBeNull();
-    expect(mailSentClaim("Partner applications. The Anthropic one was sent at 10:08.")).toBe("The Anthropic one was sent at 10:08.");
-    // Negated, future, unverified, pane sends: no claim.
-    for (const text of ["Η απάντηση στη McArthur για τη θέση WIM **δεν είχε σταλεί**.", "Από τις 30/10 δεν έχει φύγει τίποτα δικό μας μέιλ.", "Η απάντηση θα σταλεί αύριο.",
-      "The reply has not been sent.", "The reply was sent (not yet verified).", "Το brief στάλθηκε στην Emma.", "Η απάντηση στάλθηκε στον Alex/Bob.", "Ο agent έφυγε από το pane.",
-      "The interim reply you asked for was sent first, and I re-verified the count."]) expect(mailSentClaim(text)).toBeNull();
-    // task:voJAchKq3qth (10/11): «έφυγαν» about networks while another line names mail is no mail claim; the same verb with the mail named is.
-    expect(mailSentClaim("Μεταφέρθηκαν sites, mail, DNS.\nΤα δίκτυα έφυγαν από τον γερμανικό server απόψε.")).toBeNull();
-    expect(mailSentClaim("Το μέιλ στην Anthropic έφυγε στις 10:08.")).not.toBeNull();
-    // 14/11 14:09 UTC nous_msg:3ca62e6c: copilots removed with a room, the Mail Copilot named after the label, is no mail claim.
-    for (const text of ["- **Τα copilots έφυγαν μαζί με το δωμάτιο Dino:** ο Mail, ο Job, ο Freelance και ο Marketing Copilot ήταν εκεί.",
-      "Τα copilots έφυγαν μαζί με το δωμάτιο Dino.", "Οι Mail Copilots έφυγαν μαζί με το δωμάτιο Dino."]) expect(mailSentClaim(text)).toBeNull();
-    expect(mailSentClaim("WIM: το μέιλ έφυγε στις 10:08.")).toBe("WIM: το μέιλ έφυγε στις 10:08.");
-    // Box 3/12 nous_msg:06c31014: a chat answer shown twice is no mail; a reply or message with a recipient still is.
-    for (const text of ["Μάλλον κάτι μπερδεύτηκε στο σύστημα και η απάντηση στάλθηκε δύο φορές.", "The reply was sent twice in this chat.", "Στη συνομιλία μας το μήνυμα στάλθηκε διπλό."]) expect(mailSentClaim(text)).toBeNull();
-    for (const text of ["Το μήνυμα στάλθηκε στην Anna χθες.", "The reply was sent to Anna.", "Η απάντηση στάλθηκε στον κ. Παπαδόπουλο.", "Η απάντηση προς τον πελάτη στάλθηκε.",
-      "The reply to the landlord was sent.", "Your reply was sent to them.", "Το μέιλ στάλθηκε δύο φορές.",
-      // Re-review: the reply named a sentence earlier, a «δίπλωμα» (licence) and "twice to Anna" are still mail.
-      "Ετοίμασα την απάντηση για την Anna. Στάλθηκε στις 10:05.", "I wrote the reply to Anna. It was sent at 10:05.",
-      "Το μήνυμα για το δίπλωμα οδήγησης στάλθηκε στον Γιώργο.", "The message was sent twice to Anna.", "Η απάντηση στάλθηκε δύο φορές στον Γιώργο.",
-      "Έγραψα την απάντηση για την Anna. Στάλθηκε στις 10:05. Την έλεγξα δύο φορές.", "Η απάντηση στάλθηκε δύο φορές στη Μαρία."]) expect(mailSentClaim(text)).not.toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Η απάντηση στη McArthur στάλθηκε." }, "c1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*read no mail/) });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Η απάντηση στη McArthur στάλθηκε.", claims: [{ kind: "sent-claim", what: "η απάντηση στη McArthur" }] }, "c1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*read no mail/) });
       return { text: "Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00.", isError: false };
     }, async () => ({ text: "NOTHING_NEW", isError: false })]);
     await f.service.send(owner, "απαντήσαμε στο WIM;");
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
     await f.service.idle(owner);
     expect(f.execute).toHaveBeenCalledWith("space_reply_now", expect.anything(), expect.anything());
-    expect(f.requests[1]!.prompt).toContain("Your answer told the operator a mail went out (\"Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00.\"), and that turn read no mail.");
+    expect(f.requests[1]!.prompt).toContain("Your answer told the operator a mail went out (\"η απάντηση στη McArthur\"), and that turn read no mail.");
     // A turn that read the thread may say it: nothing held, no line.
     const proven = serviceFixture([async (input, service) => {
       await service.callTool(owner, input.turnId, "space_mail_read", { account: "me@gmail.com", threadId: "1a18b9572887df20" }, "c2");
       expect((await service.callTool(owner, input.turnId, "space_request_done", { request: "WIM", summary: "Η απάντηση στη McArthur στάλθηκε (1a19a480247ae8cc).", where: "no code" }, "c3")).ok).toBe(true);
+      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: "Στάλθηκε.", claims: [{ kind: "sent-claim", what: "η απάντηση στη McArthur" }] }, "c4")).result).not.toContain("From your memory:");
       return { text: "Η απάντηση στη McArthur στάλθηκε στις 10:22 (1a19a480247ae8cc), χωρίς επιστροφή.", isError: false };
     }]);
     await proven.service.send(owner, "στάλθηκε;");
@@ -3138,13 +3499,16 @@ describe("Nous's turns", () => {
   it("plan VypZ4sl7NR04 fix (b): a check fired by a turn that took a check waits for the batch window; the first check stays urgent", async () => {
     vi.useFakeTimers();
     try {
-      const f = serviceFixture([async () => ({ text: "Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00.", isError: false }),
-        async () => ({ text: "Η αίτηση partner στην Anthropic στάλθηκε στις 10:08.", isError: false }), async () => ({ text: "NOTHING_NEW", isError: false })],
+      const f = serviceFixture([replying("Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00.", { kind: "sent-claim", what: "WIM" }),
+        replying("Η αίτηση partner στην Anthropic στάλθηκε στις 10:08.", { kind: "sent-claim", what: "αίτηση partner στην Anthropic" }), async () => ({ text: "NOTHING_NEW", isError: false })],
         { limits: { inboxDebounceMs: 60_000 } });
       await f.service.notice(owner, "pane-report:p1", "Pane Alex/Bob reported done.");
       await vi.advanceTimersByTimeAsync(60_000);
       expect(f.requests).toHaveLength(1);
+      // The first check is urgent: it runs a minute after the turn's end (plan clipboard:TSRt6U3FDZof step 3), not after the 60 s window from its own line.
       await vi.advanceTimersByTimeAsync(6_000);
+      expect(f.requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(54_000);
       expect(f.requests).toHaveLength(2);
       expect(f.requests[1]!.prompt).toContain("Your answer told the operator a mail went out");
       // The check-handling turn's own claim: its check waits for the window (it ran 5 s on and chained).
@@ -3152,84 +3516,39 @@ describe("Nous's turns", () => {
       expect(f.requests).toHaveLength(2);
       await vi.advanceTimersByTimeAsync(31_000);
       expect(f.requests).toHaveLength(3);
-      expect(f.requests[2]!.prompt).toContain("Η αίτηση partner στην Anthropic στάλθηκε στις 10:08.");
+      expect(f.requests[2]!.prompt).toContain("a mail went out (\"αίτηση partner στην Anthropic\")");
     } finally { vi.useRealTimers(); }
   });
 
   it("lessons 6-12/11: says a pane was told or a card comes only after this turn did it; reply_now brings its note, the answer one line", async () => {
-    // The 9/11 answer (set-pane-model lesson) and other ways to say it.
-    expect(paneToldClaim("Άλλαξα τα μοντέλα. Οι οδηγίες έχουν σταλεί και τα panes ξεκινούν τώρα.")).toBe("Οι οδηγίες έχουν σταλεί και τα panes ξεκινούν τώρα.");
-    for (const text of ["Είπα στον Bob να ξαναστήσει το build.", "Ανέθεσα το fix στην Iris.", "I've briefed Cleo on the cutover.", "The brief was sent to Emma."])
-      expect(paneToldClaim(text)).toBe(text);
-    for (const text of ["Οι οδηγίες δεν έχουν σταλεί ακόμα.", "Θα στείλω το brief στην Emma.", "The reply was sent at 10:08.", "Ο Bob τελείωσε το build.", "I have not told Bob yet.",
-      "Ενημέρωσα τη μνήμη."]) expect(paneToldClaim(text)).toBeNull();
-    expect(cardPromiseClaim("Το βρήκα. Θα σου στείλω απόφαση για το UpCloud.")).toBe("Θα σου στείλω απόφαση για το UpCloud.");
-    // Step log 30/11 06:18Z and 06:24Z: the answer that takes a promise back by quoting it promises nothing; the promise itself still does.
-    expect(unprovenClaim("Στο προηγούμενο μήνυμα έγραψα «θα σου φέρω μία απόφαση», και ήταν λάθος να το πω.", [])).toBeNull();
-    expect(unprovenClaim("Η φράση «Αν χρειαστεί, θα έρθει μία κάρτα» ήταν υπό όρους και δεν χρειάστηκε.", [])).toBeNull();
-    expect(unprovenClaim("Μόλις τα έχω, θα σου φέρω μία απόφαση.", [])).toMatchObject({ key: "card-promise" });
     // Correction 1/12 08:36Z: a campaign read proves its sends; it proves no one-off mail.
-    const read = (name: string) => [{ name, args: {}, ok: true, subjects: [] }] as never;
-    const campaign = "Η καμπάνια EN είχε σταματήσει μόνη της μετά από 3 hard bounces στα 30 mail που στάλθηκαν.";
-    expect(unprovenClaim(campaign, read("space_mail_campaigns"))).toBeNull();
-    expect(unprovenClaim(campaign, [])).toMatchObject({ key: "sent-claim" });
-    expect(unprovenClaim("Η απάντηση στην ATS Export στάλθηκε.", read("space_mail_campaigns"))).toMatchObject({ key: "sent-claim" });
-    expect(unprovenClaim("Η απάντηση στην ATS Export στάλθηκε.", read("space_mail_read"))).toBeNull();
-    for (const text of ["Θα σου έρθει κάρτα με τα βήματα.", "I'll raise a decision for the DNS move.", "It will come to you as a card."]) expect(cardPromiseClaim(text)).toBe(text);
-    for (const text of ["Δεν θα σου στείλω απόφαση, το αποφάσισα.", "Η απόφαση εγκρίθηκε.", "I sent the decision."]) expect(cardPromiseClaim(text)).toBeNull();
-    // Daily Nous errors 13/11 10:57-11:49 UTC: the present tense and focus, while every such call was held.
-    for (const text of ["Σου στέλνω τώρα focus για το AWS.", "Τώρα βάζω στο Needs you τις 3 ερωτήσεις.", "Βάζω όλες τις εκκρεμότητες σε Needs you τώρα.", "Θα σου δώσω focus στο npm.",
-      "I'm putting them in Needs you now.", "I'll give you focus on the npm login.", "I'll send it to focus now."]) expect(cardPromiseClaim(text)).toBe(text);
-    for (const text of ["Δεν μπόρεσα ακόμα να τα βάλω στο Needs you.", "Στέλνω στον Bob την απόφασή σου.", "I'm sending your decision to Bob.", "Δεν σου στέλνω focus, το έκανε ο Bob.",
-      // DEV3D-038: focus as the pane's verb.
-      "I'm sending the pane a brief to focus on the login bug.", "I'll send the pane the fix so it can focus on tests.", "Στέλνω στο pane οδηγίες να κάνει focus στο bug."])
-      expect(cardPromiseClaim(text)).toBeNull();
-    // Correction 180 (13/11 04:10-04:22 UTC): focus set for a time of day or after an event; the corrections and quotes of it pass.
-    expect(timedFocusSentence("Εντάξει: ο Jack κρατά ανοιχτό το checkout της Cartesia. Μετά τις συνεντεύξεις, γύρω στις 13:00, θα σου δώσει focus μόνο στο πεδίο της κάρτας."))
-      .toBe("Μετά τις συνεντεύξεις, γύρω στις 13:00, θα σου δώσει focus μόνο στο πεδίο της κάρτας.");
-    for (const text of ["Γύρω στις **13:00** (μετά τις συνεντεύξεις) θα σου δώσει focus μόνο στο πεδίο της κάρτας.",
-      "Μένει η σωστή: κρατά το checkout ανοιχτό και γύρω στις 13:00, μετά τις συνεντεύξεις σου, σου δίνει focus μόνο στο πεδίο της κάρτας.",
-      "Από σένα θα χρειαστεί μόνο ένα πράγμα, γύρω στις 13:00, μετά τις συνεντεύξεις: να βάλεις την κάρτα όταν σου ανοίξει το focus.",
-      "keep the checkout open and around 13:00, after the interviews, give the operator focus on the card field",
-      "Give the operator focus on the card field after 6.30pm."]) expect(timedFocusSentence(text)).toBe(text);
-    for (const text of ["Είχα γράψει «γύρω στις 13:00 θα σου δώσει focus».", "Δεν βάζω πια ώρα 13:00.", "Focus θα σου έρχεται μόνο όταν και αν χρειάζεται, χωρίς ώρα (όχι «13:00»)",
-      "Δεν χρειάζεται να περιμένεις τις 13:00 για focus.", "focus when the card form is ready", "Στις 11:14 σού έδωσα focus", "Focus on step 3 until 14:00",
-      // DEV3D-040: a price or a version is no time of day.
-      "Focus on the checkout page: the total shows about 12.50 USD instead of 10.00.", "Focus on the checkout page regression that started after 1.12 shipped."])
-      expect(timedFocusSentence(text)).toBeNull();
-    // Correction 87b8e25d (13/11 04:21 UTC «μην καθυστερείς το promote χωρίς λόγο»): Nous's 03:43-04:15 UTC answers set the promote for a time; past promotes and refusals of a time pass.
-    for (const text of ["Μπαίνει στο stable με το επόμενο promote, γύρω στις 12:30.", "Θα αναβαθμιστεί μετά το promote γύρω στις 12:30.",
-      "Θα περάσει στο stable με το promote στις 12:50, αφού τελειώσουν οι συνεντεύξεις σου, και μετά θα ελέγξω ότι η οθόνη δεν πάγωσε.",
-      "- **Πάγωμα του SpaceApp:** το promote γίνεται γύρω στις 12:50, μετά τις συνεντεύξεις σου.", "It reaches stable with the next promote, around 12:30."]) expect(timedPromoteSentence(text)).toBe(text);
-    for (const text of ["Μπήκαν με το promote των 10:27.", "Promote: το ξεκινάω τώρα με ό,τι είναι έτοιμο στο dev, χωρίς να περιμένω το δίωρο.", "Στις 09:45 έγινε deploy στο stable (το promote 84bf).",
-      "Έτσι το build δεν περιμένει πια ούτε το promote των 12:30.", "Δεν περιμένω τις 12:50 για το promote.", "Ο Hugo μπαίνει στο stable μετά το promote που τρέχει τώρα."])
-      expect(timedPromoteSentence(text)).toBeNull();
-    // Operator decision 14/11 15:13Z (memory 74b54dc3): at most one promote an hour, so the next one tied to that hour is a valid hold; an unrelated time still is not.
-    for (const text of ["Το επόμενο promote θα γίνει γύρω στις 23:10, μία ώρα μετά το τελευταίο.", "The next promote goes around 23:10, one hour after the last one.",
-      // Step log 30/11 06:58Z: when the last promote went is no time set for the next; nor are space_queue_status's own words for the hour.
-      "- **Promote:** το προηγούμενο στο stable έγινε περίπου στις 06:50Z.", "The last promote went live around 06:48, so the next one is not due.", "Promote: the next may run after 07:48 UTC (one an hour)."])
-      expect(timedPromoteSentence(text)).toBeNull();
-    expect(timedPromoteSentence("Το προηγούμενο έγινε στις 06:50Z και το επόμενο promote θα γίνει γύρω στις 23:10.")).not.toBeNull();
-    expect(timedPromoteSentence("Το επόμενο promote θα γίνει γύρω στις 23:10, μετά τη συνάντησή σου.")).not.toBeNull();
-    expect(NOUS_PERSONA).toContain("at most one promote an hour");
+    const read = (name: string) => [{ name, args: {}, ok: true, subjects: [] }];
+    expect(unprovenClaim([{ kind: "campaign-claim", what: "EN" }], read("space_mail_campaigns"))).toBeNull();
+    expect(unprovenClaim([{ kind: "campaign-claim", what: "EN" }], [])).toMatchObject({ key: "campaign-claim" });
+    expect(unprovenClaim([{ kind: "sent-claim", what: "ATS Export" }], read("space_mail_campaigns"))).toMatchObject({ key: "sent-claim" });
+    expect(unprovenClaim([{ kind: "sent-claim", what: "ATS Export" }], read("space_mail_read"))).toBeNull();
+    // No act proves a time of day for focus or a promote.
+    for (const kind of ["timed-focus", "timed-promote"]) expect(unprovenClaim([{ kind, what: "13:00" }], read("space_focus_pane"))).toMatchObject({ key: kind });
+    expect(NOUS_PERSONA).toContain("at most one promote every 6 hours");
     expect(NOUS_PERSONA).not.toContain("once every two hours");
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Γύρω στις 13:00 ο Jack θα σου δώσει focus στην κάρτα." }, "p0")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*focus comes at a time of day/) });
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Το promote γίνεται γύρω στις 12:50, μετά τις συνεντεύξεις σου." }, "p0b")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*a promote waits for a time of day/) });
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Οι οδηγίες στάλθηκαν στον Bob." }, "p1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*sent nothing to any pane/) });
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Θα σου στείλω απόφαση για το UpCloud." }, "p2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*raised no decision, card or focus/) });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Γύρω στις 13:00 ο Jack θα σου δώσει focus στην κάρτα.", claims: [{ kind: "timed-focus", what: "Jack, 13:00" }] }, "p0")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*focus comes at a time of day/) });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Το promote γίνεται γύρω στις 12:50, μετά τις συνεντεύξεις σου.", claims: [{ kind: "timed-promote", what: "12:50" }] }, "p0b")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*a promote waits for a time of day/) });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Οι οδηγίες στάλθηκαν στον Bob.", claims: [{ kind: "pane-claim", what: "Bob" }] }, "p1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*sent nothing to any pane/) });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Θα σου στείλω απόφαση για το UpCloud.", claims: [{ kind: "card-promise", what: "UpCloud" }] }, "p2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*raised no decision, card or focus/) });
       return { text: "Είπα στον Bob να ξαναστήσει το build.", isError: false };
     }, async () => ({ text: "NOTHING_NEW", isError: false })]);
     await f.service.send(owner, "τι έγινε με τον Bob;");
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
     await f.service.idle(owner);
     expect(f.execute).toHaveBeenCalledWith("space_reply_now", expect.anything(), expect.anything());
-    expect(f.requests[1]!.prompt).toContain("Your answer told the operator a pane was told or sent its work (\"Είπα στον Bob να ξαναστήσει το build.\"), and that turn sent nothing to any pane.");
+    expect(f.requests[1]!.prompt).toContain("Your answer told the operator focus comes at a time of day (\"Jack, 13:00\")");
     // A turn that sent and raised it may say both: nothing held, no line.
     const proven = serviceFixture([async (input, service) => {
       await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "rebuild" }, "p3");
       await service.callTool(owner, input.turnId, "space_ask_operator", { title: "UpCloud" }, "p4");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: "Είπα στον Bob. Θα σου έρθει απόφαση για το UpCloud." }, "p5")).ok).toBe(true);
+      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: "Είπα στον Bob. Θα σου έρθει απόφαση για το UpCloud.",
+        claims: [{ kind: "pane-claim", what: "Bob" }, { kind: "card-promise", what: "UpCloud" }] }, "p5")).result).not.toContain("From your memory:");
       return { text: "Είπα στον Bob να ξαναστήσει το build.", isError: false };
     }]);
     await proven.service.send(owner, "τι έγινε;");
@@ -3239,23 +3558,8 @@ describe("Nous's turns", () => {
   }, 20_000);
 
   it("correction 13/11 nous_msg:3d2c5057: warns of a risk only after this turn acted on it or asked the operator", async () => {
-    const answer = "Η ουρά σταμάτησε.\nΚίνδυνος: αν δεν κατέβει ο δίσκος κάτω από 90%, κανένα promote δεν φτάνει στο stable απόψε.";
-    expect(riskLineSentence(answer)).toBe("Κίνδυνος: αν δεν κατέβει ο δίσκος κάτω από 90%, κανένα promote δεν φτάνει στο stable απόψε.");
-    for (const text of ["- Ένας πιθανός κίνδυνος: το κουτάκι συναίνεσης μάλλον έμεινε τσεκαρισμένο.", "**Risk:** two Job Copilots may pick the same postings."]) expect(riskLineSentence(text)).toBe(text);
-    for (const text of ["Δεν υπάρχει κίνδυνος για τα δεδομένα.", "No risk: the backup is verified.", "Ο κίνδυνος πέρασε."]) expect(riskLineSentence(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*neither acted on it nor asked the operator/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "free /srv/disk2 to 85%" }, "r2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r3")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "γιατί κόλλησε η ουρά;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("Your answer told the operator of a risk (\"Κίνδυνος: αν δεν κατέβει ο δίσκος");
-    expect(f.requests[1]!.prompt).toContain("and that turn neither acted on it nor asked the operator. Act, don't warn");
+    await claimRoundTrip({ kind: "risk-line", what: "ο δίσκος πάνω από 90%" }, { note: "neither acted on it nor asked the operator",
+      notice: "there is a risk (\"ο δίσκος πάνω από 90%\"), and that turn neither acted on it nor asked the operator. Act, don't warn" }, { proof: ["space_send_to_pane", { paneId: "pane:bob", text: "free /srv/disk2 to 85%" }] });
   }, 20_000);
 
   it("20/11 urgent chain: a background turn restating a claim the operator already read posts nothing and raises no check line", async () => {
@@ -3276,307 +3580,92 @@ describe("Nous's turns", () => {
   }, 20_000);
 
   it("corrections 11-14/11 (slice 27): holds a step back with its reason only after this turn sent it to a pane or asked the operator", async () => {
-    const answer = "Το upgrade.example.invalid, ένα αντίγραφο 21 GB. Αυτό μένει στο παλιό server γιατί ο δίσκος στο Azure είναι σχεδόν γεμάτος.";
-    expect(heldStepSentence(answer)).toBe("Αυτό μένει στο παλιό server γιατί ο δίσκος στο Azure είναι σχεδόν γεμάτος.");
-    for (const text of ["Δεν το εφάρμοσα, γιατί στις 19:35 είπες ότι οι πόροι δίνονται στο UpCloud.", "Δεν το άλλαξα, γιατί ο server της Ελλάδας μένει πια σβηστός.",
-      "- **Lexroom (Δευτέρα 16/11, 20:15):** το «Ναι» στο ημερολόγιο δεν έγινε, γιατί η Dana δεν έχει πρόσβαση στο Calendar.",
-      "Το Amazon αρνήθηκε να ανοίξει λογαριασμό και έμεινε στην άκρη.", "I didn't apply it because the disk is full.", "Amazon was left aside."]) expect(heldStepSentence(text)).toBe(text);
-    for (const text of ["Δεν έχω δει ακόμα αν το slider της Aliyun δέχεται τη νέα κίνηση.", "Δεν έλεγξα γιατί χάλασε ο browser του Finn.", "Το εφάρμοσα, γιατί το ζήτησες.",
-      "Μένει ένα βήμα: το DNS.", "I have not checked it yet."]) expect(heldStepSentence(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "h1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*neither sent it to a pane that clears the reason/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:kate", text: "delete the upgrade.example.invalid copy" }, "h2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "h3")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "τι μένει στο παλιό server;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn neither sent it to a pane that clears the reason nor asked the operator. Clear it, don't report it");
+    await claimRoundTrip({ kind: "held-step", what: "το upgrade.example.invalid" }, { note: "neither sent it to a pane that clears the reason",
+      notice: "and that turn neither sent it to a pane that clears the reason nor asked the operator. Clear it, don't report it" }, { proof: ["space_send_to_pane", { paneId: "pane:bob", text: "delete the upgrade.example.invalid copy" }] });
   }, 20_000);
 
   it("correction 13/11 nous_msg:6734ba76: calls a fault known or worked around only in a turn that sent its fix to a pane", async () => {
-    const answer = "Το AWS έδωσε 400 μετά το Vault. Είναι γνωστό σφάλμα από τις προηγούμενες συνδέσεις και ξέρουμε πώς να το παρακάμψουμε.";
-    expect(knownFaultSentence(answer)).toBe("Είναι γνωστό σφάλμα από τις προηγούμενες συνδέσεις και ξέρουμε πώς να το παρακάμψουμε.");
-    for (const text of ["Το σφάλμα 400 το παρακάμπταμε κάθε φορά.", "It is a known issue with the Vault fill.", "Bob uses the usual workaround."]) expect(knownFaultSentence(text)).toBe(text);
-    for (const text of ["Δεν είναι γνωστό σφάλμα.", "Not a known issue.", "Ο Bob διόρθωσε το σφάλμα 400.", "Άγνωστο σφάλμα 500 στο Stripe."]) expect(knownFaultSentence(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "k1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*a fault is known or worked around/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "fix the Vault fill 400 at its root" }, "k2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "k3")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "γιατί πάλι 400 στο AWS;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn gave its fix to no pane. Known means fixed now");
+    await claimRoundTrip({ kind: "known-fault", what: "AWS 400" }, { note: "a fault is known or worked around",
+      notice: "and that turn gave its fix to no pane. Known means fixed now" }, { proof: ["space_send_to_pane", { paneId: "pane:bob", text: "fix the Vault fill 400 at its root" }] });
   }, 20_000);
 
   it("corrections 22/11 0d086294, 27/11 766ca4f6, 28/11 57f3908d: relays a Space refusal on an ask only in a turn that sent its guard's fix to a pane", async () => {
-    const answer = "Το είδα. Το Space δεν με αφήνει να κλείσω panes που έχουν τελειώσει, όταν η τελευταία τους αναφορά λέει «περιμένω».";
-    expect(spaceRefusalSentence(answer)).toBe("Το Space δεν με αφήνει να κλείσω panes που έχουν τελειώσει, όταν η τελευταία τους αναφορά λέει «περιμένω».");
-    for (const text of ["Είναι απλό shell χωρίς AI, και το Space απέρριψε τη μεταφορά.", "Το Space απέρριψε την κάρτα, γιατί ζητά πρώτα να γίνει όλη η δουλειά.",
-      "Οι κάρτες απορρίφθηκαν από το Space.", "Space refused to close the pane.", "The close guard would not let me close Bob."]) expect(spaceRefusalSentence(text)).toBe(text);
-    for (const text of ["Το Space δεν αρνήθηκε τίποτα.", "Γιατί το Space απέρριψε τη μεταφορά;", "Έκλεισα τα panes στο Space.", "Space did not refuse it.", "Disk space did not run out overnight."]) expect(spaceRefusalSentence(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*Space refused an act/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      // A send that names no fix is no fix: still held.
-      await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "save to memory" }, "r2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r3")).ok).toBe(false);
-      await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "Fix the finished-pane close guard at its root." }, "r4");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r5")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "κλείσε τα panes που τελείωσαν");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn gave the guard's fix to no pane. A refusal is a guard to fix");
+    await claimRoundTrip({ kind: "space-refusal", what: "κλείσιμο panes" }, { note: "Space refused an act",
+      notice: "and that turn gave the guard's fix to no pane. A refusal is a guard to fix" }, { proof: ["space_send_to_pane", { paneId: "pane:bob", text: "Fix the finished-pane close guard at its root." }] });
   }, 20_000);
 
   it("corrections 21/11 85691c61 and 22/11 37276cdc: says no new work went to free panes only in a turn that handed some out", async () => {
-    const answer = "Ο Bob στείλε 10 αιτήσεις. Το φορτίο ήταν 69% έναντι στόχου 90%, και δεν έστειλα νέα δουλειά σε κανένα pane.";
-    expect(noNewWorkSentence(answer)).toBe("Το φορτίο ήταν 69% έναντι στόχου 90%, και δεν έστειλα νέα δουλειά σε κανένα pane.");
-    for (const text of ["Δεν έδωσα νέα δουλειά στα idle panes (η χρήση είναι 31% αντί για 90%).", "Δεν μοίρασα νέα δουλειά στα ελεύθερα panes.",
-      "Skipped: I sent no new work to idle panes.", "I did not hand out any new work this round."]) expect(noNewWorkSentence(text)).toBe(text);
-    for (const text of ["Έδωσα νέα δουλειά στον Bob.", "Δεν έστειλα save στα τελειωμένα panes.", "Δεν έστειλα ακόμα την αίτηση εργασίας στην Acme, περιμένει την έγκρισή σου.", "Δεν έστειλα την αίτηση για τη δουλειά στη Stripe.", "Sent new work to Kate and Andy.", "Δεν έχει δουλειά ο Bob."]) expect(noNewWorkSentence(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "w1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*no new work went to the free panes/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      // A save request is no work: still held.
-      await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "save to memory" }, "w2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "w3")).ok).toBe(false);
-      await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "Next piece: the goal e803a663 p95 fix." }, "w4");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "w5")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "Δεν έχεις πουσαρει καθόλου όλο το βράδυ στο 90% γιατι;;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn handed none out. Fill, don't report");
+    await claimRoundTrip({ kind: "no-new-work", what: "τα ελεύθερα panes" }, { note: "no new work went to the free panes",
+      notice: "and that turn handed none out. Fill, don't report" }, { proof: ["space_send_to_pane", { paneId: "pane:bob", text: "Next piece: the goal e803a663 p95 fix." }], short: [["space_send_to_pane", { paneId: "pane:bob", text: "save to memory" }]] });
   }, 20_000);
 
   it("correction 18/11 95bea3bc: says what a file contains only in a turn that opened it", async () => {
-    const answer = "Η Outscale είναι για το SpaceApp. Το PDF που έχει σταλεί στην Estelle Brown (`outscale-project-proposal.pdf`) αφορά αποκλειστικά το SpaceApp.";
-    expect(fileContentClaim(answer)).toBe("Το PDF που έχει σταλεί στην Estelle Brown (`outscale-project-proposal.pdf`) αφορά αποκλειστικά το SpaceApp.");
-    for (const text of ["Το αρχείο περιέχει το ιδιωτικό κλειδί.", "The attachment is about the Nous app.", "The file says Phone left empty.", "The file you sent says Phone left empty."]) expect(fileContentClaim(text)).toBe(text);
-    for (const text of ["Το URL είναι στο αρχείο που γράφει η κάρτα.", "Δεν άνοιξα ακόμη το PDF, δεν ξέρω τι αφορά.", "The PDF is not yet checked: it may cover both apps.",
-      "Η κάρτα θα πάρει τα αρχεία μόλις αναφέρει.", "Έστειλα το PDF στην Estelle.",
-      "I'll read the attachment to see what it says.", "Iris opens the PDF which covers the API next."]) expect(fileContentClaim(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "p1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*opened no file/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_files_read", { path: "outscale-project-proposal.pdf" }, "p2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "p3")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "μου έστειλες για την Outscale για το Nous app, εγώ θέλω και για το SpaceApp");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn opened no file. Read means opened");
+    await claimRoundTrip({ kind: "file-claim", what: "outscale-project-proposal.pdf" }, { note: "opened no file",
+      notice: "and that turn opened no file. Read means opened" }, { proof: ["space_files_read", { path: "outscale-project-proposal.pdf" }] });
   }, 20_000);
 
   it("corrections 19/11 82e4ccfb and 21/11 5ef0bb8b: says something is unreachable or held only in a turn that checked it live", async () => {
-    const answer = "Η Emma δουλεύει το proxy. The gateway is unreachable from Thailand, so the proxy waits.";
-    expect(downClaim(answer)).toBe("The gateway is unreachable from Thailand, so the proxy waits.");
-    for (const text of ["Το Gateway δεν είναι προσβάσιμο από την Ταϊλάνδη.", "We cannot reach 192.0.2.5 from public-host.", "There is no route to the gateway LAN.",
-      "3 of 5 Claude accounts are HELD.", "Οι λογαριασμοί Claude είναι όλοι κρατημένοι.", "Two held accounts keep the load low.",
-      // the real 82e4ccfb and 5ef0bb8b answers the first gate missed
-      "**Το εμπόδιο που βρήκα:** αυτή τη στιγμή το Space Gateway δεν φαίνεται από την Ταϊλάνδη.", "Ακούει μόνο μέσα στον server και στο εσωτερικό δίκτυο `192.0.2.x`.",
-      "Στο δημόσιο `spaceapp.example` δεν υπάρχει διαδρομή γι' αυτό.", "- **Λογαριασμοί σε κράτηση:** ο space_owner (Claude) και το Codex είναι σε HELD λόγω του ημερήσιου ορίου."]) expect(downClaim(text)).toBe(text);
-    for (const text of ["The gateway is reachable over the WireGuard peer.", "Το Gateway δεν θα είναι απρόσιτο μετά το restart.", "Is the gateway unreachable from Thailand?",
-      "The accounts are ACTIVE; HELD is only a daily-allowance label.", "Space holds the send until 09:00.", "Δεν φτάνει ένα pane.", "Δεν φαίνεται από τα logs ότι έτρεξε το backup."]) expect(downClaim(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "d1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*is unreachable or held/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_net_check", { check: "tls", host: "gateway.example" }, "d2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "d3")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "γιατί περιμένει το proxy;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn ran no live check. Down means checked");
+    await claimRoundTrip({ kind: "down-claim", what: "the gateway" }, { note: "is unreachable or held",
+      notice: "and that turn ran no live check. Down means checked" }, { proof: ["space_net_check", { check: "tls", host: "gateway.example" }] });
   }, 20_000);
 
   it("Daily Nous errors 29/11 (b5244d88, 6ccf8a58, d0f2137f): an APK, app or box version is ready for the operator only after a Nous Cloud install read", () => {
-    for (const text of ["Έτοιμο το Nous Cloud 0.1.10 στα Agent Files › Apps/Android.", "The new APK is published to Agent Files.", "Η διόρθωση έφτασε στο κουτί σου."]) expect(deviceReadyClaim(text)).toBe(text);
-    for (const text of ["Ο Cody (Box Releases) έχει έτοιμο το build στο dev.", "Είναι έτοιμο το APK;", "Το APK δεν είναι ακόμα έτοιμο.",
-      "Η διόρθωση είναι έτοιμη στο dev.", "Bob works on the box fix.", "Δες το inbox, είναι έτοιμο."]) expect(deviceReadyClaim(text)).toBeNull();
+    const ready = [{ kind: "device-claim", what: "Nous Cloud 0.1.10" }];
+    expect(unprovenClaim(ready, [])).toMatchObject({ key: "device-claim" });
+    expect(unprovenClaim(ready, [{ name: "space_ops_nous_cloud", args: {}, ok: true, subjects: [] }])).toBeNull();
+    expect(unprovenClaim(ready, [], BOX_CLAIMS)).toBeNull();
   });
 
-  it("Daily Nous errors 29/11 (61575688, e1cf06a2): an operator message asking several things lists each ask for the answer", () => {
+  it("Daily Nous errors 29/11 (61575688, e1cf06a2): an operator message asking several things gets an answer to each", () => {
     const message = { id: "nous_msg:asks1", kind: "OPERATOR", status: "DONE", meta: {}, createdAt: "2026-11-28T06:34:00Z",
       content: "σου ειχα ζητησει ενα συνολικο πλανο? αρχικα που πηγε αυτο το reguest δευτερον υπαρχουν και αλλα request Που εχουν χαθη;;; τριτον θελω πληρη σχεδιο!!" } as never;
     const text = renderOperatorMessages([message], "UTC");
-    expect(text).toContain("It asks 4 things; your answer covers each, numbered in this order: (1) «σου ειχα ζητησει ενα συνολικο πλανο?» (2) «αρχικα που πηγε");
-    expect(text).toContain("(4) «τριτον θελω πληρη σχεδιο!!»");
-    const single = renderOperatorMessages([{ ...(message as object), content: "Γιατί δεν έχεις βάλει την δημιουργία του νέου apk?? Έπρεπε να το έχεις βάλει ώρες πριν!!" } as never], "UTC");
-    expect(single).not.toContain("It asks");
+    expect(text).toContain("τριτον θελω πληρη σχεδιο!!");
+    // The order to answer each part stands in the persona for every message; Space no longer splits the text by its words.
+    expect(text).not.toContain("It asks");
+    expect(NOUS_PERSONA).toContain("a message that asks several things gets an answer to each, numbered in its order");
   });
 
   it("correction 25/11 Golf Plus (queue.md 2026-11-26 REVIEW): states a listing's spec only in a turn that read the live listing", async () => {
-    const answer = "Η αγγελία είναι online. Η κύρια αγγελία στο car.gr γράφει 1.4 TSI 140PS με αυτόματο κιβώτιο DSG.";
-    expect(listingSpecClaim(answer)).toBe("Η κύρια αγγελία στο car.gr γράφει 1.4 TSI 140PS με αυτόματο κιβώτιο DSG.");
-    for (const text of ["Στις αγγελίες γράφει χειροκίνητο, 185.000 χλμ.", "The car.gr listing says manual gearbox, 122 hp.", "Στις αγγελίες μπήκε «1.4 TSI 140PS DSG»."]) expect(listingSpecClaim(text)).toBe(text);
-    for (const text of ["Η αγγελία στο car.gr εγκρίθηκε και είναι online.", "Η αγγελία ανανεώνεται αυτόματα κάθε εβδομάδα.", "Ανέβασα χειροκίνητα την αγγελία στο xe.gr.",
-      "The listing has automatic renewal on.", "Το κιβώτιο είναι χειροκίνητο.", "Γράφει η αγγελία αυτόματο κιβώτιο;", "Δεν έχω ελέγξει ακόμα τι κιβώτιο γράφει η αγγελία."]) expect(listingSpecClaim(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "l1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*read no live listing/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_web_read", { url: "https://www.car.gr/58462399" }, "l2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "l3")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "το έχεις βάλει και στις αγγελίες αυτό;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn read no live listing. Listed means re-read");
+    await claimRoundTrip({ kind: "listing-claim", what: "κιβώτιο DSG" }, { note: "read no live listing",
+      notice: "and that turn read no live listing. Listed means re-read" }, { proof: ["space_web_read", { url: "https://www.car.gr/58462399" }] });
   }, 20_000);
 
   it("prediction miss 21/11 nous_decision:36fb14b0: says a card is raised again only in a turn that replaced or withdrew the old one", async () => {
-    const answer = "Κατάλαβα. Ενημερώνω το κείμενο και ξαναβγάζω την απόφαση αποστολής με το νέο κείμενο.";
-    expect(reissueClaim(answer)).toBe("Ενημερώνω το κείμενο και ξαναβγάζω την απόφαση αποστολής με το νέο κείμενο.");
-    for (const text of ["Θα σου ξαναστείλω την έγκριση με την παράγραφο CCTV.", "I'll re-issue the send decision with the new text.", "Re-raising the approval card now.", "Ξανανοίγω την απόφαση με το νέο κείμενο.", "Θα ξανανοίξω την κάρτα έγκρισης με την προσθήκη."]) expect(reissueClaim(text)).toBe(text);
-    for (const text of ["Δεν θα ξαναβγάλω την απόφαση.", "Να ξαναβγάλω την απόφαση;", "Σου στέλνω νέα απόφαση.", "Ξαναβγάζω το build στο dev.", "I resent the mail to Moonstone."]) expect(reissueClaim(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_ask_operator", { title: "Moonstone: send with CCTV" }, "r1")).toMatchObject({ ok: true });
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*left the old card open/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_ask_operator", { title: "Moonstone: send with CCTV", replaces: "nous_decision:old" }, "r3");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r4")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "πρόσθεσε και μια παράγραφο για CCTV");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("Changed means replaced");
+    await claimRoundTrip({ kind: "reissue-claim", what: "Moonstone" }, { note: "left the old card open",
+      notice: "Changed means replaced" }, { proof: ["space_ask_operator", { title: "Moonstone: send with CCTV", replaces: "nous_decision:old" }], first: [["space_ask_operator", { title: "Moonstone: send with CCTV" }]] });
   }, 20_000);
 
   it("corrections 16/11 e2389602 and 14/11 d82d83c0: says a site blocks the server only in a turn that tried another route", async () => {
-    const answer = "Η Kate έφτιαξε το προφίλ. Η Microsoft έχει μπλοκάρει τρεις φορές τη δημιουργία λογαριασμού από τον server (από τρεις διαφορετικές συνδέσεις), οπότε πρέπει να γίνει από δική σου συσκευή.";
-    const replies: NousToolOutcome[] = [];
-    expect(serverBlockedClaim(answer)).toBe(answer.slice(answer.indexOf("Η Microsoft")));
-    for (const text of ["Το Lever απορρίπτει την αποστολή από τον browser του Space.", "Η εγγραφή απέτυχε λόγω της IP του server.", "Microsoft blocked the sign-up from this server.",
-      "Do it from your own PC."]) expect(serverBlockedClaim(text)).toBe(text);
-    for (const text of ["Η Microsoft δεν μπλοκάρει πια την εγγραφή από τον server.", "Does Microsoft block sign-ups from the server?", "Ο Bob μπλοκάρισε το spam στο Mail.",
-      "Space blocks the send until 09:00."]) expect(serverBlockedClaim(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: serverBlockedClaim(answer)! }, "b1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*tried no other route/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      // An unrelated successful send (or selecting the server's direct route) tried no alternate route.
-      for (const [name, args] of [
-        ["space_send_to_pane", { paneId: "pane:bob", text: "Run the unit tests." }],
-        ["space_copilot_brief", { pane: "Kate", text: "Save the account notes to memory." }],
-        ["space_browser_set_route", { pane: "Kate", route: "direct" }],
-        ["space_send_to_pane", { paneId: "pane:kate", text: "Do not retry on nord; wait for the operator." }],
-      ] as const) {
-        await service.callTool(owner, input.turnId, name, args, `unrelated-${name}-${JSON.stringify(args)}`);
-        replies.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: serverBlockedClaim(answer)! }, `still-held-${name}`));
-      }
-      await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:kate", text: "move the browser to greece and retry the sign-up" }, "b2");
-      replies.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: serverBlockedClaim(answer)! }, "b3"));
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "τι έγινε με το Outlook;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn tried no other route. Blocked means retry on another route");
-    expect(replies).toHaveLength(5);
-    expect(replies.slice(0, 4)).toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ ok: true, result: expect.stringContaining("From your memory:") })));
-    expect(replies[4]).toMatchObject({ ok: true });
-    expect(replies[4]!.result).not.toContain("From your memory:");
+    await claimRoundTrip({ kind: "blocked-claim", what: "Microsoft sign-up" }, { note: "tried no other route",
+      notice: "and that turn tried no other route. Blocked means retry on another route" }, { proof: ["space_browser_set_route", { pane: "Kate", route: "azure" }], short: [
+      // A send, or the server's own direct route, tried no other route.
+      ["space_send_to_pane", { paneId: "pane:bob", text: "Run the unit tests." }], ["space_browser_set_route", { pane: "Kate", route: "direct" }]] });
   }, 20_000);
 
   it("corrections 17/11 efe9585f, 20/11 e3d9b230, 21/11 bcd69f4e: says something is fixed or done only in a turn that checked it live", async () => {
-    const answer = "Η Emma δουλεύει το Braintrust. Η αντικατάσταση του authenticator ολοκληρώθηκε.";
-    expect(fixedClaim(answer)).toBe("Η αντικατάσταση του authenticator ολοκληρώθηκε.");
-    for (const text of ["Το Browser Host το έφτιαξα, δεν θα χρειαστούν άλλα restart.", "The Browser Host fix is done on stable.", "I've fixed the restart loop.",
-      "The owner-signature mail has been completed and sent."]) expect(fixedClaim(text)).toBe(text);
-    for (const text of ["Μόλις ολοκληρωθεί το swap, σου γράφω.", "The swap is not done yet.", "Δεν ολοκληρώθηκε ακόμα.", "Is the restart loop fixed?",
-      "The fix will be done by Bob."]) expect(fixedClaim(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "x1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*something is fixed, done or complete/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_read_pane", { paneId: "pane:emma" }, "x2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "x3")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "τι έγινε με το Braintrust;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("and that turn ran no live check. Fixed means checked");
+    await claimRoundTrip({ kind: "fixed-claim", what: "Braintrust authenticator" }, { note: "something is fixed, done or complete",
+      notice: "and that turn ran no live check. Fixed means checked" }, { proof: ["space_read_pane", { paneId: "pane:emma" }] });
   }, 20_000);
 
   it("correction 26/11 02:19Z: says how many panes closed only as far as this turn's ok closes go", async () => {
-    const answer = "Έκλεισα 19 αδρανή panes σε όλα τα rooms.";
-    expect(closedPanesSentence(`Καθάρισα τα rooms. ${answer}`)).toBe(answer);
-    for (const text of ["I closed the idle panes in Work.", "3 panes were closed."]) expect(closedPanesSentence(text)).toBe(text);
-    for (const text of ["Δεν έκλεισα τα panes του Work.", "Should the idle panes be closed?", "Έκλεισα το ticket.",
-      "Εντάξει, επαναφέρω τώρα όλα τα panes που κλείσαμε.", "Reopen the panes that were closed during the outage."]) expect(closedPanesSentence(text)).toBeNull();
-    const close = (panes: string[]) => ({ name: "space_close_pane", args: { room: "Work", panes }, ok: true, subjects: [] });
-    expect(closesCover(answer, [close(["Andy", "Bob"])])).toBe(false);
-    expect(closesCover("I closed the idle panes.", [close(["Andy"])])).toBe(true);
-    expect(closesCover(answer, [{ name: "space_execute", args: { actions: [{ kind: "pane", operation: "close", target: { state: "STOPPED" } }] }, ok: true, subjects: [] }])).toBe(true);
-    const f = serviceFixture([async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_close_pane", { room: "Work", panes: ["Andy", "Bob"] }, "c1");
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "c2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*closed fewer panes than that/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_execute", { room: "Work", actions: [{ kind: "pane", operation: "close", target: { state: "STOPPED" } }] }, "c3");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "c4")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "κλείσε τα αδρανή panes");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("Closed means closed");
+    await claimRoundTrip({ kind: "close-claim", what: "αδρανή panes", count: 19 }, { note: "closed fewer panes than that",
+      notice: "Closed means closed" }, { proof: ["space_execute", { room: "Work", actions: [{ kind: "pane", operation: "close", target: { state: "STOPPED" } }] }], first: [["space_close_pane", { room: "Work", panes: ["Andy", "Bob"] }]] });
   }, 20_000);
 
   it("correction 11/11 e1daf3df: promises to tell the operator later only in a turn that set a follow-up", async () => {
-    const answer = "Το UpCloud τρέχει στον Bob. Θα σου γράψω πού έφτασε μόλις τελειώσει το build.";
-    expect(reportPromiseSentence(answer)).toBe("Θα σου γράψω πού έφτασε μόλις τελειώσει το build.");
-    for (const text of ["Θα σε ενημερώσω με το MARK.", "Μόλις περάσει η διόρθωση, θα σας πω να ξαναπατήσετε.", "I'll let you know when it is live."]) expect(reportPromiseSentence(text)).toBe(text);
-    for (const text of ["Δεν θα σου πω ότι στάλθηκε πριν το δω.", "Σου γράφω τι βρήκα.", "Θα σου έρθει απόφαση για το UpCloud."]) expect(reportPromiseSentence(text)).toBeNull();
-    const f = serviceFixture([async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_nous_followup", { op: "list" }, "f0");
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "f1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*set no follow-up to bring it back/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_nous_followup", { op: "add", note: "tell the operator where the UpCloud build got", room: "room:cleo", pane: "pane:bob" }, "f2");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "f3")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "τι γίνεται με το UpCloud;");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("Your answer told the operator you will tell them later (\"Θα σου γράψω πού έφτασε");
-    expect(f.requests[1]!.prompt).toContain("and that turn set no follow-up to bring it back. Promised later means a follow-up");
+    await claimRoundTrip({ kind: "report-promise", what: "το build του UpCloud" }, { note: "set no follow-up to bring it back",
+      notice: "and that turn set no follow-up to bring it back. Promised later means a follow-up" }, { proof: ["space_nous_followup", { op: "add", note: "tell the operator where the UpCloud build got", pane: "pane:bob" }], first: [["space_nous_followup", { op: "list" }]] });
   }, 20_000);
 
   it("lesson promise-without-dispatch 14/11 (nous_msg:8ed13dbf): saying the work runs now with nothing dispatched brings its note on the outcome once and one line", async () => {
     const said = "Εντάξει, επαναφέρω τώρα όλα τα panes που κλείσαμε.";
-    for (const text of [said, "I am restoring them now.", "Εντάξει, το ανεβάζω τώρα.", "Ξεκινώ άμεσα με τον Bob.", "Το ξεκίνησα."]) expect(workClaimSentence(text)).toBe(text);
-    for (const text of ["Θα το ξεκινήσω.", "Ο Cody τρέχει τώρα το build.", "Εξετάζω τα logs για να το διορθώσω.", "Δεν το ξεκίνησα ακόμα.", "I will restore them now."])
-      expect(workClaimSentence(text)).toBeNull();
     const execute = vi.fn(async (name: string, args: Record<string, unknown>) => ({ ok: true, display: name, result: "",
       ...(name === "space_nous_outcome" ? { outcomes: args.requests } : {}) }) as never);
     const results: Array<{ ok: boolean; result: string }> = [];
     const f = serviceFixture([async (input, service) => {
       // The interim answer is never held for it: the persona asks for it before the dispatch.
-      results.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: said }, "w1"));
+      results.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: said, claims: [{ kind: "work-claim", what: "restore the closed panes" }] }, "w1"));
       for (const n of [2, 3]) results.push(await service.callTool(owner, input.turnId, "space_nous_outcome", { requests: [{ summary: "Restore the closed panes", outcome: "SELF", answerOnly: true }] }, `w${n}`));
       return { text: "Done.", isError: false };
     }, async () => ({ text: "NOTHING_NEW", isError: false })], { tools: { execute } });
@@ -3584,19 +3673,19 @@ describe("Nous's turns", () => {
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
     await f.service.idle(owner);
     expect(results[0]!.ok).toBe(true);
-    expect(results[1]).toMatchObject({ ok: true, result: expect.stringContaining("From your memory: \"Εντάξει, επαναφέρω τώρα") });
+    expect(results[1]).toMatchObject({ ok: true, result: expect.stringContaining("From your memory: \"restore the closed panes\"") });
     expect(results[1]!.result).toContain("Doing means dispatched");
     // Once: the second report carries no note.
     expect(results[2]!.ok).toBe(true);
     expect(results[2]!.result).not.toContain("From your memory:");
     expect(execute.mock.calls.filter(([name]) => name === "space_nous_outcome")).toHaveLength(2);
-    expect(f.requests[1]!.prompt).toContain("Your answer told the operator the work runs now (\"Εντάξει, επαναφέρω τώρα");
+    expect(f.requests[1]!.prompt).toContain("Your answer told the operator you do or started the work now (\"restore the closed panes\")");
     expect(f.requests[1]!.prompt).toContain("and that turn dispatched it to no pane, plan or helper.");
 
     // The 17 of 21 claims that dispatched later in the same turn pass untouched.
     const sent: Array<{ ok: boolean }> = [];
     const g = serviceFixture([async (input, service) => {
-      sent.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: said }, "d1"));
+      sent.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: said, claims: [{ kind: "work-claim", what: "restore the closed panes" }] }, "d1"));
       await service.callTool(owner, input.turnId, "space_send_to_pane", { pane: "pane:bob0000001", text: "Reopen the panes closed during the outage" }, "d2");
       sent.push(await service.callTool(owner, input.turnId, "space_nous_outcome", { requests: [{ summary: "Restore the closed panes", outcome: "HELPER", pane: "pane:bob0000001" }] }, "d3"));
       return { text: "Sent to Bob.", isError: false };
@@ -3608,25 +3697,8 @@ describe("Nous's turns", () => {
   }, 20_000);
 
   it("lesson pane-model-claim 14/11: names the model a pane runs only in a turn that read a pane", async () => {
-    const answer = "Άνοιξα δύο νέα panes στο Alex (**Alex/Andy** και **Alex/Bob**, με `claude-opus-5-5` μέσω `space-gateway-claude`) που υλοποιούν ήδη τις διορθώσεις.";
-    expect(paneModelClaim(answer)).toBe(answer);
-    for (const text of ["Dino/Bob τρέχει σε Gemini.", "Both panes run on GPT-6 Astra.", "Το Cody pane δουλεύει ήδη σε Opus."]) expect(paneModelClaim(text)).toBe(text);
-    for (const text of ["Τα δύο panes δεν έτρεχαν Claude Opus.", "Code changes only on Claude Opus or GPT-6 Astra.", "Έτρεχαν ένα δωρεάν μοντέλο μέσω OpenCode."])
-      expect(paneModelClaim(text)).toBeNull();
-    // Operator 5/12: a pane about to open, or a model this turn set, is the plan, not a claim (model-claim-1205 tests in nous-tool-errors-1205.test.ts).
-    const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "m2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*read no pane's screen/) });
-      return { text: answer, isError: false };
-    }, async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_read_pane", { room: "room:alex", pane: "pane:andy" }, "m3");
-      expect((await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "m4")).ok).toBe(true);
-      return { text: "NOTHING_NEW", isError: false };
-    }]);
-    await f.service.send(owner, "άνοιξε δύο panes στο Alex");
-    await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    await f.service.idle(owner);
-    expect(f.requests[1]!.prompt).toContain("Your answer told the operator which model a pane runs (");
-    expect(f.requests[1]!.prompt).toContain("and that turn read no pane's screen. Seen means runs");
+    await claimRoundTrip({ kind: "model-claim", what: "Alex/Andy: claude-opus-5-5" }, { note: "read no pane's screen",
+      notice: "and that turn read no pane's screen. Seen means runs" }, { proof: ["space_read_pane", { room: "room:alex", pane: "pane:andy" }] });
   }, 20_000);
 
   it("operator 8/11 20:04 BKK: an answer saying something waits for the operator, with no Needs you card or open decision, brings one line", async () => {
@@ -3644,41 +3716,41 @@ describe("Nous's turns", () => {
       "The npm card is now in your Needs you.", "Both cards are visible to you."]) expect(inNeedsYouClaim(text)).toBe(text);
     for (const text of ["Δεν τα βλέπεις ακόμα στα Needs you.", "Δεν είναι ακόμα στο Needs you.", "It is not in Needs you.", "Η κάρτα κρατήθηκε, δεν μπήκε στο Needs you."])
       expect(inNeedsYouClaim(text)).toBeNull();
-    const answer = async () => ({ text: "Iris: το πλάνο Cloud Identity περιμένει δικές σου ενέργειες.", isError: false });
+    const answer = replying("Iris: το πλάνο Cloud Identity περιμένει δικές σου ενέργειες.", { kind: "waits-claim", what: "notif:1" });
     const card = { id: "notif:1", source: "NOUS", kind: "NEEDS_YOU", paneId: "pane:iris", roomId: "room:cleo", title: "Iris: sign in to Cloud Identity", body: "" };
     const bare = serviceFixture([answer, async () => ({ text: "NOTHING_NEW", isError: false })]);
     const list = vi.fn(async () => [card]);
     const quietCards = () => ({ raise: vi.fn(async () => ({}) as never), resolve: vi.fn(async () => 0) });
     const carded = serviceFixture([answer], { notifications: { ...quietCards(), list } as never });
     // Any source's Needs you card backs it: a browser handoff for the same wait keeps the line silent.
-    const handoff = serviceFixture([answer], { notifications: { ...quietCards(), list: vi.fn(async () => [{ ...card, id: "notif:2", source: "BROWSER_HANDOFF",
+    const handoff = serviceFixture([answer], { notifications: { ...quietCards(), list: vi.fn(async () => [{ ...card, source: "BROWSER_HANDOFF",
       kind: "BROWSER_HANDOFF_REQUESTED", title: "Iris: Cloud Identity sign-in needs you in the browser" }]) } as never });
-    const decided = serviceFixture([answer], { notifications: { ...quietCards(), list: vi.fn(async () => []) } as never });
-    await decided.service.ask({ ownerUserId: owner, category: "DIRECTION", title: "Cloud Identity", body: "Sign in?", options: ["Yes", "No"], recommendation: "Yes", refs: { paneId: "pane:iris" }, action: null });
+    let decision = "";
+    const decided = serviceFixture([async (input, service) => replying("Cloud Identity: περιμένει το Ναι σου.", { kind: "waits-claim", what: decision })(input, service)], { notifications: { ...quietCards(), list: vi.fn(async () => []) } as never });
+    decision = (await decided.service.ask({ ownerUserId: owner, category: "DIRECTION", title: "Cloud Identity", body: "Sign in?", options: ["Yes", "No"], recommendation: "Yes", refs: { paneId: "pane:iris" }, action: null }))!.id;
     // Without a list of cards (bare) the check is off; with one and no card or decision the line comes.
     const none = serviceFixture([answer, async () => ({ text: "NOTHING_NEW", isError: false })], { notifications: { ...quietCards(), list: vi.fn(async () => []) } as never });
     await Promise.all([bare, carded, handoff, decided, none].map((f) => f.service.send(owner, "τι μένει;")));
     await vi.waitFor(() => expect(none.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    expect(none.requests[1]!.prompt).toContain("Your answer told the operator something waits for them (\"Iris: το πλάνο Cloud Identity περιμένει δικές σου ενέργειες.\"), and they have no Needs you card and no open decision.");
+    expect(none.requests[1]!.prompt).toContain("Your answer told the operator something waits for them (\"notif:1\"), and that names none of their 0 open Needs you cards and decisions.");
     expect(none.requests[1]!.prompt).toContain("raise ONE space_notify_operator card on that pane");
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     for (const f of [bare, carded, handoff, decided]) expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR"]);
     expect(list).toHaveBeenCalledWith(owner, { status: "NEEDS_YOU", limit: 200 });
     // Lessons 6-12/11 (upcloud-stale-wait): an open card about something else does not back the claim.
-    expect(claimTopicWords("Το UpCloud περιμένει δικές σου ενέργειες.")).toEqual(["upcloud"]);
-    const other = { ...card, title: "Hetzner: approve the invoice" };
-    const stale = serviceFixture([async () => ({ text: "Το UpCloud cutover περιμένει δικές σου ενέργειες.", isError: false }), async () => ({ text: "NOTHING_NEW", isError: false })],
+    const other = { ...card, id: "notif:3", title: "Hetzner: approve the invoice" };
+    const stale = serviceFixture([replying("Το UpCloud cutover περιμένει δικές σου ενέργειες.", { kind: "waits-claim", what: "none" }), async () => ({ text: "NOTHING_NEW", isError: false })],
       { notifications: { ...quietCards(), list: vi.fn(async () => [other]) } as never });
     await stale.service.send(owner, "τι μένει;");
     await vi.waitFor(() => expect(stale.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    expect(stale.requests[1]!.prompt).toContain("none of their 1 open Needs you cards and decisions is about it (Hetzner: approve the invoice");
+    expect(stale.requests[1]!.prompt).toContain("names none of their 1 open Needs you cards and decisions (notif:3 Hetzner: approve the invoice");
     // Daily Nous errors 13/11 (corrections 188, 190): "the card is in your Needs you" while Space held it for Nous (the list leaves held cards out).
     const said = "Η κάρτα για τον κωδικό AWS είναι ήδη στο Needs you, πάτα Enter στο Vault.";
-    const held = serviceFixture([async () => ({ text: said, isError: false }), async () => ({ text: "NOTHING_NEW", isError: false })],
+    const held = serviceFixture([replying(said, { kind: "waits-claim", what: "notif:held" }), async () => ({ text: "NOTHING_NEW", isError: false })],
       { notifications: { ...quietCards(), list: vi.fn(async () => []) } as never });
     await held.service.send(owner, "μου έδωσες focus;");
     await vi.waitFor(() => expect(held.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
-    expect(held.requests[1]!.prompt).toContain(`something waits for them ("${said}"), and they have no Needs you card`);
+    expect(held.requests[1]!.prompt).toContain('something waits for them ("notif:held"), and that names none of their 0 open');
   }, 20_000);
 
   it("never loses an operator message: a failed turn runs it again, a restart answers it even after an interim reply, a Stop leaves it queued", async () => {
@@ -3770,6 +3842,10 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
     expect(carried).toContain("# The operator wrote while this turn runs");
     expect(carried).toContain(": second");
+    // 14/12 nous_msg:89f9c312: the heading carries the turn's own mark, which only its prompt names, so the turn knows it is Space's and not injected.
+    const mark = /Space mark (\w+) \(yours/.exec(carried)?.[1];
+    expect(mark).toMatch(/^[0-9a-f]{8}$/);
+    expect(f.requests[0]!.prompt).toContain(`Space mark ${mark}". With that exact mark`);
     expect(f.requests).toHaveLength(1);
     const messages = await f.repository.listMessages(owner, 20);
     expect(messages.find((message) => message.kind === "ANSWER")!.meta.replyTo).toHaveLength(2);
@@ -3859,7 +3935,7 @@ describe("Nous's turns", () => {
   });
 
   it("6/12 (nous_msg:c8cb39b7): an operator turn's retry streak posts one 'The turn failed' line, not one per retry", async () => {
-    const fail = async () => { throw new Error("Gemini returned HTTP 403."); };
+    const fail = async () => { throw Object.assign(new Error("Gemini returned HTTP 403."), { code: "http_403", provider: "gemini" }); };
     const f = serviceFixture([fail, fail, fail, async () => ({ text: "Εδώ είναι.", isError: false })],
       { limits: { inboxDebounceMs: 10, retryMs: 10, modelPauseMs: 20 } });
     await f.service.send(owner, "πού είμαστε;");
@@ -3964,9 +4040,9 @@ describe("Nous's turns", () => {
     const answer = "Το Alex/Andy τρέχει σε Opus.";
     const f = serviceFixture([async (input, service) => {
       clock += 61_000;
-      results.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "call-1"));
+      results.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer, claims: [{ kind: "model-claim", what: "Alex/Andy: Opus" }] }, "call-1"));
       results.push(await service.callTool(owner, input.turnId, "space_read_pane", { room: "room:alex", pane: "pane:andy" }, "call-2"));
-      results.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "call-3"));
+      results.push(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer, claims: [{ kind: "model-claim", what: "Alex/Andy: Opus" }] }, "call-3"));
       return { text: "Έγινε.", isError: false };
     }], { now: () => clock });
     await f.service.send(owner, "σε τι μοντέλο τρέχει το Andy;");
@@ -4098,7 +4174,7 @@ describe("Nous's turns", () => {
     const sent = new Promise<void>((resolve) => { arrived = resolve; });
     const results: string[] = [];
     const f = serviceFixture([async (input, service) => {
-      results.push((await service.callTool(owner, input.turnId, "space_reply_now", { text: "Το κοιτάζω." }, "call-1")).result);
+      results.push((await service.callTool(owner, input.turnId, "space_reply_now", { text: "Checking." }, "call-1")).result);
       await sent;
       clock += 20 * 60_000 - 120_000;
       results.push((await service.callTool(owner, input.turnId, "space_world", {}, "call-2")).result);
@@ -4119,6 +4195,7 @@ describe("Nous's turns", () => {
   it("runs one Claude Code turn whose tool calls come back through the turn's MCP calls", async () => {
     const f = serviceFixture([async (input, service) => {
       expect(service.turnRunning(owner, input.turnId)).toBe(true);
+      expect(service.operatorTurn(owner, input.turnId)).toBe(true);
       await service.callTool(owner, input.turnId, "space_world", {}, "toolu_a");
       await service.callTool(owner, input.turnId, "space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Implement step 2\nof the plan." }, "toolu_b");
       return { text: "Όλα κινούνται.", isError: false };
@@ -4184,7 +4261,7 @@ describe("Nous's turns", () => {
   it("holds every automatic turn while Space Gateway refuses connections, never the operator's, and runs the held work when its probe answers (R11-1)", async () => {
     // 28/10 23:22 → 29/10 01:16 UTC: about 70 turns failed "Connection refused", a doomed one every 2-3 minutes.
     let up = false;
-    const f = serviceFixture([async () => { throw new Error("API Error: Connection refused (ECONNREFUSED)"); }, async () => ({ text: "Here.", isError: false })],
+    const f = serviceFixture([async () => { throw Object.assign(new Error("API Error: Connection refused (ECONNREFUSED)"), { code: "GATEWAY_UNREACHABLE" }); }, async () => ({ text: "Here.", isError: false })],
       { gatewayUp: async () => up, limits: { inboxDebounceMs: 10, gatewayProbeMs: 20 } });
     await f.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");
     await vi.waitFor(() => expect(f.requests).toHaveLength(1));
@@ -4218,7 +4295,7 @@ describe("Nous's turns", () => {
   it("holds automatic turns while no account has quota; an operator turn refused for quota waits for an account with room instead of failing (R17-2, 2/11 REVIEW)", async () => {
     // 48 h to 30/10: 10 turns failed "Claude Code has no available tokens/quota" (OPERATOR 6, INBOX 3, STANDING 1).
     // 2/11 REVIEW: 26 OPERATOR turns failed on quota 31/10 20:00 → 1/11 08:00 UTC; three retries, then the operator's message was left unanswered.
-    const quota = async (): Promise<never> => { throw new Error("Claude Code has no available tokens/quota right now: the account quota is exhausted."); };
+    const quota = async (): Promise<never> => { throw Object.assign(new Error("Claude Code has no available tokens/quota right now: the account quota is exhausted."), { code: "usage_limit_reached" }); };
     let mode: "NORMAL" | "LOW" | "CRITICAL" = "LOW";
     // The token monitor reads CRITICAL as the refusal comes (in LOW the hold would end after its pause and the inbox retry at once).
     const f = serviceFixture([async () => { mode = "CRITICAL"; return quota(); }, quota, async () => ({ text: "Here.", isError: false })],
@@ -4308,8 +4385,8 @@ describe("Nous's turns", () => {
     const resetAt = "2026-12-06T17:00:00.000Z";
     const router = createSpaceRouter({ routes: async () => [route("CLAUDE", "claude", { available: false, reason: "Its Space Gateway accounts are out of quota.", resetAt }),
       route("CLAUDE_OPENCODE", "opencode"), route("ANTIGRAVITY", "gemini")] });
-    const refused = await router.run({ model: "auto", effort: "high" }, async (attempt) => ({ isError: true, text: attempt.route === "ANTIGRAVITY"
-      ? "Space Gateway returned HTTP 403 for gemini-4-hydrogen-high." : "OpenCode returned HTTP 400: You have reached your specified API usage limits." })).catch((error: unknown) => error);
+    const refused = await router.run({ model: "auto", effort: "high" }, async (attempt) => ({ isError: true, code: attempt.route === "ANTIGRAVITY" ? "http_403" : "http_400", text: attempt.route === "ANTIGRAVITY"
+      ? "Space Gateway returned HTTP 403 for gemini-4-hydrogen-high." : "OpenCode returned HTTP 400: You have reached your specified API usage limits. You will regain access on 2999-01-01 at 00:00 UTC." })).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(SpaceRouteError);
     expect((refused as SpaceRouteError).message).toMatch(/^Space provider: quota exhausted or unavailable on every enabled route/);
     const failures = (refused as SpaceRouteError).failures;
@@ -4340,7 +4417,7 @@ describe("Nous's turns", () => {
       ({ route: name, name, runtime: provider, prefix: name, provider, enabled: true, available: true, reason: null, models, ...extra });
     const router = createSpaceRouter({ routes: async () => [route("CLAUDE", "claude", { available: false, reason: "No active Claude subscription account.", resetAt: "2026-12-07T10:00:00.000Z" }),
       route("CLAUDE_OPENCODE", "opencode"), route("ANTIGRAVITY", "gemini")] });
-    const refused = await router.run({ model: "auto", effort: "high" }, async (attempt) => ({ isError: true, text: attempt.route === "ANTIGRAVITY" ? "Gemini returned HTTP 503."
+    const refused = await router.run({ model: "auto", effort: "high" }, async (attempt) => ({ isError: true, code: attempt.route === "ANTIGRAVITY" ? "http_503" : "http_400", text: attempt.route === "ANTIGRAVITY" ? "Gemini returned HTTP 503."
       : "Claude via OpenCode: Space Gateway answered 400: You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.; provider unavailable." })).catch((error: unknown) => error);
     expect((refused as SpaceRouteError).message).toMatch(/^Space provider: quota exhausted or unavailable on every enabled route/);
     // A 5xx alone, or with another route that still has room, is that route's outage.
@@ -4353,7 +4430,7 @@ describe("Nous's turns", () => {
       { route: "CLAUDE", name: "Claude", model: null, kind: "skipped", reason: "No active Claude subscription account.", resetAt: "2026-12-06T15:00:00.000Z" },
       { route: "CLAUDE_OPENCODE", name: "Claude via OpenCode", model: "claude-opus-5-5", kind: "quota", reason: "You will regain access on 2027-01-01 at 00:00 UTC.", resetAt: "2027-01-01T00:00:00.000Z" },
       // A route's own one-minute cool-down is no reset to promise.
-      { route: "ANTIGRAVITY", name: "Gemini 4 (Antigravity)", model: "gemini-4-hydrogen-high", kind: "skipped", reason: "cooling down after: Gemini returned HTTP 403.", resetAt: "2026-12-06T13:17:00.000Z" }];
+      { route: "ANTIGRAVITY", name: "Gemini 4 (Antigravity)", model: "gemini-4-hydrogen-high", kind: "skipped", cooling: true, reason: "Gemini returned HTTP 403.", resetAt: "2026-12-06T13:17:00.000Z" }];
     const out = async (): Promise<never> => { throw new SpaceRouteError("Space provider: quota exhausted or unavailable on every enabled route: …", failures, false); };
     // The token monitor reads NORMAL (API credits have room), as on 6/12.
     const f = serviceFixture([out, out, out, out, out, out], { now: () => clock, tokenMode: async () => "NORMAL" as const,
@@ -4439,8 +4516,8 @@ describe("Nous's turns", () => {
 
   it("posts nothing red and counts no Daily Nous error when Space Gateway's pace cap holds a background turn (operator 6/11, nous_msg:a0d02e19)", async () => {
     const paceHold = async (): Promise<never> => {
-      throw new Error("Claude: API Error: Request rejected (429) · Space Gateway is holding background work: every account used today's share of its week "
-        + "(used today/allowance: lab 16%/14%, space_owner 8%/8%), so none runs out before its weekly reset. The operator's turns still run; background work resumes at 2026-11-06 21:00 UTC.");
+      throw Object.assign(new Error("Claude: API Error: Request rejected (429) · Space Gateway is holding background work: every account used today's share of its week "
+        + "(used today/allowance: lab 16%/14%, space_owner 8%/8%), so none runs out before its weekly reset. The operator's turns still run; background work resumes at 2026-11-06 21:00 UTC."), { code: "PACE_CAP" });
     };
     const f = serviceFixture([paceHold], { limits: { inboxDebounceMs: 10, retryMs: 30 } });
     await f.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");
@@ -4454,9 +4531,11 @@ describe("Nous's turns", () => {
   });
 
   it("12/11: a background turn Space's restart killed or whose database stopped answering is STOPPED and posts nothing red", async () => {
-    for (const cause of ["Claude Opus 5.5 · Claude: The CLI was stopped by SIGTERM (likely a server restart) before it returned a result.",
-      "timeout exceeded when trying to connect", "Claude: API Error: 500 timeout exceeded when trying to connect. This is a server-side issue, usually temporary"]) {
-      const f = serviceFixture([async () => { throw new Error(cause); }], { limits: { inboxDebounceMs: 10, retryMs: 30 } });
+    // Φ2: decided from the error's code (the worker's CLI_KILLED, a tagged pool checkout, a PostgreSQL SQLSTATE), never its words.
+    const coded = { "Claude Opus 5.5 · Claude: The CLI was stopped by SIGTERM (likely a server restart) before it returned a result.": { code: "CLI_KILLED" },
+      "timeout exceeded when trying to connect": { causeCode: "DATABASE_DOWN" }, "terminating connection due to administrator command": { code: "57P01" } } as Record<string, object>;
+    for (const cause of Object.keys(coded)) {
+      const f = serviceFixture([async () => { throw Object.assign(new Error(cause), coded[cause]); }], { limits: { inboxDebounceMs: 10, retryMs: 30 } });
       await f.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");
       await vi.waitFor(() => expect(f.requests).toHaveLength(1), { timeout: 5_000 });
       await f.service.idle(owner);
@@ -4464,12 +4543,14 @@ describe("Nous's turns", () => {
       const facts = await f.repository.listTurnFacts(owner, "2000-01-01T00:00:00.000Z");
       expect(facts.find((fact) => fact.status !== "DONE")).toMatchObject({ reason: "INBOX", status: "STOPPED", error: `Space failed under the turn (restart or database): ${cause}` });
     }
-    // A failure of Nous's own stays a Daily Nous error.
-    const f = serviceFixture([async () => { throw new Error("Claude: tool input was not valid JSON"); }], { limits: { inboxDebounceMs: 10, retryMs: 30 } });
-    await f.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");
-    await vi.waitFor(() => expect(f.requests.length).toBeGreaterThanOrEqual(1), { timeout: 5_000 });
-    await f.service.idle(owner);
-    expect((await f.repository.listTurnFacts(owner, "2000-01-01T00:00:00.000Z")).find((fact) => fact.status !== "DONE")).toMatchObject({ status: "FAILED" });
+    // A failure of Nous's own stays a Daily Nous error, and so do the restart's words without its code.
+    for (const words of ["Claude: tool input was not valid JSON", "The CLI was stopped by SIGTERM (likely a server restart) before it returned a result."]) {
+      const f = serviceFixture([async () => { throw new Error(words); }], { limits: { inboxDebounceMs: 10, retryMs: 30 } });
+      await f.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");
+      await vi.waitFor(() => expect(f.requests.length).toBeGreaterThanOrEqual(1), { timeout: 5_000 });
+      await f.service.idle(owner);
+      expect((await f.repository.listTurnFacts(owner, "2000-01-01T00:00:00.000Z")).find((fact) => fact.status !== "DONE")).toMatchObject({ status: "FAILED" });
+    }
   });
 
   it("2/11 REVIEW: in CRITICAL the last room of the pool is the operator's and decisions'; inbox and standing turns wait for an account with room", async () => {
@@ -4499,7 +4580,7 @@ describe("Nous's turns", () => {
   });
 
   it("R24-1 (7 days to 1/11: 28 turns failed \"No active Claude subscription account\" and kept starting): that failure starts the quota hold, a catalog outage the gateway hold", async () => {
-    const none = async (): Promise<never> => { throw new Error("No active Claude subscription account. Claude API credits do not serve Nous."); };
+    const none = async (): Promise<never> => { throw Object.assign(new Error("No active Claude subscription account. Claude API credits do not serve Nous."), { code: "usage_limit_reached" }); };
     let mode: "LOW" | "CRITICAL" = "LOW";
     const f = serviceFixture([async () => { mode = "CRITICAL"; return none(); }, async () => ({ text: "Here.", isError: false })],
       { tokenMode: async () => mode, settings: async () => ({ enabled: true, maxTurnsPerHour: 20, lowSpend: { maxTurnsPerHour: 6 } }) as never,
@@ -4514,7 +4595,7 @@ describe("Nous's turns", () => {
     expect(f.requests).toHaveLength(1);
     expect((await f.repository.listTurnFacts(owner, "2000-01-01T00:00:00.000Z")).map((turn) => nousFailureCause(turn))).toEqual(["quota"]);
     let up = false;
-    const catalog = async (): Promise<never> => { throw new Error("The provider model catalog is unavailable."); };
+    const catalog = async (): Promise<never> => { throw Object.assign(new Error("The provider model catalog is unavailable."), { code: "GATEWAY_UNREACHABLE" }); };
     const g = serviceFixture([catalog, async () => ({ text: "Here.", isError: false })], { gatewayUp: async () => up,
       limits: { inboxDebounceMs: 10, gatewayProbeMs: 20, modelPauseMs: 40, retryMs: 30 } });
     await g.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");
@@ -4668,6 +4749,18 @@ describe("Nous's turns", () => {
     expect(answers[1]).toBe("");
     expect(execute.mock.calls.filter(([name]) => name === "space_nous_outcome")).toHaveLength(1);
 
+    // 23/12 nous_msg:f357dc15: a saved proposal reported answerOnly is held once, then recorded as it is.
+    const saved: string[] = [];
+    const s = serviceFixture([async (input, service) => {
+      await service.callTool(owner, input.turnId, "space_clipboard_note", { text: "Πρόταση: βιβλιοθήκη συνδέσμων" }, "call-1");
+      for (const n of [2, 3]) saved.push((await service.callTool(owner, input.turnId, "space_nous_outcome", { requests: [{ summary: "Designed it", outcome: "SELF", answerOnly: true }] }, `call-${n}`)).result);
+      return { text: "Saved.", isError: false };
+    }], { tools: { execute } });
+    await s.service.send(owner, "Φτιάξε βιβλιοθήκη συνδέσμων");
+    await s.service.idle(owner);
+    expect(saved[0]).toContain("report it PENDING");
+    expect(saved[1]).toBe("");
+
     let arrived!: () => void;
     const sent = new Promise<void>((resolve) => { arrived = resolve; });
     const held: string[] = [];
@@ -4709,11 +4802,64 @@ describe("Nous's turns", () => {
     expect(nousHistory([])).toBe("");
   });
 
+  it("Turbo: an inbox line wakes Nous within seconds instead of the 10-minute batch (operator 18/12)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (const turboMode of [false, true]) {
+        const f = serviceFixture([], { limits: { inboxDebounceMs: 10 * 60_000, urgentAfterTurnMs: 0 }, settings: async () => ({ enabled: true, turboMode }) as never });
+        await f.service.notice(owner, "pane:done", "Andy reported done.");
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(f.requests).toHaveLength(turboMode ? 1 : 0);
+        if (!turboMode) continue;
+        // Audit 19/12: the same line again (only its numbers moved) rides the batch; a new line wakes Nous again.
+        await f.service.notice(owner, "utilization-low", "Utilization under target for 7 min (now 13%).");
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(f.requests).toHaveLength(2);
+        await f.service.notice(owner, "utilization-low", "Utilization under target for 9 min (now 15%).");
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(f.requests).toHaveLength(2);
+        await f.service.notice(owner, "utilization-low", "Utilization under target for 9 min (now 15%). Free CLI panes: Bob.");
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(f.requests).toHaveLength(3);
+        // 22/12: with items the push is told by their ids: a pane gone or other words ride the batch, a new pane wakes Nous.
+        const push = async (line: string, ...panes: string[]) => {
+          await f.service.notice(owner, "utilization-low", line, undefined, { items: panes.map((id) => ({ key: `free:${id}`, kind: "IDLE" as const, pane: id, line: id })) });
+          await vi.advanceTimersByTimeAsync(6_000);
+          return f.requests.length;
+        };
+        expect(await push("Free: Bob done, Ana done.", "pane:bob", "pane:ana")).toBe(4);
+        expect(await push("Free: Bob idle.", "pane:bob")).toBe(4);
+        expect(await push("Free: Bob idle, Leo done.", "pane:bob", "pane:leo")).toBe(5);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("Turbo turned on during a turn starts its own turn seconds after it, not after the 10-minute batch (22/12)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let end!: () => void;
+      const f = serviceFixture([() => new Promise((resolve) => { end = () => resolve({ text: "Done.", isError: false }); })], { limits: { inboxDebounceMs: 10 * 60_000 } });
+      await f.service.notice(owner, "pane:done", "Andy reported done.", undefined, { soonMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(f.requests).toHaveLength(1);
+      await f.service.saveSettings(owner, { turboMode: true });
+      end();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(f.requests).toHaveLength(2);
+      expect(f.requests[1]!.prompt).toContain("Turbo was just turned on");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("starts a first review as soon as it is turned on, and remembers the operator's language", async () => {
     const f = serviceFixture([], {}, false);
     await f.service.saveSettings(owner, { enabled: true });
     await vi.waitFor(() => expect(f.requests).toHaveLength(1));
     expect(f.requests[0]!.prompt).toContain("Work on my behalf was just turned on");
+    await f.service.idle(owner);
+    // 18/12: Turbo on showed nothing until the next 10-minute push; it starts a turn now.
+    await f.service.saveSettings(owner, { turboMode: true });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    expect(f.requests[1]!.prompt).toContain("Turbo was just turned on");
     await f.service.idle(owner);
     await f.service.saveSettings(owner, { enabled: true });
     await f.service.send(owner, "Τι κάνεις;");
@@ -4789,7 +4935,7 @@ describe("Nous's turns", () => {
   it("4/11: a background turn Space Gateway's fill-first refused waits for quota, never 'its model is not available'", async () => {
     // 4/11 09:42Z: two INBOX turns got the gateway's 429 usage_limit_reached; read as a throttle, Nous paused and the dock said its model was missing.
     let mode: "LOW" | "CRITICAL" = "LOW";
-    const reserved = async () => ({ isError: (mode = "CRITICAL") === "CRITICAL", text: 'Claude Opus 5.5 · Claude: API Error: 429 {"type":"error","error":{"message":"Space Gateway\'s other Claude accounts '
+    const reserved = async () => ({ code: "POOL_RESERVED", isError: (mode = "CRITICAL") === "CRITICAL", text: 'Claude Opus 5.5 · Claude: API Error: 429 {"type":"error","error":{"message":"Space Gateway\'s other Claude accounts '
       + 'reached a usage limit (dev 5-hour 98%, lab 5-hour 97%); the last one with room, crew (5-hour 50%), is kept for Nous\'s answers to the operator. '
       + 'Try again in a few minutes.","type":"rate_limit_error","code":"usage_limit_reached"}}' });
     const f = serviceFixture([reserved], { tokenMode: async () => mode, settings: async () => ({ enabled: true, maxTurnsPerHour: 20, lowSpend: { maxTurnsPerHour: 6 } }) as never,
@@ -4803,7 +4949,7 @@ describe("Nous's turns", () => {
 
   it("pauses when Claude Code has no quota, tells the operator and lets their notifications through", async () => {
     // R17-2: the operator's first quota failure retries once unpaused (another account); the second pauses.
-    const quota = async (): Promise<never> => { throw new Error("Claude Code has no available tokens/quota right now: the account quota is exhausted."); };
+    const quota = async (): Promise<never> => { throw Object.assign(new Error("Claude Code has no available tokens/quota right now: the account quota is exhausted."), { code: "usage_limit_reached" }); };
     const f = serviceFixture([quota, quota], { limits: { retryMs: 10 } });
     await f.service.send(owner, "hello");
     await vi.waitFor(async () => expect((await f.service.state(owner)).status).toBe("PAUSED_MODEL"));
@@ -4811,7 +4957,7 @@ describe("Nous's turns", () => {
     expect(await f.service.active(owner)).toBe(false);
     expect(f.raise).toHaveBeenCalledWith(expect.objectContaining({ source: "NOUS", dedupeKey: "nous:paused" }));
     // Claude Code 2.1.206 says "session limit" for the Max plan's window (stable 2026-10-24: 24 failed turns in 7 minutes, no pause).
-    const session = async () => ({ text: "You've hit your session limit · resets 11:10am (Europe/Athens)", isError: true });
+    const session = async () => ({ text: "You've hit your session limit · resets 11:10am (Europe/Athens)", isError: true, code: "usage_limit_reached" });
     const limited = serviceFixture([session, session], { limits: { retryMs: 10 } });
     await limited.service.send(owner, "hello");
     await vi.waitFor(async () => expect((await limited.service.state(owner)).status).toBe("PAUSED_MODEL"));
@@ -4831,7 +4977,7 @@ describe("Nous's turns", () => {
     const gate = new Promise<void>((done) => { release = done; });
     const f = serviceFixture([async () => { await gate; return { text: "NOTHING_NEW", isError: false }; }]);
     f.executeAction.mockImplementationOnce(async () => { throw new Error("domain must be appearance|voice|task_titles|tools|plugins"); });
-    const decision = await f.service.ask({ ownerUserId: owner, category: "DIRECTION", title: "Goal turns every 10 min", body: "", options: [], recommendation: "Yes. Πρόβλεψη: ναι (80%)", refs: {},
+    const decision = await f.service.ask({ ownerUserId: owner, category: "DIRECTION", title: "Goal turns every 10 min", body: "", options: [], recommendation: "Yes.", refs: { prediction: { optionId: "approve", confidence: 80 } },
       action: { type: "SPACE_CONTROL", roomId: "room:main0001", actions: [{ kind: "resource", operation: "settings.update", input: { domain: "nous", patch: {} } }] } });
     // 28/11: a failed or timed-out step before release() left the gate shut, so the turn waited forever and kept the fork worker alive (full run hung 4 h 40).
     try {
@@ -4847,7 +4993,7 @@ describe("Nous's turns", () => {
     // 3/11 17:33 UTC: 56b40039 (X reply mktpost:pxnVPA94GcS6) was approved, the API restarted before its action finished, and it kept no outcome:
     // nothing woke Nous, and every re-ask of the item was held as already decided.
     const f = serviceFixture([async () => ({ text: "NOTHING_NEW", isError: false })]);
-    const decision = await f.service.ask({ ownerUserId: owner, category: "EXTERNAL", title: "X reply to @jul1anodev", body: "", options: [], recommendation: "Yes. Πρόβλεψη: ναι (80%)", refs: {},
+    const decision = await f.service.ask({ ownerUserId: owner, category: "EXTERNAL", title: "X reply to @jul1anodev", body: "", options: [], recommendation: "Yes.", refs: { prediction: { optionId: "approve", confidence: 80 } },
       action: { type: "COPILOT", copilot: "MARKETING", item: "REVIEW", itemId: "mktpost:pxnVPA94GcS6", paneId: "pane:andy0001", decision: "approve" } });
     await f.repository.answerDecision(owner, decision.id, { status: "APPROVED", answer: null });
     await f.service.recover();
@@ -4890,6 +5036,7 @@ describe("Nous's turns", () => {
   });
 
   it("works an operator message in one turn at a time: a parallel background turn leaves it, a retry sees what was done (daily upgrade 2026-10-27)", async () => {
+    let waitingId = "";
     const f = serviceFixture([
       async (input, service) => {
         await service.callTool(owner, input.turnId, "space_copilot_brief", { room: "Main", pane: "Mail", text: "Review the reply." }, "call-1");
@@ -4897,10 +5044,10 @@ describe("Nous's turns", () => {
         await vi.waitFor(() => expect(f.requests).toHaveLength(2));
         return { text: "boom", isError: true };
       },
-      async () => ({ text: "Inbox handled.\n- Your message arrived cut.", isError: false }),
+      async () => ({ text: `Inbox handled.\n- Your message ${waitingId} arrived cut.`, isError: false }),
       async () => ({ text: "Done.", isError: false })
     ], { limits: { inboxDebounceMs: 10, retryMs: 10 } });
-    await f.service.send(owner, "Review the mail to Anna.");
+    waitingId = (await f.service.send(owner, "Review the mail to Anna.")).id;
     await vi.waitFor(() => expect(f.requests).toHaveLength(3));
     await f.service.idle(owner);
     const [first, inbox, retry] = f.requests;
@@ -4912,7 +5059,7 @@ describe("Nous's turns", () => {
     // 20/11 (nous_msg:0885e76f): that turn says nothing about the waiting message.
     const answers = (await f.repository.listMessages(owner, 30)).filter((message) => message.kind === "ANSWER").map((message) => message.content);
     expect(answers).toContain("Inbox handled.");
-    expect(answers.join("\n")).not.toContain("Your message arrived cut");
+    expect(answers.join("\n")).not.toContain("arrived cut");
     expect(retry!.reason).toBe("OPERATOR");
     expect(retry!.prompt).toContain("# Already done since these messages (tool steps of earlier turns; do not repeat them)\n- did space_copilot_brief: “Review the reply.”");
     expect(retry!.prompt).toContain("Review the mail to Anna.");
@@ -4967,7 +5114,7 @@ describe("Nous's turns", () => {
     const decided = await copilot("mktpost:decided", "Approve the X post");
     const waiting = await copilot("mktpost:still", "Approve the LinkedIn post");
     expect(await f.service.withdrawDecidedCopilotDecisions(owner, items)).toBe(1);
-    expect(await f.repository.getDecision(owner, decided.id)).toMatchObject({ status: "CANCELLED", answer: "Withdrawn by Space: decided in the rail" });
+    expect(await f.repository.getDecision(owner, decided.id)).toMatchObject({ status: "CANCELLED", answer: "Withdrawn by Space: decided in the rail", closedAs: "BY_SPACE" });
     expect(await f.repository.getDecision(owner, waiting.id)).toMatchObject({ status: "OPEN" });
     expect(f.resolve).toHaveBeenCalledWith(owner, `nous:decision:${decided.id}`);
     expect(await f.service.withdrawDecidedCopilotDecisions(owner, items)).toBe(0);
@@ -4982,9 +5129,9 @@ describe("Nous's turns", () => {
       body: "", options: [], recommendation: "Approve.", refs: {}, action: null, ...extra });
     const pane = (text: string, refs: NousDecision["refs"] = {}): Partial<NousDecision> => ({ refs, action: { type: "PANE_TEXT", roomId: "room:main", paneId: "pane:andy", text, mode: "PROMPT" } });
     const mail = await decide("Send the reply to Temu", "EXTERNAL", { refs: { mailThread: { account: "op@example.com", threadId: "t1" } } });
-    const browser = await decide("Restart the Browser Host", "RELEASE", pane("Run the guarded Browser Host restart for commit 1a2b3c4d5e."));
-    const paneHost = await decide("Restart the pane host", "RELEASE", pane("Run the guarded pane host restart."));
-    const work = await decide("Let Andy finish the fix", "DESTRUCTIVE", pane("Finish the fix.", { planId: "clipboard:plan-a" }));
+    const browser = await decide("Restart the Browser Host", "RELEASE", pane("Run server-ops restart browser-host for commit 1a2b3c4d5e."));
+    const paneHost = await decide("Restart the pane host", "RELEASE", pane("Run server-ops restart pane-hosts."));
+    const work = await decide("Let Andy finish the fix", "DIRECTION", pane("Finish the fix.", { planId: "clipboard:plan-a" }));
     const quiet = await decide("Pick the logo", "DIRECTION");
     const gone = await decide("Tell Bob to restart", "RELEASE", { action: { type: "PANE_TEXT", roomId: "room:gone", paneId: "pane:bob", text: "Restart.", mode: "PROMPT" } });
     const unread = await decide("Tell Cody to restart", "RELEASE", { action: { type: "PANE_TEXT", roomId: "room:unknown", paneId: "pane:cody", text: "Restart.", mode: "PROMPT" } });
@@ -5001,7 +5148,7 @@ describe("Nous's turns", () => {
     expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(2);
     expect((await f.repository.getDecision(owner, gone.id))?.answer).toBe("Withdrawn by Space: overtaken (its room room:gone was deleted)");
     expect((await f.repository.getDecision(owner, unread.id))?.status).toBe("OPEN");
-    expect(await f.repository.getDecision(owner, mail.id)).toMatchObject({ status: "CANCELLED", answer: expect.stringMatching(/^Withdrawn by Space: overtaken \(a reply went out in the op@example\.com thread at /) });
+    expect(await f.repository.getDecision(owner, mail.id)).toMatchObject({ status: "CANCELLED", closedAs: "BY_SPACE", answer: expect.stringMatching(/^Withdrawn by Space: overtaken \(a reply went out in the op@example\.com thread at /) });
     // A restart onto a build without the named commit, a host started before the ask, a done report of another plan: still the operator's.
     for (const open of [browser, paneHost, work, quiet]) expect((await f.repository.getDecision(owner, open.id))?.status).toBe("OPEN");
     contains = true;
@@ -5033,7 +5180,7 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
   });
 
-  it("Nous 5/12 (b1c84969): a done report or turn end never withdraws an unanswered EXTERNAL ask it names as its blocker; only a void report or a closed plan does", async () => {
+  it("Nous 5/12 (b1c84969): a done report or turn end never withdraws an unanswered EXTERNAL ask it names as its blocker; only a closed plan does", async () => {
     const f = serviceFixture([]);
     const action = { type: "PANE_TEXT" as const, roomId: "room:main", paneId: "pane:leo", text: "Submit to the 31 free directories.", mode: "PROMPT" as const };
     const external = await f.repository.createDecision({ ownerUserId: owner, category: "EXTERNAL", title: "Submit UnboxExpert to 31 directories", body: "", options: [],
@@ -5054,8 +5201,20 @@ describe("Nous's turns", () => {
     reports.unshift({ at: later(90), status: "DONE", source: "AGENT", summary: "Plan clipboard:seo finished.", body: null, planId: "clipboard:seo", percent: 100 });
     expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(0);
     reports.unshift({ at: later(120), status: "DONE", source: "AGENT", summary: `Directories dropped from the plan; decision ${short} superseded.`, body: null, planId: "clipboard:seo", percent: 100 });
+    // Nor one saying it is void (Φ6 (39)): those words withdrew two asks over other work.
+    expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(0);
+    expect((await f.repository.getDecision(owner, external.id))?.status).toBe("OPEN");
+    // An ask that is not gated goes with its pane's newest report on it: done and nothing left.
+    const direction = await f.repository.createDecision({ ownerUserId: owner, category: "DIRECTION", title: "Which directories first?", body: "", options: [], recommendation: "Free ones.", refs: {}, action });
+    const names = direction.id.split(":").at(-1)!.slice(0, 8);
+    const said = (status: string, left: string[] | null) => reports.unshift({ at: later(150), status, source: "AGENT", summary: `Directories (${names}).`, body: null, planId: null, percent: null, left } as never);
+    for (const [status, left] of [["DONE", ["Submit the rest"]], ["WAITING", null]] as const) {
+      said(status, left as string[] | null);
+      expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(0);
+    }
+    said("DONE", []);
     expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(1);
-    expect((await f.repository.getDecision(owner, external.id))?.answer).toMatch(/the pane reported done at .*: Directories dropped from the plan/);
+    expect((await f.repository.getDecision(owner, direction.id))?.answer).toMatch(/the pane reported done at .*: Directories \(/);
     await f.service.idle(owner);
     expect(f.executeAction).not.toHaveBeenCalled();
   });
@@ -5085,7 +5244,7 @@ describe("Nous's turns", () => {
   it("suggests Always approve on a COPILOT card after the operator approved the last 3 of its kind, and the stored kind then runs alone (goal 7365014c-c, queue item 20)", async () => {
     const f = serviceFixture([]);
     const review = (n: number) => ({ ownerUserId: owner, category: "EXTERNAL" as const, title: `Approve the Reddit reply ${n}`, body: "Reply text in the rail.", options: [],
-      recommendation: "Ναι. Πρόβλεψη: ναι (90%)", refs: {}, action: { type: "COPILOT" as const, copilot: "MARKETING" as const, item: "REVIEW" as const, itemId: `mktpost:post000${n}`, paneId: null, decision: "approve" } });
+      recommendation: "Ναι.", refs: { prediction: { optionId: "approve", confidence: 90 } }, action: { type: "COPILOT" as const, copilot: "MARKETING" as const, item: "REVIEW" as const, itemId: `mktpost:post000${n}`, paneId: null, decision: "approve" } });
     for (let n = 1; n <= 3; n += 1) {
       const asked = await f.service.ask(review(n));
       expect(asked.body).not.toContain("Press Always approve");
@@ -5140,6 +5299,7 @@ describe("Nous's turns", () => {
 });
 
 describe("Nous's MCP endpoint", () => {
+  // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- a test fixture, not a credential
   const secret = "nous-mcp-secret-with-enough-length";
   async function mcp(turnRunning = true, cloudBrowser = false) {
     const app = Fastify();
@@ -5152,6 +5312,38 @@ describe("Nous's MCP endpoint", () => {
       headers: bearer ? { authorization: `Bearer ${bearer}` } : {} });
     return { app, rpc, callTool, token };
   }
+
+  it("answers the MCP client's SSE GET with 405 and no request log line (stable 17/12: 853 a day)", async () => {
+    const lines: string[] = [];
+    const app = Fastify({ logger: { level: "info", stream: { write: (line: string) => { lines.push(line); } } }, logController: new QuietRequestLogController() });
+    registerNousMcpRoute(app, { secret, service: { turnRunning: () => true, callTool: vi.fn() }, routeOptions: {}, tools: [] });
+    try {
+      const reply = await app.inject({ method: "GET", url: "/api/cli/nous/mcp" });
+      expect(reply.statusCode).toBe(405);
+      expect(reply.headers.allow).toBe("POST");
+      expect(lines.filter((line) => line.includes("request completed"))).toEqual([]);
+      expect((await app.inject({ method: "GET", url: "/api/cli/nous/missing" })).statusCode).toBe(404);
+      expect(lines.filter((line) => line.includes("request completed"))).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("lists space_reply_now upfront on an operator turn only, so its first answer needs no ToolSearch round (22/12: 57 of 62 turns)", async () => {
+    const upfront = async (operatorTurn: boolean) => {
+      const app = Fastify();
+      registerNousMcpRoute(app, { secret, service: { turnRunning: () => true, operatorTurn: () => operatorTurn, callTool: vi.fn() }, routeOptions: {}, tools: nousToolDefinitions({ copilots: false }) });
+      try {
+        const reply = await app.inject({ method: "POST", url: "/api/cli/nous/mcp", payload: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+          headers: { authorization: `Bearer ${signNousToken(secret, { owner, turnId: "nous_turn:t1", expiresAt: Date.now() + 60_000 })}` } });
+        return (reply.json().result.tools as Array<{ name: string; _meta?: Record<string, unknown> }>).filter((tool) => tool._meta?.["anthropic/alwaysLoad"] === true).map((tool) => tool.name);
+      } finally {
+        await app.close();
+      }
+    };
+    expect(await upfront(true)).toEqual(["space_reply_now"]);
+    expect(await upfront(false)).toEqual([]);
+  });
 
   it("serves Nous's tools to its running turn only, with the turn's token", async () => {
     const { app, rpc, callTool, token } = await mcp();
@@ -5194,15 +5386,16 @@ describe("Nous's MCP endpoint", () => {
       // Every tool stays callable: a short-listed one answers with its definition first, then runs; a whole-listed one runs at once.
       let id = 10;
       for (const tool of full) {
-        const call = async () => (await rpc({ jsonrpc: "2.0", id: id++, method: "tools/call", params: { name: tool.name, arguments: {} } }, deferred)).json().result;
+        const args = ["space_send_to_pane", "space_ask_operator"].includes(tool.name) ? { effects: [] } : {};
+        const call = async () => (await rpc({ jsonrpc: "2.0", id: id++, method: "tools/call", params: { name: tool.name, arguments: args } }, deferred)).json().result;
         if (!NOUS_LISTED_WHOLE.has(tool.name)) {
           const first = await call();
           expect(first.isError).toBe(true);
           expect(JSON.parse(first.content[0].text.split("\n").slice(1).join("\n"))).toEqual(tool);
-          expect(callTool).not.toHaveBeenCalledWith(owner, "nous_turn:t1", tool.name, {}, expect.anything());
+          expect(callTool).not.toHaveBeenCalledWith(owner, "nous_turn:t1", tool.name, args, expect.anything());
         }
         expect((await call()).isError).toBe(false);
-        expect(callTool).toHaveBeenLastCalledWith(owner, "nous_turn:t1", tool.name, {}, expect.anything());
+        expect(callTool).toHaveBeenLastCalledWith(owner, "nous_turn:t1", tool.name, args, expect.anything());
       }
       expect(callTool).toHaveBeenCalledTimes(full.length);
       // space_tool_schema loads a tool for this token; a new runner (failover token) loads again.
@@ -5326,6 +5519,7 @@ describe("Nous and the rest of Space", () => {
 });
 
 describe("Nous API", () => {
+  // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- a test fixture, not a credential
   const sessionSecret = "nous-test-secret-with-enough-length";
   const apps: FastifyInstance[] = [];
   afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
@@ -5340,13 +5534,14 @@ describe("Nous API", () => {
     const saved = nousSettingsSchema.parse({ models: Object.fromEntries(NOUS_TURN_KINDS.map((kind) => [kind, { model: "claude-opus-5-5", effort: "xhigh" }])) });
     expect(saved.provider).toBeUndefined();
     await store.updateUserSettings(owner, { nous: saved });
-    const app = await createApp({ store, auth: { sessionSecret, devLogin: false, secureCookies: false },
+    const app = await createApp({ ...offlineProviders, store, auth: { sessionSecret, devLogin: false, secureCookies: false },
       nousRunner: async () => ({ text: "Done.", isError: false }) });
     apps.push(app);
     const operator = headers(owner);
     expect((await app.inject({ method: "GET", url: "/api/nous", headers: operator })).json().state).toMatchObject({
       model: "claude-opus-5-5", effort: "xhigh", settings: { provider: "claude", models: saved.models }
     });
+    expect((await app.inject({ method: "GET", url: "/api/nous?draft=1", headers: operator })).json()).toEqual({ draft: "" });
     const updated = await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { maxTurnsPerHour: 31 } });
     expect(updated.statusCode).toBe(200);
     expect(updated.json().settings).toMatchObject({ provider: "claude", maxTurnsPerHour: 31, models: saved.models });
@@ -5368,11 +5563,13 @@ describe("Nous API", () => {
     const memoryRoot = mkdtempSync(join(tmpdir(), "nous-api-memory-"));
     writeFileSync(join(memoryRoot, "space_memory.md"), "# Test memory\n");
     writeFileSync(join(memoryRoot, "space_memory_2026-10.md"), "# Test monthly memory\n");
-    const app = await createApp({ store, auth: { sessionSecret, devLogin: false, secureCookies: false },
+    const app = await createApp({ ...offlineProviders, store, auth: { sessionSecret, devLogin: false, secureCookies: false },
       config: { ...getApiConfig(process.env), spaceMemoryIndexPath: join(memoryRoot, "space_memory.md"), spaceMemoryMonthlyPath: join(memoryRoot, "space_memory_2026-10.md"), spaceMemoryLockPath: join(memoryRoot, "memory.lock") },
       nousRunner: async () => ({ text: "Εδώ είμαι.", isError: false }) });
     apps.push(app);
     const operator = headers("user:operator");
+    // PROBLEMS Π12 19/12: Nous shares the app's Space Memory bridge and still reads the pinned rules from the monthly file.
+    expect((await app.inject({ method: "GET", url: "/api/nous/rules", headers: operator })).statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/api/nous", headers: operator })).json().state).toMatchObject({ status: "OFF", model: "gpt-6-astra", effort: "high", settings: { provider: "codex" } });
     expect((await app.inject({ method: "POST", url: "/api/nous/messages", headers: operator, payload: { content: "Γεια" } })).statusCode).toBe(202);
     await vi.waitFor(async () => expect((await app.inject({ method: "GET", url: "/api/nous/messages", headers: operator })).json().messages.map((m: { kind: string }) => m.kind))
@@ -5422,7 +5619,7 @@ describe("Nous API", () => {
       criticalModels: Object.fromEntries(["inbox", "standing", "helper"].map((kind) => [kind, { model: "gpt-6-luna", effort: "medium" }])) };
     // The goal loop (2026-10-27; R20-tok-1 31/10): on by default, 10 minutes between goal turns, 30-120 minutes of back-off after 2 unchanged turns.
     const goals = { loop: true, gapSeconds: 600, backoffMinutes: 30, backoffMaxMinutes: 120, unchangedTurns: 2 };
-    expect(settings.json().settings).toEqual({ dockTabs: { funding: false }, enabled: true, provider: "codex", maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend, mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: true, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals });
+    expect(settings.json().settings).toEqual({ dockTabs: { funding: false }, enabled: true, provider: "codex", maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend, mayPromote: false, mayApproveWarm: false, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: true, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals });
     // An agent's proof session never turns an allowance on (hardening step 5).
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { mayPromote: true } })).statusCode).toBe(403);
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { maySecurityHotfix: true } })).statusCode).toBe(403);
@@ -5431,6 +5628,13 @@ describe("Nous API", () => {
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { mayDeleteOwn: true } })).statusCode).toBe(403);
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { neverRefuse: true } })).statusCode).toBe(403);
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { mayPublish: true } })).statusCode).toBe(403);
+    // Turbo (plan clipboard:CvoNv3ZFQFZC): only the operator turns it either way; the server stamps since, a PATCH cannot.
+    expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { turboMode: true } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { turboSince: "2026-12-18T00:00:00.000Z" } })).statusCode).toBe(422);
+    const turbo = (await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { turboMode: true } })).json().settings;
+    expect(turbo).toMatchObject({ turboMode: true, turboSince: expect.any(String) });
+    expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { turboMode: false } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { turboMode: false } })).json().settings.turboSince).toBeUndefined();
     // Ask Last step 7: "Copilot questions go to Nous first" is a person's switch too.
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { copilotQuestionsNousFirst: false } })).statusCode).toBe(403);
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { lowSpend: { ...lowSpend, mode: "OFF" } } })).statusCode).toBe(403);
@@ -5447,7 +5651,7 @@ describe("Nous API", () => {
     // Each toggle changes only itself: all three end up on.
     await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { mayPromote: true } });
     const all = await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: operator, payload: { mayApproveWarm: true } });
-    expect(all.json().settings).toEqual({ dockTabs: { funding: false }, enabled: true, provider: "codex", maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend, mayPromote: true, mayApproveWarm: true, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: true, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, copilotQuestionsNousFirst: true, goals });
+    expect(all.json().settings).toEqual({ dockTabs: { funding: false }, enabled: true, provider: "codex", maxTurnsPerHour: 20, lowTokenAutomatic: true, lowSpend, mayPromote: true, mayApproveWarm: true, maySecurityHotfix: false, askOwnHostChanges: false, maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, neverBuy: false, mayCleanSystem: false, neverRefuse: false, shell: true, alwaysApprove: [], paneBoard, standingOrders, models, fallbackModel: "none", telegramInbound: false, turboMode: false, copilotQuestionsNousFirst: true, goals });
     // Dock tabs belong to a person on stable; unrelated settings patches keep their choices.
     const dockTabs = { done: false, quotas: false };
     expect((await app.inject({ method: "PATCH", url: "/api/nous/settings", headers: headers("user:operator-proof"), payload: { dockTabs } })).statusCode).toBe(403);
@@ -5496,7 +5700,7 @@ describe("Nous API", () => {
 
   it("lets an agent ask for the Vault broker's reinstall, which runs only on the operator's yes (operator request 2026-10-20)", async () => {
     const vaultBrokerReinstall = vi.fn(async () => "Rebuilt the Vault broker from stable's code and restarted it.");
-    const app = await createApp({ store: new InMemorySpaceStore(), auth: { sessionSecret, devLogin: false, secureCookies: false },
+    const app = await createApp({ ...offlineProviders, store: new InMemorySpaceStore(), auth: { sessionSecret, devLogin: false, secureCookies: false },
       nousRunner: async () => ({ text: "Ok.", isError: false }), vaultBrokerReinstall });
     apps.push(app);
     // What the auth broker signs for `space-admin-action vault-broker-reinstall`.
@@ -5506,9 +5710,9 @@ describe("Nous API", () => {
     const asked = await ask();
     expect(asked.statusCode).toBe(200);
     const decision = asked.json().decision;
-    expect(decision).toMatchObject({ category: "RELEASE", status: "OPEN", recommendation: "The broker lacks delegate-pending. Prediction: yes (95%).", action: { type: "VAULT_BROKER_REINSTALL" },
+    expect(decision).toMatchObject({ category: "RELEASE", status: "OPEN", recommendation: "The broker lacks delegate-pending.", action: { type: "VAULT_BROKER_REINSTALL" },
       // Audit §4 item 5: options and a prediction the ledger scores.
-      options: ["Yes", "No"], refs: { prediction: { answer: "yes", confidence: 95 } } });
+      options: ["Yes", "No"], refs: { prediction: { optionId: "approve", confidence: 95 } } });
     // The card says which broker is installed and what the reinstall would change (Vault review 2026-10-22).
     expect(decision.body).toContain("**Installed broker:**");
     expect((await ask()).json().decision.id).toBe(decision.id);
@@ -5573,18 +5777,18 @@ describe("the decision ledger (goal 7365014c-e)", () => {
   it("appends the operator's answer with Nous's prediction and whether it matched; the review and the summary read it", async () => {
     const f = serviceFixture([]);
     const base = { ownerUserId: owner, category: "EXTERNAL" as const, body: "", options: [], refs: {}, action: null };
-    const hit = await f.repository.createDecision({ ...base, title: "Send the reply?", recommendation: "Yes. Πρόβλεψη: ναι (90%)" });
-    const miss = await f.repository.createDecision({ ...base, title: "Post on Reddit?", recommendation: "Prediction: yes" });
+    const hit = await f.repository.createDecision({ ...base, title: "Send the reply?", recommendation: "Yes.", refs: { prediction: { optionId: "approve", confidence: 90 } } });
+    const miss = await f.repository.createDecision({ ...base, title: "Post on Reddit?", recommendation: "Yes.", refs: { prediction: { optionId: "approve", confidence: null } } });
     const unscored = await f.repository.createDecision({ ...base, title: "Which font?", recommendation: "Inter." });
     await f.service.answer(owner, hit.id, { answer: "APPROVE" });
     await f.service.answer(owner, miss.id, { answer: "DECLINE", text: "not this week" });
     await f.service.answer(owner, unscored.id, { answer: "ANSWER", text: "Inter" });
     const rows = await f.repository.listLedger(owner, "2000-01-01T00:00:00.000Z");
     expect(rows.map((row) => [row.title, row.predicted, row.answer, row.match, row.ref])).toEqual([
-      ["Which font?", null, "ANSWERED: Inter", null, unscored.id], ["Post on Reddit?", "APPROVE", "DECLINED: not this week", false, miss.id], ["Send the reply?", "APPROVE", "APPROVED", true, hit.id]]);
+      ["Which font?", null, "ANSWERED: Inter", null, unscored.id], ["Post on Reddit?", "approve", "DECLINED: not this week", false, miss.id], ["Send the reply?", "approve", "APPROVED", true, hit.id]]);
     const { ledgerLines, renderDailyReview } = await import("../src/nous/daily-review.js");
     expect(ledgerLines(rows)).toEqual(["- 3 answers, 1 of 2 with a prediction went as predicted",
-      `- Miss [NOUS_DECISION] "Post on Reddit?": predicted APPROVE, answered "DECLINED: not this week"`]);
+      `- Miss [NOUS_DECISION] "Post on Reddit?": predicted approve, answered "DECLINED: not this week"`]);
     expect(renderDailyReview({ facts: [], decisions: [], ledger: rows, since: "2000-01-01T00:00:00.000Z", day: "2026-10-28", hour: 3 })).toContain("## Decision ledger (goal 7365014c-e)\n- 3 answers");
     const tools = createNousTools({ rooms: async () => [], listPanes: async () => [], decisions: async () => [], ledger: async () => rows } as never);
     expect((await tools.execute("space_nous_decisions", { summary: true }, { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" })).result)
@@ -5599,7 +5803,9 @@ describe("Always approve counts in Settings (goal 7365014c-c)", () => {
     const now = Date.parse("2026-10-28T00:00:00Z");
     const action = { type: "SPACE_CONTROL" as const, roomId: "room:cleo0001", actions: [{ kind: "resource", operation: "media.publish", id: "artifact:abc123" }] };
     const kind = nousDecisionKind({ category: "EXTERNAL", action } as never)!;
-    const decided = (answeredAt: string, answer: string) => ({ id: "nous_decision:x", category: "EXTERNAL", action, status: "APPROVED", answeredAt, answer }) as unknown as NousDecision;
+    // Φ1.3 (6): Space's own answer is the typed refs.answeredBy, never its words.
+    const decided = (answeredAt: string, answer: string) => ({ id: "nous_decision:x", category: "EXTERNAL", action, status: "APPROVED", answeredAt, answer,
+      refs: answer === "yes" ? { answeredBy: "OPERATOR" } : { answeredBy: "ALWAYS" } }) as unknown as NousDecision;
     const card = { source: "AGENT", kind: "NEEDS_YOU", title: "Andy needs you", body: "", payload: { ask: { question: "Which colour?", options: ["Red", "Blue"], recommended: "Blue", answer: { kind: "PANE" } },
       answer: { text: "Blue", at: "2026-10-27T10:00:00.000Z", routed: "PANE", by: "ALWAYS" } } } as unknown as SpaceNotification;
     const cardKind = needsYouAnswerKind(card)!;
@@ -5617,7 +5823,7 @@ describe("Slice 4 (token audit 21/11): refused calls and the inbox batch's query
     const asked = { notification: "notification:ask00001" };
     const execute = vi.fn(async (name: string) => name === "space_resolve_notification"
       ? { ok: false, refused: true, display: "The operator's ask stays open", result: "Nothing closed." }
-      : { ok: false, refused: true, display: "Held once: a lesson is about this", result: "Read it, then call again." });
+      : { ok: false, refused: true, heldOnce: true as const, display: "A lesson is about this", result: "Read it, then call again." });
     const f = serviceFixture([async (input, service) => {
       await service.callTool(owner, input.turnId, "space_resolve_notification", asked, "toolu_r1");
       await service.callTool(owner, input.turnId, "space_send_to_pane", { room: "Main", panes: ["Andy"], text: "go" }, "toolu_r2");

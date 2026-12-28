@@ -1,6 +1,6 @@
 import { mayCreateCliSessionDirectory } from "./project-paths.js";
 import { assertUnmanagedPlanPane } from "./plan-execution-mutations.js";
-import { assertCodexAzureReady, codexAzureProfileId } from "./codex-azure-profile.js";
+import { assertCodexAzureReady, isCodexAzureProfile, isCodexProviderProfile } from "./codex-azure-profile.js";
 import { carryCodexModel, readCodexProviderCatalog } from "./codex-provider-model.js";
 import { resolvePaneCodexThreadId } from "./pane-codex-thread.js";
 import { WORKTREES_ROOT, WorktreeService } from "./worktrees/worktree-service.js";
@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import { type CliAccountBalancer, isCliBalancedRuntimeId } from "./cli-account-balancer.js";
-import { claudeCopilotDefault, geminiLaunchModel, type createNativeCliModelCatalog } from "./cli-native-model-picker.js";
+import { claudeCopilotDefault, geminiLaunchModel, type createNativeCliModelCatalog } from "./cli-adapters/model-picker.js";
 import {
   createPaneCliSessionRequestSchema, type Pane, paneCliInterruptInputSchema, type PaneCliSession,
   paneCliUploadMaxBytes, paneCliUploadMaxCount, paneCliUploadResponseSchema, paneCliUploadSourceSchema,
@@ -54,6 +54,7 @@ import {
   clearGeminiPaneConversation, geminiNativeConversationIdPattern, readGeminiNativeConversationIdFromProcessTree,
   readGeminiPaneConversation, writeGeminiPaneConversation
 } from "./gemini-native-session.js";
+import { createCliStartSlots } from "./cli-start-slots.js";
 import { sendApiError } from "./http-errors.js";
 import { withPersistedUpload, withStagedUploads } from "./multipart-upload.js";
 import { buildPaneCliSessionResponse } from "./pane-cli-session-response.js";
@@ -354,6 +355,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
   // Public CLI images have neither /opt/spaceapp/docs nor the memory bridge; their bootstrap names the memory files the core uses.
   const publicMemoryFiles = config.publicDistribution ? { indexPath: config.spaceMemoryIndexPath, monthlyPath: config.spaceMemoryMonthlyPath } : null;
   const paneCliSessionStartTails = new Map<string, Promise<void>>();
+  const cliStartSlots = createCliStartSlots(store);
   function serializePaneCliSessionStart<T>(
     operation: (request: FastifyRequest) => Promise<T>
   ): (request: FastifyRequest) => Promise<T> {
@@ -370,6 +372,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
       try {
         return await operation(request);
       } finally {
+        cliStartSlots.settle(paneId);
         release();
         if (paneCliSessionStartTails.get(paneId) === tail) paneCliSessionStartTails.delete(paneId);
       }
@@ -405,6 +408,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
       throw new SpaceConflictError(`Terminal pane requires runtime ${pane.terminalRuntimeId}.`);
     }
     await cliPaneReopener?.settled(pane.id);
+    await cliStartSlots.take(pane);
     // Start on a hibernated pane continues its conversation (pane-hibernate-sweep.ts); Restart and Resume keep their own meaning.
     const active = await store.getActivePaneCliSession(pane.id) ?? (!input.forceRestart && !input.resume &&
       await cliTerminalManager.wakeHibernatedPane(pane, request.requestIdForSpace) ? await store.getActivePaneCliSession(pane.id) : null);
@@ -457,8 +461,9 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
         status: runtime.status
       });
     }
-    const codexAzure = runtime.id === "cli:codex" && input.accountProfileId === codexAzureProfileId;
-    if (!codexAzure && !isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId !== undefined && input.accountProfileId !== null) {
+    const codexProvider = runtime.id === "cli:codex" && isCodexProviderProfile(input.accountProfileId);
+    const codexAzure = codexProvider && isCodexAzureProfile(input.accountProfileId);
+    if (!codexProvider && !isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId !== undefined && input.accountProfileId !== null) {
       throw new SpaceConflictError(`Runtime ${runtime.id} does not support account profiles.`);
     }
     if (isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId) {
@@ -468,7 +473,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
       const profile = await store.getCliAccountProfile(runtime.id, input.accountProfileId);
       if (!profile) throw new SpaceNotFoundError(`CLI account profile ${runtime.id}/${input.accountProfileId} was not found.`);
     }
-    const requestedAccountProfileId = (codexAzure || isCliAccountProfileRuntimeId(runtime.id)) && input.accountProfileId !== "main"
+    const requestedAccountProfileId = (codexProvider || isCliAccountProfileRuntimeId(runtime.id)) && input.accountProfileId !== "main"
       ? input.accountProfileId ?? null
       : null;
     // The operator's own pick of another Claude account in the pane (its account picker restarts the CLI): a direct one is kept.

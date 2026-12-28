@@ -15,6 +15,7 @@ export function asksForOperatorPrivateData(message: string): boolean {
 export function containsSensitiveDisclosure(text: string): boolean {
   return /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(text) ||
     /(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?){2}\d{4}\b/.test(text) ||
+    // format: secret-redaction
     /\b(?:password|secret|api[_ -]?key|access[_ -]?token|cookie)\s*[:=]\s*\S+/i.test(text) ||
     /-----BEGIN [A-Z ]+PRIVATE KEY-----/.test(text) ||
     PRIVATE_OPERATOR_CLAIM.test(text) ||

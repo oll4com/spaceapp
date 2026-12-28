@@ -17,7 +17,7 @@ type UsageProvidersDeps = {
     hostStatsProvider?: HostStatsProvider;
     antigravityUsageProvider?: () => Promise<AntigravityUsageAccountList>;
     claudeUsageProvider?: () => Promise<ClaudeUsageAccountList>;
-    apiProviderAccountsProvider?: () => Promise<ApiProviderAccountList>;
+    apiProviderAccountsProvider?: (() => Promise<ApiProviderAccountList>) & { invalidate?: () => void };
   };
   apiStartedAt: string; config: SpaceApiConfig; store: SpaceStore;
   cliTerminalManager: Pick<CliTerminalManager, "hostHealth">;

@@ -176,7 +176,7 @@ describe("Streaming admin API", () => {
       instructions: current.instructions, guardrails: current.guardrails,
       modelSelection: current.modelSelection, fallbackModelSelection: current.fallbackModelSelection,
       memoryEnabled: current.memoryEnabled, moderationEnabled: current.moderationEnabled,
-      jevEnabled: current.jevEnabled, overlayTickerEnabled: current.overlayTickerEnabled
+      overlayTickerEnabled: current.overlayTickerEnabled
     } });
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe("PRIVATE_SETTINGS_BLOCKED");

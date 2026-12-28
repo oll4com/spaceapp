@@ -6,6 +6,7 @@ import type {
   DatabaseCatalog,
   DatabaseTableDataResponse
 } from "@space/contracts";
+import { SqlWriteError } from "./types.js";
 import type {
   DatabaseAdapter,
   DatabaseCapabilities,
@@ -19,7 +20,7 @@ import type {
 } from "./types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WORKER_SCRIPT = path.join(__dirname, "sqlite-worker.py");
+const WORKER_SCRIPT = path.join(__dirname, "sqlite-worker.mjs");
 
 export interface SqliteConnectionConfig {
   filename?: string | null;
@@ -53,9 +54,9 @@ export class SqliteAdapter implements DatabaseAdapter {
     this.isReadOnly = Boolean(config.isReadOnly);
   }
 
-  private async runWorker<T>(action: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
+  private async runWorker<T>(action: string, params: Record<string, unknown> = {}, sessionId?: string, readOnly = this.isReadOnly): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      const child = spawn("python3", [WORKER_SCRIPT], {
+      const child = spawn(process.execPath, [WORKER_SCRIPT], {
         stdio: ["pipe", "pipe", "pipe"]
       });
 
@@ -86,7 +87,9 @@ export class SqliteAdapter implements DatabaseAdapter {
         if (code !== 0) {
           try {
             const errObj = JSON.parse(stderr);
-            reject(new Error(errObj.error || `SQLite worker exited with code ${code}`));
+            // SQLITE_READONLY, or SQLITE_AUTH from the read-only authorizer.
+            const refused = readOnly && !this.isReadOnly && (errObj.errcode === 8 || errObj.errcode === 23);
+            reject(new (refused ? SqlWriteError : Error)(errObj.error || `SQLite worker exited with code ${code}`));
           } catch {
             reject(new Error(stderr || `SQLite worker exited with code ${code}`));
           }
@@ -111,7 +114,7 @@ export class SqliteAdapter implements DatabaseAdapter {
       const payload = {
         action,
         dbPath: this.filename,
-        isReadOnly: this.isReadOnly,
+        isReadOnly: readOnly,
         params
       };
 
@@ -173,7 +176,8 @@ export class SqliteAdapter implements DatabaseAdapter {
         ...options,
         sessionId
       },
-      sessionId
+      sessionId,
+      this.isReadOnly || options.readOnly
     );
   }
 

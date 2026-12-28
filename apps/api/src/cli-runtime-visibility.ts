@@ -18,7 +18,8 @@ import {
 } from "@space/runtime";
 import type { CliRuntimePaneRestore } from "./cli-runtime-pane-restore.js";
 import type { RuntimeProcessSweepResult } from "./cli-runtime-process-sweeper.js";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, withHoldCode } from "@space/contracts";
+import { auditPaneClose } from "./pane-end-log.js";
 
 interface CliRuntimeImpact {
   sessionIds: string[];
@@ -100,13 +101,13 @@ export class CliRuntimeVisibilityPolicy {
   async assertEnabled(runtimeId: string): Promise<void> {
     const parsed = cliToggleRuntimeIdSchema.safeParse(runtimeId);
     if (!parsed.success || await this.isEnabled(parsed.data)) return;
-    throw new SpaceFeatureDisabledError(
+    throw withHoldCode(new SpaceFeatureDisabledError(
       parsed.data === "cli:codex" ? "CODEX_MASTER_DISABLED" : "CLI_RUNTIME_DISABLED",
       parsed.data === "cli:codex"
         ? "Codex is disabled by the global master switch."
         : `${parsed.data} is disabled by the global CLI runtime policy.`,
       { runtimeId: parsed.data }
-    );
+    ), "CLI_DISABLED");
   }
 
   async assertAnyCliRuntimeEnabled(): Promise<void> {
@@ -272,6 +273,7 @@ export class CliRuntimeVisibilityPolicy {
           traceId
         );
         closedPaneIds.push(paneId);
+        await auditPaneClose(this.options.store, pane, "RUNTIME_DISABLED", traceId);
         const paneEvent = await this.options.store.getLatestEvent(pane.roomId);
         if (paneEvent) this.options.publishEvent?.(paneEvent);
       } catch {
@@ -288,6 +290,7 @@ export class CliRuntimeVisibilityPolicy {
           traceId
         );
         closedChatPaneIds.push(paneId);
+        await auditPaneClose(this.options.store, pane, "RUNTIME_DISABLED", traceId);
         const paneEvent = await this.options.store.getLatestEvent(pane.roomId);
         if (paneEvent) this.options.publishEvent?.(paneEvent);
       } catch {
@@ -343,7 +346,7 @@ export class CliRuntimeVisibilityPolicy {
 
   private async collectImpact(runtimeId: CliToggleRuntimeId): Promise<CliRuntimeImpact> {
     const rooms = await this.options.store.listRooms();
-    const panes = (await Promise.all(rooms.map((room) => this.options.store.listPanes(room.id, true)))).flat();
+    const panes = (await Promise.all(rooms.map((room) => this.options.store.listPanes(room.id, true, true)))).flat();
     const paneIds = panes
       .filter((pane) => pane.mode === "TERMINAL" && pane.terminalRuntimeId === runtimeId && !pane.isClosed)
       .map((pane) => pane.id)

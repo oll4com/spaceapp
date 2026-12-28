@@ -38,15 +38,18 @@ import { type PaneSummaryRunner } from "./pane-board.js";
 import { type NousLiveVoiceRuntime } from "./live/relay.js";
 
 export interface NousWiringOptions {
+  poolRecovery?: import("./provider-recovery.js").RecoveryCheck;
   /** Space Memory's embeddings (bge-m3 through Space Gateway): Nous's lessons are recalled with them (31/10); absent, by keywords alone. */
   memoryEmbedding?: ((texts: string[], purpose: "document" | "query") => Promise<number[][]>) | undefined;
-  config: { databaseUrl?: string | null; installRoot?: string; instance: string; spaceMemoryIndexPath?: string; spaceMemoryMonthlyPath?: string; spaceMemoryLockPath?: string; browserEvidenceArtifactRoot?: string; browserEvidenceEnabled?: boolean; browserEvidenceChromePath?: string; browserSessionsEnabled?: boolean;
+  config: { databaseUrl?: string | null; installRoot?: string; instance: string; port?: number; spaceMemoryIndexPath?: string; spaceMemoryMonthlyPath?: string; spaceMemoryLockPath?: string; browserEvidenceArtifactRoot?: string; browserEvidenceEnabled?: boolean; browserEvidenceChromePath?: string; browserSessionsEnabled?: boolean;
     /** A public install (plan clipboard:1NF6u6gcCwtj): turns run in its CLI container, whose MCP calls come back to cliApiBaseUrl. */
     publicDistribution?: boolean; multiUserEnabled?: boolean; cliEnabled?: boolean; cliHostSocketPath?: string; cliApiBaseUrl?: string | null; cliWorkspaceRoot?: string; instanceJobs?: Partial<Record<string, boolean>>;
     /** A Nous Cloud box's Space Gateway entry and its per-account key file (plan clipboard:yw_pvUb_616N): set, Nous runs on Auto with no provider text. */
     nousCloudGatewayUrl?: string | null; nousCloudGatewayKeyFile?: string | null;
     /** R11-1: Space Gateway's address, whose /health the gateway hold's minute probe reads (stable and dev only). */
     gatewayUrl?: string;
+    /** Where the link library reads a YouTube video's captions (link-library/wiring.ts). */
+    videoWorkRoot?: string; videoToolsDir?: string;
     /** The monitoring collector, whose Prometheus gives the physical host's swap (server-load.ts); none: this machine's. */
     monitoringCollector?: MonitoringCollectorConfig;
     /** The physical host's matchers in that collector (SPACE_LOAD_HOST_SELECTOR); none: this machine's swap. */
@@ -77,7 +80,7 @@ export interface NousWiringOptions {
   /** Keys into a CLI session's terminal, serialized with other typing (space_clear_pane_draft). */
   pressKeys?(sessionId: string, keys: string, traceId: string): Promise<unknown>;
   releaseTrain(input: ReleaseTrainInput, by: ReleaseTrainActor & { operatorApproved?: boolean }): Promise<string>;
-  notifications: Pick<NotificationService, "raise" | "resolve" | "list" | "setStatus" | "get" | "addPayload" | "unresolvedBySource" | "releaseHeldForNous"> & Partial<Pick<NotificationService, "dropCarriedDuplicates" | "backNoReply">>
+  notifications: Pick<NotificationService, "raise" | "resolve" | "list" | "setStatus" | "get" | "addPayload" | "unresolvedBySource" | "releaseHeldForNous"> & Partial<Pick<NotificationService, "dropCarriedDuplicates" | "backNoReply" | "move">>
     & Partial<Pick<NotificationService, "setThreadOf" | "setBriefLookups" | "setDossierReaders" | "remake" | "clearThreadPush" | "telegramMessageIds">>
     & Partial<Pick<NotificationService, "releaseQuietHeld" | "listPushDevices">>;
   /** Which CLI pane drives each pane browser (the browser routes' control activity): a card's browser page prefers that CLI's browser. */
@@ -114,7 +117,7 @@ export interface NousWiringOptions {
   /** The app's event stream (the pane board's ids-only updates). */
   eventBus?: Pick<SpaceEventBus, "publish"> & Partial<Pick<SpaceEventBus, "subscribe">>;
   /** The room monitor's events, for Nous's scorecard (how fast waiting panes get unblocked). */
-  monitorEvents?: Pick<RoomAgentMonitorRepository, "listEvents" | "listOwnerEvents">;
+  monitorEvents?: Pick<RoomAgentMonitorRepository, "listEvents" | "listOwnerEvents" | "getEvent">;
   /** The CLI host's process per session, to read a Claude pane's last answer (space_read_pane reply "last"). */
   activeSessionPids?: PaneLastAnswerDeps["activeSessionPids"];
   /** The instance job "nous-pane-board": refresh the pane board's lines on Nous's interval (stable only by default). */

@@ -20,7 +20,7 @@ const setup = (withLead = true) => {
   const store = new InMemorySpaceStore();
   const room = store.createRoom({ name: "Engineer", initialPaneCount: 0 }, undefined, OWNER);
   if (withLead) store.updateEngineerCopilotMetadata(store.createPane({ roomId: room.id, title: "Engineer Copilot", mode: "ENGINEER_COPILOT", terminalRuntimeId: "cli:claude" }).id,
-    engineerCopilotPaneMetadataSchema.parse({ version: 1, settings: { paused: true, parallelLimit: 10, autoTriageSmall: true } }));
+    engineerCopilotPaneMetadataSchema.parse({ version: 1, settings: { paused: true, parallelLimit: 10 } }));
   return { store, service: createEngineerCopilotService({ repository: new InMemoryEngineerCopilotRepository(), store }) };
 };
 
@@ -44,12 +44,12 @@ describe("Engineer Copilot intake", () => {
 
   it("submits once from the pool tick, never again after the project closes, and skips a branch an open project works", async () => {
     const { store, service } = setup();
-    const tick = createEngineerPool({ service, store, queue: async () => queue, openPane: vi.fn(), startCli: vi.fn(), closePane: vi.fn(),
+    const tick = createEngineerPool({ service, store, queue: async () => queue, openTab: vi.fn(), reopenTab: vi.fn(), startCli: vi.fn(), closePane: vi.fn(),
       kickoff: { ready: async () => false, send: vi.fn() }, log: { warn: () => undefined } }).tick;
     await tick();
     await tick();
     const projects = await service.projects(OWNER);
-    expect(projects.map((project) => [project.dedupeKey, project.status]).sort()).toEqual([["q-20261205-100000-aaaa", "QUEUED"], ["q-20261205-100000-bbbb", "READY"]]);
+    expect(projects.map((project) => [project.dedupeKey, project.status]).sort()).toEqual([["q-20261205-100000-aaaa", "QUEUED"], ["q-20261205-100000-bbbb", "QUEUED"]]);
     await service.setStatus(OWNER, projects.find((project) => project.dedupeKey === "q-20261205-100000-aaaa")!.id, "CANCELLED", { role: "OPERATOR", paneId: null }, "not worth it");
     await tick();
     expect(await service.projects(OWNER)).toHaveLength(2);

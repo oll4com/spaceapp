@@ -7,7 +7,7 @@ const scalarFromText = (value: unknown, expected: string): unknown => {
   if (typeof value !== "string") return undefined;
   const text = value.trim();
   if ((expected === "number" || expected === "int") && /^-?\d+(?:\.\d+)?$/.test(text)) return Number(text);
-  if (expected === "boolean" && /^(?:true|false)$/i.test(text)) return text.toLowerCase() === "true";
+  if (expected === "boolean" && ["true", "false"].includes(text.toLowerCase())) return text.toLowerCase() === "true";
   return undefined;
 };
 
@@ -15,6 +15,15 @@ const scalarFromText = (value: unknown, expected: string): unknown => {
 const jsonFromText = (value: unknown): unknown => {
   if (typeof value !== "string" || !/^\s*[[{]/.test(value)) return undefined;
   try { const parsed: unknown = JSON.parse(value); return parsed && typeof parsed === "object" ? parsed : undefined; } catch { return undefined; }
+};
+
+// 16/12 (minimax space_subagents tasks, space_close_pane panes): a list sent as an object is its items ({"0": a, "1": b}), the one list or item under one key, or that one object.
+const listFromObject = (value: unknown): unknown[] | undefined => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length && entries.every(([key], index) => key === String(index))) return entries.map(([, item]) => item);
+  if (entries.length === 1) return Array.isArray(entries[0]![1]) ? entries[0]![1] as unknown[] : [entries[0]![1]];
+  return [value];
 };
 
 const valueAt = (root: unknown, path: PropertyKey[]): unknown =>
@@ -39,6 +48,7 @@ const fixes = (raw: unknown, issues: readonly Issue[], base: PropertyKey[] = [])
     if (value !== undefined) return [[path.slice(0, end), value] as [PropertyKey[], unknown]];
   }
   if (issue.code === "invalid_type") {
+    if (issue.expected === "array") { const list = listFromObject(valueAt(raw, path)); if (list) return [[path, list] as [PropertyKey[], unknown]]; }
     const value = scalarFromText(valueAt(raw, path), issue.expected);
     return value === undefined ? [] : [[path, value] as [PropertyKey[], unknown]];
   }
@@ -69,7 +79,9 @@ export function flatPlanStep(raw: Record<string, unknown>): Record<string, unkno
 
 // Review 12/12: a value with the model's own tool-call markup leaked in ("<parameter name=\"step\">2") is the value inside it; a whole number is that number.
 export function withoutToolMarkup(value: unknown): unknown {
+  // format: html
   if (typeof value !== "string" || !/<\/?parameter\b/i.test(value)) return value;
+  // format: html
   const text = value.replace(/<\/?parameter\b[^>]*>/gi, "").trim();
   return /^\d+$/.test(text) ? Number(text) : text;
 }

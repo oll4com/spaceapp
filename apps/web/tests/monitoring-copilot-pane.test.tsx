@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRuntime, MonitoringCopilotPaneMetadata, MonitoringEvent, Pane } from "@space/contracts";
 import { defaultMonitoringCopilotPaneMetadata } from "@space/contracts";
 import { MonitoringCopilotPane, tabsForLayout } from "../src/features/monitoring-copilot-pane/MonitoringCopilotPane.js";
 import { chartSeries, formatChartValue } from "../src/features/monitoring-copilot-pane/ChartsTab.js";
+import { useMonitoringCopilotData } from "../src/features/monitoring-copilot-pane/useMonitoringCopilot.js";
 import { MONITORING_COPILOT_KIND, copilotKindForMode } from "../src/features/copilot-kit/copilot-kind.js";
 import type { MonitoringAlertView, MonitoringChart, MonitoringCopilotState } from "../src/features/monitoring-copilot-pane/types.js";
 
@@ -90,6 +91,23 @@ describe("MonitoringCopilotPane", () => {
     expect(tabsForLayout("stacked")[0]).toBe("alerts");
   });
 
+  it("keeps the same state when the poll answers the same, and applies a changed answer or a reverted local edit", async () => {
+    const { result } = renderHook(() => useMonitoringCopilotData(pane, false));
+    await act(() => result.current.refresh());
+    const first = result.current.state;
+    await act(() => result.current.refresh());
+    expect(result.current.state).toBe(first);
+    const changed = state();
+    changed.run.openQuestions = 2;
+    apiMock.monitoringCopilotState.mockResolvedValue(changed);
+    await act(() => result.current.refresh());
+    expect(result.current.state?.run.openQuestions).toBe(2);
+    const local = { ...changed.metadata, settings: { ...changed.metadata.settings, autonomy: "FULL" } } as MonitoringCopilotPaneMetadata;
+    act(() => result.current.setSettings(local));
+    await act(() => result.current.refresh());
+    expect(result.current.state?.metadata).toEqual(changed.metadata);
+  });
+
   it("shows firing alerts by severity, the 30-day history on request, and answers a question", async () => {
     render(<MonitoringCopilotPane pane={pane} isVisible terminal={<div data-testid="terminal" />} />);
     const firing = await screen.findByRole("list", { name: "Firing alerts" });
@@ -171,6 +189,7 @@ describe("MonitoringCopilotPane", () => {
     ] }));
     render(<MonitoringCopilotPane pane={pane} isVisible terminal={<div />} />);
     await screen.findByRole("list", { name: "Firing alerts" });
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("tab", { name: /Charts/ }));
     const up = await screen.findByRole("region", { name: "Targets up" });
     await waitFor(() => expect(apiMock.monitoringCopilotCharts).toHaveBeenCalledWith(pane.id, "6h"));

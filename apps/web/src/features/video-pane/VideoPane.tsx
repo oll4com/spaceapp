@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import type { Pane, VideoRequest } from "@space/contracts";
+import type { Pane, VideoPaneMetadata, VideoRequest } from "@space/contracts";
 import { api } from "../../api.js";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
+import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
 import { CopilotRail, type CopilotRailTabDefinition } from "../copilot-kit/CopilotRail.js";
 import { VIDEO_KIND } from "../copilot-kit/copilot-kind.js";
 import { useCopilotLayout } from "../copilot-kit/copilot-layout.js";
 import { copilotRuntimeOptions } from "../copilot-kit/copilot-runtimes.js";
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, readRailPreference, writeRailPreference, type RailPreference } from "../copilot-kit/rail-preference.js";
 import { useCopilotAgent } from "../copilot-kit/useCopilotAgent.js";
-import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { ClipboardList, Film, Images, Music2, PanelRight, Settings, Terminal } from "../ui-theme/app-icons.js";
+import { ClipboardList, Film, Images, Music2, Settings, Sparkles, Terminal } from "../ui-theme/app-icons.js";
 import { LibraryTab } from "./LibraryTab.js";
 import { MusicTab } from "./MusicTab.js";
 import { RequestsTab, VIDEO_OPEN_STATUSES } from "./RequestsTab.js";
 import { SetupTab } from "./SetupTab.js";
+import { TwinPanel } from "./TwinPanel.js";
 import { StudioView } from "./StudioView.js";
 import { useVideoData } from "./useVideo.js";
 import { onPaneTarget } from "../notifications/pane-target.js";
@@ -29,10 +30,10 @@ export interface VideoPaneProps {
   terminal: ReactNode;
 }
 
-export type VideoRailTab = "studio" | "requests" | "library" | "music" | "setup" | "terminal";
-const RAIL_TABS: readonly VideoRailTab[] = ["requests", "library", "music", "setup", "terminal"];
-const TAB_LABELS: Record<VideoRailTab, string> = { studio: "Studio", requests: "Requests", library: "Library", music: "Music", setup: "Setup", terminal: "Terminal" };
-const TAB_ICONS = { studio: Film, requests: ClipboardList, library: Images, music: Music2, setup: Settings, terminal: Terminal } as const;
+export type VideoRailTab = "studio" | "requests" | "library" | "twin" | "music" | "setup" | "terminal";
+const RAIL_TABS: readonly VideoRailTab[] = ["requests", "library", "twin", "music", "setup", "terminal"];
+const TAB_LABELS: Record<VideoRailTab, string> = { studio: "Studio", requests: "Requests", library: "Library", twin: "AI twin", music: "Music", setup: "Setup", terminal: "Terminal" };
+const TAB_ICONS = { studio: Film, requests: ClipboardList, library: Images, twin: Sparkles, music: Music2, setup: Settings, terminal: Terminal } as const;
 
 /** The tabs a layout offers, in strip order: the Studio leads only when it is a tab of its own (stacked). */
 export function tabsForLayout(layout: "split" | "stacked"): VideoRailTab[] {
@@ -61,6 +62,15 @@ export function VideoPane({ pane, isVisible, terminal }: VideoPaneProps) {
   const runtimeOptions = useMemo(() => copilotRuntimeOptions(data.runtimes, VIDEO_KIND), [data.runtimes]);
   const onSwitched = useCallback(() => { setRail((current) => ({ ...current, collapsed: false, tab: "terminal" })); void data.refresh(); }, [data]);
   const agent = useCopilotAgent({ kind: VIDEO_KIND, pane, runtimeOptions, onSwitched, onNotice: setNotice });
+  const [twinSaving, setTwinSaving] = useState(false);
+  async function saveTwin(twin: VideoPaneMetadata["settings"]["twin"]) {
+    const before = data.settings;
+    if (!before || twinSaving) return;
+    const next = { ...before, settings: { ...before.settings, twin } };
+    setTwinSaving(true);
+    data.setSettings(next);
+    try { data.setSettings((await api.updateVideoSettings(pane.id, next)).metadata); } catch (error) { data.setSettings(before); setNotice(error instanceof Error ? error.message : t("AI twin could not be saved.")); } finally { setTwinSaving(false); }
+  }
   const open = useMemo(() => data.requests.filter((request) => VIDEO_OPEN_STATUSES.includes(request.status)), [data.requests]);
   const needsYou = useMemo(() => open.filter((request) => request.status === "NEEDS_APPROVAL" || (request.question && !request.answer)).length, [open]);
   const paused = data.settings?.settings.paused ?? false;
@@ -108,25 +118,11 @@ export function VideoPane({ pane, isVisible, terminal }: VideoPaneProps) {
   return (
     <div ref={paneRef} className="jc-pane vd-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"} data-studio={studioShown ? "visible" : "hidden"}
       style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
-      <header className="jc-bar" aria-label={t("Video command bar")} data-layout={layout}>
-        <div className="jc-bar-row primary">
-          <AgentChip kind={VIDEO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />
-          <div className={`jc-run-pill state-${paused ? "paused" : open.length ? "running" : "idle"}`} role="status" aria-live="polite">
-            <span className="jc-run-label">{paused ? t("Paused") : open.length ? t(open.length === 1 ? "{count} request" : "{count} requests", { count: open.length }) : t("No requests")} · {data.settings?.settings.requestAutonomy === "APPROVAL" ? t("Needs my approval") : t("Delivers automatically")}</span>
-            {needsYou ? <span className="jc-run-needs" title={t("Approvals or questions waiting for you")}>{t(needsYou === 1 ? "{count} needs you" : "{count} need you", { count: needsYou })}</span> : null}
-          </div>
-        </div>
-        <div className="jc-bar-row secondary">
-          <div className="jc-bar-toggles">
-            <SpaceToggle compact className="jc-toggle" label={t("Paused")} checked={paused} onChange={(checked) => void togglePaused(checked)} />
-            {layout === "split" ? (
-              <button type="button" className={`jc-icon-button${railOpen ? " selected" : ""}`} aria-pressed={railOpen} aria-label={railOpen ? t("Collapse the video rail") : t("Expand the video rail")} title={railOpen ? t("Collapse rail") : t("Expand rail")} onClick={toggleRail}>
-                <PanelRight aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </header>
+      <CopilotCommandBar ariaLabel={t("Video command bar")} layout={layout}
+        agent={<AgentChip kind={VIDEO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
+        status={{ tone: paused ? "paused" : open.length ? "running" : "idle", label: `${paused ? t("Paused") : open.length ? t(open.length === 1 ? "{count} request" : "{count} requests", { count: open.length }) : t("No requests")} · ${data.settings?.settings.requestAutonomy === "APPROVAL" ? t("Needs my approval") : t("Delivers automatically")}`, needsYou, needsTitle: t("Approvals or questions waiting for you") }}
+        run={{ state: paused ? "PAUSED" : "RUNNING", noStop: true, onRun: (action) => void togglePaused(action === "pause"), titles: { start: t("Start: the editor takes new requests again"), stop: t("Stop: the editor takes no new request") } }}
+        rail={{ open: railOpen, collapseLabel: t("Collapse the video rail"), expandLabel: t("Expand the video rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">
         <section className="jc-main vd-main" aria-label={t("Studio")} data-active={studioShown ? "true" : "false"} aria-hidden={studioShown ? undefined : "true"}>
@@ -136,8 +132,11 @@ export function VideoPane({ pane, isVisible, terminal }: VideoPaneProps) {
         <div className="jc-rail-handle" role="separator" aria-orientation="vertical" aria-label={t("Resize the video rail")} aria-hidden={rail.collapsed ? "true" : undefined}
           onPointerDown={onResizeStart} onPointerMove={onResizeMove} onPointerUp={onResizeEnd} onPointerCancel={onResizeEnd} onDoubleClick={() => setRail((current) => ({ ...current, width: RAIL_DEFAULT_WIDTH }))} />
         <CopilotRail firstRead={{ text: notice || data.error, loaded: Boolean(data.settings) }} tabs={tabs} active={activeTab} collapsed={rail.collapsed} layout={layout} onSelect={selectTab}>
-          {railOpen && activeTab === "requests" ? <RequestsTab paneId={pane.id} requests={data.requests} onOpen={openInStudio} onChanged={() => void data.refresh()} /> : null}
+          {railOpen && activeTab === "requests" ? <RequestsTab paneId={pane.id} requests={data.requests} more={data.moreRequests} onOpen={openInStudio} onChanged={() => void data.refresh()} onMore={data.showMoreRequests} /> : null}
           {railOpen && activeTab === "library" ? <LibraryTab paneId={pane.id} assets={data.assets} onChanged={() => void data.refresh()} /> : null}
+          {railOpen && activeTab === "twin" && data.settings ? (
+            <TwinPanel pane={pane} settings={data.settings.settings} busy={twinSaving} t={t} onDone={() => void data.refresh()} onPatch={(twin) => void saveTwin(twin)} />
+          ) : null}
           {railOpen && activeTab === "music" ? <MusicTab paneId={pane.id} assets={data.assets} onChanged={() => void data.refresh()} /> : null}
           {railOpen && activeTab === "setup" && data.settings ? (
             <SetupTab pane={pane} settings={data.settings} runtimeOptions={runtimeOptions} switching={agent.switching} accountRevision={agent.accountRevision}

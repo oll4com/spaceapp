@@ -14,15 +14,13 @@ export interface OvertakenFacts {
   /** Whether the room still exists (null: cannot tell now). */
   roomExists?(roomId: string): Promise<boolean | null>;
   /** One pane's reports, newest first. */
-  paneReports?(paneId: string): Promise<Array<{ at: string; status: string; source: string; summary: string; body: string | null; planId: string | null; percent: number | null }>>;
+  paneReports?(paneId: string): Promise<Array<{ at: string; status: string; source: string; summary: string; body: string | null; planId: string | null; percent: number | null; left?: string[] | null }>>;
   /** Whether the plan is still open (parked counts as open; null: cannot tell now). */
   planOpen?(planId: string): Promise<boolean | null>;
 }
 
 const HOST_NAME: Record<RestartHost, string> = { BROWSER_HOST: "Browser Host", PANE_HOST: "pane host" };
 const GATED = new Set(["EXTERNAL", "RELEASE", "DESTRUCTIVE"]);
-const BLOCKED = /\b(block|wait|awaiting|pending|needs? (?:the )?(?:operator|approval|decision|answer)|until (?:the )?operator)/i;
-const VOID = /\b(not needed|no longer needed|unneeded|void|superseded|obsolete|moot|overtaken|withdraw|cancel)/i;
 const utc = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
 /** Why an open decision no longer needs the operator, or null when nothing Space can check says so. */
@@ -50,19 +48,13 @@ export async function overtakenEvidence(decision: NousDecision, facts: Overtaken
   // closed plan has nothing left to wait for.
   const plan = decision.refs?.planId;
   if (!decision.action && plan && facts.planOpen && await facts.planOpen(plan) === false) return `its plan ${plan} is closed`;
-  if (decision.action?.type === "PANE_TEXT" && facts.paneReports) {
-    const short = decision.id.split(":").at(-1)!.slice(0, 8);
-    const names = new RegExp(`\\b${short}`, "i");
-    const reports = (await facts.paneReports(decision.action.paneId)).filter((report) => Date.parse(report.at) > asked);
-    const text = (report: (typeof reports)[number]) => `${report.summary}\n${report.body ?? ""}`;
-    // Nous 5/12 (b1c84969, EXTERNAL withdrawn by a DONE whose own text said it was blocked on it): the newest report naming the decision as what it waits on keeps it open.
-    const latest = reports.find((report) => names.test(text(report)));
-    if (latest && BLOCKED.test(text(latest))) return null;
-    // An operator-gated ask goes only when the report says the decision itself is void; a plan at 100 % or a mention is no answer.
-    const gated = GATED.has(decision.category ?? "");
-    const done = reports.find((report) => report.status === "DONE" && report.source === "AGENT"
-      && (gated ? names.test(text(report)) && VOID.test(text(report)) : names.test(text(report)) || (plan && report.planId === plan && report.percent === 100)));
-    if (done) return `the pane reported done at ${utc(done.at)}: ${done.summary.slice(0, 160)}`;
+  // Never for an operator-gated ask: until 23/12 a report whose words said "void" or "not needed" withdrew 3, two of them (a07aed06, b1c84969) over other work.
+  if (decision.action?.type === "PANE_TEXT" && facts.paneReports && !GATED.has(decision.category ?? "")) {
+    const names = new RegExp(`\\b${decision.id.split(":").at(-1)!.slice(0, 8)}`, "i");
+    // Its newest report on the ask or its plan says it: done, with nothing left to do.
+    const latest = (await facts.paneReports(decision.action.paneId)).find((report) => Date.parse(report.at) > asked && report.source === "AGENT"
+      && (names.test(`${report.summary}\n${report.body ?? ""}`) || (plan && report.planId === plan && report.percent === 100)));
+    if (latest?.status === "DONE" && !latest.left?.length) return `the pane reported done at ${utc(latest.at)}: ${latest.summary.slice(0, 160)}`;
   }
   return null;
 }

@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRoomPaneCliController, OMP_FOLLOW_UP_ESCAPES_MS } from "../src/room-pane-cli-controller.js";
+import { NativeResumeUnavailableError } from "../src/pane-cli-resume.js";
 import { CliTaskNotResumableError } from "../src/unified-cli-task-registry.js";
 import { SpaceConflictError } from "@space/runtime";
+import { withHoldCode } from "@space/contracts";
+const hostEnded = (id: string) => withHoldCode(Object.assign(new SpaceConflictError(`CLI host session ${id} is EXITED.`), { hostState: "EXITED" }), "CLI_ENDED");
 
 const pane = { id: "pane:one", roomId: "room:one", mode: "TERMINAL", terminalRuntimeId: "cli:claude", title: "One", isClosed: false };
 const opus = { id: "claude:opus", displayName: "Opus", supportedReasoningEfforts: ["high", "max"], defaultReasoningEffort: "high" };
@@ -38,6 +41,31 @@ const configure = (runtimeId: string, action: Record<string, unknown>, options?:
   fixture(runtimeId, options).controller.configure(pane as never, { type: "configure_pane", paneId: pane.id, ...action } as never, "trace:one");
 
 describe("room pane CLI controller", () => {
+  it("reaches Antigravity's Plan with Shift+Tab, never with /plan, which starts a turn there (1.6.1)", async () => {
+    const modes = ["accept-edits", "auto", "plan"];
+    let at = 0;
+    const commandRoomCli = vi.fn();
+    await configure("cli:gemini", { nativeMode: "plan" }, { deps: { commandRoomCli, inspectRoomCli: async () => ({ nativeMode: modes[at], modes }),
+      cliTerminalManager: { sendInput: async (_id: string, data: string) => { if (data === "\u001b[Z") at++; },
+        observeRoomScreen: async () => ({ text: `>\n────\n? for shortcuts    ${modes[at]} · Gemini Helium · high` }) } } });
+    expect(at).toBe(2);
+    expect(commandRoomCli).not.toHaveBeenCalled();
+  });
+
+  it("leaves Oh My Pi's Plan with /plan until it is off, and Grok's with Shift+Tab, never /plan", async () => {
+    const steps = ["plan", "paused", "build"];
+    let at = 0;
+    const omp = vi.fn(async () => { at++; });
+    await configure("cli:omp", { nativeMode: "build" }, { deps: { commandRoomCli: omp, inspectRoomCli: async () => ({ nativeMode: steps[at], modes: ["build", "plan"] }) } });
+    expect(omp).toHaveBeenCalledTimes(2);
+    let plan = true;
+    const grok = vi.fn();
+    await configure("cli:grok", { nativeMode: "build" }, { deps: { commandRoomCli: grok, inspectRoomCli: async () => ({ nativeMode: plan ? "plan" : "build", modes: ["build", "plan"] }),
+      cliTerminalManager: { sendInput: async () => { plan = false; }, observeRoomScreen: async () => ({ text: "│ ❯    │\n╰──── Grok 4.7 (high) · always-approve ─╯\n" }) } } });
+    expect(plan).toBe(false);
+    expect(grok).not.toHaveBeenCalled();
+  });
+
   it("switches accounts only on Gemini and Claude Code panes", async () => {
     await expect(configure("cli:codex", { accountProfileId: "work" })).rejects.toThrow("Account profile switching is supported on Gemini and Claude Code panes.");
   });
@@ -103,11 +131,11 @@ describe("room pane CLI controller", () => {
   });
 
   it("stopping a pane whose host session already ended is done, not a failure (slice 23)", async () => {
-    const ended = (message: string) => fixture("cli:claude", { active: true, deps: {
-      cliTerminalManager: { sendInput: async () => { throw new SpaceConflictError(message); } } } }).controller;
-    await expect(ended("CLI host session cli:one is EXITED.").interrupt(pane as never, "trace:one"))
+    const ended = (error: Error) => fixture("cli:claude", { active: true, deps: {
+      cliTerminalManager: { sendInput: async () => { throw error; } } } }).controller;
+    await expect(ended(hostEnded("cli:one")).interrupt(pane as never, "trace:one"))
       .resolves.toEqual({ sessionId: "cli:one", interrupted: false, state: "EXITED" });
-    await expect(ended("The target CLI session is unavailable or changed.").interrupt(pane as never, "trace:one")).rejects.toThrow("unavailable");
+    await expect(ended(new SpaceConflictError("The target CLI session is unavailable or changed.")).interrupt(pane as never, "trace:one")).rejects.toThrow("unavailable");
   });
 
   it("starting a pane whose stored host session already ended starts a new one (Mail health check 17×/7 d to 7/12)", async () => {
@@ -115,7 +143,7 @@ describe("room pane CLI controller", () => {
       const ensurePaneControlReady = vi.fn(async () => { const error = errors.shift(); if (error) throw error; return { sessionId: "cli:new", status: "RUNNING" }; });
       return { ensurePaneControlReady, controller: fixture("cli:claude", { deps: { cliTerminalManager: { ensurePaneControlReady } } }).controller };
     };
-    const ended = starts([new SpaceConflictError("CLI host session cli:old is EXITED.")]);
+    const ended = starts([hostEnded("cli:old")]);
     await expect(ended.controller.start(pane as never, "trace:one")).resolves.toEqual({ sessionId: "cli:new", state: "RUNNING" });
     expect(ended.ensurePaneControlReady).toHaveBeenCalledTimes(2);
     const other = starts([new SpaceConflictError("The target CLI session is unavailable or changed.")]);
@@ -137,7 +165,7 @@ describe("room pane CLI controller", () => {
     const source = { taskId: "cli_task:old", title: "Old task", session: { roomId: pane.roomId, sessionId: "cli:old" } };
     for (const runtimeId of ["cli:hermes", "cli:omp", "cli:claude"]) {
       const target = { ...pane, terminalRuntimeId: runtimeId };
-      const unavailable = new SpaceConflictError("Exact native resume is unavailable; the existing pane was preserved.");
+      const unavailable = new NativeResumeUnavailableError("This task cannot resume here.");
       const resumePaneCliTask = vi.fn(async (_pane: unknown, _input: unknown, _trace: string, _request: unknown, requireNative: boolean) => {
         if (requireNative) throw unavailable;
         return { pane: target, mode: "SPACE_FALLBACK" };

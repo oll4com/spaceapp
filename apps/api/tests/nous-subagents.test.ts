@@ -9,6 +9,7 @@ import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/
 // Plan clipboard:BeaSM1Sle5du (operator request 2026-10-20): Nous runs up to 5 helpers at once through space_subagents.
 const owner = "user:operator";
 const turnId = "nous_turn:parent0001";
+const otherTurnId = "nous_turn:parent0002";
 const minute = 60_000;
 
 /** Helpers that wait until the test lets them answer. */
@@ -24,7 +25,7 @@ function fixture(options: { deadlineIn?: number; load?: "CALM" | "BUSY" | "OVERL
     release.push(() => resolve({ text: `Report of ${input.prompt.split("\n")[0]}`, isError: false }));
   });
   const subagents = createNousSubagents({ run, ...(options.capMs ? { capMs: options.capMs } : {}), ...(options.answerMs ? { answerMs: options.answerMs } : {}),
-    parent: (who, id) => who === owner && id === turnId && parentRunning ? { deadline: Date.now() + (options.deadlineIn ?? 20 * minute), signal: parentController.signal, ...(options.reason ? { reason: options.reason } : {}) } : null,
+    parent: (who, id) => who === owner && (id === turnId || id === otherTurnId) && parentRunning ? { deadline: Date.now() + (options.deadlineIn ?? 20 * minute), signal: parentController.signal, ...(options.reason ? { reason: options.reason } : {}) } : null,
     ...(options.load ? { load: async () => options.load! } : {}), ...(options.tokenMode ? { tokenMode: async () => options.tokenMode! } : {}) });
   const task = (title: string) => ({ title, instructions: `Check ${title}.` });
   return { subagents, started, release, task, endParent: () => { parentRunning = false; parentController.abort(); } };
@@ -39,6 +40,13 @@ describe("Nous's helpers (space_subagents)", () => {
     expect((capped as { results: unknown[] }).results).toEqual([expect.objectContaining({ title: "a", status: "RUNNING" }),
       expect.objectContaining({ title: "b", status: "FAILED", answer: "Not started: At most 1 helpers run at once in LOW mode; send it again when one finishes." })]);
     expect(await low.subagents.run(owner, turnId, [low.task("c")])).toEqual({ refused: expect.stringContaining("At most 1 helpers run at once in LOW mode; 1 are running") });
+    // Slice 33 (step log 14-17/12, ×22): the running helper was another turn's; the refusal names the call that helps, not "wait".
+    const mine = await low.subagents.run(owner, turnId, [low.task("d")]) as { refused: string };
+    expect(mine.refused).toMatch(/Yours from this turn: space_subagents \{"runId": "nous_helpers:\w+"\} waits for it\./);
+    const other = await low.subagents.run(owner, otherTurnId, [{ title: "Skroutz", instructions: "Use space_mail_search and space_mail_read." }]) as { refused: string };
+    expect(other.refused).toContain('Running for another turn: "a"; not yours to wait for');
+    expect(other.refused).toContain("Next: do the task yourself in this turn with space_mail_search, space_mail_read (named in its instructions)");
+    expect(other.refused).not.toContain("Yours from this turn");
     low.release.forEach((release) => release());
     const goal = fixture({ tokenMode: "LOW", reason: "GOAL", answerMs: 20 });
     const started = await goal.subagents.run(owner, turnId, [goal.task("a"), goal.task("b"), goal.task("c")]);
@@ -63,7 +71,7 @@ describe("Nous's helpers (space_subagents)", () => {
     expect(helperTools).toEqual(expect.arrayContaining(["space_world", "space_read_pane", "space_send_to_pane", "space_answer_pane", "space_pane_checked",
       "space_plan_update", "space_pane_reports", "space_mail_read", "space_files_read",
       // The workbench's reads (plan clipboard:GZNzxm7FNwjM).
-      "space_web_read", "space_web_search", "space_net_check", "space_git", "space_queue_status", "space_nous_decisions", "space_nous_turn_costs"]));
+      "space_web_read", "space_web_search", "space_net_check", "space_self_check", "space_git", "space_queue_status", "space_nous_decisions", "space_nous_turn_costs"]));
     // Every excluded name is a real tool (no typo leaves a tool open).
     const names = new Set(all.map((tool) => tool.name));
     expect([...NOUS_SUBAGENT_EXCLUDED].filter((name) => !names.has(name) && !name.startsWith("space_vault_"))).toEqual([]);
@@ -192,6 +200,12 @@ describe("Nous's helpers (space_subagents)", () => {
       expect(listed.filter((name) => NOUS_SUBAGENT_EXCLUDED.has(name))).toEqual([]);
       const refused = (await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "space_ask_operator", arguments: {} } })).json().result;
       expect(refused).toEqual({ content: [{ type: "text", text: "space_ask_operator stays with Nous: say in your report what it should do." }], isError: true });
+      // Step 17 (y53qIzTT8fWv): a mail a helper reads could steer it, so the server refuses its writes outside pane and plan work.
+      for (const name of ["space_mail_modify", "space_alarm_update", "space_skill_save", "space_site_signin_record"]) {
+        expect(listed).not.toContain(name);
+        expect((await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: {} } })).json().result.content[0].text, name).toBe(`${name} stays with Nous: say in your report what it should do.`);
+      }
+      expect(callTool).not.toHaveBeenCalled();
       await rpc(token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "space_read_pane", arguments: { room: "Main", pane: "Andy" }, _meta: { "claudecode/toolUseId": "toolu_h1" } } });
       expect(callTool).toHaveBeenCalledWith(owner, turnId, "space_read_pane", { room: "Main", pane: "Andy" }, "toolu_h1", { subagentId: helperId, title: "Alex" });
       // The parent's own turn token is not a helper's.
@@ -249,5 +263,43 @@ describe("Nous's helpers (space_subagents)", () => {
     expect(answers[0]).toContain("# The world now");
     expect(answers[1]).toMatch(/^Unchanged: /);
     expect(answers[2]).toContain("# The world now");
+  });
+});
+
+// Guard (plan clipboard:CHtRG1NBudx_ 0.3; daily errors 13/11 02:43: a run read after an API restart was "No such helper run").
+describe("Nous's helper runs across an API restart", async () => {
+  const { mkdtemp, readdir, utimes, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { NOUS_HELPER_RESTART_ANSWER } = await import("../src/nous/subagents.js");
+  const helpers = (runsDir: string, run: NousSubagentDeps["run"]) => createNousSubagents({ run, runsDir, answerMs: 20,
+    parent: () => ({ deadline: Date.now() + 20 * minute, signal: new AbortController().signal }) });
+
+  it("reads a finished run after a restart, a run cut by it as FAILED, and nothing of another owner's or a made-up id", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nous-helper-runs-"));
+    const before = helpers(dir, async (input) => input.prompt.includes("slow") ? new Promise(() => {}) : { text: "Checked 3 panes.", isError: false });
+    const finished = await before.run(owner, turnId, [{ title: "quick", instructions: "Check." }]) as { runId: string };
+    const cut = await before.run(owner, turnId, [{ title: "slow", instructions: "slow check" }]) as { runId: string; results: Array<{ status: string }> };
+    expect(cut.results[0]!.status).toBe("RUNNING");
+    await vi.waitFor(async () => expect(await readdir(dir)).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const after = helpers(dir, async () => ({ text: "unused", isError: false }));
+    expect(await after.wait(owner, finished.runId)).toEqual({ runId: finished.runId, done: true,
+      results: [expect.objectContaining({ title: "quick", status: "DONE", answer: "Checked 3 panes." })] });
+    expect(await after.wait(owner, cut.runId)).toEqual({ runId: cut.runId, done: true,
+      results: [expect.objectContaining({ title: "slow", status: "FAILED", answer: NOUS_HELPER_RESTART_ANSWER })] });
+    expect(await after.wait("user:other", finished.runId)).toBeNull();
+    expect(await after.wait(owner, "nous_helpers:../../etc/passwd")).toBeNull();
+  });
+
+  it("deletes run files past NOUS_HELPER_RUNS_KEEP_MS when it starts", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nous-helper-runs-"));
+    await writeFile(join(dir, "nous_helpers_old.json"), "{}");
+    await writeFile(join(dir, "nous_helpers_new.json"), "{}");
+    const old = new Date(Date.now() - 8 * 24 * 60 * minute);
+    await utimes(join(dir, "nous_helpers_old.json"), old, old);
+    helpers(dir, async () => ({ text: "", isError: false }));
+    await vi.waitFor(async () => expect(await readdir(dir)).toEqual(["nous_helpers_new.json"]));
   });
 });

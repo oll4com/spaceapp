@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
-import { run } from "../src/cli.mjs";
+import { run as launch } from "../src/cli.mjs";
+
+// The real probe listens on this machine's 4911, so test files running at the same time saw each other as "another program".
+const run = (argv, options) => launch(argv, { portFree: async () => true, ...options });
 
 const launcherManifest = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
@@ -117,7 +121,6 @@ test("init and the default update target the pinned runtime image version", asyn
     new RegExp(`^SPACEAPP_IMAGE_TAG=${RUNTIME_VERSION}$`, "m")
   );
   assert.deepEqual(calls.filter(spec => !spec.timeoutMs).map((spec) => spec.args.at(-1)), [
-    "--version", "version", "info",
     "pull",
     "--force-recreate"
   ]);
@@ -142,6 +145,7 @@ test("help and version aliases expose the complete stable command surface", asyn
       "open",
       "doctor",
       "support-bundle",
+      "selftest [--json]",
       "update [version] | rollback",
       "backup | restore",
       "factory-reset",
@@ -158,7 +162,7 @@ test("help and version aliases expose the complete stable command surface", asyn
     ]) {
       assert.match(stdout.value(), new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     }
-    assert.match(stdout.value(), /Usage: npx --yes run-spaceapp@latest <command>/);
+    assert.match(stdout.value(), /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest <command>/);
     assert.match(stdout.value(), /--version, -v\s+Print the launcher version and exit/);
     assert.match(stdout.value(), /\[--access isolated\|host-root\]/);
     assert.match(stdout.value(), /\[--with-companions\]/);
@@ -320,7 +324,6 @@ test("update and rollback persist version state only after both Docker operation
     { version: RUNTIME_VERSION, previousVersion: "0.1.6" }
   );
   assert.deepEqual(calls.filter(spec => !spec.timeoutMs).map((spec) => spec.args.at(-1)), [
-    "--version", "version", "info",
     "pull",
     "postgres",
     "spaceapp-browser",
@@ -384,8 +387,8 @@ test("install names the invalid profile or access value instead of printing usag
   );
   // An unknown flag still gets the usage error, not a value message.
   await assert.rejects(
-    () => run(["install", "--unknown"], options),
-    /Usage: npx --yes run-spaceapp@latest install/
+    () => run(["install", "npx", "--yes"], options),
+    /Unexpected or repeated argument "npx"\. Usage: npx(?:\.cmd)? --yes run-spaceapp@latest install/
   );
 });
 
@@ -408,7 +411,7 @@ test("commands that need config.json explain how to install when it is missing",
   for (const [command, ...rest] of [["up"], ["status"], ["open"], ["workspace", "list"]]) {
     await assert.rejects(
       () => run([command, ...rest], options),
-      /SpaceApp is not installed at .+\. Run "npx --yes run-spaceapp@latest install" first\./
+      /SpaceApp is not installed at .+\. Run "npx(?:\.cmd)? --yes run-spaceapp@latest install" first\./
     );
   }
   // Purge still works without config.json.
@@ -419,16 +422,16 @@ test("invalid and cancelled command paths fail closed with actionable usage", as
   const { options } = await installation();
   const invalid = [
     [["unknown"], /Unknown command/],
-    [["up", "extra"], /Usage: npx --yes run-spaceapp@latest up/],
+    [["up", "extra"], /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest up/],
     [["workspace"], /workspace <add\|remove\|list>/],
     [["workspace", "add"], /workspace add/],
     [["credentials"], /credentials <set\|remove\|list>/],
     [["credentials", "set", "gemini", "argv-secret"], /read from stdin/],
     [["provider", "install", "unknown"], /provider/i],
     [["owner", "unknown"], /owner <reset-password\|rotate-setup-token>/],
-    [["reinstall", "--profile", "large"], /Usage: npx --yes run-spaceapp@latest reinstall/],
-    [["update", "0.1.6", "extra"], /Usage: npx --yes run-spaceapp@latest update/],
-    [["uninstall", "--unknown"], /Usage: npx --yes run-spaceapp@latest uninstall/]
+    [["reinstall", "--profile", "large"], /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest reinstall/],
+    [["update", "0.1.6", "extra"], /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest update/],
+    [["uninstall", "--unknown"], /Usage: npx(?:\.cmd)? --yes run-spaceapp@latest uninstall/]
   ];
   for (const [args, pattern] of invalid) {
     await assert.rejects(() => run(args, options), pattern);
@@ -439,6 +442,8 @@ test("invalid and cancelled command paths fail closed with actionable usage", as
     () => run(["rollback"], rollbackFixture.options),
     /No previous SpaceApp version/
   );
+  // The question names the backup, so one must exist.
+  await mkdir(join(options.env.SPACEAPP_HOME, "backups", "spaceapp-backup-20261128T120000000Z"), { recursive: true });
   await assert.rejects(
     () => run(["restore"], {
       ...options,
@@ -477,11 +482,35 @@ test("support-bundle rejects a bare --out and unknown arguments with its usage",
   }
 });
 
+test("selftest signs a short-lived token with the session secret and exits by the core's answer", async () => {
+  const { root, options, stdout } = await installation();
+  const calls = [];
+  const answers = [{ status: 200, ok: true, body: { ok: true, ms: 1200, model: "space:auto", answer: "SELFTEST-OK" } }, { status: 502, ok: false, body: { ok: false, ms: 5, error: "quota" } }];
+  options.request = async (url, init) => { calls.push({ url, init }); const a = answers.shift(); return { status: a.status, ok: a.ok, json: async () => a.body }; };
+  assert.equal(await run(["selftest", "--json"], options), 0);
+  assert.deepEqual(JSON.parse(stdout.value().trim().split("\n").at(-1)), { status: 200, ok: true, ms: 1200, model: "space:auto", answer: "SELFTEST-OK" });
+  const config = JSON.parse(await readFile(join(root, "config.json"), "utf8"));
+  assert.equal(calls[0].url, `http://${config.bindHost}:${config.port}/api/nous/selftest`);
+  assert.equal(calls[0].init.method, "POST");
+  const [expiresAt, mac] = calls[0].init.headers["x-space-selftest-token"].split(".");
+  assert.ok(Number(expiresAt) > Date.now() && Number(expiresAt) <= Date.now() + 5 * 60_000);
+  const secret = (await readFile(join(root, "secrets", "session-secret"), "utf8")).replace(/\n+$/, "");
+  assert.equal(mac, createHmac("sha256", secret).update(`nous-selftest:${expiresAt}`).digest("base64url"));
+  assert.equal(await run(["selftest"], options), 1);
+  assert.match(stdout.value(), /Nous selftest failed: quota/);
+  await assert.rejects(() => run(["selftest", "--verbose"], options), /Usage: selftest \[--json\]/);
+});
+
 test("repair command verifies and reports runtime health", async () => {
   const { root, options, stdout } = await installation();
   const exitCode = await run(["repair", "--dry-run"], options);
   assert.equal(exitCode, 0);
   assert.match(stdout.value(), /Config repairs planned/);
+});
+
+test("repair command rejects unexpected flags before config load", async () => {
+  const { options } = await installation();
+  await assert.rejects(() => run(["repair", "--bogus"], options), /Usage: .* repair \[--dry-run\] or doctor --fix/);
 });
 
 test("factory-reset command cancels when confirmation differs from FACTORY-RESET", async () => {
@@ -532,4 +561,125 @@ test("factory-reset asks a separate confirmation when the safety backup fails, a
   assert.equal(await run(["factory-reset"], { ...purgeFails.options, stdin: ttyStdin("FACTORY-RESET") }), 3);
   assert.doesNotMatch(purgeFails.stdout.value(), /factory reset complete/);
   await stat(join(purgeFails.root, "config.json"));
+});
+
+// A stopped Docker Desktop engine makes `docker info` hang forever; every probe must carry a timeout (17 min in silence on win-12).
+const hangingDockerInfo = (calls = []) => async (spec, io) => {
+  calls.push(spec);
+  if (spec.command === "docker" && spec.args.length === 1 && spec.args[0] === "info") {
+    return Number.isFinite(spec.timeoutMs) ? 124 : new Promise(() => {});
+  }
+  if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+  return 0;
+};
+
+test("install stops with an error when docker info hangs", { timeout: 10_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-hanging-install-"));
+  const stderr = capture();
+  const calls = [];
+  assert.equal(await run(["install", "--no-open"], {
+    env: { SPACEAPP_HOME: root, SPACEAPP_PREREQUISITES_BOOTSTRAPPED: "1" },
+    platform: "linux",
+    stdin: ttyStdin("", "", "", "", "", ""),
+    stdout: capture().stream,
+    stderr: stderr.stream,
+    inspectResources: async () => ({ cpuCount: 4, totalMemoryBytes: 8 * 1024 ** 3, freeDiskBytes: 15 * 1024 ** 3 }),
+    prepareDockerPath: async () => null,
+    request: async () => { throw new Error("offline"); },
+    sleep: async () => {},
+    execute: hangingDockerInfo(calls)
+  }), 1);
+  assert.ok(calls.some((spec) => spec.args[0] === "info" && spec.timeoutMs === 15_000));
+  assert.equal(calls.some((spec) => spec.args.includes("pull")), false);
+});
+
+test("update stops with an error when docker info hangs", { timeout: 10_000 }, async () => {
+  const calls = [];
+  const { options } = await installation({ execute: hangingDockerInfo(calls) });
+  const stderr = capture();
+  assert.equal(await run(["update", "0.1.6"], {
+    ...options,
+    env: { ...options.env, SPACEAPP_PREREQUISITES_BOOTSTRAPPED: "1" },
+    stdin: ttyStdin("DOWNGRADE", "y"),
+    stderr: stderr.stream
+  }), 1);
+  assert.ok(calls.some((spec) => spec.args[0] === "info" && spec.timeoutMs === 15_000));
+  assert.equal(calls.some((spec) => spec.args.includes("pull")), false);
+});
+
+test("doctor reports a hanging docker info as a timeout with the next step", { timeout: 10_000 }, async () => {
+  const { options } = await installation({ platform: "win32", execute: hangingDockerInfo() });
+  const stdout = capture();
+  const stderr = capture();
+  assert.equal(await run(["doctor"], { ...options, stdout: stdout.stream, stderr: stderr.stream }), 1);
+  assert.match(stdout.value(), /PASS Docker CLI: available/);
+  assert.match(stderr.value(), /FAIL Docker Engine: did not answer within 15 s/);
+  assert.match(stderr.value(), /Open Docker Desktop/);
+  assert.match(stderr.value(), /https:\/\/spaceapp\.dev\/docs\/docker-cannot-start\//);
+});
+
+// Nous Cloud upgrades without the user (plan clipboard:wlUxcV7ZoUHe step 8): the provisioner runs these with no terminal.
+const AUTOMATION = ["--non-interactive", "--answers", '{"confirm":true}'];
+const noTerminal = () => Readable.from([]);
+const versions = async (root) => (({ version, previousVersion }) => ({ version, previousVersion }))(JSON.parse(await readFile(join(root, "config.json"), "utf8")));
+
+const withDump = async (spec, io) => {
+  if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+  return 0;
+};
+
+async function failedUpdate() {
+  const fixture = await installation({ execute: withDump });
+  const notReady = async () => ({ ok: false, json: async () => ({ ok: false }) });
+  assert.equal(await run(["update", "9.9.9", ...AUTOMATION], { ...fixture.options, stdin: noTerminal(), request: notReady }), 1);
+  const [checkpoint] = await readdir(join(fixture.root, "checkpoints"));
+  return { ...fixture, recoveryPath: join(fixture.root, "checkpoints", checkpoint, "recovery.json") };
+}
+
+test("rollback waits for readiness and fails when the previous version does not become ready", async () => {
+  const { root, stderr, options } = await installation({ execute: withDump });
+  assert.equal(await run(["update", "9.9.9", ...AUTOMATION], { ...options, stdin: noTerminal() }), 0);
+  let checks = 0;
+  assert.equal(await run(["rollback", ...AUTOMATION], { ...options, stdin: noTerminal(),
+    request: async () => { checks += 1; return { ok: false, json: async () => ({ ok: false }) }; } }), 1);
+  assert.ok(checks > 1);
+  assert.match(stderr.value(), new RegExp(`SpaceApp ${RUNTIME_VERSION.replaceAll(".", "\\.")} was started, but readiness check timed out`));
+  // The containers run the rolled-back images, so the configuration names them for doctor --fix.
+  assert.deepEqual(await versions(root), { version: RUNTIME_VERSION, previousVersion: "9.9.9" });
+});
+
+test("after a failed update the configuration names the attempted version, so rollback returns to the one before", async () => {
+  const { root, stdout, options, recoveryPath } = await failedUpdate();
+  assert.deepEqual(await versions(root), { version: "9.9.9", previousVersion: RUNTIME_VERSION });
+  assert.equal(JSON.parse(await readFile(recoveryPath, "utf8")).status, "RECOVERY_REQUIRED");
+  assert.equal(await run(["rollback", ...AUTOMATION], { ...options, stdin: noTerminal() }), 0);
+  assert.deepEqual(await versions(root), { version: RUNTIME_VERSION, previousVersion: "9.9.9" });
+  assert.match(stdout.value(), new RegExp(`Rolled back to SpaceApp ${RUNTIME_VERSION.replaceAll(".", "\\.")}`));
+  const recovery = JSON.parse(await readFile(recoveryPath, "utf8"));
+  assert.equal(recovery.status, "ROLLED_BACK");
+  assert.equal(recovery.attemptedVersion, "9.9.9");
+});
+
+test("rollback refuses when an unresolved failed update does not match the configured version", async () => {
+  const { root, stderr, options, recoveryPath } = await failedUpdate();
+  const config = JSON.parse(await readFile(join(root, "config.json"), "utf8"));
+  await writeFile(join(root, "config.json"), JSON.stringify({ ...config, version: RUNTIME_VERSION, previousVersion: "1.2.4" }));
+  const calls = [];
+  assert.equal(await run(["rollback", ...AUTOMATION], { ...options, stdin: noTerminal(), execute: async (spec) => { calls.push(spec); return 0; } }), 1);
+  assert.match(stderr.value(), /The last update \(to 9\.9\.9\) failed and needs recovery.*doctor --fix.*No changes were made/);
+  assert.ok(!calls.some((spec) => spec.args?.includes("pull") || spec.args?.includes("--remove-orphans")));
+  assert.equal(JSON.parse(await readFile(recoveryPath, "utf8")).status, "RECOVERY_REQUIRED");
+});
+
+test("restore runs unattended only with confirm:true and the typed RESTORE in the answers", async () => {
+  const calls = [];
+  const { root, options } = await installation({ execute: async (spec) => { calls.push(spec); return 0; } });
+  await mkdir(join(root, "backups", "spaceapp-backup-20261128T120000000Z"), { recursive: true });
+  await assert.rejects(() => run(["restore", ...AUTOMATION], { ...options, stdin: noTerminal() }), /Non-interactive execution refused prompt/);
+  await assert.rejects(() => run(["restore", "--answers", '{"confirm":true,"restore":"RESTORE"}'], { ...options, stdin: Readable.from(["no\n"]) }), /Restore cancelled/);
+  await assert.rejects(() => run(["restore", "--non-interactive", "--answers", '{"restore":"RESTORE"}'], { ...options, stdin: noTerminal() }), /Non-interactive execution refused prompt/);
+  assert.ok(!calls.some((spec) => spec.args?.includes("RESTORE")));
+  assert.equal(await run(["restore", "--non-interactive", "--answers", '{"confirm":true,"restore":"RESTORE"}'], { ...options, stdin: noTerminal() }), 0);
+  const restore = calls.find((spec) => spec.args?.includes("scripts/portable-restore.mjs"));
+  assert.ok(restore.args.includes("spaceapp-backup-20261128T120000000Z"));
 });

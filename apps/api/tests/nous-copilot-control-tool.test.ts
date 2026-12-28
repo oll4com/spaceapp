@@ -1,3 +1,4 @@
+import { withHoldCode } from "@space/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryMailCopilotRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
@@ -30,7 +31,7 @@ describe("space_copilot_control as Nous's tool", () => {
   });
 
   it("13/11 (×3 on 12/11): a CLI that has not opened its input yet is a refusal naming the next step, not a failure", async () => {
-    const control = vi.fn(async () => { throw new Error("The CLI has not opened its input yet (still starting, or waiting for sign-in or a question); no input was sent."); });
+    const control = vi.fn(async () => { throw withHoldCode(new Error("The CLI has not opened its input yet (still starting, or waiting for sign-in or a question); no input was sent."), "PANE_NOT_READY"); });
     const tools = createNousTools({ rooms: async () => [{ id: "room:bruno001", name: "Bruno" }], listPanes: async () => [pane("MAIL_COPILOT")], copilots: { control } } as unknown as NousToolDeps);
     const held = await tools.execute("space_copilot_control", { room: "Bruno", pane: "Bob", action: "run_start" }, { owner: "user:operator", turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" });
     expect(held).toMatchObject({ ok: false, refused: true });
@@ -78,7 +79,8 @@ describe("space_copilot_control through the API", () => {
       const bob = store.createPane({ roomId: room.id, title: "Bob", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
       expect((await app.inject({ method: "POST", url: "/api/nous/messages", headers, payload: { content: "Pause Bob, then run it." } })).statusCode).toBe(202);
       await vi.waitFor(() => expect(results).toHaveLength(actions.length), { timeout: 10_000 });
-      expect(results.map((result) => result.text)).toEqual(["Paused Andy.", "Andy is already paused.", "Resumed Andy.", "Andy's run is RUNNING; its agent got the kickoff.", "Stopped Andy's run."]);
+      // On a loaded host the turn passes 7 s and each answer also carries the "operator has waited" note: the tool's own answer is its first paragraph.
+      expect(results.map((result) => result.text.split("\n\n")[0])).toEqual(["Paused Andy.", "Andy is already paused.", "Resumed Andy.", "Andy's run is RUNNING; its agent got the kickoff.", "Stopped Andy's run."]);
       expect(results.every((result) => !result.isError)).toBe(true);
       expect(kickoffs).toHaveLength(1);
       const settings = await app.inject({ method: "GET", url: `/api/panes/${encodeURIComponent(bob.id)}/mail-copilot/settings`, headers });

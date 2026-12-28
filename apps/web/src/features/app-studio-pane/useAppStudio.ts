@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentRuntimeRegistry, AppStudioEvent, AppStudioPaneMetadata, AppStudioPreview, AppStudioRunStatus, Pane } from "@space/contracts";
+import type { AgentRuntimeRegistry, AppStudioEvent, AppStudioPaneMetadata, AppStudioPreview, AppStudioRunStatus, CopilotRunStart, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { subscribeAppStudioLiveEvents } from "./live-events.js";
 
-export interface AppStudioRun { status: AppStudioRunStatus; paused: boolean; openQuestions: number; pendingBriefs: number }
+export interface AppStudioRun { status: AppStudioRunStatus; paused: boolean; openQuestions: number; pendingBriefs: number;
+  started?: CopilotRunStart | null; kickoffSentAt?: string | null; last24h?: { briefs: number; done: number; failed: number } }
 export interface AppStudioData {
   settings: AppStudioPaneMetadata | null;
   run: AppStudioRun | null;
@@ -31,16 +33,27 @@ export function useAppStudioData(pane: Pane, enabled: boolean): AppStudioData {
   const languageRef = useRef(language);
   languageRef.current = language; // read at error time, so a language change never refetches
   const inFlight = useRef<Promise<void> | null>(null);
+  const lastJson = useRef("");
+
+  // The settings are not shown from the kept copy: an edit would save old ones back.
+  const show = useCallback(({ run, previews, events }: Pick<AppStudioData, "run" | "previews" | "events">) => { setRun(run); setPreviews(previews); setEvents(events); }, []);
+  const { keep } = useKeptAnswer(`app-studio:${pane.id}`, enabled, show);
 
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
       try {
         const state = await api.appStudioState(pane.id);
-        setSettings(state.metadata);
-        setRun(state.run);
-        setPreviews(state.previews);
-        setEvents(state.events);
+        // The poll and every live event refetch everything; an unchanged answer keeps the old objects, so the pane does not redraw.
+        const json = JSON.stringify(state);
+        if (json !== lastJson.current) {
+          lastJson.current = json;
+          setSettings(state.metadata);
+          setRun(state.run);
+          setPreviews(state.previews);
+          setEvents(state.events);
+          keep({ run: state.run, previews: state.previews, events: state.events });
+        }
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "App Studio could not be loaded."));
@@ -49,7 +62,7 @@ export function useAppStudioData(pane: Pane, enabled: boolean): AppStudioData {
       }
     })();
     return inFlight.current;
-  }, [pane.id]);
+  }, [keep, pane.id]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -71,5 +84,7 @@ export function useAppStudioData(pane: Pane, enabled: boolean): AppStudioData {
 
   usePanePolling(() => refresh(), 20_000, enabled, true, pane.id);
 
-  return useMemo(() => ({ settings, run, previews, events, runtimes, error, refresh, setSettings }), [settings, run, previews, events, runtimes, error, refresh]);
+  // Local edits bypass the poll, so the next answer must apply even if it equals the previous one.
+  const setLocalSettings = useCallback((next: AppStudioPaneMetadata) => { lastJson.current = ""; setSettings(next); }, []);
+  return useMemo(() => ({ settings, run, previews, events, runtimes, error, refresh, setSettings: setLocalSettings }), [settings, run, previews, events, runtimes, error, refresh, setLocalSettings]);
 }

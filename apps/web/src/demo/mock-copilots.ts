@@ -167,20 +167,24 @@ export class MockCopilots {
 
   private answer(method: string, args: unknown[]): unknown {
     switch (method) {
-      // Operator-only surfaces of the maker's instance are not part of the public release: answer like a server without them.
-      case "roomShares": case "nous": case "nousMessages": case "nousOperatorIndex": case "nousOverview": case "nousDecisions": case "nousPaneBoard":
+      // Operator-only surfaces of the maker's instance are not part of the public release: answer like a server without them (Nous itself is canned in mock-nous.ts).
+      case "roomShares": case "nousPaneBoard": case "nousLoad": case "linkedLoads": case "nousScore": case "nousScoreHistory": case "nousTokenUsage": case "nousTurnTrace":
         throw new SpaceApiError("Not available in the public release.", { status: 404, code: "NOT_FOUND" });
       // The demo shows a finished run; asking, steering or deleting needs real models.
       case "createCouncilRun": case "councilRunAction": case "deleteCouncilRun":
         throw new SpaceApiError(DEMO_LOCAL_REPLY, { status: 409, code: "DEMO_LOCAL_ONLY" });
       case "browserHandoff": return { handoff: null };
+      case "signatureRequests": return { requests: [] };
+      case "signatures": return { signatures: [] };
+      case "signatureDetails": return { details: { phone: null } };
+      case "publicSites": return { sites: [] };
       case "connectors": return { providers: [], accounts: [{ accountId: `connector:${"d".repeat(32)}`, provider: "GOOGLE", email: mailbox,
         capabilities: ["MAIL_READ", "MAIL_COMPOSE", "MAIL_ORGANIZE"], connectedAt: at }] };
       case "mailCopilotSettings": return { metadata: defaultMailCopilotPaneMetadata() };
       case "updateMailCopilotSettings": return { metadata: args[1] };
       case "updateMailCopilotView": return { view: null };
-      case "mailAccounts": return { accounts: [{ email: mailbox, access: "full", inPane: true, unread: 2, error: null }] };
-      case "mailLabels": return { labels: [{ id: "INBOX", name: "Inbox", type: "system", unread: 2 }, { id: "Label_clients", name: "Clients", type: "user", unread: 0 }] };
+      case "mailAccounts": return { accounts: [{ email: mailbox, access: "full", inPane: true, unread: 2, total: threads.length, error: null }] };
+      case "mailLabels": return { labels: [{ id: "INBOX", name: "Inbox", type: "system", unread: 2, total: threads.length }, { id: "Label_clients", name: "Clients", type: "user", unread: 0 }] };
       case "mailThreads": return { threads: threads.map(row => ({ account: mailbox, threadId: row.threadId, messageId: `${row.threadId}-m1`, from: { ...row.from },
         subject: row.subject, snippet: row.snippet, receivedAt: at, unread: row.unread, starred: false, hasAttachment: false, messageCount: 1,
         labelIds: row.unread ? ["INBOX", "UNREAD"] : ["INBOX"] })), nextPageToken: null, errors: [] };

@@ -11,6 +11,7 @@ export const APPOINTMENT_SECTIONS = {
   time: ["TIME", "ΩΡΑ"],
   topic: ["TOPIC", "ΘΕΜΑ"],
   join: ["HOW TO JOIN", "JOIN", "ΕΙΣΟΔΟΣ"],
+  account: ["ACCOUNT", "ΛΟΓΑΡΙΑΣΜΟΣ"],
   why: ["WHY IT MATTERS", "WHY", "ΓΙΑΤΙ ΑΞΙΖΕΙ"],
   prepare: ["WHAT YOU NEED", "PREPARE", "ΤΙ ΧΡΕΙΑΖΕΣΑΙ"],
   source: ["SOURCE", "ΠΗΓΗ"],
@@ -26,8 +27,8 @@ export type AppointmentSectionKey = keyof typeof APPOINTMENT_SECTIONS;
 
 /** The one-line rule every writer reads (tool descriptions, the refusal). */
 export const APPOINTMENT_CONTENT_RULE = "An UPCOMING appointment's notes need these sections, each on its own line as `HEADING: text` (English or Greek headings): "
-  + "WHAT IT IS (ΤΙ ΕΙΝΑΙ: company and role or the event, and what kind it is, e.g. not a test), HOW TO JOIN (ΕΙΣΟΔΟΣ: the link or exact place and the account "
-  + "to sign in with and how its code arrives, or \"no sign-in\"), WHY IT MATTERS (ΓΙΑΤΙ ΑΞΙΖΕΙ), WHAT YOU NEED (ΤΙ ΧΡΕΙΑΖΕΣΑΙ: what to prepare or bring, "
+  + "WHAT IT IS (ΤΙ ΕΙΝΑΙ: company and role or the event, and what kind it is, e.g. not a test), HOW TO JOIN (ΕΙΣΟΔΟΣ: the link or exact place), "
+  + "ACCOUNT (ΛΟΓΑΡΙΑΣΜΟΣ: the account to sign in with and how its code arrives, or \"no sign-in\"), WHY IT MATTERS (ΓΙΑΤΙ ΑΞΙΖΕΙ), WHAT YOU NEED (ΤΙ ΧΡΕΙΑΖΕΣΑΙ: what to prepare or bring, "
   + "the prep file's artifact id when there is one), SOURCE (ΠΗΓΗ: the mail thread or task); TIME (ΩΡΑ: with the source time zone, e.g. join 5 min early) "
   + "and TOPIC (ΘΕΜΑ) when known. Every UPCOMING one holds a prep file, `PREP FILE: <its Agent File id or workspace path>`; without one, Space writes "
   + "it from these sections at creation and adds the line.";
@@ -39,8 +40,8 @@ const REQUIRED: Array<[AppointmentSectionKey, string]> = [
   ["prepare", "WHAT YOU NEED (what to prepare or bring)"],
   ["source", "SOURCE (the mail thread or task)"]
 ];
-// Read on the folded text: "Λογαριασμός: x@y", "Δεν χρειάζεται λογαριασμός", "σύνδεση με …", "Account: …", "no sign-in", "your personal Gmail", the address.
-const ACCOUNT = /ACCOUNT|SIGN[- ]?IN|LOG[- ]?IN|ΛΟΓΑΡΙΑΣΜ|ΣΥΝΔΕΣ|GMAIL|[\w.+-]+@[\w-]+\.[\w.-]+/;
+// Records from before the ACCOUNT section (23/12) name the account inside HOW TO JOIN, by its address.
+const MAIL_ADDRESS = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s+/g, " ").trim();
 const HEADINGS = new Map<string, AppointmentSectionKey>(Object.entries(APPOINTMENT_SECTIONS).flatMap(([key, names]) => names.map((name) => [name, key as AppointmentSectionKey] as const)));
@@ -62,11 +63,17 @@ export function appointmentSections(notes: string | null | undefined): Appointme
 
 /**
  * The Agent File id on the last PREP FILE (ΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ) line of the notes, also one inside another section ("WHAT YOU NEED: PREP FILE:
- * artifact:x"); the last, since Space adds a new one below one whose file is gone.
+ * artifact:x"); the last, the one Space keeps.
  */
 export function appointmentPrepFile(notes: string | null | undefined): string | null {
+  return appointmentPrepFileIds(notes).at(-1) ?? null;
+}
+
+/** Every Agent File id the notes name as a prep file, in their order. */
+export function appointmentPrepFileIds(notes: string | null | undefined): string[] {
   const plain = (notes ?? "").normalize("NFD").replace(/\p{M}/gu, "");
-  return [...plain.matchAll(/(?:PREP\s+FILE|ΑΡΧΕΙΟ\s+ΠΡΟΕΤΟΙΜΑΣΙΑΣ)[^\n]*?\b(artifact:[A-Za-z0-9_-]+)/giu)].at(-1)?.[1] ?? null;
+  // format: id-prefix
+  return [...plain.matchAll(/(?:PREP\s+FILE|ΑΡΧΕΙΟ\s+ΠΡΟΕΤΟΙΜΑΣΙΑΣ)[^\n]*?\b(artifact:[A-Za-z0-9_-]+)/giu)].map((match) => match[1]!);
 }
 
 /** What an UPCOMING appointment still misses, by the names the refusal gives; none for DONE and CANCELLED ones. */
@@ -75,7 +82,7 @@ export function appointmentContentMissing(item: { status?: string | null; notes?
   const text = new Map<AppointmentSectionKey, string>();
   for (const section of appointmentSections(item.notes)) if (section.key) text.set(section.key, `${text.get(section.key) ?? ""}\n${section.text}`.trim());
   const missing = REQUIRED.filter(([key]) => !text.get(key)).map(([, name]) => name);
-  if (text.get("join") && !ACCOUNT.test(fold(text.get("join")!))) missing.push("the account HOW TO JOIN signs in with (or \"no sign-in\")");
+  if (text.get("join") && !text.get("account") && !MAIL_ADDRESS.test(text.get("join")!)) missing.push("ACCOUNT (the account to sign in with, or \"no sign-in\")");
   return missing;
 }
 

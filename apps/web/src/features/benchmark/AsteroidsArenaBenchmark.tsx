@@ -54,7 +54,9 @@ const MODE_FALLBACK: Record<ArenaMode, { title: string; tests: string; timing: s
   shared_arena: { title: "All-in-One Arena", tests: "Multi-agent adversarial play in one shared arena.", timing: "Lockstep: simultaneous decisions." }
 };
 
-const PREFERRED_DEFAULTS = ["claude/claude-opus-5-5", "claude/claude-sonnet-5-5", "codex/gpt-6.1-sol", "codex/gpt-6-astra"];
+/** The catalog lists each provider's newest or strongest models first. */
+const claudeVsCodex = (models: ReadonlyArray<{ id: string; providerId: string }>) =>
+  ["claude", "codex"].flatMap((provider) => models.filter((model) => model.providerId === provider).slice(0, 2).map((model) => model.id));
 const BASE_CLAUDE_ACCOUNTS = [
   { id: "auto", label: "Auto · most quota left" },
   { id: "main", label: "main" }
@@ -168,8 +170,7 @@ export function AsteroidsArenaBenchmark({ visible = true }: { visible?: boolean 
         });
         setSelected((current) => {
           if (current.length > 0) return current;
-          const ids = new Set(loaded.models.map((model) => model.id));
-          const picks = PREFERRED_DEFAULTS.filter((id) => ids.has(id));
+          const picks = claudeVsCodex(loaded.models);
           for (const model of loaded.models) {
             if (picks.length >= 4) break;
             if (model.id !== BASELINE_ID && !picks.includes(model.id)) picks.push(model.id);
@@ -602,7 +603,7 @@ export function AsteroidsArenaBenchmark({ visible = true }: { visible?: boolean 
         <div className="benchmark-contestants-picker">
           <div className="benchmark-contestants-bar">
             <span>Pilots ({roster.length}/{MAX_PILOTS}):</span>
-            <button type="button" className="benchmark-quick-btn" disabled={running} onClick={() => preset(PREFERRED_DEFAULTS)}>Claude vs Codex</button>
+            <button type="button" className="benchmark-quick-btn" disabled={running} onClick={() => preset(claudeVsCodex(catalog?.models ?? []))}>Claude vs Codex</button>
             <button type="button" className="benchmark-quick-btn" disabled={running} onClick={() => preset((grouped.get("claude") ?? []).map((model) => model.id))}>All Claude</button>
             <button type="button" className="benchmark-quick-btn" disabled={running} onClick={() => setSelected([])}>Clear</button>
           </div>

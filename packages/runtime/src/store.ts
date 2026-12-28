@@ -1,18 +1,20 @@
+import { withHoldCode } from "@space/contracts";
 import { t3CodePaneMetadataSchema, type FreelanceEgressRoute, type T3CodePaneMetadata, type TaskSchedule } from "@space/contracts";
 import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
 import { type PlanExecutionEvent } from "./plan-execution-repository.js";
+import { ROOM_AGENT_PANE_HIDDEN, roomAgentMissionGuardMatches, type RoomAgentMissionUpdateGuard } from "./room-agent-guards.js";
 import { managedPlanProjection } from "./plan-execution-projection.js";
 import { foldTerminalModes } from "./terminal-modes.js";
+import { holdsSecretText } from "./secret-text.js";
 import { InMemoryPlanExecutionRepository, type PlanExecutionRepository } from "./plan-execution-repository.js";
 import type { GoogleAccount, VerifiedGoogleIdentity } from "./google-accounts.js";
-import { roomBrowserPaneRefusal, setupExecutionStateSchema, type SetupExecutionState } from "@space/contracts";
+import { isEngineerTab, type EngineerTabMark, mergeDateTimeSettings, panesTowardCap, roomBrowserPaneRefusal, setupExecutionStateSchema, type SetupExecutionState } from "@space/contracts";
 import { createSetupCompletion, type CompleteSetupExecutionInput } from "./setup-execution.js";
 import { transitionAgentRunLedger, agentRunEvaluationSchema, pickNextAvailablePaneName } from "@space/contracts";
 import { splitCliHostTranscriptContent, isLightCodexPane } from "@space/contracts";
 import type { PaneBatchClaim } from "@space/contracts";
 import type { TaskTitleState } from "@space/contracts";
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { nanoid } from "nanoid";
@@ -36,6 +38,11 @@ import {
   clampOpenPlanProgress,
   planStepsPercentage,
   closeOpenPlanSteps,
+  holdPlanForChecks,
+  planStepClosed,
+  planStepSettled,
+  planChecksProblem,
+  taskRunIsAhead,
   planIsParked,
   cliMaintenanceAuthHandoffSchema,
   cliMaintenanceDiagnosticsSchema,
@@ -96,6 +103,7 @@ import {
   updateTaskItemInputSchema,
   upsertTaskItemInputSchema,
   taskScheduleNextRunAt,
+  taskRunReasonOf,
   taskRunStatusOfReport,
   TASK_RUN_NO_REPORT_MS,
   TASK_RUN_STATUSES,
@@ -453,29 +461,6 @@ export interface RoomAgentTurnRecord {
   roomAgentOutcome?: import("@space/contracts").RoomAgentTurnOutcome;
 }
 
-export type RoomAgentMissionUpdateGuard = {
-  expectedRunId: string;
-  expectedStatus: RoomAgentMissionRecord["status"];
-} | {
-  expectedStatus: RoomAgentMissionRecord["status"];
-  expectedUpdatedAt: string;
-  expectedOwnerId: string | null;
-  expectedExecutionState: Record<string, unknown>;
-  rejectOnConflict: true;
-};
-
-export function roomAgentMissionGuardMatches(
-  current: Pick<RoomAgentMissionRecord, "status" | "updatedAt" | "executionState">,
-  guard: RoomAgentMissionUpdateGuard,
-  currentRunId?: string
-): boolean {
-  if (current.status !== guard.expectedStatus) return false;
-  if ("expectedRunId" in guard) return currentRunId === guard.expectedRunId;
-  return current.updatedAt === guard.expectedUpdatedAt &&
-    (current.executionState.ownerId ?? null) === guard.expectedOwnerId &&
-    isDeepStrictEqual(current.executionState, guard.expectedExecutionState);
-}
-
 export interface CompleteTurnInput {
   workflowId: string;
   traceId: string;
@@ -691,9 +676,13 @@ function scheduledSince(nextRunAt: string | null, previous: TaskSchedule | null 
 
 /** paneId/roomId: the pane a RUNNING run was typed into, when not the task's own (a rerouted run). */
 /** typed: false for a workflow run (its steps are typed, plan clipboard:coWUp-NOwDb6 step 6); else a RUNNING run was typed. */
-export interface TaskScheduleClaim { nextRunAt: string | null; outcome: string; status: Extract<TaskRunStatus, "RUNNING" | "SKIPPED" | "FAILED" | "REMINDER">; at: string; paneId?: string; roomId?: string; typed?: boolean }
+export interface TaskScheduleClaim { nextRunAt: string | null; outcome: string; status: Extract<TaskRunStatus, "RUNNING" | "SKIPPED" | "FAILED" | "REMINDER">; at: string; paneId?: string; roomId?: string; typed?: boolean;
+  /** FAILED because its provider had no room (INFRA_QUOTA, retried), not because of its pane or route. */
+  quota?: boolean;
+  /** A sent run's log: the exact prompt (secrets redacted) and the CLI and model of the pane it went to. */
+  input?: string | null; runtimeId?: string | null; modelId?: string | null }
 /** A pane report as the task run log reads it (pane_reports); its summary and body are a workflow step's output. */
-export interface TaskRunReport { paneId: string; at: string; status: string; summary: string; body?: string | null }
+export interface TaskRunReport { paneId: string; at: string; status: string; summary: string; body?: string | null; source?: string; quota?: boolean | undefined }
 /** Plan clipboard:coWUp-NOwDb6 step 6: a workflow run still RUNNING (stepId: it runs that step only, with `input`) and its steps' runs. */
 export interface ActiveTaskWorkflowRun { id: string; ownerUserId: string; taskId: string; taskTitle: string; at: string; stepId: string | null; input: string | null; steps: TaskStepRun[] }
 export interface NewTaskStepRun { stepId: string; at: string; status: TaskRunStatus; detail: string; typed?: boolean; paneId?: string | null; roomId?: string | null; input?: string | null; output?: string | null }
@@ -737,6 +726,12 @@ export interface PaneCliTaskHistoryRecord {
   revision: CliTaskRevisionRecord;
   session: PaneCliSession;
   paneTitle: string;
+  paneMode: Pane["mode"];
+  paneClosed: boolean;
+  /** Engineer Copilot opened this pane as one of its workers. */
+  engineerWorker: boolean;
+  /** A Nous turn opened this pane (its `nous:` request id in the room's pane commands). */
+  openedByNous: boolean;
   firstUserMessage: string;
   preview: string;
   recencyAt: string;
@@ -986,7 +981,7 @@ export interface SpaceStore {
     input: CreateSetupConnectionCheckRunInput
   ): MaybePromise<SetupConnectionCheckRun>;
   getSetupConnectionCheckRun(runId: string): MaybePromise<SetupConnectionCheckRun | null>;
-  listSetupConnectionCheckRuns(limit?: number): MaybePromise<SetupConnectionCheckRun[]>;
+  listSetupConnectionCheckRuns(): MaybePromise<SetupConnectionCheckRun[]>;
   updateSetupConnectionCheckRun(
     runId: string,
     input: UpdateSetupConnectionCheckRunInput
@@ -1012,6 +1007,8 @@ export interface SpaceStore {
   upsertPublicWaitlistSignup(input: PublicWaitlistSignupInput): MaybePromise<PublicWaitlistSignupOutcome>;
   upsertClipboardItem(input: UpsertClipboardItemInput): MaybePromise<ClipboardItem>;
   getClipboardItem(ownerUserId: string, clipboardItemId: string): MaybePromise<ClipboardItem | null>;
+  /** How far these plans are, in one read without their text and steps; an unknown id is left out. */
+  listPlanProgress(ownerUserId: string, planIds: string[]): MaybePromise<Array<Pick<ClipboardItem, "id" | "progressPercentage" | "isCompleted" | "executionStatus">>>;
   listClipboardItems(ownerUserId: string, query?: ListClipboardItemsQuery): MaybePromise<ClipboardItemListResult>;
   appendSharedChatMessage(input: SendSharedChatMessageInput & { id: string }): MaybePromise<SharedChatMessage>;
   listSharedChatMessages(
@@ -1053,11 +1050,13 @@ export interface SpaceStore {
   /** Every scheduled task due by `nowIso`, oldest first (`limit`: at most that many). */
   dueTaskSchedules(nowIso: string, limit?: number): MaybePromise<Array<TaskItem & { ownerUserId: string }>>;
   claimTaskSchedule(taskItemId: string, expectedNextRunAt: string, update: TaskScheduleClaim): MaybePromise<boolean>;
+  /** Makes tasks whose newest run failed INFRA_QUOTA due again as that run's retry (Postgres only; the memory store keeps no retries). */
+  retryQuotaTaskRuns?(nowIso: string): MaybePromise<number>;
   /** The owner's task runs since `since` (their history period), newest first, paged by id. */
   listTaskRuns(ownerUserId: string, query: ListTaskRunsQuery & { since?: string }): MaybePromise<TaskRunListResponse>;
   /** A pane report decides (or refreshes) the newest run typed into that pane before it; false when no open run took it. */
   noteTaskRunReport(ownerUserId: string, report: TaskRunReport): MaybePromise<boolean>;
-  /** Typed runs undecided for TASK_RUN_NO_REPORT_MS end SUCCEEDED when their pane's last word was its turn end, else NO_REPORT. */
+  /** Typed runs undecided for TASK_RUN_NO_REPORT_MS end SUCCEEDED when their pane's last word was its turn end or a progress report, else NO_REPORT. */
   settleTaskRuns(nowIso: string): MaybePromise<number>;
   /** Task runs and webhook delivery ids are a class-B log: each owner's rows older than their history period (history.periodDays) go. */
   pruneTaskRuns(nowIso: string): MaybePromise<number>;
@@ -1154,7 +1153,7 @@ export interface SpaceStore {
   deleteAgentToolAssignment(toolId: string): MaybePromise<AgentToolAssignment | null>;
   createAdminOperationRun(input: CreateAdminOperationRunInput): MaybePromise<AdminOperationRun>;
   getAdminOperationRun(runId: string): MaybePromise<AdminOperationRun | null>;
-  listAdminOperationRuns(limit?: number): MaybePromise<AdminOperationRun[]>;
+  listAdminOperationRuns(): MaybePromise<AdminOperationRun[]>;
   updateAdminOperationRun(runId: string, input: UpdateAdminOperationRunInput): MaybePromise<AdminOperationRun>;
   appendCliMaintenanceEvent(input: CreateCliMaintenanceEventInput): MaybePromise<CliMaintenanceEvent>;
   listCliMaintenanceEvents(
@@ -1198,19 +1197,19 @@ export interface SpaceStore {
   updateSecurityCopilotMetadata(paneId: string, metadata: SecurityCopilotPaneMetadata): MaybePromise<Pane>;
   updateMonitoringCopilotMetadata(paneId: string, metadata: MonitoringCopilotPaneMetadata): MaybePromise<Pane>;
   updateEngineerCopilotMetadata(paneId: string, metadata: EngineerCopilotPaneMetadata): MaybePromise<Pane>;
-  listPanes(roomId: string, includeClosed?: boolean): MaybePromise<Pane[]>;
-  createPane(input: CreatePaneInput, traceId?: string): MaybePromise<Pane>;
+  /** withTabs: also the Engineer Copilot's CLI tabs (isEngineerTab), which every ordinary list leaves out. */
+  listPanes(roomId: string, includeClosed?: boolean, withTabs?: boolean): MaybePromise<Pane[]>;
+  createPane(input: CreatePaneInput & EngineerTabMark, traceId?: string): MaybePromise<Pane>;
   createPanes(inputs: CreatePaneInput[], traceId?: string, claim?: PaneBatchClaim): MaybePromise<Pane[]>;
   getPaneBatchResult(roomId: string, claim: PaneBatchClaim): MaybePromise<Pane[] | null>;
   updatePane(paneId: string, input: UpdatePaneInput, traceId?: string): MaybePromise<Pane>;
   applyTaskTitle(state: TaskTitleState): MaybePromise<Pane | null>;
   movePane(paneId: string, input: MovePaneInput, traceId?: string): MaybePromise<MovePaneResult>;
   getOrCreateRoomAgentPane(roomId: string, traceId?: string): MaybePromise<Pane>;
+  getRoomAgentPaneId(roomId: string): MaybePromise<string | null>;
   getRoomAgentTranscriptClearedAt(roomId: string): MaybePromise<string | null>;
   clearRoomAgentTranscript(roomId: string, clearedAt: string, traceId?: string): MaybePromise<string>;
   getRoomAgentRequest(roomId: string, clientRequestId: string): MaybePromise<RoomAgentRequestRecord | null>;
-  /** Marks Room Agent chat answers left RUNNING by a stopped API process as INTERRUPTED, adding the note. */
-  interruptRoomAgentChatTurns(note: string): MaybePromise<number>;
   createRoomAgentRequest(input: CreateRoomAgentRequestInput, traceId?: string): MaybePromise<RoomAgentRequestRecord>;
   enqueueRoomAgentMission(input: EnqueueRoomAgentMissionInput, traceId?: string): MaybePromise<RoomAgentEnqueueRecord>;
   getRoomAgentTurn(missionId: string, runId?: string): MaybePromise<RoomAgentTurnRecord | null>;
@@ -1427,7 +1426,7 @@ export interface SpaceStore {
   findLatestAuditEvent?(input: { action: string; targetType: string; targetId: string }): MaybePromise<AuditEvent | null>;
   /** Audit events of these actions since a time, newest first (Nous reads the operator's pane moves, R10-2). Optional like the above. */
   /** No limit: every matching event of the window. */
-  listAuditEventsSince?(input: { actions: string[]; since: string; limit?: number }): MaybePromise<AuditEvent[]>;
+  listAuditEventsSince?(input: { actions: string[]; since: string; limit?: number; targetId?: string }): MaybePromise<AuditEvent[]>;
   /**
    * Durable records that carry one Space trace id (the API request id):
    * events (for example TURN_QUEUED/TURN_FAILED with payload.reasonCode),
@@ -1490,13 +1489,13 @@ export interface SpaceStore {
     findingId: string,
     input: UpdateMemoryConsolidationFindingInput
   ): MaybePromise<MemoryConsolidationFinding>;
-  listMemoryConsolidationFindings(runId: string, limit?: number): MaybePromise<MemoryConsolidationFinding[]>;
+  listMemoryConsolidationFindings(runId: string): MaybePromise<MemoryConsolidationFinding[]>;
   createMemoryConsolidationOperation(input: CreateMemoryConsolidationOperationInput): MaybePromise<MemoryConsolidationOperation>;
   updateMemoryConsolidationOperation(
     operationId: string,
     input: UpdateMemoryConsolidationOperationInput
   ): MaybePromise<MemoryConsolidationOperation>;
-  listMemoryConsolidationOperations(runId: string, limit?: number): MaybePromise<MemoryConsolidationOperation[]>;
+  listMemoryConsolidationOperations(runId: string): MaybePromise<MemoryConsolidationOperation[]>;
   claimMemoryCommand(input: ClaimMemoryCommandInput): MaybePromise<MemoryCommandClaim>;
   createMemoryChangeSet(
     input: CreateMemoryChangeSetInput,
@@ -1557,6 +1556,10 @@ export class SpaceNotFoundError extends Error {
     this.name = "SpaceNotFoundError";
   }
 }
+/** A clipboard id the owner has no item for: coded so Nous names the real ids without reading the text. */
+export function noClipboardItem(clipboardItemId: string): never {
+  throw withHoldCode(new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`), "NO_CLIPBOARD_ITEM", { itemId: clipboardItemId });
+}
 
 const browserHandoffTransitions: Record<BrowserHandoffStatus, readonly BrowserHandoffStatus[]> = {
   REQUESTED: ["REQUESTED", "ACCEPTED", "EXPIRED", "CANCELLED"],
@@ -1598,22 +1601,28 @@ export const hashPrompt = (prompt: string) => createHash("sha256").update(prompt
 // Provider secrets that identify themselves by shape (security addendum step 1, 2026-10-19: a live Stripe key sat in a
 // monthly memory file and recall returned it). OpenAI-style `sk-` keys are already caught by the transcript redaction.
 const memorySecretPatterns: Array<[RegExp, string]> = [
+  // format: secret-redaction
   [/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g, "[REDACTED Stripe key]"],
   [/\bwhsec_[A-Za-z0-9+/=]{10,}/g, "[REDACTED webhook secret]"],
   [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[REDACTED AWS key]"],
+  // format: secret-redaction
   [/\b(aws_?secret_?access_?key\s*[:=]\s*["']?)[A-Za-z0-9/+=]{40}\b/gi, "$1[REDACTED]"]
 ];
 
 export function redactMemoryText(value: string): string {
   return memorySecretPatterns.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), redactPersistedTranscriptContent(value))
+    // format: secret-redaction
     .replace(/\b((?:creds|credentials)\s*:\s*[^\s]+@[^\s]+\s*\/\s*)[^\s·;,]+/gi, "$1[REDACTED]")
+    // format: secret-redaction
     .replace(/\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]")
     .replace(/\b(space_session(?:_dev)?=)[^;\s]+/gi, "$1[REDACTED]");
 }
 
 const cliMaintenanceSensitiveKeyPattern =
+  // format: secret-redaction
   /(?:authorization|cookie|credential|password|refresh[_-]?token|access[_-]?token|session|secret|api[_-]?key)/i;
 const cliMaintenanceSensitiveValuePatterns = [
+  // format: secret-redaction
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi,
   /\bsk-[A-Za-z0-9_-]{8,}\b/g,
   /\bspace_session(?:_dev)?=[^;\s]+/gi
@@ -2042,6 +2051,8 @@ export interface StaticCatalogOptions {
   codexPluginSkillRoots?: readonly string[];
   /** A Nous Cloud box (managedBox in apps/api): no OpenCode, its owner skips first setup and starts on Claude Code (operator 29/11). */
   managedBox?: boolean;
+  /** The desktop app: its local sign-in needs no owner claim, so first setup counts as done (PostgreSQL store only). */
+  localOwner?: boolean;
 }
 
 /** The CLI a Nous Cloud box never shows: its answers run on Claude, then Antigravity, never OpenCode (operator 29/11, nous_msg:7600fd2e). */
@@ -2764,7 +2775,7 @@ export class InMemorySpaceStore implements SpaceStore {
   private clipboardSequence = 0;
   private taskItems = new Map<string, InMemoryTaskItemRecord>();
   private taskRuns: Array<Omit<TaskRun, "roomName" | "paneName" | "steps"> & { ownerUserId: string }> = [];
-  /** Runs whose last report was their pane's turn end (settleTaskRuns: SUCCEEDED, not NO_REPORT). */
+  /** Runs whose last report was their pane's turn end or a progress report (settleTaskRuns: SUCCEEDED, not NO_REPORT). */
   private turnEndedRuns = new Set<string>();
   private taskSequence = 0;
   private userLinks = new Map<string, InMemoryUserLinkRecord>();
@@ -2884,7 +2895,7 @@ export class InMemorySpaceStore implements SpaceStore {
       codexCliModeDefaults: this.codexCliModeDefaults,
       cliRuntimeSettings: this.listCliRuntimeSettings(),
       agentToolAssignments: this.listAgentToolAssignments(),
-      adminOperationRuns: this.listAdminOperationRuns(500),
+      adminOperationRuns: this.listAdminOperationRuns(),
       cliMaintenanceEvents: [...this.cliMaintenanceEvents.values()]
         .sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id)),
       cliMaintenanceAuthHandoffs: [...this.cliMaintenanceAuthHandoffs.values()]
@@ -3009,10 +3020,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const updated: UserSettings = userSettingsSchema.parse({
       ...current,
       ...input,
-      dateTime: {
-        ...current.dateTime,
-        ...(input.dateTime ?? {})
-      },
+      dateTime: mergeDateTimeSettings(current.dateTime, input.dateTime),
       voice: {
         ...current.voice,
         ...(input.voice ?? {})
@@ -3282,11 +3290,9 @@ export class InMemorySpaceStore implements SpaceStore {
     return this.setupConnectionCheckRuns.get(idSchema.parse(runId)) ?? null;
   }
 
-  listSetupConnectionCheckRuns(limit = 50): SetupConnectionCheckRun[] {
-    const boundedLimit = z.number().int().min(1).max(500).parse(Math.trunc(limit));
+  listSetupConnectionCheckRuns(): SetupConnectionCheckRun[] {
     return [...this.setupConnectionCheckRuns.values()]
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
-      .slice(0, boundedLimit);
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
   }
 
   updateSetupConnectionCheckRun(
@@ -3516,7 +3522,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const keepsSource = existing !== undefined && isPrunableClip(parsed.source) && !isPrunableClip(existing.item.source);
     if (parsed.dependsOn?.length) {
       const checked = checkPlanDependencies(existing?.item.id ?? null, parsed.dependsOn, this.planDependencies(parsed.ownerUserId));
-      if (checked.problem) throw new SpaceConflictError(checked.problem);
+      if (checked.problem) throw withHoldCode(new SpaceConflictError(checked.problem), "PLAN_DEPENDENCY");
       parsed.dependsOn = checked.dependsOn;
     }
     const item = clipboardItemSchema.parse({
@@ -3551,13 +3557,18 @@ export class InMemorySpaceStore implements SpaceStore {
       item
     });
 
-    // Only COPY/PASTE history is capped (newest 100); plans and notes go only by an explicit delete.
+    // Only COPY/PASTE history goes, past the newest 100 and the longest history period (a clip with a credential: past the newest 100); plans and notes go only by an explicit delete.
     const stale = [...this.clipboardItems.values()]
       .filter((record) => record.ownerUserId === parsed.ownerUserId && isPrunableClip(record.item.source))
       .sort((left, right) => right.sequence - left.sequence)
-      .slice(100);
+      .slice(100)
+      .filter((record) => record.item.lastUsedAt < historySince(null) || holdsSecretText(record.item.text));
     for (const record of stale) this.clipboardItems.delete(record.item.id);
     return item;
+  }
+
+  listPlanProgress(ownerUserId: string, planIds: string[]) {
+    return planIds.flatMap((id) => this.getClipboardItem(ownerUserId, id) ?? []);
   }
 
   getClipboardItem(ownerUserId: string, clipboardItemId: string): ClipboardItem | null {
@@ -3582,9 +3593,9 @@ export class InMemorySpaceStore implements SpaceStore {
       .filter((record) => parsed.includeCompleted !== false || !record.item.isCompleted)
       .filter((record) => !parsed.paneId || record.item.paneId === parsed.paneId)
       .filter((record) => !parsed.parked || planIsParked(record.item))
-      // Same rule as the Postgres store: a step neither COMPLETED nor FAILED is work left (a133959c61).
+      // Same rule as the Postgres store: an open step is work left (a133959c61).
       .filter((record) => !parsed.unfinished || !record.item.isCompleted || record.item.progressPercentage < 100 || planIsParked(record.item)
-        || (record.item.steps ?? []).some((step) => step.status !== "COMPLETED" && step.status !== "FAILED"))
+        || (record.item.steps ?? []).some((step) => !planStepClosed(step)))
       .filter((record) => !search || record.item.text.toLocaleLowerCase().includes(search))
       .sort((left, right) => right.sequence - left.sequence);
     const offset = (parsed.page - 1) * parsed.pageSize;
@@ -3746,6 +3757,14 @@ export class InMemorySpaceStore implements SpaceStore {
     return structuredClone(this.clipboardItems.get(execution.planId)!.item);
   }
 
+  /** The plan's own tasks that still run on a date ahead, soonest first, as in the Postgres store. */
+  private planChecks(ownerUserId: string, planId: string) {
+    return [...this.taskItems.values()].flatMap(({ ownerUserId: owner, item }) =>
+      owner === ownerUserId && item.planId === planId && item.status !== "DONE" && item.status !== "ARCHIVED" && taskRunIsAhead(item)
+        ? [{ id: item.id, title: item.title, nextRunAt: item.schedule?.nextRunAt ?? null }] : [])
+      .sort((left, right) => (left.nextRunAt ?? "~").localeCompare(right.nextRunAt ?? "~"));
+  }
+
   setClipboardItemCompleted(
     ownerUserId: string,
     clipboardItemId: string,
@@ -3754,8 +3773,10 @@ export class InMemorySpaceStore implements SpaceStore {
     if (this.planExecutions.hasManagedPlan(ownerUserId, clipboardItemId)) throw new SpaceConflictError("Managed plan progress is controlled by its execution.");
     const record = this.clipboardItems.get(clipboardItemId);
     if (!record || record.ownerUserId !== ownerUserId) {
-      throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
+      noClipboardItem(clipboardItemId);
     }
+    const checks = completed ? this.planChecks(ownerUserId, clipboardItemId) : [];
+    if (checks.length) throw new SpaceConflictError(planChecksProblem(checks));
     record.item = { ...record.item, isCompleted: completed, ...(completed && record.item.steps && !planIsParked(record.item) ? { steps: closeOpenPlanSteps(record.item.steps) } : {}) };
     return record.item;
   }
@@ -3785,12 +3806,12 @@ export class InMemorySpaceStore implements SpaceStore {
     if (!mapOnly && this.planExecutions.hasManagedPlan(ownerUserId, clipboardItemId)) throw new SpaceConflictError("Managed plan progress is controlled by its execution.");
     const record = this.clipboardItems.get(clipboardItemId);
     if (!record || record.ownerUserId !== ownerUserId) {
-      throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
+      noClipboardItem(clipboardItemId);
     }
     let dependsOn = record.item.dependsOn;
     if (input.dependsOn) {
       const checked = checkPlanDependencies(clipboardItemId, input.dependsOn, this.planDependencies(ownerUserId));
-      if (checked.problem) throw new SpaceConflictError(checked.problem);
+      if (checked.problem) throw withHoldCode(new SpaceConflictError(checked.problem), "PLAN_DEPENDENCY");
       dependsOn = checked.dependsOn;
     }
     const map = { dependsOn, dueAt: input.dueAt !== undefined ? input.dueAt : record.item.dueAt, waitsOn: input.waitsOn !== undefined ? input.waitsOn : record.item.waitsOn,
@@ -3824,19 +3845,30 @@ export class InMemorySpaceStore implements SpaceStore {
         };
       } else {
         // An unknown reference used to append a junk "Step N" (plan clipboard:8KybGR6f9Ms5, 10/12): new steps go only through a full steps list (addSteps).
-        throw new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
+        const error = new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
+        throw steps.length ? error : withHoldCode(error, "PLAN_HAS_NO_STEPS");
       }
     }
     // Report audit 8/12: a plan with steps reports their percentage; only an explicit 100 (closing the plan) overrides them.
     const calculatedPercentage = steps.length > 0 && input.progressPercentage !== 100 ? planStepsPercentage(steps) : input.progressPercentage;
-    const finalPercentage = Math.max(0, Math.min(100, calculatedPercentage ?? record.item.progressPercentage ?? 0));
+    let finalPercentage = Math.max(0, Math.min(100, calculatedPercentage ?? record.item.progressPercentage ?? 0));
     let executionStatus = input.executionStatus ?? record.item.executionStatus ?? "PLANNED";
-    if (finalPercentage === 100 || (steps.length > 0 && steps.every((s) => s.status === "COMPLETED"))) {
+    if (finalPercentage === 100 || (steps.length > 0 && steps.every(planStepSettled))) {
       executionStatus = "COMPLETED";
     } else if (finalPercentage > 0 && executionStatus === "PLANNED") {
       executionStatus = "IN_PROGRESS";
     }
-    const isCompleted = executionStatus === "COMPLETED" || finalPercentage === 100;
+    let isCompleted = executionStatus === "COMPLETED" || finalPercentage === 100;
+    // Checked when the plan closes, and when a closed one is written to again.
+    const checks = isCompleted || record.item.isCompleted ? this.planChecks(ownerUserId, clipboardItemId) : [];
+    if (checks.length) {
+      const held = holdPlanForChecks(steps, checks);
+      steps = held.steps;
+      map.waitsOn = held.waitsOn;
+      executionStatus = "IN_PROGRESS";
+      finalPercentage = 99;
+      isCompleted = false;
+    }
     // A step reopened on a plan already closed stays open; only closing the plan (now, or explicitly) closes its steps.
     if (isCompleted && (!record.item.isCompleted || input.executionStatus === "COMPLETED" || input.progressPercentage === 100) && !planIsParked(map)) steps = closeOpenPlanSteps(steps);
     const persistedPercentage = clampOpenPlanProgress(steps.length > 0 && finalPercentage < 100 ? planStepsPercentage(steps) : finalPercentage, steps);
@@ -3876,7 +3908,7 @@ export class InMemorySpaceStore implements SpaceStore {
   deleteClipboardItem(ownerUserId: string, clipboardItemId: string): ClipboardItem {
     const record = this.clipboardItems.get(clipboardItemId);
     if (!record || record.ownerUserId !== ownerUserId) {
-      throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
+      noClipboardItem(clipboardItemId);
     }
     this.clipboardItems.delete(clipboardItemId);
     return record.item;
@@ -3922,7 +3954,9 @@ export class InMemorySpaceStore implements SpaceStore {
       trigger: parsed.trigger ?? existing?.item.trigger ?? "SCHEDULE",
       approval: parsed.approval ?? existing?.item.approval ?? "NONE",
       triggerPayload: existing?.item.triggerPayload ?? null,
-      workflow: existing?.item.workflow ?? null
+      workflow: existing?.item.workflow ?? null,
+      runtimeId: parsed.runtimeId ?? existing?.item.runtimeId ?? null,
+      planId: parsed.planId !== undefined ? parsed.planId : existing?.item.planId ?? null
     });
     this.taskSequence += 1;
     this.taskItems.set(item.id, {
@@ -3933,11 +3967,12 @@ export class InMemorySpaceStore implements SpaceStore {
       item
     });
 
-    // Only finished, unscheduled tasks are capped (newest 100); open and scheduled tasks go only by an explicit delete.
+    // Only finished, unscheduled tasks go, past the newest 100 and the longest history period; open and scheduled tasks go only by an explicit delete.
     const stale = [...this.taskItems.values()]
       .filter((record) => record.ownerUserId === parsed.ownerUserId && (record.item.status === "DONE" || record.item.status === "ARCHIVED") && !record.item.schedule)
       .sort((left, right) => right.sequence - left.sequence)
-      .slice(100);
+      .slice(100)
+      .filter((record) => record.item.lastUsedAt < historySince(null));
     for (const record of stale) this.taskItems.delete(record.item.id);
     return item;
   }
@@ -3980,7 +4015,7 @@ export class InMemorySpaceStore implements SpaceStore {
     // Tasks are keyed by their objective (upsertTaskItem), as in the Postgres store.
     const contentHash = parsed.objective === undefined ? record.contentHash : createHash("sha256").update(parsed.objective).digest("hex");
     if ([...this.taskItems.values()].some((other) => other !== record && other.ownerUserId === ownerUserId && other.contentHash === contentHash)) {
-      throw new SpaceConflictError("Another task already has this exact objective.");
+      throw withHoldCode(new SpaceConflictError("Another task already has this exact objective."), "OBJECTIVE_TAKEN");
     }
     record.contentHash = contentHash;
     const pending = record.item.schedule;
@@ -3995,6 +4030,8 @@ export class InMemorySpaceStore implements SpaceStore {
       ...(parsed.status !== undefined ? { status: parsed.status } : {}),
       ...(parsed.trigger !== undefined ? { trigger: parsed.trigger } : {}),
       ...(parsed.approval !== undefined ? { approval: parsed.approval } : {}),
+      ...(parsed.runtimeId !== undefined ? { runtimeId: parsed.runtimeId } : {}),
+      ...(parsed.planId !== undefined ? { planId: parsed.planId } : {}),
       characterCount: parsed.objective !== undefined ? Array.from(parsed.objective).length : record.item.characterCount,
       lastUsedAt: nowIso(),
       schedule: schedule ? { ...schedule, nextRunAt, lastRunAt: pending?.lastRunAt ?? null, lastOutcome: pending?.lastOutcome ?? null,
@@ -4027,20 +4064,24 @@ export class InMemorySpaceStore implements SpaceStore {
     record.item = taskItemSchema.parse({ ...record.item, schedule: { ...schedule, nextRunAt: update.nextRunAt,
       lastOutcome: update.outcome.slice(0, 500), lastRunAt: update.status === "RUNNING" ? update.at : schedule.lastRunAt } });
     this.pushTaskRun({ ownerUserId: record.ownerUserId, taskId: record.item.id, taskTitle: record.item.title, roomId: update.roomId ?? record.item.roomId,
-      paneId: update.paneId ?? record.item.paneId, dueAt: expectedNextRunAt, at: update.at, status: update.status, typed, detail: update.outcome.slice(0, 500) });
+      paneId: update.paneId ?? record.item.paneId, dueAt: expectedNextRunAt, at: update.at, status: update.status, typed, detail: update.outcome.slice(0, 500),
+      reason: taskRunReasonOf(update.status, update), input: update.input ?? null, runtimeId: update.runtimeId ?? null, modelId: update.modelId ?? null });
     return true;
   }
 
   private pushTaskRun(run: Pick<TaskRun, "taskId" | "taskTitle" | "roomId" | "paneId" | "dueAt" | "at" | "status" | "typed" | "detail"> & Partial<TaskStepRun> & { ownerUserId: string }): string {
     const id = String((Number(this.taskRuns.at(-1)?.id ?? 0)) + 1);
-    this.taskRuns.push({ reportAt: null, report: null, decisionId: null, stepId: null, parentRunId: null, input: null, output: null, ...run, id });
+    // shortcut: the in-memory store keeps no events or ended time (the database's trigger writes them); add them here if a test needs them.
+    this.taskRuns.push({ reportAt: null, report: null, decisionId: null, stepId: null, parentRunId: null, input: null, output: null, reason: null, runtimeId: null,
+      modelId: null, endedAt: null, events: [], ...run, id });
     return id;
   }
 
   listTaskRuns(ownerUserId: string, query: ListTaskRunsQuery & { since?: string }): TaskRunListResponse {
     const mine = this.taskRuns.filter((run) => run.ownerUserId === ownerUserId && !run.parentRunId && (!query.since || run.at >= query.since)).reverse();
     const ofTask = mine.filter((run) => !query.taskId || run.taskId === query.taskId);
-    const page = ofTask.filter((run) => (!query.before || Number(run.id) < Number(query.before)) && (!query.status || run.status === query.status));
+    const page = ofTask.filter((run) => (!query.before || Number(run.id) < Number(query.before)) && (!query.status || run.status === query.status)
+      && (!query.reason || run.reason === query.reason));
     const counts = Object.fromEntries(TASK_RUN_STATUSES.map((status) => [status, ofTask.filter((run) => run.status === status).length])) as TaskRunListResponse["counts"];
     const tasks = new Map<string, { taskId: string; title: string; runs: number }>();
     for (const run of mine) {
@@ -4054,7 +4095,9 @@ export class InMemorySpaceStore implements SpaceStore {
       return { ...run, roomId: room?.id ?? run.roomId, roomName: room?.name ?? null, paneName: pane ? pane.paneName ?? pane.title : null };
     };
     const runs = page.slice(0, query.limit).map((stored) => ({ ...named(stored), steps: this.taskRuns.filter((step) => step.parentRunId === stored.id).map(named) }));
-    return { runs, hasMore: page.length > query.limit, counts, tasks: [...tasks.values()] };
+    const reasonCounts: TaskRunListResponse["reasonCounts"] = {};
+    for (const run of ofTask) if (run.reason) reasonCounts[run.reason] = (reasonCounts[run.reason] ?? 0) + 1;
+    return { runs, hasMore: page.length > query.limit, counts, reasonCounts, tasks: [...tasks.values()] };
   }
 
   noteTaskRunReport(ownerUserId: string, report: TaskRunReport): boolean {
@@ -4063,8 +4106,8 @@ export class InMemorySpaceStore implements SpaceStore {
     if (!run || !(decided ? ["RUNNING", "WAITING", "NO_REPORT"].includes(run.status) : run.status === "RUNNING")) return false;
     const prepared = decided === "WAITING" && run.status === "RUNNING" && run.decisionId === null && this.taskItems.get(run.taskId)?.item.approval === "BEFORE_ACTION";
     Object.assign(run, { status: prepared ? "AWAITING_APPROVAL" : decided ?? run.status, reportAt: report.at, report: report.summary.slice(0, 500),
-      output: [report.summary, report.body].filter(Boolean).join("\n\n") });
-    if (report.status === "TURN_END") this.turnEndedRuns.add(run.id); else this.turnEndedRuns.delete(run.id);
+      output: [report.summary, report.body].filter(Boolean).join("\n\n"), reason: decided ? taskRunReasonOf(decided, report) : run.reason });
+    if (report.status === "TURN_END" || report.status === "PROGRESS") this.turnEndedRuns.add(run.id); else this.turnEndedRuns.delete(run.id);
     return true;
   }
 
@@ -4169,7 +4212,7 @@ export class InMemorySpaceStore implements SpaceStore {
   settleTaskRuns(nowIso: string): number {
     const before = Date.parse(nowIso) - TASK_RUN_NO_REPORT_MS;
     const stale = this.taskRuns.filter((run) => run.status === "RUNNING" && run.typed && Date.parse(run.reportAt ?? run.at) < before);
-    for (const run of stale) run.status = this.turnEndedRuns.has(run.id) ? "SUCCEEDED" : "NO_REPORT";
+    for (const run of stale) Object.assign(run, this.turnEndedRuns.has(run.id) ? { status: "SUCCEEDED", reason: null } : { status: "NO_REPORT", reason: "NO_REPORT_TIMEOUT" });
     return stale.length;
   }
 
@@ -4317,7 +4360,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const paneCounts = new Map<string, number>();
     const paneModes = new Map<string, Set<Pane["mode"]>>();
     for (const pane of this.panes.values()) {
-      if (pane.isClosed) continue;
+      if (pane.isClosed || isEngineerTab(pane)) continue;
       paneCounts.set(pane.roomId, (paneCounts.get(pane.roomId) ?? 0) + 1);
       paneModes.set(pane.roomId, (paneModes.get(pane.roomId) ?? new Set()).add(pane.mode));
     }
@@ -4327,7 +4370,7 @@ export class InMemorySpaceStore implements SpaceStore {
       if (session.status !== "RUNNING") continue;
       if (allowedRuntimeIds && !allowedRuntimeIds.has(session.runtimeId)) continue;
       const sessionPane = this.panes.get(session.paneId);
-      if (!sessionPane || sessionPane.isClosed || sessionPane.mode !== "TERMINAL") continue;
+      if (!sessionPane || sessionPane.isClosed || sessionPane.mode !== "TERMINAL" || isEngineerTab(sessionPane)) continue;
       runningCounts.set(session.roomId, (runningCounts.get(session.roomId) ?? 0) + 1);
       const roomRuntimeIds = runningRuntimeIds.get(session.roomId) ?? new Set<string>();
       roomRuntimeIds.add(session.runtimeId);
@@ -4467,11 +4510,9 @@ export class InMemorySpaceStore implements SpaceStore {
     return this.adminOperationRuns.get(idSchema.parse(runId)) ?? null;
   }
 
-  listAdminOperationRuns(limit = 50): AdminOperationRun[] {
-    const boundedLimit = Math.max(1, Math.min(Math.trunc(limit), 500));
+  listAdminOperationRuns(): AdminOperationRun[] {
     return [...this.adminOperationRuns.values()]
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
-      .slice(0, boundedLimit);
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
   }
 
   updateAdminOperationRun(runId: string, input: UpdateAdminOperationRunInput): AdminOperationRun {
@@ -4609,6 +4650,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const provider = sourceControlProviderSchema.parse(input.provider);
     const secretRef = input.secretRef === null
       ? null
+      // format: id-prefix
       : z.string().regex(/^source_control_(?:gitea|github)_[A-Za-z0-9_-]{8,96}$/).parse(input.secretRef);
     const connection = {
       ...sourceControlConnectionSchema.parse({
@@ -4921,11 +4963,11 @@ export class InMemorySpaceStore implements SpaceStore {
     return room;
   }
 
-  listPanes(roomId: string, includeClosed = false): Pane[] {
+  listPanes(roomId: string, includeClosed = false, withTabs = false): Pane[] {
     this.getRoom(roomId);
     return [...this.panes.values()]
       .filter((pane) => pane.roomId === roomId)
-      .filter((pane) => includeClosed || !pane.isClosed)
+      .filter((pane) => (includeClosed || !pane.isClosed) && (withTabs || !isEngineerTab(pane)))
       .sort((a, b) => a.order - b.order);
   }
 
@@ -4938,20 +4980,21 @@ export class InMemorySpaceStore implements SpaceStore {
   }
 
   /** The room's cap lowered by its owner's Settings → Workspace → Rooms (panes and Browser panes per room), as the Postgres store reads it. */
-  private assertRoomTakes(room: Room, open: Pane[], adding: Array<{ mode?: string }>): void {
+  private assertRoomTakes(room: Room, open: Pane[], adding: Parameters<typeof panesTowardCap>[0]): void {
     const settings = room.ownerUserId ? this.getUserSettings(room.ownerUserId) : null;
     const cap = Math.min(room.paneCap, settings?.panesPerRoom ?? room.paneCap);
-    if (open.length + adding.length > cap) throw new SpaceConflictError(`Room ${room.id} is capped at ${cap} active panes.`);
-    const browsers = (panes: Array<{ mode?: string }>) => panes.filter((pane) => pane.mode === "BROWSER").length;
+    const counted = panesTowardCap(adding);
+    if (counted && panesTowardCap(open) + counted > cap) throw withHoldCode(new SpaceConflictError(`Room ${room.id} is capped at ${cap} active panes.`), "ROOM_FULL", { paneCap: cap });
+    const browsers = (panes: readonly { mode?: string }[]) => panes.filter((pane) => pane.mode === "BROWSER").length;
     const refusal = settings && roomBrowserPaneRefusal(room.id, browsers(open), browsers(adding), settings.browserPanesPerRoom);
-    if (refusal) throw new SpaceConflictError(refusal);
+    if (refusal) throw withHoldCode(new SpaceConflictError(refusal), "BROWSER_PANES_FULL");
   }
 
   private nextOpenPaneOrder(roomId: string): number {
     return this.listPanes(roomId, false).reduce((maxOrder, pane) => Math.max(maxOrder, pane.order), -1) + 1;
   }
 
-  createPane(input: CreatePaneInput, traceId = makeSpaceId("trace")): Pane {
+  createPane(input: CreatePaneInput & EngineerTabMark, traceId = makeSpaceId("trace")): Pane {
     const room = this.getRoom(input.roomId);
     const existing = this.listPanes(input.roomId, false);
     this.assertRoomTakes(room, existing, [input]);
@@ -4972,7 +5015,7 @@ export class InMemorySpaceStore implements SpaceStore {
       status: "IDLE",
       providerId: input.providerId ?? null,
       modelId: input.modelId ?? null,
-      terminalRuntimeId: input.terminalRuntimeId ?? null,
+      terminalRuntimeId: input.terminalRuntimeId ?? (input.mode === "TERMINAL" ? "cli:codex" : null),
       reasoningEffort: "medium",
       cwd: input.cwd ?? null,
       vncTarget: input.vncTarget ?? null,
@@ -4982,7 +5025,9 @@ export class InMemorySpaceStore implements SpaceStore {
       isMinimized: false,
       isClosed: false,
       split: { parentId: null, direction: null, size: null },
-      categoryColor: input.categoryColor ?? null,
+      // Operator 19/12: every pane has its opener's color; one nobody colored was opened by a Task or an agent.
+      categoryColor: input.categoryColor ?? "purple",
+      ...(input.engineerCopilotMetadata ? { engineerCopilotMetadata: structuredClone(input.engineerCopilotMetadata) } : {}),
       createdAt: timestamp,
       updatedAt: timestamp
     };
@@ -5041,7 +5086,7 @@ export class InMemorySpaceStore implements SpaceStore {
         status: "IDLE",
         providerId: input.providerId ?? null,
         modelId: input.modelId ?? null,
-        terminalRuntimeId: input.terminalRuntimeId ?? null,
+        terminalRuntimeId: input.terminalRuntimeId ?? (input.mode === "TERMINAL" ? "cli:codex" : null),
         reasoningEffort: "medium",
         cwd: input.cwd ?? null,
         vncTarget: input.vncTarget ?? null,
@@ -5051,7 +5096,7 @@ export class InMemorySpaceStore implements SpaceStore {
         isMinimized: false,
         isClosed: false,
         split: input.split ?? { parentId: null, direction: null, size: null },
-        categoryColor: input.categoryColor ?? null,
+        categoryColor: input.categoryColor ?? "purple",
         createdAt: timestamp,
         updatedAt: timestamp
       };
@@ -5074,6 +5119,7 @@ export class InMemorySpaceStore implements SpaceStore {
     return panes;
   }
 
+  getRoomAgentPaneId(roomId: string): string | null { return this.roomAgentPaneIds.get(roomId) ?? null; }
   getOrCreateRoomAgentPane(roomId: string): Pane {
     this.getRoom(roomId);
     const existingPaneId = this.roomAgentPaneIds.get(roomId);
@@ -5124,19 +5170,6 @@ export class InMemorySpaceStore implements SpaceStore {
         (request) => request.roomId === roomId && request.clientRequestId === clientRequestId
       ) ?? null
     );
-  }
-
-  interruptRoomAgentChatTurns(note: string): number {
-    let count = 0;
-    for (const request of this.roomAgentRequests.values()) {
-      if (request.directAction?.type !== "CHAT") continue;
-      const message = this.spaceAgentMessages.get(request.responseMessageId);
-      if (message?.status !== "RUNNING") continue;
-      this.spaceAgentMessages.set(message.messageId, { ...message, status: "INTERRUPTED",
-        content: `${message.content}${note}`.slice(0, 50_000), updatedAt: nowIso() });
-      count += 1;
-    }
-    return count;
   }
 
   createRoomAgentRequest(input: CreateRoomAgentRequestInput): RoomAgentRequestRecord {
@@ -5583,6 +5616,7 @@ export class InMemorySpaceStore implements SpaceStore {
     }
 
     if (input.isClosed === false && current.isClosed) {
+      if (this.getRoomAgentPaneId(current.roomId) === paneId) throw new SpaceConflictError(ROOM_AGENT_PANE_HIDDEN);
       const active = this.listPanes(current.roomId, false);
       const room = this.getRoom(current.roomId);
       this.assertRoomTakes(room, active, [current]);
@@ -5747,7 +5781,7 @@ export class InMemorySpaceStore implements SpaceStore {
       throw new SpaceNotFoundError(`Pane ${paneId} was not found.`);
     }
     if (current.isClosed) {
-      throw new SpaceConflictError(`Pane ${current.title} is already closed and cannot be moved. Reopen it first (space_execute {kind:"pane",operation:"reopen"}), then move it.`);
+      throw withHoldCode(new SpaceConflictError(`Pane ${current.title} is already closed and cannot be moved. Reopen it first (space_execute {kind:"pane",operation:"reopen"}), then move it.`), "PANE_CLOSED");
     }
 
     const parsed = movePaneInputSchema.parse(input);
@@ -6156,6 +6190,7 @@ export class InMemorySpaceStore implements SpaceStore {
     }
     const messages = [...this.spaceAgentMessages.values()]
       .filter((message) => message.sessionId === sessionId)
+      .map((message) => ({ ...message, clientRequestId: [...this.spaceAgentRuns.values()].find((run) => run.promptMessageId === message.messageId)?.clientRequestId }))
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     return limit === undefined ? messages : messages.slice(-Math.max(1, Math.min(500, Math.trunc(limit))));
   }
@@ -6641,6 +6676,8 @@ export class InMemorySpaceStore implements SpaceStore {
     const pageSize = Math.min(100, Math.max(1, Math.trunc(input.pageSize)));
     const query = input.query?.trim().toLocaleLowerCase() ?? "";
     const allowedRuntimeIds = input.runtimeIds ? new Set(input.runtimeIds) : null;
+    const nousPaneIds = new Set([...this.paneBatchResults].flatMap(([key, batch]) =>
+      String(JSON.parse(key)[2]).startsWith("nous:") ? batch.panes.map((pane) => pane.id) : []));
     const records = [...this.cliTasks.values()].flatMap((task) => {
       if (this.hiddenPaneCliTaskIds.has(task.taskId)) return [];
       const revision = task.currentRevisionId ? this.cliTaskRevisions.get(task.currentRevisionId) : null;
@@ -6670,6 +6707,10 @@ export class InMemorySpaceStore implements SpaceStore {
         revision,
         session,
         paneTitle: revision.displayTitle.trim() || pane.title,
+        paneMode: pane.mode,
+        paneClosed: pane.isClosed,
+        engineerWorker: pane.engineerCopilotMetadata?.role === "WORKER",
+        openedByNous: nousPaneIds.has(pane.id),
         firstUserMessage,
         preview,
         recencyAt
@@ -8180,8 +8221,10 @@ export class InMemorySpaceStore implements SpaceStore {
     return { items: all.slice(input.offset, input.offset + input.limit), total: all.length };
   }
 
-  listAuditEventsSince(input: { actions: string[]; since: string; limit?: number }): AuditEvent[] {
-    return this.listAuditEvents().filter((event) => input.actions.includes(event.action) && event.createdAt > input.since).slice(0, input.limit);
+  listAuditEventsSince(input: { actions: string[]; since: string; limit?: number; targetId?: string }): AuditEvent[] {
+    if (!input.actions.length && !input.targetId) return [];
+    return this.listAuditEvents().filter((event) => (!input.actions.length || input.actions.includes(event.action)) && event.createdAt > input.since
+      && (!input.targetId || event.targetId === input.targetId)).slice(0, input.limit);
   }
 
   listTraceRecords(traceId: string, options: ListTraceRecordsOptions = {}): TraceRecords {
@@ -8904,13 +8947,11 @@ export class InMemorySpaceStore implements SpaceStore {
     return updated;
   }
 
-  listMemoryConsolidationFindings(runId: string, limit = 500): MemoryConsolidationFinding[] {
+  listMemoryConsolidationFindings(runId: string): MemoryConsolidationFinding[] {
     this.getMemoryConsolidationRun(runId);
-    const boundedLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
     return [...this.memoryConsolidationFindings.values()]
       .filter((finding) => finding.runId === runId)
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
-      .slice(0, boundedLimit);
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
   }
 
   createMemoryConsolidationOperation(input: CreateMemoryConsolidationOperationInput): MemoryConsolidationOperation {
@@ -8978,13 +9019,11 @@ export class InMemorySpaceStore implements SpaceStore {
     return updated;
   }
 
-  listMemoryConsolidationOperations(runId: string, limit = 500): MemoryConsolidationOperation[] {
+  listMemoryConsolidationOperations(runId: string): MemoryConsolidationOperation[] {
     this.getMemoryConsolidationRun(runId);
-    const boundedLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
     return [...this.memoryConsolidationOperations.values()]
       .filter((operation) => operation.runId === runId)
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
-      .slice(0, boundedLimit);
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
   }
 
   claimMemoryCommand(input: ClaimMemoryCommandInput): MemoryCommandClaim {

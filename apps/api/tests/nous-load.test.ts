@@ -7,6 +7,7 @@ import { InMemoryNousRepository } from "@space/db";
 import type { HealthCollectorSample } from "../src/system-health-collector.js";
 import { nousIdlePools, nousPoolUtilization, type NousPoolKey } from "../src/nous/tokens.js";
 import { createNousLoad, goalPieces, localDay, nousUtilization, parsePsi, registerNousLoadRoute, registryOpen, renderNousUtilization, renderUtilizationLow, upgradeQueueOpen, upgradeQueueOpenLines, utilizationPushOn, type NousOwnerParts, type NousUtilizationInput } from "../src/nous/utilization.js";
+import { nousTurboText } from "../src/nous/turbo.js";
 
 const GiB = 1024 ** 3;
 const owner = "user:operator";
@@ -168,6 +169,19 @@ describe("the Load monitor", () => {
     expect(view.parts.map((part) => part.key)).toEqual(["cpu", "memory", "load", "pressure", "tokens", "panes", "helpers"]);
   });
 
+  it("carries work per token in the view and the REVIEW's Utilization (plan clipboard:TSRt6U3FDZof steps 15, 17)", async () => {
+    const repository = new InMemoryNousRepository();
+    const now = Date.parse("2026-12-19T06:00:00Z");
+    await repository.addLoadMinute({ ownerUserId: owner, at: "2026-12-18T06:00:00.000Z", overall: 70, parts: {}, hour: "2026-12-18T06", day: "2026-12-18" });
+    const period = (wu: number, usd: number) => ({ days: 1, wu, usd, tokens: 0, failed: 0, usdPerWu: usd / wu, mtokPerWu: 0, failedPerWu: 0 });
+    const work = { today: { value: period(5, 20), previous: period(1, 1) }, yesterday: { value: period(506, 1255), previous: period(1, 1) },
+      week: { value: period(100, 400), previous: period(1, 1) }, month: { value: period(1, 1), previous: period(1, 1) }, days: [] };
+    const load = createNousLoad({ repository, owners: async () => [owner], zone: async () => "UTC", now: () => now, work: () => work,
+      ownerParts: async () => ({ tokens: null, panes: null, helpers: null }) });
+    expect((await load.view(owner, "1h")).work).toBe(work);
+    expect(await load.reviewLine(owner)).toContain("\nWork per token (WU = plan steps + tickets + other DONE; FAILED is the counterweight): yesterday 506 WU at $2.48/WU");
+  });
+
   it("reads the live helpers on every 10 s tick, so a helper between the minute's reads counts", async () => {
     let clock = start, live = 0;
     const load = createNousLoad({ repository: new InMemoryNousRepository(), owners: async () => [owner], zone: async () => "UTC", now: () => clock, loadavg: () => [0, 0, 0],
@@ -274,7 +288,7 @@ describe("the Load monitor", () => {
     const findings = registryOpen(JSON.stringify({ findings: [
       { id: "API-007", status: "confirmed", resolution: "partial", severity: "P2", owner: "Codex" }, { id: "FS-001", status: "confirmed", resolution: "open", severity: "P1" },
       { id: "CORE-002", status: "confirmed", resolution: "fixed", severity: "P0" }, { id: "UI-009", status: "product-decision", resolution: "open", severity: "P2" },
-      { id: "PERF-002", status: "confirmed", resolution: "partial", severity: "P3", owner: "Warm owners (hidden-pane polling is part of the user-protected Warm baseline, item 4)" },
+      { id: "PERF-002", status: "confirmed", resolution: "partial", severity: "P3", protectedBy: "WARM" },
       { id: "SEC-001", status: "already-fixed", resolution: "fixed", severity: "P0" },
       { id: "SEC-014", status: "confirmed", resolution: "partial", severity: "P2", waitsOn: "release: the next public export" }] }));
     expect(findings.map((f) => f.id)).toEqual(["FS-001", "API-007"]);
@@ -330,6 +344,13 @@ describe("utilizationPushOn", () => {
     expect(noRoom.limit).toBeNull();
     expect(utilizationPushOn(noRoom, "LOW")).toBe(true);
     expect(utilizationPushOn(noRoom, "CRITICAL")).toBe(false);
+  });
+
+  it("Turbo pushes at once and past 90 % busy panes, never on an OVERLOADED server (plan clipboard:CvoNv3ZFQFZC)", () => {
+    expect(utilizationPushOn(summary({}, 0), "NORMAL", false, true)).toBe(true);
+    expect(utilizationPushOn(summary({ panes: { working: 6, open: 6 } }), "NORMAL", false, true)).toBe(true);
+    expect(utilizationPushOn(summary({ host: { percent: 95, host: "pve", at: null, error: null } }, 0), "NORMAL", false, true)).toBe(false);
+    expect(nousTurboText("2026-12-18T13:00:00.000Z", "Asia/Bangkok")).toMatch(/^TURBO ON \(the operator's switch since 20:00\).*Never bypassed: the Vault/);
   });
 
   it("stays silent on CRITICAL, an OVERLOADED server, busy panes or a short dip", () => {

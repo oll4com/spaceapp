@@ -182,9 +182,9 @@ export function MailCopilotPane({ pane, isVisible, terminal }: MailCopilotPanePr
     <div ref={paneRef} className="jc-pane mc-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"} data-mail={mailShown ? "visible" : "hidden"}
       style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
       <MailCommandBar pane={pane} runtimeOptions={runtimeOptions} autonomy={autonomy} accountCount={{ used: usedAccounts.length, total: data.accounts.length }} paused={paused}
-        runState={runState} counters={data.run?.run?.counters ?? null} needsYou={pending.length} runBusy={runBusy} onRun={(action) => void runAction(action)}
+        runState={runState} counters={data.run?.last24h ?? data.run?.run?.counters ?? null} started={data.run?.started} next={data.run?.next} now={data.events[0]} needsYou={pending.length} runBusy={runBusy} onRun={(action) => void runAction(action)}
         railOpen={railOpen} layout={layout} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()}
-        onTogglePaused={(checked) => void togglePaused(checked)} onToggleRail={toggleRail} />
+        onTogglePaused={togglePaused} onToggleRail={toggleRail} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">
         <section className="jc-main mc-main" aria-label={t("Mailbox")} data-active={mailShown ? "true" : "false"} aria-hidden={mailShown ? undefined : "true"}>

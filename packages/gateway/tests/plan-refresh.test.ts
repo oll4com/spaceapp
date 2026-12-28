@@ -61,7 +61,7 @@ describe("plan re-read on token refresh", () => {
         return json({ cloudaicompanionProject: "project-1", paidTier: { id: "g1-pro-tier", name: "Google AI Pro" }, currentTier: { id: "standard-tier" } });
       }
       if (String(url).includes("retrieveUserQuotaSummary")) {
-        return json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 1 }, { window: "weekly", remainingFraction: 1 }] }] });
+        return json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 1 }, { bucketId: "gemini-weekly", window: "weekly", remainingFraction: 1 }] }] });
       }
       return json({ access_token: "at-2", expires_in: 3600 });
     }) as unknown as typeof fetch;
@@ -97,13 +97,48 @@ describe("plan re-read on token refresh", () => {
       if (String(url).includes("retrieveUserQuota")) return quota();
       return json({ access_token: "at-2", expires_in: 3600 });
     }) as unknown as typeof fetch;
-    const served = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl: google(() => json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 0.5 }] }] })) }));
-    await refreshAntigravityAccountUsage({ repository: served.repository, pool: served.accounts, account: await served.account(), fetchImpl: google(() => json({ groups: [{ displayName: "Gemini Models", buckets: [{ window: "5h", remainingFraction: 0.5 }] }] })) });
+    const served = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl: google(() => json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.5 }] }] })) }));
+    await refreshAntigravityAccountUsage({ repository: served.repository, pool: served.accounts, account: await served.account(), fetchImpl: google(() => json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.5 }] }] })) });
     expect(await served.account()).toMatchObject({ planType: "free", status: "ACTIVE", quotaGroups: [{ key: "gemini", primaryWindow: { usedPercent: 50 } }] });
 
     const refused = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl: google(() => json({}, 403)) }));
     await expect(refreshAntigravityAccountUsage({ repository: refused.repository, pool: refused.accounts, account: await refused.account(), fetchImpl: google(() => json({}, 403)) })).resolves.toBeNull();
     expect(await refused.account()).toMatchObject({ planType: "free", status: "ACTIVE" });
+  });
+
+  it("17/12: a free account Google asks to verify says so while Active, and its kept windows stop reading as room", async () => {
+    let verify = true, quota = 403;
+    const fetchImpl = (async (url: string) => {
+      if (String(url).includes("loadCodeAssist")) return json({ cloudaicompanionProject: "project-1", currentTier: { id: "free-tier" },
+        ...(verify ? { ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", tierId: "free-tier" }] } : {}) });
+      if (String(url).includes("retrieveUserQuota")) return quota === 200 ? json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.75 }] }] }) : json({}, quota);
+      return json({ access_token: "at-2", expires_in: 3600 });
+    }) as unknown as typeof fetch;
+    const free = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl }));
+    const { id } = await free.account();
+    // The 9/12 reading: the week spent, its reset long past (read as 0% used, "Resetting now").
+    await free.repository.saveUsageWindows(id, [{ quotaKey: "gemini", window: "PRIMARY", usedPercent: 100, resetAt: "2030-01-03T02:01:55Z", windowMinutes: 300 },
+      { quotaKey: "gemini", window: "SECONDARY", usedPercent: 100, resetAt: "2030-01-03T02:01:59Z", windowMinutes: 10080 }]);
+    const refresh = async () => { free.accounts.invalidate(); return refreshAntigravityAccountUsage({ repository: free.repository, pool: free.accounts, account: await free.account(), fetchImpl }); };
+
+    // A server fault keeps the last reading; only Google's refusal clears it.
+    quota = 503;
+    await expect(refresh()).resolves.toBeNull();
+    expect((await free.account()).quotaGroups?.[0]).toMatchObject({ primaryWindow: { usedPercent: 100 } });
+    quota = 403;
+    await expect(refresh()).resolves.toBeNull();
+    const refused = await free.account();
+    expect(refused).toMatchObject({ status: "ACTIVE", statusReason: "Google: Verify your account to continue. Sign in to this account at accounts.google.com and complete Google's verification." });
+    expect(refused.quotaGroups?.[0]).toMatchObject({ key: "gemini", primaryWindow: { usedPercent: null, resetAt: null, windowMinutes: 300 }, secondaryWindow: { usedPercent: null, resetAt: null, windowMinutes: 10080 } });
+
+    // Verified at Google: the reason goes and the quota reads again.
+    verify = false; quota = 200;
+    await refresh();
+    expect(await free.account()).toMatchObject({ status: "ACTIVE", statusReason: null, quotaGroups: [{ key: "gemini", primaryWindow: { usedPercent: 25 } }] });
+    // Another reason (an administrator's or a limit's) is never cleared by it.
+    await free.repository.recordAccountState(id, { status: "ACTIVE", statusReason: "Noted by an administrator.", blockedUntil: null });
+    await refresh();
+    expect(await free.account()).toMatchObject({ statusReason: "Noted by an administrator." });
   });
 
   it("fails the account test when Google asks to verify the account (8/12 space_mailbox_4)", async () => {
@@ -114,6 +149,24 @@ describe("plan re-read on token refresh", () => {
     const res = await antigravityAccountActions({ repository: tested.repository, pool: tested.accounts, fetchImpl, now: () => nowMs }).test(await tested.account(), {});
     expect(res).toMatchObject({ ok: false, status: 403 });
     expect(res.error).toContain("Google: Verify your account to continue.");
+  });
+
+  it("extracts Google's validationUrl for browser verification and clears it once verified", async () => {
+    let verify = true;
+    const continueUrl = "https://accounts.google.com/v3/signin/continue?plt=token123&continue=https%3A%2F%2Fdevelopers.google.com%2Fgemini-code-assist%2Fauth%2Fauth_success_gemini";
+    const fetchImpl = (async (url: string) => {
+      if (String(url).includes("loadCodeAssist")) {
+        return json({ cloudaicompanionProject: "project-1", currentTier: { id: "free-tier" },
+          ...(verify ? { ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", validationUrl: continueUrl, tierId: "free-tier" }] } : {}) });
+      }
+      if (String(url).includes("retrieveUserQuota")) return json({ groups: [{ displayName: "Gemini Models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 1 }] }] });
+      return json({ access_token: "at-2", expires_in: 3600 });
+    }) as unknown as typeof fetch;
+    const tested = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl }));
+    const actions = antigravityAccountActions({ repository: tested.repository, pool: tested.accounts, fetchImpl, now: () => nowMs });
+    expect(await actions.verifyUrl!(await tested.account())).toMatchObject({ verifyRequired: true, validationUrl: continueUrl });
+    verify = false;
+    expect(await actions.verifyUrl!(await tested.account())).toMatchObject({ verifyRequired: false, validationUrl: null });
   });
 
   it("pauses a Claude account whose profile now shows a free plan, and keeps the plan when the profile read fails", async () => {

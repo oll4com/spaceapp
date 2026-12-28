@@ -32,6 +32,8 @@ import {
   antigravityQuotaGroups,
   CLI_ACCOUNT_BLOCKED_COLOR,
   CLI_ACCOUNT_OFF_COLOR,
+  availabilityLine,
+  availabilityStatus,
   cliAccountAvailability,
   cliAccountAvailabilityColor,
   cliAccountPlan,
@@ -43,6 +45,7 @@ import {
 import { fetchCliAccountBalance, resetCliAccountBalanceForTests } from "../src/features/cli-accounts/cli-account-balance.js";
 import { resetCliAccountIdentitiesForTests } from "../src/features/cli-accounts/cli-account-identities.js";
 import { resetSharedQuotaCacheForTests, type SharedQuotaCache } from "../src/features/desktop-widgets/shared-quota-cache.js";
+import { ensureUiLanguagePack } from "../src/features/ui-language/ui-language.js";
 import { watchedQuota } from "../src/features/desktop-widgets/quota-overview.js";
 import { claudeAccountEntries } from "../src/features/toolbar-metrics/account-entries.js";
 import { CLI_RUNTIME_VISIBILITY_EVENT } from "../src/cli-runtime-visibility-events.js";
@@ -116,7 +119,12 @@ describe("CLI account availability colours", () => {
     const weekDone = cliAccountAvailability({ runtimeId: "cli:claude", profileId: "weekdone", quota, identity: null, clock });
     expect(weekDone).toMatchObject({ tone: "blocked", label: expect.stringMatching(/^Back \w{3} \d{1,2} \w{3} \d\d:\d\d$/) });
     expect(weekDone.description).toMatch(/^Not available now · Week exhausted · back \w{3} \d{1,2} \w{3} /);
-    expect(cliAccountAvailability({ runtimeId: "cli:claude", profileId: "signedout", quota, identity: null, clock }))
+    // Operator 22/12: the line under the name does not repeat the label's status.
+    expect(availabilityLine(ready, clock)).toMatch(/^5h 82%.* · Week 64%/);
+    expect(availabilityLine(weekDone, clock)).toMatch(/^5h 100% · Week 0%$/);
+    const notSignedIn = cliAccountAvailability({ runtimeId: "cli:claude", profileId: "signedout", quota, identity: null, clock });
+    expect(availabilityLine(notSignedIn, clock)).toBe(notSignedIn.description);
+    expect(notSignedIn)
       .toMatchObject({ tone: "blocked", color: CLI_ACCOUNT_BLOCKED_COLOR, label: "Not signed in" });
     // Operator 11/11: a profile signed out here whose account Space Gateway holds shows its usage as Resources does, in the
     // quota's colour; operator 12/11: and it is available, run through the Gateway on that account.
@@ -299,6 +307,7 @@ describe("Antigravity model groups and plans", () => {
     expect(antigravityModelGroup("gemini-3.8-flash")).toBe("gemini");
     expect(antigravityModelGroup("claude-sonnet-4.6")).toBe("claude");
     expect(antigravityModelGroup("gpt-oss-120b")).toBe("claude");
+    expect(antigravityModelGroup("Gemini-3.1-Pro-high")).toBe("gemini-argon-wtu");
     expect(antigravityModelGroup(null)).toBeNull();
     const clock = NOW;
     const onGemini = cliAccountAvailability({ runtimeId: "cli:gemini", profileId: "spc", quota, identity: null, clock, modelGroup: "gemini" });
@@ -406,7 +415,7 @@ describe("Antigravity model groups and plans", () => {
   });
 
   it("names each account's plan", () => {
-    expect(cliAccountPlan("cli:gemini", "spc", quota)).toBe("AI Pro");
+    expect(cliAccountPlan("cli:gemini", "spc", quota)).toBe("Google AI Pro");
     expect(cliAccountPlan("cli:gemini", "free", quota)).toBe("Free");
     expect(cliAccountPlan("cli:claude", "team", quota)).toBe("Team");
     expect(cliAccountPlan("cli:claude", "api", quota)).toBe("API key");
@@ -985,6 +994,42 @@ describe("CodexAccountPicker", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "ChatGPT account for Kate" })).toBeNull());
   });
 
+  it("shows available Gateway models even with no ChatGPT accounts, without attributing ChatGPT quota to Azure", async () => {
+    mocks.codex.mockResolvedValue(page([], "space-gateway"));
+    const fetch = vi.spyOn(globalThis,"fetch").mockImplementation(async () => new Response(JSON.stringify({status:"managed",models:[{id:"api-model"}]})));
+    try {
+      render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" />);
+      fireEvent.click(screen.getByRole("button",{name:"Codex provider for Kate"}));
+      expect(await screen.findByText("1 model available")).toBeTruthy();
+      expect(screen.getByRole("menuitemradio",{name:/Azure OpenAI/})).toBeTruthy();
+    } finally { fetch.mockRestore(); }
+  });
+
+  it("lists each ChatGPT account and Azure resource as its own pick, in the Claude menu's layout (operator 17/12)", async () => {
+    const id = (digit: string) => `gw_account:${digit.repeat(32)}`;
+    mocks.codex.mockResolvedValue(page([{ ...codexAccount("kate", 90, 72, "plus"), id: id("a") }], "space-gateway"));
+    mocks.apiProviders.mockResolvedValue(page([{ id: "gateway-azure_openai", providerId: "azure_openai", label: "Azure OpenAI", status: "CONNECTED", balance: null, currency: null,
+      pooledAccounts: [{ label: "aoai-one", accountId: id("b"), status: "CONNECTED", credit: { left: 2763.96, granted: 5000, currency: "USD", readAt: sampledAt, scope: "MSfS", source: "test", stale: false } }, { label: "aoai-two", accountId: id("c"), status: "CONNECTED", credit: { left: 5000, granted: 5000, currency: "USD", readAt: sampledAt, scope: "Azure", source: "test", stale: false } },
+        { label: "aoai-off", status: "PAUSED", credit: { left: 900, granted: 1000, currency: "USD", readAt: sampledAt, scope: "Azure", source: "test", stale: false } }], sampledAt }], "api"));
+    const select = vi.fn();
+    render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" onSelect={select} />);
+    fireEvent.click(screen.getByRole("button", { name: "Codex provider for Kate" }));
+    const menu = await screen.findByRole("menu");
+    await waitFor(() => expect(within(menu).getAllByRole("menuitemradio").map((row) => row.textContent?.match(/kate|Space Gateway|aoai-one|aoai-two|Azure OpenAI/)?.[0]))
+      .toEqual(["kate", "Space Gateway", "aoai-one", "aoai-two"]));
+    expect(within(menu).queryByRole("group", { name: /Space Gateway picks from/ })).toBeNull();
+    expect(within(menu).getByText(/of 4 available now/)).toBeTruthy();
+    // The Claude menu's header: each Azure billing scope's credit is one more pool member, and the credits are summed (operator 17/12).
+    const head = within(menu).getByText(/% now$/).closest(".cli-account-menu-forecast") as HTMLElement;
+    expect(head.textContent).toMatch(/^\d+% now\d+% free (at|in) .+ · \$7,763\.96 API credits$/);
+    expect(head.title).toMatch(/1 ChatGPT account .* and 2 Azure accounts \(\$7,763\.96 API credits left of \$10,000\.00\)/);
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /aoai-two/ }));
+    expect(select).toHaveBeenCalledWith(`space-gateway-azure-${"c".repeat(32)}`);
+    fireEvent.click(screen.getByRole("button", { name: "Codex provider for Kate" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitemradio", { name: /kate/ }));
+    expect(select).toHaveBeenLastCalledWith(`space-gateway-chatgpt-${"a".repeat(32)}`);
+  });
+
   it("waits for confirmed native settings before allowing a provider change", () => {
     const select = vi.fn();
     render(<CodexAccountPicker paneTitle="Kate" azureConfigured={null} onSelect={select} />);
@@ -1001,9 +1046,8 @@ describe("CodexAccountPicker", () => {
     const { rerender } = render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" onSelect={select} />);
     const trigger = screen.getByRole("button", { name: "Codex provider for Kate" });
     fireEvent.click(trigger);
-    await screen.findByText("No pooled accounts");
-    expect(screen.getByText("Switching continues this conversation")).toBeTruthy();
-    expect(screen.getByTitle(/^Space Gateway: .*unknown/i)).toBeTruthy();
+    expect(await screen.findByText(/of 2 available now/)).toBeTruthy();
+    expect(screen.getByTitle(/share free at reset unknown/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
     expect(select).toHaveBeenCalledWith("space-gateway-azure");
     rerender(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway-azure" onSelect={select} />);
@@ -1161,6 +1205,17 @@ describe("share free at reset in every account picker", () => {
 });
 
 // Stable 31/10: a phone's Codex menu shut itself as the pane attached its CLI (pending disables the picker).
+describe("quota texts in Settings", () => {
+  it("say the return time in the interface language, and stay as the menus have them in English", async () => {
+    await ensureUiLanguagePack("el");
+    const quota: SharedQuotaCache = { claude: page([claudeAccount("lab", 0, 60)], "claude") } as never;
+    const back = cliAccountAvailability({ runtimeId: "cli:claude", profileId: "lab", quota, identity: null, clock: NOW });
+    expect(back.tone).toBe("blocked");
+    expect(availabilityStatus(back, NOW, "en")).toBe(back.label);
+    expect(availabilityStatus(back, NOW, "el")).toMatch(/^Ξανά σε 1h 30m/);
+  });
+});
+
 describe("account menu while the pane starts its CLI", () => {
   beforeEach(() => {
     resetSharedQuotaCacheForTests();

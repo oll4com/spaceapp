@@ -16,3 +16,13 @@ export function SettingsLabel({ label, help, children }: { label: string; help: 
     </span>
   );
 }
+
+/** A group of rows most people never change: one closed line with its ⓘ, and `state` so it need not be opened to be read. */
+export function SettingsFold({ label, help, state, children }: { label: string; help: string; state?: ReactNode; children: ReactNode }) {
+  return (
+    <details className="settings-fold">
+      <summary><SettingsLabel label={label} help={help}>{state}</SettingsLabel></summary>
+      {children}
+    </details>
+  );
+}

@@ -30,6 +30,12 @@ export const vaultHostFillRequestSchema = z.object({
 }).strict();
 export type VaultHostFillRequest = z.infer<typeof vaultHostFillRequestSchema>;
 
+/** A fill into an allowlisted Android lab device over adb (capability bound to paneId "android-lab", targetId = serial). */
+export const vaultHostAdbFillRequestSchema = z.object({
+  mode: z.literal("ADB"), totp: z.boolean(), capability: vaultUseCapabilitySchema, keyEnvelope: vaultSymmetricEnvelopeSchema,
+  fieldEnvelopes: z.partialRecord(z.enum(VAULT_FIELD_ROLES), vaultSymmetricEnvelopeSchema)
+}).strict();
+
 /**
  * NEW_ACCOUNT under the operator's sign-up grant (option B): no item or delegation exists yet, so the host is bound to this
  * pane, target, frame and exact origin by the request and re-checks them on the live page; the broker generates the password
@@ -52,6 +58,16 @@ export type VaultHostSignupRequest = z.infer<typeof vaultHostSignupRequestSchema
 export const vaultHostOtpQrRequestSchema = z.object({
   mode: z.literal("OTP_QR"), ownerUserId: z.string().min(1).max(200), vaultId: z.string().regex(/^vault:[A-Za-z0-9_-]{16,64}$/), paneId: z.string().min(1).max(200),
   targetId: z.string().min(1).max(128), frameId: z.string().min(1).max(128), origin: z.string().max(300), inboxPublicKey: z.string().regex(/^[A-Za-z0-9_-]{40,80}$/)
+}).strict();
+
+/**
+ * KEY_CAPTURE: the host reads one key shown as text on this pane's live page (bound like OTP_QR) by `selector`, or next to the
+ * text `near`, and answers it only sealed to the API's one-time `replyPublicKey`, in `sealedGenerated`.
+ */
+export const vaultHostKeyCaptureRequestSchema = z.object({
+  mode: z.literal("KEY_CAPTURE"), ownerUserId: z.string().min(1).max(200), vaultId: z.string().regex(/^vault:[A-Za-z0-9_-]{16,64}$/), paneId: z.string().min(1).max(200),
+  targetId: z.string().min(1).max(128), frameId: z.string().min(1).max(128), origin: z.string().max(300), replyPublicKey: z.string().regex(/^[A-Za-z0-9_-]{40,80}$/),
+  selector: z.string().min(1).max(500).optional(), near: z.string().min(1).max(200).optional()
 }).strict();
 
 export const vaultHostFillResultSchema = z.object({
@@ -77,7 +93,9 @@ export const vaultHostTargetSchema = z.object({
   /** True from a host that fills cards (mode CARD, payment frames included); the API sends a card fill only then. */
   cards: z.boolean().optional(),
   /** True from a host that reads a setup QR (mode OTP_QR); the API asks only then. */
-  otpQr: z.boolean().optional()
+  otpQr: z.boolean().optional(),
+  /** True from a host that reads a key off the page (mode KEY_CAPTURE); the API asks only then. */
+  keyCapture: z.boolean().optional()
 }).strict();
 export type VaultHostTarget = z.infer<typeof vaultHostTargetSchema>;
 

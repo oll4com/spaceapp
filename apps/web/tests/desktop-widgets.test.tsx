@@ -1000,6 +1000,22 @@ describe("Desktop Float Widgets", () => {
       }
     });
 
+    it("returns a first-setup pill to the header after the toolbar was missing", async () => {
+      // What planSetupSettings saves: no dockedToRail.
+      localStorage.setItem("space.desktop-widgets.state.v1", JSON.stringify({
+        "countdown-timer": { id: "countdown-timer", enabled: true, minimized: true, dockPosition: "header" }
+      }));
+      const toolbarContainer = document.createElement("div");
+      toolbarContainer.id = "toolbar-docked-widgets";
+      try {
+        render(<DesktopWidgetsLayer isHeaderDockActive />);
+        document.body.appendChild(toolbarContainer);
+        await vi.waitFor(() => expect(toolbarContainer.querySelector("[data-widget-id='countdown-timer']")).toBeTruthy());
+      } finally {
+        toolbarContainer.remove();
+      }
+    });
+
     it("transfers docked widgets into the header toolbar when isMultiColumn is active", () => {
       // Create a mock #toolbar-docked-widgets container in document.body
       const toolbarContainer = document.createElement("div");

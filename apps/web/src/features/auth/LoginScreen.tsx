@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { AuthMe } from "@space/contracts";
 import { api, SpaceApiError } from "../../api.js";
+import { plainError } from "../../runtime/SpaceRuntime.js";
 import type { ModernColorMode } from "../../ui-theme.js";
 import { Lock } from "../ui-theme/app-icons.js";
 import { rememberPasswordStepUp } from "../settings/LoginPasswordSettingsCard.js";
@@ -65,7 +66,6 @@ export function LoginScreen({
   }
 
   const linkButton = { background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: "0.78rem", textAlign: "center", color: "var(--room-accent, #67e8f9)" } as const;
-  const plainError = (err: unknown, fallback: string) => (err instanceof Error ? err.message.replace(/^[A-Z_]+: /, "") : fallback);
 
   const shell = (children: ReactNode) => (
     <main
@@ -100,7 +100,7 @@ export function LoginScreen({
               else setForgot(null);
             })
             .catch((err: unknown) => {
-              if (String((err as Error)?.message ?? err).includes("RESET_MAIL_UNAVAILABLE")) { setMailUnavailable(true); return; }
+              if (err instanceof SpaceApiError && err.code === "RESET_MAIL_UNAVAILABLE") { setMailUnavailable(true); return; }
               setError(plainError(err, "The reset link was not sent"));
             });
         }}
@@ -113,7 +113,7 @@ export function LoginScreen({
           </div>
         </div>
         {mailUnavailable ? <>
-          <p className="form-error" role="alert">This server cannot send reset mail.{auth.googleAuthEnabled ? " Sign in with Google instead." : " Ask the owner of this SpaceApp to reset your password."}</p>
+          <p className="form-error" role="alert">This server cannot send reset mail.{auth.googleAuthEnabled ? " Sign in with Google instead." : " Ask the owner of this SpaceApp to reset your password. The owner runs npx --yes run-spaceapp@latest owner reset-password on the computer that hosts it."}</p>
           {auth.googleAuthEnabled ? <a className="button google-login-button" href="/api/auth/google/start">Sign in with Google</a> : null}
         </> : <>
           <label htmlFor="reset-email">
@@ -311,6 +311,7 @@ export function LoginScreen({
             onChange={(event) => setEmail(event.target.value)}
             type="email"
             autoComplete="username"
+            required
           />
         </label>
         <label htmlFor="operator-password">
@@ -322,6 +323,7 @@ export function LoginScreen({
             onChange={(event) => setPassword(event.target.value)}
             type="password"
             autoComplete="current-password"
+            required
           />
         </label>
         {error ? <p className="form-error">{error}</p> : null}
@@ -350,14 +352,15 @@ export function LoginScreen({
             padding: "0.75rem 0.85rem",
             fontSize: "0.75rem",
             lineHeight: 1.45,
-            color: "var(--room-muted, #a7a59e)",
-            border: "1px solid var(--room-border, rgba(255, 255, 255, 0.1))",
+            // The modern light page is white: its own muted text and border, else the dark fallbacks fade out (rc3 Windows 17/12).
+            color: "var(--modern-muted, var(--room-muted, #a7a59e))",
+            border: "1px solid var(--modern-border, var(--room-border, rgba(255, 255, 255, 0.1)))",
             borderRadius: "6px",
             background: "rgba(255, 255, 255, 0.02)",
             textAlign: "left"
           }}
         >
-          <div style={{ fontWeight: 600, marginBottom: "0.35rem", color: "var(--room-text, #e2e8f0)" }}>
+          <div style={{ fontWeight: 600, marginBottom: "0.35rem" }}>
             Self-hosted installation help:
           </div>
           <div style={{ marginBottom: "0.35rem" }}>
@@ -367,12 +370,12 @@ export function LoginScreen({
                 display: "block",
                 marginTop: "0.25rem",
                 padding: "0.25rem 0.4rem",
-                background: "rgba(0, 0, 0, 0.35)",
+                background: "#101112",
                 borderRadius: "4px",
                 fontFamily: "monospace",
                 fontSize: "0.72rem",
                 color: "#67e8f9",
-                wordBreak: "break-all"
+                overflowWrap: "anywhere"
               }}
             >
               npx --yes run-spaceapp@latest owner reset-password
@@ -386,16 +389,17 @@ export function LoginScreen({
                 display: "block",
                 marginTop: "0.25rem",
                 padding: "0.25rem 0.4rem",
-                background: "rgba(0, 0, 0, 0.35)",
+                background: "#101112",
                 borderRadius: "4px",
                 fontFamily: "monospace",
                 fontSize: "0.72rem",
                 color: "#67e8f9",
-                wordBreak: "break-all"
+                overflowWrap: "anywhere"
               }}
             >
               npx --yes run-spaceapp@latest factory-reset
             </code>
+            <div style={{ marginTop: "0.25rem" }}>If Windows PowerShell blocks npx, type npx.cmd instead.</div>
           </div>
         </div>
       </form>

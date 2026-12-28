@@ -37,6 +37,15 @@ describe('canonical semantic index',()=>{
    expect(await service.search({...query,q:'LateNeedle verified'},[])).toEqual([]);
   } finally {await rm(root,{recursive:true,force:true});}
  });
+ it('puts a match on every word first, then the vectors, and a match on some of the words last (22/12)',async()=>{
+  const row=(id:string,body:string)=>({...entry,id:`memory:${id}`,title:id,body});
+  const partial=row('partial','keep the terminal open'),meant=row('meant','no more blinking screen'),whole=row('whole','keep the terminal flickering');
+  const search=(rows:MemoryEntry[])=>new CanonicalMemorySearch({canonical:{list:async(q)=>q.q?searchMemoryDocuments(rows,q.q):rows,save:async()=>entry},
+   repository:{list:async()=>[],upsert:async()=>{},remove:async()=>{},close:async()=>{},search:async()=>[{id:meant.id,inputHash:canonicalEmbeddingHash(meant),similarity:.9}]},
+   provider:'test',model:'test',ready:async()=>true,embed:async()=>[]}).search({...query,q:'keep terminal flickering?'},[]).then(found=>found.map(e=>e.title));
+  expect(await search([partial,meant])).toEqual(['meant','partial']);
+  expect(await search([meant,whole])).toEqual(['whole','meant']);
+ });
  it('returns every keyword match and asks the vectors with the noise floor, not a top 100 (31/10)',async()=>{
   const many=Array.from({length:150},(_,i)=>({...entry,id:`memory:m${i}`,title:`Recovery ${i}`,body:'durable recovery copy'}));
   const search=vi.fn(async()=>[]);

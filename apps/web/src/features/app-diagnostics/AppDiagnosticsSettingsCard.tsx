@@ -15,6 +15,8 @@ import {
 import { useDiagnosticsState, useRecorderState } from "./AppDiagnosticsIndicators.js";
 import { SettingsActionMenu } from "../settings/SettingsActionMenu.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
+import { useUiText } from "../ui-language/ui-language.js";
+import { formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import "./app-diagnostics-settings.css";
 
 export { AppDiagnosticsGlobalIndicators, useDiagnosticsState } from "./AppDiagnosticsIndicators.js";
@@ -47,7 +49,7 @@ function formatBytes(value: number): string {
 }
 
 function formatEnabledAt(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "Not active";
+  return value ? formatAppDateTime(value) : "Not active";
 }
 
 const defaultClient: AppDiagnosticsSettingsClient = {
@@ -65,6 +67,7 @@ export function AppDiagnosticsSettingsCard({
 }: AppDiagnosticsSettingsCardProps) {
   const state = useDiagnosticsState(stateOverride);
   const recorder = useRecorderState(recorderStateOverride);
+  const t = useUiText();
   const [pending, setPending] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,11 +110,10 @@ export function AppDiagnosticsSettingsCard({
       <div className="agent-settings-section-title settings-flat-heading app-diagnostics-title">
         <Activity aria-hidden="true" />
         <span>
-          <strong>App diagnostics</strong>
-          <small>Records technical details from every open Space tab to help find a problem.</small>
+          <strong>{t("App diagnostics")}</strong>
+          <small className={`status ${isEnabled ? "bad" : "muted"}`}>{t(isEnabled ? "DEBUG ON" : "OFF")}</small>
         </span>
         <div className="settings-flat-heading-actions">
-          <span className={`status ${isEnabled ? "bad" : "muted"}`}>{isEnabled ? "DEBUG ON" : "OFF"}</span>
           <SettingsActionMenu
             label="App diagnostics actions"
             disabled={pending || recorderBusy}
@@ -157,24 +159,24 @@ export function AppDiagnosticsSettingsCard({
         onChange={(nextEnabled) => void toggle(nextEnabled)}
       />
 
-      <details className="app-diagnostics-details">
-        <summary>Technical details</summary>
+      <details className="settings-fold app-diagnostics-details">
+        <summary><strong>{t("Technical details")}</strong></summary>
         <p className="settings-flat-note">
-          8 GiB total · 512 MiB technical reserve · one visual recorder.
+          {t("8 GiB total · 512 MiB technical reserve · one visual recorder.")}
         </p>
         <dl className="app-diagnostics-metrics settings-flat-metrics" data-sensitive-ignore>
-          <div><dt>Enabled</dt><dd>{formatEnabledAt(status?.enabledAt ?? null)}</dd></div>
-          <div><dt>Storage</dt><dd>{formatBytes(status?.usage.totalBytes ?? 0)} / 8 GiB</dd></div>
-          <div><dt>Segments</dt><dd>{status?.usage.segmentCount ?? 0}</dd></div>
-          <div><dt>Dropped</dt><dd>{(status?.counters.droppedEvents ?? 0) + state.collector.droppedEvents}</dd></div>
-          <div><dt>Quota evictions</dt><dd>{status?.counters.quotaDrops ?? 0}</dd></div>
-          <div><dt>Recorder</dt><dd>{recordingElsewhere ? "Active in another tab" : recorder.status}</dd></div>
+          <div><dt>{t("Enabled")}</dt><dd>{t(formatEnabledAt(status?.enabledAt ?? null))}</dd></div>
+          <div><dt>{t("Storage")}</dt><dd>{formatBytes(status?.usage.totalBytes ?? 0)} / 8 GiB</dd></div>
+          <div><dt>{t("Segments")}</dt><dd>{status?.usage.segmentCount ?? 0}</dd></div>
+          <div><dt>{t("Dropped")}</dt><dd>{(status?.counters.droppedEvents ?? 0) + state.collector.droppedEvents}</dd></div>
+          <div><dt>{t("Quota evictions")}</dt><dd>{status?.counters.quotaDrops ?? 0}</dd></div>
+          <div><dt>{t("Recorder")}</dt><dd>{t(recordingElsewhere ? "Active in another tab" : recorder.status)}</dd></div>
         </dl>
       </details>
 
       {!canManage ? (
         <p className="settings-flat-note" role="status">
-          Operators can inspect this global state. Only admins can change it or record a tab.
+          {t("Operators can inspect this global state. Only admins can change it or record a tab.")}
         </p>
       ) : null}
 
@@ -182,22 +184,21 @@ export function AppDiagnosticsSettingsCard({
         <div className="app-diagnostics-consent" role="dialog" aria-modal="true" aria-label="Confirm diagnostic tab recording">
           <div className="app-diagnostics-consent-heading">
             <ShieldCheck aria-hidden="true" />
-            <strong>Share only this Space tab</strong>
+            <strong>{t("Share only this Space tab")}</strong>
           </div>
           <p>
-            Diagnostic video can contain anything visible in the selected tab. Space records at
-            1280×720, 5 fps, 500 kbps, without audio, and keeps it for at most 24 hours.
+            {t("Diagnostic video can contain anything visible in the selected tab. Space records at 1280×720, 5 fps, 500 kbps, without audio, and keeps it for at most 24 hours.")}
           </p>
           <div>
-            <button type="button" onClick={() => setConsentOpen(false)}>Cancel</button>
-            <button type="button" onClick={() => void beginRecording()}>Share this Space tab</button>
+            <button type="button" onClick={() => setConsentOpen(false)}>{t("Cancel")}</button>
+            <button type="button" onClick={() => void beginRecording()}>{t("Share this Space tab")}</button>
           </div>
         </div>
       ) : null}
 
       {error || recorder.errorCode || state.lastErrorCode ? (
         <p className="app-diagnostics-error" role="alert" data-recorder-error-code={recorder.errorCode ?? undefined}>
-          {error ?? (recorder.errorCode ? recordingErrorMessages[recorder.errorCode] ?? recorder.errorCode : state.lastErrorCode)}
+          {t(error ?? (recorder.errorCode ? recordingErrorMessages[recorder.errorCode] ?? recorder.errorCode : state.lastErrorCode ?? ""))}
         </p>
       ) : null}
     </section>

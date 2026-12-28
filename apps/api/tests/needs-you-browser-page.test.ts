@@ -31,7 +31,7 @@ describe("a needs-you card raised on a CLI opens the browser holding its page", 
 
   it("a fenced page or no address: the browser this CLI drives, at its active tab; a tab id is that tab", () => {
     const fenced: LiveBrowser = { ...cody, pages: [tab("p-fenced", null, true)] };
-    expect(pickBrowserPage([fenced], { roomId: CRYPTO, paneId: MAX, text: "Sign in to Patreon: the password is filled in, press Log in" }))
+    expect(pickBrowserPage([fenced], { roomId: CRYPTO, paneId: MAX, text: "Sign in to Patreon: the password is filled in, press Log in", handsOnPage: true }))
       .toEqual({ roomId: CRYPTO, paneId: "pane:cody", target: "tab:p-fenced" });
     expect(pickBrowserPage([cody], { roomId: CRYPTO, paneId: MAX, target: "tab:p-home", text: "x" })).toEqual({ roomId: CRYPTO, paneId: "pane:cody", target: "tab:p-home" });
   });
@@ -216,6 +216,12 @@ describe("Go now finds the card's page again at the click", () => {
     expect(added).toEqual([]);
     expect((await place(at({ title: "A form", body: "x", payload: { pageUrl: "https://example.org/apply" } }))).place)
       .toEqual({ roomId: df.id, paneId: paul.id, target: "url:https://example.org/apply" });
+  });
+
+  it("operator 17/12: a closed pane's carried card (no pane of its own) still opens its address in the room's browser", async () => {
+    const { place, at, df, paul } = await setup([{ paneId: "paul", pages: [tab("p1", "https://github.com/", true)] }]);
+    const carried = at({ paneId: null, link: { roomId: df.id, target: "url:https://partners.example/sign-in" }, payload: { carried: [{ paneId: "pane:gone" }] } });
+    expect((await place(carried)).place).toEqual({ roomId: df.id, paneId: paul.id, target: "url:https://partners.example/sign-in" });
   });
 
   it("the card's own pane third, only when it is a browser; a card about no page goes as before", async () => {

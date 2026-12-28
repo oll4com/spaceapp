@@ -2,14 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRuntimeRegistry, EngineerCopilotPaneMetadata, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import type { EngineerCopilotState } from "./types.js";
 
 export interface EngineerCopilotData {
   state: EngineerCopilotState | null;
+  /** False while `state` is only the kept copy of the last visit: settings and Start/Stop wait. */
+  live: boolean;
   runtimes: AgentRuntimeRegistry | null;
   error: string | null;
   refresh(): Promise<void>;
+  /** Reads one more page of the Activity feed or of finished projects, then keeps it on every refresh. */
+  showMore(kind: "eventPages" | "finishedPages"): void;
   setMetadata(metadata: EngineerCopilotPaneMetadata): void;
 }
 
@@ -22,15 +27,22 @@ export function useEngineerCopilotData(pane: Pane, enabled: boolean): EngineerCo
   const [runtimes, setRuntimes] = useState<AgentRuntimeRegistry | null>(() => api.cliRuntimesSnapshot());
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
+  const pages = useRef({ eventPages: 1, finishedPages: 1 });
+  const lastJson = useRef("");
   const language = useUiLanguage();
   const languageRef = useRef(language);
   languageRef.current = language;
+
+  const { live, keep } = useKeptAnswer<EngineerCopilotState>(`engineer:${pane.id}`, enabled, setState);
 
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
       try {
-        setState(await api.engineerCopilotState(pane.id));
+        const next = await api.engineerCopilotState(pane.id, pages.current);
+        // An unchanged answer keeps the state object, so a 15 s poll with nothing new renders nothing.
+        const json = JSON.stringify(next);
+        if (json !== lastJson.current) { lastJson.current = json; setState(next); keep(next); }
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "The Engineer Copilot could not be loaded."));
@@ -39,7 +51,7 @@ export function useEngineerCopilotData(pane: Pane, enabled: boolean): EngineerCo
       }
     })();
     return inFlight.current;
-  }, [pane.id]);
+  }, [keep, pane.id]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -50,6 +62,10 @@ export function useEngineerCopilotData(pane: Pane, enabled: boolean): EngineerCo
 
   usePanePolling(() => refresh(), POLL_MS, enabled, true, pane.id);
 
+  const showMore = useCallback((kind: "eventPages" | "finishedPages") => {
+    pages.current = { ...pages.current, [kind]: pages.current[kind] + 1 };
+    void Promise.resolve(inFlight.current).then(refresh);
+  }, [refresh]);
   const setMetadata = useCallback((metadata: EngineerCopilotPaneMetadata) => setState((current) => current ? { ...current, metadata } : current), []);
-  return useMemo(() => ({ state, runtimes, error, refresh, setMetadata }), [state, runtimes, error, refresh, setMetadata]);
+  return useMemo(() => ({ state, live, runtimes, error, refresh, showMore, setMetadata }), [state, live, runtimes, error, refresh, showMore, setMetadata]);
 }

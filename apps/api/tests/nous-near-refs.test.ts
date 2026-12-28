@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { createNousFiles } from "../src/nous/files.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
@@ -18,7 +19,7 @@ describe("space_task_update with a title or a near id", () => {
   const setup = (open = list) => {
     const update = vi.fn(async (_owner: string, id: string, input: { status?: string }) => {
       const task = open.find((item) => item.id === id);
-      if (!task) throw new Error(`Task item ${id} was not found`);
+      if (!task) throw new SpaceNotFoundError(`${id}?`);
       return { ...task, ...input };
     });
     return { update, nous: tools({ tasks: { list: async () => open, add: vi.fn(), update, rebind: vi.fn() } as never }) };
@@ -104,5 +105,8 @@ describe("space_files_read and space_files_list on a path that does not exist", 
     const answer = await tools({ rooms: async () => [alpha], listPanes: async () => [], files }).execute("space_files_read", { path: "reports/blob.bin" }, ctx);
     expect(answer).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("refused") });
     expect(answer.result).toContain("is a binary file");
+    // Φ1.1 9: a folder named as a file is refused by its code (IS_FOLDER) too, its answer naming the files.
+    const folder = await tools({ rooms: async () => [alpha], listPanes: async () => [], files }).execute("space_files_read", { path: "reports" }, ctx);
+    expect(folder).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("reports is a folder; name its files one by one") });
   });
 });

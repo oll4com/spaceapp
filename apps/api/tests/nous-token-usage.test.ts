@@ -27,7 +27,7 @@ describe("token usage by process and provider", () => {
     ]);
     const sources: TokenUsageSources = {
       projectUsage: (...args) => repository.projectUsage(...args),
-      turns: async () => [{ reason: "INBOX", startedAt: "2026-11-05T09:10:00.000Z", endedAt: "2026-11-05T09:12:00.000Z" }],
+      turns: async () => [{ reason: "INBOX", startedAt: "2026-11-05T09:10:00.000Z", endedAt: "2026-11-05T09:12:00.000Z", costUsd: 0.3, tools: { space_db_query: { calls: 12, failed: 0, refused: 0 } } }],
       pane: async (id) => id === "pane:p1" ? { room: "Bruno", title: "Bob", mode: "TERMINAL" } : null
     };
     const now = Date.parse("2026-11-05T10:00:00.000Z");
@@ -45,6 +45,8 @@ describe("token usage by process and provider", () => {
     expect(day).not.toHaveProperty("accounts");
     expect(day.days).toEqual([{ day: "2026-11-05", providers: { CLAUDE: 1815, ANTIGRAVITY: 200 } }]);
     expect(day.risers[0]).toEqual({ key: "mode:TERMINAL", label: "CLI panes", kind: "pane", tokens: 1010, before: 100 });
+    // Plan clipboard:TSRt6U3FDZof step 10: the span's background turns, from the turn rows.
+    expect(day.efficiency).toEqual([{ reason: "INBOX", turns: 1, costUsd: 0.3, chained: 0, toolCalls: 12, overTen: 1 }]);
 
     // A week spans 30/10-5/11 in Bangkok: the 23:59 row of 4/11 counts there, by its Bangkok day.
     const week = await tokenUsageBreakdown(sources, "user:operator", "week", "Asia/Bangkok", now);

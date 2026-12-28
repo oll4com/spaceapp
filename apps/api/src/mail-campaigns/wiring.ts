@@ -1,3 +1,4 @@
+import type { TextClassify } from "../text-classifier.js";
 import { hkdfSync } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { SpaceStore } from "@space/runtime";
@@ -43,13 +44,15 @@ export interface MailCampaignsWiring extends MailCampaignsRouteDependencies {
   mailTracker?: { current?: MailTracker; relay: string | null; relays?: Record<string, string> };
   /** Tests replace the reverse DNS and ipinfo.io lookup of a hit's IP. */
   lookup?: typeof lookupIp;
+  /** The kind of a hit's ISP and user agent (mail-hit-verdict.ts); absent: hits are judged without them. */
+  classify?: TextClassify;
   /** Instance job mail-campaign-sender (stable only): mails approved campaigns every 15 s. */
   senderJob: boolean;
   /** Instance job mail-campaign-health (stable only): address health and Gmail senders' bounces and replies every 10 minutes. */
   healthJob?: boolean;
   /** public-host's mailboxes for the health job (`vm_lab_f-signals.ts`); absent: no key for public-host on this instance. */
   vm_lab_f?: Vm110Signals;
-  log: { warn(details: unknown, message: string): void };
+  log: { info(details: unknown, message: string): void; warn(details: unknown, message: string): void };
 }
 
 const SENDER_TICK_MS = 15_000;
@@ -87,6 +90,21 @@ export async function gmailMessageById(gmail: GmailClient, messageId: string) {
   const messages = ((await gmail.thread(threadId, "full")).messages as Array<{ labelIds?: string[]; payload?: { headers?: Array<{ name: string; value: string }> } }> | undefined) ?? [];
   const message = messages.find((entry) => header(entry.payload?.headers, "Message-ID").replace(/^<|>$/g, "") === id);
   return message ? { labels: message.labelIds ?? [], headers: message.payload?.headers ?? [] } : null;
+}
+
+const STOP_WAIT_MS = 5_000;
+/** SIGTERM (a deploy, a restart) lets the mail being sent finish, so its row is not left SENDING; then the process ends by the same signal. */
+export function finishSendOnSigterm(stopSending: () => Promise<void> | null): () => void {
+  const onSigterm = () => {
+    // `once` has removed this listener, so the signal has its default effect again.
+    const end = () => { process.kill(process.pid, "SIGTERM"); };
+    const current = stopSending();
+    if (!current) { end(); return; }
+    setTimeout(end, STOP_WAIT_MS);
+    void current.then(end);
+  };
+  process.once("SIGTERM", onSigterm);
+  return () => { process.off("SIGTERM", onSigterm); };
 }
 
 export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsWiring): MailCampaignsService {
@@ -127,7 +145,7 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
     }
     return [...people.values()];
   };
-  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
+  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, log: deps.log, classify: deps.classify, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
     notify: deps.notifications, mailPane, coversApproval: deps.coversApproval,
     ownMailboxes: async (owner) => (await deps.google()?.googleAccounts(owner).catch(() => []) ?? []).map((account) => account.email),
     seedMessage: async (owner, account, messageId) => {
@@ -147,8 +165,10 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
   registerMailSiteOptin(app, service, repository, deps.unsubscribeSecret);
   const tracking = deps.mailTracker;
   // A From domain with its own relay gets its pixel there, as campaigns do (operator 23/11: unboxexpert.example mail never names oll4.com).
-  if (tracking?.relay) tracking.current = async (owner, { from, ...input }) =>
-    (await trackedMailHtml(repository, tracking.relays?.[from?.split("@")[1]?.toLowerCase() ?? ""] ?? tracking.relay!, { ownerUserId: owner, ...input })).html;
+  if (tracking?.relay) tracking.current = async (owner, { from, ...input }) => {
+    const own = tracking.relays?.[from?.split("@")[1]?.toLowerCase() ?? ""];
+    return (await trackedMailHtml(repository, own ?? tracking.relay!, { ownerUserId: owner, ...input }, Boolean(own))).html;
+  };
   if (deps.senderJob) {
     let running = false;
     const timer = setInterval(() => {
@@ -157,7 +177,8 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
       void service.tick().catch((error) => deps.log.warn({ err: error }, "Mail campaign sender pass failed.")).finally(() => { running = false; });
     }, SENDER_TICK_MS);
     timer.unref?.();
-    app.addHook("onClose", async () => clearInterval(timer));
+    const offSigterm = finishSendOnSigterm(() => service.stopSending());
+    app.addHook("onClose", async () => { clearInterval(timer); offSigterm(); });
   }
   if (deps.healthJob) {
     let running = false;

@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import type { BrowserHostActorContext, BrowserHostPageList } from "@space/browser-host";
-import {
+import { withHoldCode,
   acquireBrowserControlInputSchema, browserBookmarkImportResponseSchema, browserBookmarkListResponseSchema, type BrowserControlLease,
   browserCaptureJobResponseSchema, browserCaptureSegmentListResponseSchema, browserCaptureTimelineResponseSchema,
   browserControlLeaseActionInputSchema, browserControlLeaseResponseSchema, browserDiagnosticsResponseSchema,
@@ -26,8 +26,9 @@ import {
   importManagedBrowserBookmarks, listManagedBrowserBookmarks, parseChromeBookmarksImport
 } from "./browser-bookmarks.js";
 import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.js";
-import { assertBrowserHostPressKey, assertSafeBrowserTargetUrl, browserSessionRestoreUrls } from "./browser-sessions.js";
+import { assertBrowserHostPressKey, assertSafeBrowserTargetUrl, BrowserRequestGuard, browserSessionRestoreUrls } from "./browser-sessions.js";
 import { executeBrowserSelectAction } from "./browser-select-action.js";
+import { assertBrowserRouteAvailable, type BrowserRouteAvailability } from "./browser-route-availability.js";
 import { revealBrowserNeed } from "./browser-reveal.js";
 import { pickElement } from "./browser-pick.js";
 import { closedNightHandoff } from "./notifications/browser-handoff.js";
@@ -179,6 +180,7 @@ const browserRouteInputSchema = z.object({ route: freelanceEgressRouteSchema }).
 
 export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
   config: SpaceApiConfig;
+  readBrowserRouteAvailability: () => Promise<BrowserRouteAvailability>;
   readGeminiAccountProfileDetails: (profileId: string) => Promise<{ authStatus: "CONNECTED" | "NOT_CONNECTED" | "UNAVAILABLE"; email: string | null; }>;
   store: SpaceStore;
   browserSessionManager: BrowserSessionManagerWithHostHealth;
@@ -375,12 +377,25 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
       assertBrowserPaneCompatible(pane);
       // The VPN routes (space-browser-egress@) exist only on the SpaceApp developer server; a self-hosted install has none.
       if (options.config.publicDistribution && route !== "direct") throw new SpaceConflictError("A self-hosted install has no VPN routes: its browsers leave from this server.");
+      // Reject unavailable exits before changing the saved route or stopping a working Chrome.
+      await assertBrowserRouteAvailable(route, options.readBrowserRouteAvailability);
       if (pane.mode === "FREELANCE_COPILOT") {
         // The existing Setup key: no new pane metadata for the running Browser Host to refuse (R9 item 4).
         const metadata = resolveFreelanceCopilotPaneMetadata(pane.freelanceCopilotMetadata);
         await store.updateFreelanceCopilotMetadata(pane.id, { ...metadata, settings: { ...metadata.settings, browserEgress: route } });
       } else await store.setPaneBrowserRoute(pane.id, route);
-      return { route, restarted: await accountControl.relaunch(userId, [pane], traceId, actor) > 0 };
+      // Operator 21/12 (Thailand twice moved back to Greece): the chosen route wins; a Freelance Copilot on this pane's Chrome takes it as its
+      // Setup route, else the Browser Host moves this pane back onto the Freelance route (browser.route_adopted).
+      const profilePath = (await store.getActivePaneBrowserSession(pane.id))?.profilePath;
+      const sharing = profilePath ? await Promise.all((await store.listActivePaneBrowserSessions())
+        .filter(session => session.profilePath === profilePath && session.paneId !== pane.id).map(session => getPaneById(store, session.paneId).catch(() => null))) : [];
+      const freelance = sharing.filter((other): other is Pane => other?.mode === "FREELANCE_COPILOT"
+        && resolveFreelanceCopilotPaneMetadata(other.freelanceCopilotMetadata).settings.browserEgress !== route);
+      for (const other of freelance) {
+        const metadata = resolveFreelanceCopilotPaneMetadata(other.freelanceCopilotMetadata);
+        await store.updateFreelanceCopilotMetadata(other.id, { ...metadata, settings: { ...metadata.settings, browserEgress: route } });
+      }
+      return { route, restarted: await accountControl.relaunch(userId, [pane, ...freelance], traceId, actor) > 0 };
     },
     async relaunch(userId, panes, traceId, actor) {
       const running = [];
@@ -502,7 +517,7 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
         }
       });
       const html = await res.text();
-      const match = html.match(/var ytInitialData = ({.*?});<\/script>/s) || html.match(/ytInitialData = ({.*?});<\/script>/s);
+      const match = html.match(/var ytInitialData = ({.*?});<\/script>/s) || html.match(/ytInitialData = ({.*?});<\/script>/s); // format: html
       if (!match || !match[1]) {
         return { items: [] };
       }
@@ -582,9 +597,10 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
     }
     const session = await browserSessionManager.getActive(pane);
     if (!session) {
-      throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+      throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     }
-    return session;
+    // `?frame=0`: pollers that only read the state; the frame is up to 1 MB (lag report 24/12).
+    return (request.query as { frame?: unknown }).frame === "0" ? { ...session, frame: null } : session;
   });
   app.get("/api/panes/:id/browser/handoff", defaultRouteRateLimitOptions, async (request) => {
     const params = parseQuery(idParamSchema, request.params);
@@ -640,7 +656,7 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
       response = await browserSessionManager.setStreamMode(pane, input.streamMode, request.requestIdForSpace, operatorBrowserActor(request));
     }
     if (!response) {
-      throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`);
+      throw withHoldCode(new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`), "NO_BROWSER", { paneId: pane.id });
     }
     await recordAudit(store, request, {
       action: "pane.browser.update",
@@ -983,11 +999,12 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
 
       const safeBookmarks: BrowserBookmarkImportCandidate[] = [];
       let skippedCount = parsedImport.skippedCount;
+      const guard = new BrowserRequestGuard([config.browserEvidenceTargetOrigin, config.harnessOrigin]); // one for the file: it looks each host up once
       for (const candidate of parsedImport.bookmarks) {
         try {
           safeBookmarks.push({
             title: candidate.title,
-            url: await assertSafeBrowserTargetUrl(candidate.url, config)
+            url: await guard.assertAllowed(candidate.url)
           });
         } catch {
           skippedCount += 1;

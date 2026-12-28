@@ -35,12 +35,25 @@ describe("login domain without application bootstrap", () => {
     vi.spyOn(api, "login").mockRejectedValue(new SpaceApiError("Rejected", { code: "INVALID_CREDENTIALS", status: 401 }));
     const onLogin = vi.fn();
     render(<LoginScreen auth={guest} modern={false} colorMode={null} onLogin={onLogin} />);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "test@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Enter" }));
     expect(await screen.findByText(/Login rejected.*owner reset-password/)).toBeTruthy();
     expect(onLogin).not.toHaveBeenCalled();
   });
 
-  it("shows only configured Google login and consumes the callback error without keeping it in the URL", async () => {
+  it("asks for an empty email or password in the browser instead of sending it (rc3 Windows 17/12: raw VALIDATION_ERROR)", () => {
+    const login = vi.spyOn(api, "login");
+    login.mockClear();
+    render(<LoginScreen auth={guest} modern={false} colorMode={null} onLogin={vi.fn()} />);
+    expect((screen.getByLabelText("Email") as HTMLInputElement).required).toBe(true);
+    expect((screen.getByLabelText("Password") as HTMLInputElement).required).toBe(true);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "test@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enter" }));
+    expect(login).not.toHaveBeenCalled();
+  });
+
+    it("shows only configured Google login and consumes the callback error without keeping it in the URL", async () => {
     window.history.replaceState({}, "", "/?authError=Provider%20rejected%20login");
     await act(async () => render(<LoginScreen auth={{ ...guest, googleAuthEnabled: true }} modern={false} colorMode={null} onLogin={vi.fn()} />));
     expect(screen.getByText("Provider rejected login")).toBeTruthy();
@@ -91,6 +104,13 @@ describe("login domain without application bootstrap", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it("tells an owner without mail or Google how to reset the password on the host", async () => {
+    vi.spyOn(api, "passwordResetAvailable").mockResolvedValue({ available: false });
+    render(<LoginScreen auth={guest} modern={false} colorMode={null} onLogin={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Forgot password? Email me a reset link" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("owner reset-password");
+  });
+
   it("gives the desktop app the same email-only form, then takes the mailed link pasted back with the new password", async () => {
     vi.stubGlobal("spaceDesktop", {});
     try {
@@ -119,7 +139,7 @@ describe("login domain without application bootstrap", () => {
     const token = "a".repeat(43);
     window.history.replaceState({}, "", `/#password-reset=${token}`);
     const complete = vi.spyOn(api, "completePasswordReset")
-      .mockRejectedValueOnce(new SpaceApiError("RESET_LINK_INVALID: Open the reset link in the same browser where you asked for it.", { code: "RESET_LINK_INVALID", status: 400 }))
+      .mockRejectedValueOnce(new SpaceApiError("RESET_LINK_INVALID: Open the reset link in the same browser where you asked for it.", { code: "RESET_LINK_INVALID", status: 400, plainMessage: "Open the reset link in the same browser where you asked for it." }))
       .mockResolvedValueOnce({ ok: true });
     await act(async () => render(<LoginScreen auth={guest} modern={false} colorMode={null} onLogin={vi.fn()} />));
     expect(window.location.hash).toBe("");

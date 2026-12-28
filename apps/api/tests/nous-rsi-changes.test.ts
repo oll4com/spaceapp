@@ -100,12 +100,12 @@ describe("Nous RSI change ledger", () => {
     const changes = createNousChanges({ repository, queueText: async () => "", onStable: async () => true, turnFacts: async () => facts, notes: async () => notes, now: () => now });
     await changes.tick(owner);
     expect((await repository.list(owner)).map((row) => [row.kind, row.ref, row.metric, row.verdict, row.before?.count, row.after?.count])).toEqual([
-      ["LESSON", `lessons-db-columns@${written}`, "tool:space_db_query", "WORSE", 30, 50], ["LESSON", `lessons-tone@${written}`, null, "UNMEASURED", undefined, undefined]]);
+      ["LESSON", `lessons-db-columns@${written}`, "tool:space_db_query", "WORSE", 30, 50]]); // lessons-tone names nothing countable: a note, no row.
     // The same text is not measured twice; a rewritten lesson is a new change.
     notes[0] = { ...notes[0]!, text: "space_db_query: use space_db_columns first.", updatedAt: new Date(deployed + 21 * DAY).toISOString() };
     now = deployed + 22 * DAY;
     await changes.tick(owner);
-    expect((await repository.list(owner)).map((row) => row.ref)).toEqual([`lessons-db-columns@${written}`, `lessons-tone@${written}`, `lessons-db-columns@${notes[0]!.updatedAt}`]);
+    expect((await repository.list(owner)).map((row) => row.ref)).toEqual([`lessons-db-columns@${written}`, `lessons-db-columns@${notes[0]!.updatedAt}`]);
   });
 
   it("back-fills an old ticket in one tick: before, after and verdict", async () => {
@@ -162,6 +162,22 @@ describe("Nous RSI change ledger", () => {
       onStable: async () => true, turnFacts: async () => facts, now: () => deployed + 20 * DAY, reopen: async (text) => { reopened.push(text); } });
     await changes.tick(owner);
     expect((await repository.list(owner)).find((row) => row.ref === "q-20261110-120000-aaaa")?.verdict).toBe("NO_EFFECT");
+    expect(reopened).toEqual([]);
+  });
+
+  it("a NO_EFFECT whose week before was too small to ever read KEPT is no failed fix and sends nothing back (14/12 019e)", async () => {
+    const repository = new InMemoryNousChangesRepository();
+    // 14/12: four earlier fixes had not lowered space_ask_operator; 019e had 1 mistake before and 4 from other causes after.
+    for (const [index, ref] of ["q-20261101-120000-0001", "q-20261102-120000-0002"].entries()) await repository.add({ ownerUserId: owner, kind: "CODE", ref, cause: "old",
+      metric: "tool:space_db_query", deployedAt: new Date(deployed - (30 - index) * DAY).toISOString(), before: { count: 30, turns: 3000 }, after: { count: 30, turns: 3000 },
+      verdict: "NO_EFFECT", measuredAt: new Date(deployed - 20 * DAY).toISOString() });
+    const facts = [turn(deployed - 3 * DAY, failed(1)), ...Array.from({ length: 4 }, (_, index) => turn(deployed + (index + 1) * DAY, failed(1))),
+      ...Array.from({ length: 14 }, (_, index) => turn(deployed + (index - 7) * DAY + 3600_000))];
+    const reopened: string[] = [];
+    const changes = createNousChanges({ repository, queueText: async () => "- DONE x q-20261110-120000-aaaa REVIEW: columns guessed; metric:tool:space_db_query; evidence: 9; fix: something",
+      onStable: async () => true, turnFacts: async () => facts, now: () => deployed + 20 * DAY, reopen: async (text) => { reopened.push(text); } });
+    await changes.tick(owner);
+    expect((await repository.list(owner)).find((row) => row.ref === "q-20261110-120000-aaaa")).toMatchObject({ before: { count: 1 }, after: { count: 4 }, verdict: "NO_EFFECT" });
     expect(reopened).toEqual([]);
   });
 

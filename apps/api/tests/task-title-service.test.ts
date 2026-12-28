@@ -12,8 +12,9 @@ import {
   submittedTaskEntries,
   extractReferencedPlanId,
   parseTaskSummary,
-  noteNousPrompt,
-  isNousPrompt,
+  notePromptFrom,
+  promptFrom,
+  usableNativeTitle,
   titleSummaryPrompt,
   titlePromptMaxBytes,
   type TaskTitleContext,
@@ -149,7 +150,7 @@ describe("task title coordinator", () => {
     const listPanes = vi.spyOn(f.store, "listPanes");
     try {
       await expect(f.service.reconcile()).resolves.toBeUndefined();
-      expect(listPanes).toHaveBeenCalledWith(remaining.id);
+      expect(listPanes).toHaveBeenCalledWith(remaining.id, false, true);
       expect(f.onError).not.toHaveBeenCalled();
     } finally { await f.service.close(); }
   });
@@ -813,23 +814,32 @@ describe("summarized task title lines", () => {
     await f.service.observe(f.pane.id);
     await f.service.tick();
     // The CLI wraps the typed text; the line still belongs to Nous.
-    noteNousPrompt(f.pane.id, "Fix the login 500 error!");
-    noteNousPrompt("pane:other", "Improve the workspace menu layout");
+    notePromptFrom(f.pane.id, "Fix the login 500 error!");
+    notePromptFrom("pane:other", "Improve the workspace menu layout");
     f.setRequests(["Improve the workspace menu layout", "<system-reminder>x</system-reminder> Fix the login 500 error"]);
     f.generate.mockResolvedValueOnce(reply({ sameTopic: false, title: "Login 500 error fix", summary: "Repair the failing login." }));
     await f.service.observe(f.pane.id);
     f.advance(61);
     await f.service.tick();
-    expect(f.store.getPane(f.pane.id).taskMetadata?.topics?.map((topic) => topic.fromNous ?? false)).toEqual([false, true]);
+    expect(f.store.getPane(f.pane.id).taskMetadata?.topics?.map((topic) => topic.fromNous ?? topic.sentBy)).toEqual(["OPERATOR", true]);
     await f.service.close();
   });
 
+  it("notes a prompt Space types for a Task or agent, never over Nous's or a copilot's own (operator 19/12)", () => {
+    notePromptFrom("pane:agent", "Check the nightly backup report");
+    notePromptFrom("pane:agent", "Check the nightly backup report", "AGENT");
+    expect(promptFrom("pane:agent", "Check the nightly backup report")).toBe("NOUS");
+    notePromptFrom("pane:agent", "Publish the weekly digest now", "AGENT");
+    expect(promptFrom("pane:agent", "Publish the weekly digest now")).toBe("AGENT");
+    expect(promptFrom("pane:agent", "Rename the release branch")).toBe(null);
+  });
+
   it("never marks an operator line that only contains a short or partial Nous prompt", () => {
-    noteNousPrompt("pane:words", "yes");
-    noteNousPrompt("pane:words", "Fix the login");
-    expect(isNousPrompt("pane:words", "Yesterday's build broke, fix it")).toBe(false);
-    expect(isNousPrompt("pane:words", "Fix the loginform styles")).toBe(false);
-    expect(isNousPrompt("pane:words", "<system-reminder>x</system-reminder> Fix the login!")).toBe(true);
+    notePromptFrom("pane:words", "yes");
+    notePromptFrom("pane:words", "Fix the login");
+    expect(promptFrom("pane:words", "Yesterday's build broke, fix it")).toBe(null);
+    expect(promptFrom("pane:words", "Fix the loginform styles")).toBe(null);
+    expect(promptFrom("pane:words", "<system-reminder>x</system-reminder> Fix the login!")).toBe("NOUS");
   });
 
   it("routes an attached screenshot of this pane to a vision model and never reads another pane's upload", async () => {
@@ -1041,6 +1051,14 @@ describe("summarized task title lines", () => {
     await f.service.close();
   });
 });
+describe("CLI placeholder titles", () => {
+  it("skips a CLI's default title and an envelope tag, never a real title that names one", () => {
+    const usable = (nativeTitle: string) => usableNativeTitle({ nativeTitle, nativeManual: false, requests: [] });
+    for (const title of ["New session - 2026-08-12T08:11:40.492Z", "Child session", "Untitled", "untitled 2", "CLI 12", "<send_user_message_question_reply>"]) expect(usable(title), title).toBeNull();
+    for (const title of ["Fix the Untitled plan label", "New session picker", "CLI 2 upgrade"]) expect(usable(title), title).toBe(title);
+  });
+});
+
 describe("task input boundaries", () => {
   it("bounds the prompt for multibyte and oversized graphemes without losing the latest request", async () => {
     const f = fixture();

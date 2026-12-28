@@ -18,7 +18,7 @@ export interface MarketingPostFilter { status?: MarketingPostStatus[]; channel?:
 export type MarketingMemoryCreateRecord = Omit<MarketingMemory, "id" | "uses" | "lastUsedAt" | "createdAt" | "updatedAt">;
 export type MarketingMemoryPatch = Partial<Pick<MarketingMemory, "text" | "pinned">>;
 export type MarketingEventCreateRecord = Omit<MarketingEvent, "id" | "createdAt">;
-export interface MarketingEventFilter { paneId?: string | null; postId?: string | null; types?: string[]; status?: string[]; /** No limit: every matching event (a brief watch must see every waiting brief, operator 31/10). */ limit?: number }
+export interface MarketingEventFilter { paneId?: string | null; postId?: string | null; types?: string[]; status?: string[]; /** No limit: every matching event (a brief watch must see every waiting brief, operator 31/10). */ limit?: number; /** Only events created before this ISO time (paging back). */ before?: string }
 export type MarketingRunPatch = Partial<Pick<MarketingRun, "status" | "counters" | "kickoffSentAt" | "stoppedAt" | "lastActivityAt">>;
 export type MarketingRuleCreateRecord = Omit<MarketingRule, "id" | "appliedCount" | "lastAppliedAt" | "decidedAt" | "createdAt" | "updatedAt">;
 export type MarketingRulePatch = Partial<Pick<MarketingRule, "status" | "decidedAt" | "appliedCount" | "lastAppliedAt">>;
@@ -45,10 +45,14 @@ export interface MarketingCopilotRepository {
   touchMemories(owner: string, ids: string[]): Promise<void>;
   createEvent(input: MarketingEventCreateRecord): Promise<MarketingEvent>;
   listEvents(owner: string, filter: MarketingEventFilter): Promise<MarketingEvent[]>;
+  /** QUESTION events (of the pane, or every pane for null) no ANSWERED names by questionId, newest first. */
+  listOpenQuestions(owner: string, paneId: string | null): Promise<MarketingEvent[]>;
   /** Atomically takes the oldest PENDING brief (or one TAKEN longer than `staleMs` ago). */
   takeNextBrief(owner: string, paneId: string, staleMs: number): Promise<MarketingEvent | null>;
   setEventStatus(owner: string, id: string, status: "PENDING" | "TAKEN" | "DONE"): Promise<MarketingEvent | null>;
   getActiveRun(paneId: string): Promise<MarketingRun | null>;
+  /** The pane's runs that were active at or after `since` (not stopped before it): the header's last-24-hours totals. */
+  listRunsSince(paneId: string, since: string): Promise<MarketingRun[]>;
   createRun(input: { ownerUserId: string; paneId: string }): Promise<MarketingRun>;
   updateRun(owner: string, id: string, patch: MarketingRunPatch): Promise<MarketingRun | null>;
   listRules(owner: string, status?: MarketingRule["status"][]): Promise<MarketingRule[]>;
@@ -162,9 +166,15 @@ export class InMemoryMarketingCopilotRepository implements MarketingCopilotRepos
     this.events.push(row);
     return { ...row };
   }
+  async listOpenQuestions(owner: string, paneId: string | null) {
+    const events = await this.listEvents(owner, { paneId, types: ["QUESTION", "ANSWERED"] });
+    const answered = new Set(events.filter((event) => event.type === "ANSWERED").map((event) => String(event.payload.questionId)));
+    return events.filter((event) => event.type === "QUESTION" && !answered.has(String(event.payload.questionId)));
+  }
   async listEvents(owner: string, filter: MarketingEventFilter) {
     return this.events.filter((row) => row.ownerUserId === owner && (!filter.paneId || row.paneId === filter.paneId) && (!filter.postId || row.postId === filter.postId)
-      && (!filter.types?.length || filter.types.includes(row.type)) && (!filter.status?.length || (row.status !== null && filter.status.includes(row.status))))
+      && (!filter.types?.length || filter.types.includes(row.type)) && (!filter.status?.length || (row.status !== null && filter.status.includes(row.status)))
+      && (!filter.before || Date.parse(row.createdAt) < Date.parse(filter.before)))
       .sort(byNewest).slice(0, filter.limit).map((row) => ({ ...row }));
   }
   async takeNextBrief(owner: string, paneId: string, staleMs: number) {
@@ -183,6 +193,7 @@ export class InMemoryMarketingCopilotRepository implements MarketingCopilotRepos
     return { ...this.events[index]! };
   }
   async getActiveRun(paneId: string) { const row = [...this.runs.values()].find((run) => run.paneId === paneId && run.status !== "STOPPED"); return row ? { ...row } : null; }
+  async listRunsSince(paneId: string, since: string) { return [...this.runs.values()].filter((run) => run.paneId === paneId && (!run.stoppedAt || run.stoppedAt >= since)).map((run) => ({ ...run })); }
   async createRun(input: { ownerUserId: string; paneId: string }) {
     const at = this.now();
     const row: MarketingRun = { id: newId("mktrun"), ownerUserId: input.ownerUserId, paneId: input.paneId, status: "RUNNING", counters: { ...emptyCounters }, kickoffSentAt: null,
@@ -324,7 +335,7 @@ export class PostgresMarketingCopilotRepository implements MarketingCopilotRepos
 
   async listCampaigns(owner: string, status?: MarketingCampaign["status"][]) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(campaignTable)} FROM marketing_copilot_campaigns WHERE owner_user_id=$1 AND ($2::text[] IS NULL OR status = ANY($2))
-      ORDER BY updated_at DESC LIMIT 200`, [owner, status?.length ? status : null])).rows.map(campaignTable.row);
+      ORDER BY updated_at DESC`, [owner, status?.length ? status : null])).rows.map(campaignTable.row);
   }
   getCampaign(owner: string, id: string) { return this.one(campaignTable, owner, id); }
   createCampaign(input: MarketingCampaignCreateRecord) { return this.insert(campaignTable, { ...input, id: newId("mktcamp") }); }
@@ -369,11 +380,18 @@ export class PostgresMarketingCopilotRepository implements MarketingCopilotRepos
     if (ids.length) await this.pool.query("UPDATE marketing_copilot_memory SET uses = uses + 1, last_used_at = now() WHERE owner_user_id=$1 AND id = ANY($2::text[])", [owner, ids]);
   }
   createEvent(input: MarketingEventCreateRecord) { return this.insert(eventTable, { ...input, id: newId("mktevt") }); }
+  async listOpenQuestions(owner: string, paneId: string | null) {
+    // The answer lookup runs in SQL so the pane's poll reads only the open questions, not every answered one.
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(eventTable)} FROM marketing_copilot_events q WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
+        AND type='QUESTION' AND NOT EXISTS (SELECT 1 FROM marketing_copilot_events a WHERE a.owner_user_id=$1 AND ($2::text IS NULL OR a.pane_id=$2)
+          AND a.type='ANSWERED' AND a.payload->>'questionId' = q.payload->>'questionId')
+      ORDER BY created_at DESC, id DESC`, [owner, paneId])).rows.map(eventTable.row);
+  }
   async listEvents(owner: string, filter: MarketingEventFilter) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(eventTable)} FROM marketing_copilot_events WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
-        AND ($3::text IS NULL OR post_id=$3) AND ($4::text[] IS NULL OR type = ANY($4::text[])) AND ($5::text[] IS NULL OR status = ANY($5::text[]))
+        AND ($3::text IS NULL OR post_id=$3) AND ($4::text[] IS NULL OR type = ANY($4::text[])) AND ($5::text[] IS NULL OR status = ANY($5::text[])) AND ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
       ORDER BY created_at DESC, id DESC LIMIT $6`,
-      [owner, filter.paneId ?? null, filter.postId ?? null, filter.types?.length ? filter.types : null, filter.status?.length ? filter.status : null, filter.limit ?? null])).rows.map(eventTable.row);
+      [owner, filter.paneId ?? null, filter.postId ?? null, filter.types?.length ? filter.types : null, filter.status?.length ? filter.status : null, filter.limit ?? null, filter.before ?? null])).rows.map(eventTable.row);
   }
   async takeNextBrief(owner: string, paneId: string, staleMs: number) {
     const row = (await this.pool.query<Record<string, unknown>>(`UPDATE marketing_copilot_events SET status='TAKEN',
@@ -388,11 +406,14 @@ export class PostgresMarketingCopilotRepository implements MarketingCopilotRepos
     const row = (await this.pool.query<Record<string, unknown>>(`SELECT ${select(runTable)} FROM marketing_copilot_runs WHERE pane_id=$1 AND status IN ('RUNNING','PAUSED') ORDER BY created_at DESC LIMIT 1`, [paneId])).rows[0];
     return row ? runTable.row(row) : null;
   }
+  async listRunsSince(paneId: string, since: string) {
+    return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(runTable)} FROM marketing_copilot_runs WHERE pane_id=$1 AND (stopped_at IS NULL OR stopped_at >= $2)`, [paneId, since])).rows.map((row) => runTable.row(row));
+  }
   createRun(input: { ownerUserId: string; paneId: string }) { return this.insert(runTable, { ...input, id: newId("mktrun"), status: "RUNNING", counters: emptyCounters }); }
   updateRun(owner: string, id: string, patch: MarketingRunPatch) { return this.update(runTable, owner, id, patch); }
   async listRules(owner: string, status?: MarketingRule["status"][]) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(ruleTable)} FROM marketing_copilot_rules WHERE owner_user_id=$1 AND ($2::text[] IS NULL OR status = ANY($2))
-      ORDER BY created_at DESC LIMIT 500`, [owner, status?.length ? status : null])).rows.map(ruleTable.row);
+      ORDER BY created_at DESC`, [owner, status?.length ? status : null])).rows.map(ruleTable.row);
   }
   getRule(owner: string, id: string) { return this.one(ruleTable, owner, id); }
   createRule(input: MarketingRuleCreateRecord) {

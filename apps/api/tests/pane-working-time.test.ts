@@ -156,4 +156,13 @@ describe("pane working time", () => {
     await expect(workingTime.read(pane())).resolves.toMatchObject({ cumulativeWorkingMs: 20_000, state: "IDLE", isWorking: false });
     expect(deps.codexTasks).toHaveBeenCalledTimes(2);
   });
+  it("lists every turn of the timeline from the same cached read", async () => {
+    const { deps, workingTime } = service();
+    await workingTime.read(pane());
+    expect(await workingTime.timeline(pane())).toEqual([
+      { title: "turn-1", status: "COMPLETED", startedAt: null, completedAt: null, durationMs: 60_000 },
+      { title: "turn-2", status: "COMPLETED", startedAt: null, completedAt: null, durationMs: 30_000 }
+    ]);
+    expect(deps.codexTasks).toHaveBeenCalledTimes(1);
+  });
 });

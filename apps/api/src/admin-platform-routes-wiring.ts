@@ -1,7 +1,11 @@
 import type { SpaceEventBus, SpaceStore } from "@space/runtime";
+import { dedicatedCredentialReady, getStreamingBotLlmConfig } from "@space/streaming";
 import type { FastifyInstance } from "fastify";
+import { managedBox } from "./app-version.js";
 import { registerAdminCleanupRoutes, registerPanePruneRoute } from "./admin-cleanup-routes.js";
 import { registerAdminToolbarRoutes, registerProviderSwitchRoutes } from "./admin-toolbar-routes.js";
+import { registerToolbarStatusRoutes } from "./toolbar-status-routes.js";
+import { registerHeapSnapshotRoutes } from "./heap-snapshot-routes.js";
 import { registerArtifactReadRoutes } from "./artifact-read-routes.js";
 import { registerArtifactRoutes } from "./artifact-routes.js";
 import { registerBrowserEvidenceRoutes } from "./browser-evidence-routes.js";
@@ -23,6 +27,7 @@ import { registerSharedTaskRoutes } from "./shared-task-routes.js";
 import { registerSourceControlConnectionRoutes } from "./source-control-connection-routes.js";
 import { registerStreamingAdminRoutes } from "./streaming-admin-routes.js";
 import { registerStreamingBotRoutes } from "./streaming-bot-routes.js";
+import { createTextClassifier } from "./text-classifier.js";
 import { registerSystemAnalyticsRoutes } from "./system-analytics-routes.js";
 import { registerTelegramRoutes } from "./telegram-routes.js";
 import { registerTransferRoutes } from "./transfer-routes.js";
@@ -30,7 +35,7 @@ import { registerTransferRoutes } from "./transfer-routes.js";
 type Deps<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>[1];
 type AdminPlatformRoutesDeps = Pick<Deps<typeof registerStreamingBotRoutes>, "streamingService" | "streamingBotService" | "decisionsService">
   & Pick<Deps<typeof registerStreamingAdminRoutes>, "streamingService">
-  & Pick<Deps<typeof registerSystemAnalyticsRoutes>, "systemAnalyticsService" | "opencodeModelBenchService">
+  & Pick<Deps<typeof registerSystemAnalyticsRoutes>, "systemAnalyticsService">
   & Pick<Deps<typeof registerAdminToolbarRoutes>, "cliRuntimeVisibility" | "antigravityUsageProvider" | "claudeUsageProvider" | "apiProviderAccountsProvider"
     | "toolbarUsageProvider" | "codexResetCreditsService" | "toolbarCliSessionStatsProvider" | "toolbarHostMemoryProvider" | "toolbarModelStatsCollector"
     | "codexLbSpeedDefaultsProvider" | "codexLbSpeedDefaultUpdater">
@@ -61,7 +66,7 @@ type AdminPlatformRoutesDeps = Pick<Deps<typeof registerStreamingBotRoutes>, "st
  * tasks, artifacts, browser evidence and reviews, in the order app.ts registered them. Returns the MCP tool executor, which earlier
  * routes call lazily. */
 export function registerAdminPlatformRoutes(app: FastifyInstance, deps: AdminPlatformRoutesDeps) {
-  const { store, config, eventBus, options, streamingService, streamingBotService, decisionsService, systemAnalyticsService, opencodeModelBenchService,
+  const { store, config, eventBus, options, streamingService, streamingBotService, decisionsService, systemAnalyticsService,
     cliRuntimeVisibility, antigravityUsageProvider, claudeUsageProvider, apiProviderAccountsProvider, toolbarUsageProvider, codexResetCreditsService,
     toolbarCliSessionStatsProvider, toolbarHostMemoryProvider, toolbarModelStatsCollector, codexLbSpeedDefaultsProvider, codexLbSpeedDefaultUpdater,
     toolbarCliSessionReaper, toolbarCliSessionTerminator, toolbarKernelCacheReclaimer, codexHistoryPurgeService, cliSessionCleanupService,
@@ -72,18 +77,24 @@ export function registerAdminPlatformRoutes(app: FastifyInstance, deps: AdminPla
   registerStreamingAdminRoutes(app, {
     streamingService, recordAudit: (request, input) => recordAudit(store, request, input)
   });
+  const botLlm = getStreamingBotLlmConfig();
   registerStreamingBotRoutes(app, {
+    // The bot's own key on the paid OpenAI API: a subscription account must not serve a public bot (operator 14/10).
+    classifyModeration: createTextClassifier({ baseUrl: dedicatedCredentialReady(botLlm) ? botLlm.baseUrl : null, keyFile: botLlm.keyFile,
+      route: { path: "/pools/openai/v1", model: "gpt-5.4-mini" }, timeoutMs: 8_000 }),
     streamingService, streamingBotService, decisionsService, store,
     recordAudit: (request, input) => recordAudit(store, request, input),
     executeMcpToolWithPolicy: (input, request) => executeMcpToolWithPolicy(input, request),
     routeOptions: defaultRouteRateLimitOptions
   });
-  registerSystemAnalyticsRoutes(app, { systemAnalyticsService, opencodeModelBenchService });
+  registerSystemAnalyticsRoutes(app, { systemAnalyticsService });
   registerAdminToolbarRoutes(app, {
     store, cliRuntimeVisibility, antigravityUsageProvider, claudeUsageProvider, apiProviderAccountsProvider,
     toolbarUsageProvider, codexResetCreditsService, toolbarCliSessionStatsProvider, toolbarHostMemoryProvider,
     toolbarModelStatsCollector, codexLbSpeedDefaultsProvider, codexLbSpeedDefaultUpdater
   });
+  registerToolbarStatusRoutes(app, defaultRouteRateLimitOptions);
+  registerHeapSnapshotRoutes(app, { store, routeOptions: defaultRouteRateLimitOptions });
   const toolbarCleanup = registerAdminCleanupRoutes(app, {
     store, toolbarCliSessionStatsProvider, toolbarHostMemoryProvider, toolbarCliSessionReaper, toolbarCliSessionTerminator,
     toolbarKernelCacheReclaimer
@@ -93,9 +104,9 @@ export function registerAdminPlatformRoutes(app: FastifyInstance, deps: AdminPla
     sharedCliTaskPurgePreviews
   });
   registerProviderSwitchRoutes(app, { cliRuntimeVisibility });
-  if (config.optionalModules.has("telegram")) registerTelegramRoutes(app, {
+  // A Nous Cloud box runs no optional modules, yet pairs its own bot from the app (plan wRch_ZXi5o9t Γ1).
+  if (config.optionalModules.has("telegram") || managedBox(config)) registerTelegramRoutes(app, {
     manager: telegramIntegrationManager,
-    visibility: cliRuntimeVisibility,
     recordAudit: (request, input) => recordAudit(store, request, input)
   });
   registerCliMaintenanceRoutes(app, {

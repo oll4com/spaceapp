@@ -22,18 +22,18 @@
   justify-content: center;
   width: 1.8rem;
   height: 1.8rem;
-  border-radius: 6px;
+  border-radius: var(--space-radius-sm);
   border: 1px solid var(--room-border, #343638);
   background: var(--room-surface-soft, rgba(255, 255, 255, 0.05));
-  color: var(--room-muted, #a7a59e);
+  color: var(--room-muted, #a9adb6);
   cursor: pointer;
   transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
 .date-time-reset-btn:hover {
-  color: var(--room-text, #f4efe5);
+  color: var(--room-text, #eceef2);
   background: var(--room-surface-hover, rgba(255, 255, 255, 0.1));
-  border-color: var(--room-accent, #6db7aa);
+  border-color: var(--room-accent, #8fabff);
 }
 
 .date-time-reset-btn svg {
@@ -41,19 +41,16 @@
   height: 0.88rem;
 }
 
-.date-time-preview-row {
-  align-items: center;
+.date-time-zone-controls {
+  min-width: 0;
+  display: flex;
+  gap: 0.4rem;
 }
 
-.date-time-preview-value {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.25rem 0.5rem;
-  font-family: var(--font-mono, monospace);
-  font-size: 0.82rem;
-  font-weight: 600;
-  border-radius: 4px;
-  background: var(--room-surface-soft, rgba(255, 255, 255, 0.06));
-  color: var(--room-accent, #6db7aa);
-  border: 1px solid var(--room-border, rgba(255, 255, 255, 0.08));
+.date-time-zone-controls > select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 2rem;
 }
+
+.date-time-zone-controls > button { flex: none; }

@@ -38,7 +38,6 @@ async function fixture(role: "ADMIN" | "USER" = "ADMIN") {
   });
   registerTelegramRoutes(app, {
     manager,
-    visibility: { assertEnabled: async () => undefined },
     recordAudit: (request, input) => recordAudit(store, request, input)
   });
   return { app, store, persistence };

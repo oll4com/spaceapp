@@ -13,7 +13,7 @@ const MAX_STDOUT_BYTES = 1024 * 1024;
 /** How many engine processes the API runs at once, for every owner together. */
 export const VIDEO_ENGINE_MAX_CONCURRENT = 2;
 export const VIDEO_OP_TIMEOUT_MS: Record<VideoJobOp, number> = {
-  probe: 10 * 60_000, fetch: 30 * 60_000, captions: 60_000, proxy: 10 * 60_000, transcribe: 20 * 60_000, analyze: 15 * 60_000, assemble: 30 * 60_000, tts: 5 * 60_000, music_search: 20_000, music_fetch: 60_000
+  probe: 10 * 60_000, fetch: 30 * 60_000, captions: 60_000, proxy: 10 * 60_000, transcribe: 20 * 60_000, analyze: 15 * 60_000, assemble: 30 * 60_000, tts: 5 * 60_000, twin: 50 * 60_000, music_search: 20_000, music_fetch: 60_000
 };
 
 export interface VideoEngineProgress { progress: number; message: string }

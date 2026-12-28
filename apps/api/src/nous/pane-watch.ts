@@ -10,11 +10,12 @@ import { paneLabel } from "./digest.js";
  * never checked, at its next check, or after 30 minutes (60 while it works). AGENT_PROOF rooms are other agents' tests.
  */
 const MINUTE = 60_000;
-/** A KEEP_OPEN check given no nextCheckInMinutes looks again after this long. */
+/** A KEEP_OPEN or WAITING_OTHER check given no nextCheckInMinutes looks again after this long. */
 export const KEEP_OPEN_DEFAULT_MINUTES = 30;
-export const WAITING_DATE_DEFAULT_MINUTES = 60;
 export const PANE_DUE_IDLE_MS = 30 * MINUTE;
 export const PANE_DUE_WORKING_MS = 60 * MINUTE;
+/** Operator 15/12 (engproj:-WkTg_6jDMi6): no verdict keeps a pane that is not working out of the round past 60 minutes without a new check. */
+export const PANE_HOLD_MAX_MS = 60 * MINUTE;
 const WORKING_REPORTS = new Set<PaneReportStatus>(["STARTED", "PROGRESS", "TODO", "HEARTBEAT"]);
 
 /**
@@ -79,15 +80,17 @@ export const inNeedsYouClaim = (text: string) => firstClaim(text, IN_NEEDS_YOU);
 export const paneCheckedArgsSchema = z.object({
   room: z.string().trim().min(1).max(200).describe("The room's name as shown in the world (or its id)."),
   pane: z.string().trim().min(1).max(160).describe("The pane's name in that room."),
-  verdict: z.enum(NOUS_PANE_VERDICTS).describe("OK_WORKING, WAITING_OPERATOR, WAITING_DATE (give nextCheckInMinutes), NEEDS_ACTION, BLOCKED, OPERATOR_TEST (the operator's own test pane: drive it while its task runs; once that task is done it is saved and closed like any finished pane), or KEEP_OPEN (a finished pane Space must not list for closing until nextCheckInMinutes: say why in the note)."),
+  verdict: z.enum(NOUS_PANE_VERDICTS).describe("OK_WORKING, WAITING_OPERATOR, WAITING_DATE (only a real date: give nextCheckInMinutes), WAITING_OTHER (someone else, no date known: the pane stays open, no reopen task), NEEDS_ACTION, BLOCKED, OPERATOR_TEST (the operator's own test pane: drive it while its task runs; once that task is done it is saved and closed like any finished pane), or KEEP_OPEN (a finished pane Space must not list for closing until nextCheckInMinutes: say why in the note)."),
   note: z.string().trim().optional().describe("One line: what you saw or what it waits for."),
-  nextCheckInMinutes: z.number().int().min(1).max(20_160).optional().describe("When to look again. WAITING_DATE without it looks again in 60 minutes; KEEP_OPEN without it looks again in 30 minutes; other verdicts without it follow the 30/60-minute rule.")
+  nextCheckInMinutes: z.number().int().min(1).max(20_160).optional().describe("When to look again (minutes to the date for WAITING_DATE, required: its close adds the task that reopens the pane then); KEEP_OPEN or WAITING_OTHER without it looks again in 30 minutes; other verdicts without it follow the 30/60-minute rule.")
 });
 export type PaneCheckedArgs = z.infer<typeof paneCheckedArgsSchema>;
 
 export interface PaneWatchEntry {
   room: Room; pane: Pane; state: string | null; check: NousPaneCheck | null;
   dueAt: string; overdue: boolean;
+  /** Its verdict's nextCheckAt was cut to PANE_HOLD_MAX_MS: the pane is back as NEEDS_ACTION. */
+  holdExpired?: boolean;
 }
 
 /** Open panes of the owner's readable rooms (AGENT_PROOF rooms left out) with their last check and when they are due. */
@@ -100,10 +103,13 @@ export function paneWatchEntries(rooms: Array<{ room: Room; sample: DashboardAge
       if (pane.isClosed) continue;
       const state = sample.activity[pane.id] ?? null;
       const check = byPane.get(pane.id) ?? null;
+      const checkedAt = check ? Date.parse(check.checkedAt) : now;
+      const next = liveNextCheck(check);
       const due = !check ? now
-        : check.nextCheckAt ? Date.parse(check.nextCheckAt)
-        : Date.parse(check.checkedAt) + (state === "working" ? PANE_DUE_WORKING_MS : PANE_DUE_IDLE_MS);
-      entries.push({ room, pane, state, check, dueAt: new Date(due).toISOString(), overdue: due <= now });
+        : next !== null ? (state === "working" ? next : Math.min(next, checkedAt + PANE_HOLD_MAX_MS))
+        : checkedAt + (state === "working" ? PANE_DUE_WORKING_MS : PANE_DUE_IDLE_MS);
+      const expired = next !== null && due < next && due <= now;
+      entries.push({ room, pane, state, check, dueAt: new Date(due).toISOString(), overdue: due <= now, ...(expired ? { holdExpired: true } : {}) });
     }
   }
   return entries;
@@ -124,7 +130,7 @@ export function paneCheckedText(entry: PaneWatchEntry | undefined, clock: (iso: 
 export function paneVerdictHint(pane: Pick<Pane, "mode" | "isClosed" | "createdAt">, activity: string | undefined, report: { status: PaneReportStatus } | undefined, now: number, operatorHold: string | null = null): string | null {
   if (pane.mode !== "TERMINAL" || pane.isClosed || !activity || activity === "working") return null;
   // 4-5/12 step log: 37 "save to memory" refused as operator-pane in a day, the line had said "save and close it" (operatorCloseHold, as the closeout reads it).
-  if (operatorHold) return `the operator's pane (${operatorHold}): "save to memory" and close are refused; only their own close order closes it`;
+  if (operatorHold) return `the operator works there now (${operatorHold}): "save to memory" and close are refused until they stop; look again then`;
   if (report?.status === "DONE" || report?.status === "FAILED") return "finished: OK_WORKING is refused; save and close it, or KEEP_OPEN with the reason";
   return !report && activity === "idle" && now - Date.parse(pane.createdAt) > 120_000 ? "no work since it opened: OK_WORKING is refused, KEEP_OPEN too; close it (nothing to save) or send its task" : null;
 }
@@ -136,7 +142,7 @@ export function renderPanesNotChecked(entries: PaneWatchEntry[], clock: (iso: st
   return ["## Panes not checked (never checked or due: read each, then record it with space_pane_checked)",
     ...due.map((entry) => `- ${where(entry)}${entry.state ? ` · ${entry.state}` : ""} · ${entry.check
       ? `checked ${clock(entry.check.checkedAt)}${entry.check.verdict ? ` (${verdictText(entry.check.verdict)})` : ""}, due ${clock(entry.dueAt)}`
-      : "never checked"}${entry.check?.verdict === "OPERATOR_TEST" ? " · the operator's test pane: close it after its save once its task is done" : ""}`)].join("\n");
+      : "never checked"}${entry.holdExpired ? ` · NEEDS_ACTION: not working for 60+ min since your ${verdictText(entry.check!.verdict) ?? "check"}; act on it (next step, "continue", a card, or save and close), a new verdict only with a new reason` : ""}${entry.check?.verdict === "OPERATOR_TEST" ? " · the operator's test pane: close it after its save once its task is done" : ""}`)].join("\n");
 }
 
 /** The heartbeat's inbox line, null when no pane is due. */
@@ -154,6 +160,12 @@ export function paneWatchOverview(entries: PaneWatchEntry[]): NonNullable<NousOv
     checkedAt: entry.check?.checkedAt ?? null, verdict: entry.check?.verdict ?? null, note: entry.check?.note ?? null,
     nextCheckAt: entry.check?.nextCheckAt ?? null, dueAt: entry.dueAt, overdue: entry.overdue
   }));
+}
+
+/** A read without a verdict moves checkedAt but keeps the old nextCheckAt; one not after checkedAt is spent, so the 30/60-minute rule applies from that read. */
+export function liveNextCheck(check: Pick<NousPaneCheck, "checkedAt" | "nextCheckAt"> | null): number | null {
+  const next = check?.nextCheckAt ? Date.parse(check.nextCheckAt) : null;
+  return next !== null && next > Date.parse(check!.checkedAt) ? next : null;
 }
 
 export function createNousPaneWatch(deps: { repository: NousPaneChecksRepository; now?: () => number }) {
@@ -180,14 +192,15 @@ export function createNousPaneWatch(deps: { repository: NousPaneChecksRepository
     async checked(owner: string, room: Room, pane: Pane, args: PaneCheckedArgs): Promise<{ ok: boolean; display: string; result: string; refused?: boolean }> {
       const at = now();
       // 2026-11-06 REVIEW (10 of 18 failed checks: KEEP_OPEN without nextCheckInMinutes): KEEP_OPEN looks again in 30 minutes by default.
-      // Daily Nous errors 14/11 (13/11 19:00 ×2 WAITING_DATE without it): WAITING_DATE looks again in 60 minutes, and the answer says so.
-      const defaulted = args.nextCheckInMinutes === undefined && args.verdict === "WAITING_DATE";
-      const minutes = args.nextCheckInMinutes ?? (args.verdict === "KEEP_OPEN" ? KEEP_OPEN_DEFAULT_MINUTES : defaulted ? WAITING_DATE_DEFAULT_MINUTES : undefined);
+      // Operator 18/12: a 60-minute default parked the pane (datePark) and closed/reopened it every hour; WAITING_DATE needs its date (refusal held in tool-holds.ts).
+      if (args.verdict === "WAITING_DATE" && args.nextCheckInMinutes === undefined) return { ok: false, refused: true, display: `Not recorded for ${paneLabel(pane)}`,
+        result: "WAITING_DATE needs nextCheckInMinutes: the minutes to the date the pane waits for (its close adds the task that reopens it then). Waiting on someone else with no date: WAITING_OTHER; kept for another reason: KEEP_OPEN with it; or WAITING_OPERATOR behind their card." };
+      const minutes = args.nextCheckInMinutes ?? (args.verdict === "KEEP_OPEN" || args.verdict === "WAITING_OTHER" ? KEEP_OPEN_DEFAULT_MINUTES : undefined);
       const nextCheckAt = minutes ? new Date(at + minutes * MINUTE).toISOString() : null;
       await deps.repository.record(owner, { paneId: pane.id, roomId: room.id, at: new Date(at).toISOString(),
         verdict: { verdict: args.verdict, note: args.note?.trim() || null, nextCheckAt } });
       return { ok: true, display: `Checked ${paneLabel(pane)} in ${room.name}: ${verdictText(args.verdict)}`,
-        result: `Recorded${nextCheckAt ? `; next check ${nextCheckAt}` : "; next check by the 30/60-minute rule"}${defaulted ? ` (no nextCheckInMinutes: WAITING_DATE looks again in ${WAITING_DATE_DEFAULT_MINUTES} minutes; give it for another time)` : ""}.` };
+        result: `Recorded${nextCheckAt ? `; next check ${nextCheckAt}` : "; next check by the 30/60-minute rule"}.` };
     }
   };
 }

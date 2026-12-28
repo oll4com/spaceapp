@@ -32,11 +32,14 @@ export interface SecurityMemoryQuery { query?: string | null; kinds?: SecurityMe
 export type SecurityEventCreateRecord = Omit<SecurityEvent, "id" | "createdAt" | "updatedAt">;
 export interface SecurityEventFilter { types?: SecurityEventType[]; status?: SecurityEventStatus[]; /** No limit: every matching event (a brief watch must see every waiting brief, operator 31/10). */ limit?: number }
 
+export type SecurityHostView = Omit<SecurityHost, "inventory"> & { packages: number; pendingSecurity: number; rebootRequired: boolean };
 export interface SecurityCopilotRepository {
   /** Inserts or updates the host with this alias; `inventory` replaces the stored one when given. */
   upsertHost(input: SecurityHostRecord, inventory?: SecurityInventory): Promise<SecurityHost>;
   getHost(owner: string, id: string): Promise<SecurityHost | null>;
   listHosts(owner: string): Promise<SecurityHost[]>;
+  /** The hosts without their inventory body, with its package and pending-security counts and reboot flag (the list views). */
+  listHostViews(owner: string): Promise<SecurityHostView[]>;
   /** Every owner with a host, so the watch keeps matching while no Security pane is open. */
   listOwners(): Promise<string[]>;
   /** The hosts the owner turned off (Watched off); kept on the host, so a deleted Security pane does not lose them. */
@@ -104,6 +107,9 @@ export class InMemorySecurityCopilotRepository implements SecurityCopilotReposit
   }
   async getHost(owner: string, id: string) { const row = this.hosts.get(id); return row && row.ownerUserId === owner ? copy(row) : null; }
   async listHosts(owner: string) { return [...this.hosts.values()].filter((row) => row.ownerUserId === owner).sort((a, b) => a.alias.localeCompare(b.alias)).map(copy); }
+  async listHostViews(owner: string) {
+    return (await this.listHosts(owner)).map(({ inventory, ...host }) => ({ ...host, packages: inventory?.packages.length ?? 0, pendingSecurity: inventory?.pendingSecurity.length ?? 0, rebootRequired: inventory?.rebootRequired ?? false }));
+  }
   async listOwners() { return [...new Set([...this.hosts.values()].map((row) => row.ownerUserId))]; }
   private excluded = new Set<string>();
   async listExcludedHostIds(owner: string) { return [...this.excluded].filter((id) => this.hosts.get(id)?.ownerUserId === owner); }
@@ -267,7 +273,7 @@ const memoryRow = (raw: Record<string, unknown>): SecurityMemory => ({ ...(raw a
   lastUsedAt: isoOrNull(raw.lastUsedAt), createdAt: iso(raw.createdAt), updatedAt: iso(raw.updatedAt) });
 const eventRow = (raw: Record<string, unknown>): SecurityEvent => ({ ...(raw as unknown as SecurityEvent), status: (raw.status as SecurityEventStatus | null) ?? null,
   payload: object(raw.payload), createdAt: iso(raw.createdAt), updatedAt: iso(raw.updatedAt) });
-const PRIORITY_SQL = "CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END";
+const prioritySql = (table = "") => `CASE ${table}priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END`;
 
 export class PostgresSecurityCopilotRepository implements SecurityCopilotRepository {
   constructor(private pool: PgPoolLike) {}
@@ -291,6 +297,12 @@ export class PostgresSecurityCopilotRepository implements SecurityCopilotReposit
   }
   getHost(owner: string, id: string) { return this.one(`SELECT ${HOST_COLUMNS} FROM security_copilot_hosts WHERE owner_user_id=$1 AND id=$2`, [owner, id], hostRow); }
   listHosts(owner: string) { return this.many(`SELECT ${HOST_COLUMNS} FROM security_copilot_hosts WHERE owner_user_id=$1 ORDER BY alias`, [owner], hostRow); }
+  // The inventory jsonb (megabytes across hosts) stays in the database; only its counts are read.
+  listHostViews(owner: string) {
+    return this.many(`SELECT ${HOST_COLUMNS.replace(" inventory,", "")}, coalesce(jsonb_array_length(inventory->'packages'), 0) AS packages,
+        coalesce(jsonb_array_length(inventory->'pendingSecurity'), 0) AS "pendingSecurity", coalesce((inventory->>'rebootRequired')::boolean, false) AS "rebootRequired"
+      FROM security_copilot_hosts WHERE owner_user_id=$1 ORDER BY alias`, [owner], (raw) => { const host: Partial<SecurityHost> = hostRow(raw); delete host.inventory; return host as SecurityHostView; });
+  }
   listOwners() { return this.many("SELECT DISTINCT owner_user_id FROM security_copilot_hosts", [], (raw) => String(raw.owner_user_id)); }
   listExcludedHostIds(owner: string) { return this.many("SELECT id FROM security_copilot_hosts WHERE owner_user_id=$1 AND excluded", [owner], (raw) => String(raw.id)); }
   async setExcludedHosts(owner: string, ids: string[]) {
@@ -305,7 +317,7 @@ export class PostgresSecurityCopilotRepository implements SecurityCopilotReposit
       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,'NEW')
       ON CONFLICT (owner_user_id, host_id, advisory_id, package) DO UPDATE SET advisory=EXCLUDED.advisory, installed_version=EXCLUDED.installed_version,
         fixed_version=coalesce(EXCLUDED.fixed_version, security_copilot_findings.fixed_version), last_seen_at=now(),
-        priority=CASE WHEN ${PRIORITY_SQL.replace(/priority/g, "EXCLUDED.priority")} < ${PRIORITY_SQL.replace(/priority/g, "security_copilot_findings.priority")}
+        priority=CASE WHEN ${prioritySql("EXCLUDED.")} < ${prioritySql("security_copilot_findings.")}
           THEN EXCLUDED.priority ELSE security_copilot_findings.priority END,
         status=CASE WHEN ${REOPEN_SQL} THEN 'NEW' ELSE security_copilot_findings.status END,
         closed_at=CASE WHEN ${REOPEN_SQL} THEN NULL ELSE security_copilot_findings.closed_at END
@@ -317,7 +329,7 @@ export class PostgresSecurityCopilotRepository implements SecurityCopilotReposit
   getFinding(owner: string, id: string) { return this.one(`SELECT ${FINDING_COLUMNS} FROM security_copilot_findings WHERE owner_user_id=$1 AND id=$2`, [owner, id], findingRow); }
   listFindings(owner: string, filter: SecurityFindingFilter) {
     return this.many(`SELECT ${FINDING_COLUMNS} FROM security_copilot_findings WHERE owner_user_id=$1 AND ($2::text IS NULL OR host_id=$2)
-      AND ($3::text[] IS NULL OR status = ANY($3::text[])) ORDER BY ${PRIORITY_SQL}, last_seen_at DESC LIMIT $4`,
+      AND ($3::text[] IS NULL OR status = ANY($3::text[])) ORDER BY ${prioritySql()}, last_seen_at DESC LIMIT $4`,
     [owner, filter.hostId ?? null, filter.status?.length ? filter.status : null, filter.limit ?? null], findingRow);
   }
   updateFinding(owner: string, id: string, patch: { status?: SecurityFindingStatus; note?: string | null; confirmedBy?: string | null }) {

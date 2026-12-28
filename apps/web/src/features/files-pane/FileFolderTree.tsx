@@ -16,7 +16,8 @@ import {
   Check,
 } from "../ui-theme/app-icons.js";
 import { api } from "../../api.js";
-import type { DiskStats } from "@space/contracts";
+import type { DiskStats, FileItem } from "@space/contracts";
+import { useDismissibleToolbarLayer } from "../../icon-toolbar.js";
 import { useTouchContextMenu } from "../ui-theme/use-touch-context-menu.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -27,6 +28,8 @@ export interface FileFolderTreeProps {
   mode: "user" | "admin";
   onNavigate: (path: string) => void;
   collapsed?: boolean;
+  /** The listing of `currentPath`, as last loaded by the pane. */
+  entries: FileItem[];
 }
 
 interface TreeNode {
@@ -37,12 +40,16 @@ interface TreeNode {
   isLoading: boolean;
 }
 
+const folderNodes = (entries: FileItem[]): TreeNode[] =>
+  entries.filter((e) => e.isDirectory).map((e) => ({ path: e.path, name: e.name, isExpanded: false, isLoading: false }));
+
 export function FileFolderTree({
   currentPath = SPACE_INSTALL_ROOT,
   workspaceRoot = SPACE_INSTALL_ROOT,
   mode = "user",
   onNavigate,
-  collapsed = false
+  collapsed = false,
+  entries
 }: FileFolderTreeProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
@@ -50,10 +57,14 @@ export function FileFolderTree({
   // Quick bookmarks
   const bookmarks = [
     { label: "Workspace", path: root, icon: <HardDrive size={15} color="var(--modern-accent)" /> },
+    // Space's own source folders; a room's folder outside the install has none of them.
+    ...(root.startsWith(SPACE_INSTALL_ROOT) ? [
     { label: "Apps", path: `${root}/apps`, icon: <Layers size={15} color="#4dabf7" /> },
     { label: "Packages", path: `${root}/packages`, icon: <Package size={15} color="#ffa94d" /> },
-    { label: "Docs", path: `${root}/docs`, icon: <FileText size={15} color="#69db7c" /> },
-    ...(mode === "admin"
+    { label: "Docs", path: `${root}/docs`, icon: <FileText size={15} color="#69db7c" /> }
+    ] : []),
+    // A Windows path (C:\...) has no server folders to jump to.
+    ...(mode === "admin" && root.startsWith("/")
       ? [
           { label: "Root (/)", path: "/", icon: <Terminal size={15} color="var(--modern-warning)" />, tag: "ADMIN" },
           { label: "Config (/etc)", path: "/etc", icon: <Settings size={15} color="var(--modern-warning)" />, tag: "ADMIN" },
@@ -88,20 +99,13 @@ export function FileFolderTree({
     return () => observer.disconnect();
   }, []);
 
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  useDismissibleToolbarLayer({ containerRef: contextMenuRef, active: Boolean(contextMenu), onDismiss: () => setContextMenu(null) });
   useEffect(() => {
     if (!contextMenu) return;
     const handleClose = () => setContextMenu(null);
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setContextMenu(null);
-    };
-    window.addEventListener("click", handleClose);
-    window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("scroll", handleClose, true);
-    return () => {
-      window.removeEventListener("click", handleClose);
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", handleClose, true);
-    };
+    return () => window.removeEventListener("scroll", handleClose, true);
   }, [contextMenu]);
 
   function openContextMenu(path: string, label: string, clientX: number, clientY: number) {
@@ -155,7 +159,7 @@ export function FileFolderTree({
       setTreeData([
         {
           path: rootPath,
-          name: rootPath === "/" ? "root" : rootPath.split("/").pop() || "workspace",
+          name: rootPath === "/" ? "root" : rootPath.split(rootPath.startsWith("/") ? "/" : /[\\/]/).pop() || "workspace",
           isExpanded: true,
           isLoading: false,
           children
@@ -163,6 +167,20 @@ export function FileFolderTree({
       ]);
     });
   }, [workspaceRoot, mode]);
+
+  // A new, renamed or deleted folder reaches the tree from the listing the pane reloads after it.
+  useEffect(() => {
+    const sync = (node: TreeNode) => {
+      if (node.path === currentPath && node.children) {
+        const old = node.children;
+        node.children = folderNodes(entries.filter((e) => !e.name.startsWith("."))).map((next) => old.find((child) => child.path === next.path) ?? next);
+      } else node.children?.forEach(sync);
+    };
+    setTreeData((nodes) => {
+      nodes.forEach(sync);
+      return [...nodes];
+    });
+  }, [entries, currentPath]);
 
   useEffect(() => {
     void loadDiskStats();
@@ -182,14 +200,7 @@ export function FileFolderTree({
   async function loadTreeChildren(dirPath: string): Promise<TreeNode[]> {
     try {
       const res = await api.filesList({ path: dirPath, mode, showHidden: false });
-      return (res?.entries || [])
-        .filter((e) => e.isDirectory)
-        .map((e) => ({
-          path: e.path,
-          name: e.name,
-          isExpanded: false,
-          isLoading: false
-        }));
+      return folderNodes(res?.entries || []);
     } catch {
       return [];
     }
@@ -234,7 +245,7 @@ export function FileFolderTree({
             {node.isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           </span>
           {node.isExpanded ? (
-            <FolderOpen size={15} color="var(--modern-accent, #61d2c3)" />
+            <FolderOpen size={15} color="var(--modern-accent, var(--room-accent, #8fabff))" />
           ) : (
             <Folder size={15} color="#ffd43b" />
           )}
@@ -293,7 +304,7 @@ export function FileFolderTree({
             style={{ display: "flex", alignItems: "center", padding: "0 4px 4px 4px" }}
           >
             <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <HardDrive size={13} color="var(--modern-accent, #61d2c3)" />
+              <HardDrive size={13} color="var(--modern-accent, var(--room-accent, #8fabff))" />
               {t("Disk Storage")}
             </span>
           </div>
@@ -309,7 +320,7 @@ export function FileFolderTree({
                       ? "var(--modern-danger, #ff7a8c)"
                       : diskStats.usedPercent > 75
                       ? "var(--modern-warning, #efc56c)"
-                      : "var(--modern-accent, #61d2c3)"
+                      : "var(--modern-accent, var(--room-accent, #8fabff))"
                 }}
               />
             </div>
@@ -332,6 +343,7 @@ export function FileFolderTree({
       {/* Right-click Context Menu */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           className="fm-context-menu"
           style={{
             position: "fixed",
@@ -352,7 +364,7 @@ export function FileFolderTree({
             className="fm-context-menu-item primary"
             onClick={() => void handleCopyPath(contextMenu.path)}
           >
-            <Copy size={14} color="var(--modern-accent, #61d2c3)" />
+            <Copy size={14} color="var(--modern-accent, var(--room-accent, #8fabff))" />
             <span>{t("Copy Path")}</span>
           </button>
           <button

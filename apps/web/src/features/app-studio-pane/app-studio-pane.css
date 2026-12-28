@@ -7,6 +7,8 @@
 .as-captured { font-size: 12px; margin-left: auto; }
 .as-devices { display: flex; flex-wrap: wrap; gap: 18px 16px; align-items: flex-start; }
 .as-empty { margin: auto; max-width: 420px; }
+/* Centred in the preview, not a card: the shared .jc-main .jc-empty margin stretched it to the surface. */
+.jc-main .jc-empty.as-empty { margin: auto; border: 0; }
 
 /* One phone: the capture keeps the device's own proportions; the bezel and its cutout are drawn, never part of the image. */
 .as-device { display: grid; gap: 6px; justify-items: center; margin: 0; }

@@ -18,5 +18,7 @@ describe("Nous's room filter", () => {
     expect(source.match(/CLI_RECOVERY/g)).toHaveLength(1);
     expect(source).toContain('if (room.kind === "AGENT_PROOF" || room.nousExcluded) return;');
     expect(source).toMatch(/const room = await store\.getRoom\(event\.roomId\);\n\s+if \(room\.nousExcluded\) return;/);
+    // 23/12: the autopilot deferred such a room's overlaps to a Nous that never looks at it.
+    expect(source).toMatch(/async handles\(event\) \{[^}]*nousExcluded\) return false;/);
   });
 });

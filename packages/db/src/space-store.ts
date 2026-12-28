@@ -1,12 +1,16 @@
+import { withHoldCode } from "@space/contracts";
+import { roomAgentPaneId, roomAgentTranscriptClearedAt } from "./room-agent-pane.js";
 import { keepConnectionError, rollbackKeepingError } from "./rollback.js";
+import { databaseDown, tagCheckoutFailures } from "./checkout-cause.js";
 import { freelanceEgressRouteSchema, t3CodePaneMetadataSchema, type FreelanceEgressRoute, type T3CodePaneMetadata } from "@space/contracts";
 import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
 import type { PlanExecutionEvent } from "@space/runtime";
-import { foldTerminalModes, managedPlanProjection, redactSecretText } from "@space/runtime";
-import { managedPlanExecutionSchema, isLightCodexPane, NEEDS_YOU_KINDS, roomBrowserPaneRefusal } from "@space/contracts";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { foldTerminalModes, holdsSecretText, managedPlanProjection, redactSecretText } from "@space/runtime";
+import { managedPlanExecutionSchema, type EngineerTabMark, isLightCodexPane, NEEDS_YOU_KINDS, panesTowardCap, roomBrowserPaneRefusal } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, mergeDateTimeSettings } from "@space/contracts";
 import { PostgresPlanExecutionRepository } from "./plan-execution-repository.js";
 import { parsePaneRowTolerantly } from "./tolerant-pane.js";
+import { isTerminalReport } from "./terminal-report.js";
 import { tenancyEnabled, tenantScopedPool } from "./tenant-context.js";
 import { PostgresGoogleAccountsRepository } from "./google-accounts-repository.js";
 import type { GoogleAccount, VerifiedGoogleIdentity } from "@space/runtime";
@@ -14,7 +18,7 @@ import { setupExecutionStateSchema, type SetupExecutionState } from "@space/cont
 import { transitionAgentRunLedger, pickNextAvailablePaneName } from "@space/contracts";
 import { splitCliHostTranscriptContent } from "@space/contracts";
 import { ownerWorkingTimeZone, resolveTaskScheduleZone, taskScheduleNextRunAt, type TaskScheduleInput } from "@space/contracts";
-import { HISTORY_PERIOD_DAYS, HISTORY_PERIOD_DEFAULT_DAYS, taskRunStatusOfReport, TASK_RUN_NO_REPORT_MS, TASK_RUN_STATUSES, type ListTaskRunsQuery, type TaskRun, type TaskRunListResponse, type TaskStepRun } from "@space/contracts";
+import { HISTORY_PERIOD_DAYS, HISTORY_PERIOD_DEFAULT_DAYS, taskRunReasonOf, taskRunStatusOfReport, TASK_RUN_NO_REPORT_MS, TASK_QUOTA_RETRIES, TASK_QUOTA_RETRY_GAP_MS, TASK_QUOTA_RETRY_WINDOW_MS, type TaskRunReason, TASK_RUN_STATUSES, type ListTaskRunsQuery, type TaskRun, type TaskRunListResponse, type TaskStepRun } from "@space/contracts";
 import type { PaneBatchClaim } from "@space/contracts";
 import type { TaskTitleState } from "@space/contracts";
 import pg from "pg";
@@ -44,8 +48,12 @@ import {
   clampOpenPlanProgress,
   planStepsPercentage,
   closeOpenPlanSteps,
+  holdPlanForChecks,
+  planStepSettled,
+  planChecksProblem,
   planIsParked,
   planParkedSchema,
+  type PlanCheck,
   type PlanStep,
   cliMaintenanceAuthHandoffSchema,
   cliMaintenanceEventSchema,
@@ -381,7 +389,7 @@ import {
 import {
   ACTIVE_PANE_CAP,
   PANE_CLI_TRANSCRIPT_CHUNK_CAP,
-  SpaceConflictError,
+  ROOM_AGENT_PANE_HIDDEN, SpaceConflictError,
   createSetupCompletion,
   type CompleteSetupExecutionInput,
   roomAgentMissionGuardMatches,
@@ -393,6 +401,7 @@ import {
   assertMemoryConsolidationRunTransition,
   assertMemoryRollbackTarget,
   SpaceNotFoundError,
+  noClipboardItem,
   boxCliRuntimeSetting,
   createStaticCatalog,
   starterPaneFor,
@@ -555,6 +564,8 @@ export interface PostgresPoolOptions {
 export const DEFAULT_SPACE_PG_SOCKET_PATH = "/run/space-postgres/socket/.s.PGSQL.5432";
 /** The loopback port Space's Postgres container publishes (docker-compose.yml): only a URL naming it is that server. */
 const SPACE_PG_PUBLISHED_PORT = "54329";
+// Same as APP_STUDIO_APK_FOLDER (apps/api/src/app-studio/service.ts): the folder the Nous app updater reads.
+const NOUS_APK_RELEASE_FOLDER = "Apps/Android";
 
 export function isSocketAccessible(socketPath = DEFAULT_SPACE_PG_SOCKET_PATH): boolean {
   try {
@@ -583,17 +594,12 @@ export function buildSocketConnectionString(
 
 function isSocketConnectionError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  const err = error as { code?: string; message?: string };
-  const code = err.code ?? "";
-  const msg = err.message ?? "";
+  const code = (error as { code?: string }).code;
   return (
     code === "ENOENT" ||
     code === "ECONNREFUSED" ||
     code === "EACCES" ||
-    code === "EPERM" ||
-    msg.includes("ENOENT") ||
-    msg.includes("ECONNREFUSED") ||
-    msg.includes("connect ECONNREFUSED")
+    code === "EPERM"
   );
 }
 
@@ -618,7 +624,8 @@ function createSinglePgPool(
     keepAliveInitialDelayMillis: poolOptions.keepAliveInitialDelayMillis ?? 10_000,
     onConnect: (client) => {
       client.on("error", (error: Error) => {
-        keepConnectionError(client, error);
+        // Φ2: tagged before pg rejects the pending queries with this same error (it does so on the next tick).
+        keepConnectionError(client, databaseDown(error));
         console.error("[db] Postgres pool client connection error:", errorTextForLog(error));
       });
     }
@@ -626,6 +633,7 @@ function createSinglePgPool(
   pool.on("error", (error: Error) => {
     console.error("[db] Postgres pool connection error:", errorTextForLog(error));
   });
+  tagCheckoutFailures(pool);
   return tenancyEnabled() ? tenantScopedPool(pool) : pool;
 }
 
@@ -654,7 +662,9 @@ const sharedSpacePgPools = new Map<string, { pool: pg.Pool; readPool: pg.Pool; r
 /** A statement that only reads: SELECT or WITH naming no write. Anything else (and every transaction's client) takes the write pool. */
 export function isPlainReadSql(sql: unknown): boolean {
   const text = typeof sql === "string" ? sql : (sql as { text?: unknown } | null)?.text;
+  // format: sql-identifier
   return typeof text === "string" && /^\s*(select|with)\b/i.test(text)
+    // format: sql-identifier
     && !/\b(insert|update|delete|merge|for\s+(no\s+key\s+)?(update|share|key\s+share)|nextval|setval|pg_advisory\w*|set_config)\b/i.test(text);
 }
 
@@ -665,6 +675,7 @@ export function queryLabel(sql: unknown): string {
   const text = typeof sql === "string" ? sql : (sql as { text?: unknown } | null)?.text;
   if (typeof text !== "string") return "?";
   const verb = /^\s*(\w+)/.exec(text)?.[1]?.toLowerCase() ?? "?";
+  // format: sql-identifier
   const table = /\b(?:from|into|update)\s+"?([a-z_][\w.]*)"?(?![\w.]*\()/i.exec(text)?.[1]?.toLowerCase();
   return table ? `${verb} ${table}` : verb;
 }
@@ -913,6 +924,8 @@ type TaskItemRow = {
   triggerPayload: string | null;
   webhookSigning: TaskItem["webhookSigning"];
   workflow: TaskWorkflow | null;
+  runtimeId: string | null;
+  planId: string | null;
 };
 
 type UserLinkRow = Omit<UserLink, "createdAt" | "updatedAt"> & {
@@ -1028,6 +1041,7 @@ type SpaceAgentMessageRow = {
   role: SpaceAgentMessageRecord["role"];
   content: string;
   status: SpaceAgentMessageRecord["status"];
+  clientRequestId?: string | null;
   createdAt: Date | string;
   updatedAt: Date | string;
 };
@@ -1147,6 +1161,10 @@ type PaneCliTaskHistoryRow = PaneCliSessionRow & {
   revisionCreatedAt: Date | string;
   revisionUpdatedAt: Date | string;
   paneTitle: string;
+  paneMode: PaneCliTaskHistoryRecord["paneMode"];
+  paneClosed: boolean;
+  engineerWorker: boolean;
+  openedByNous: boolean;
   firstUserMessage: string;
   preview: string;
   recencyAt: Date | string;
@@ -1807,6 +1825,9 @@ type SwarmReconcileRow = {
 type CountRow = { count: string | number };
 type OrderRow = { nextOrder: string | number };
 
+/** isEngineerTab in SQL: rows of `alias` that are not an Engineer Copilot CLI tab. */
+const notTab = (alias: string) => `(${alias}.engineer_copilot_metadata->>'role') IS DISTINCT FROM 'WORKER'`;
+
 const roomSelect = `
   SELECT
     id,
@@ -1868,7 +1889,7 @@ type PlanDependencyRow = { id: string; dependsOn: unknown; done: boolean };
 const mapPlanDependency = (row: PlanDependencyRow) => ({ id: row.id, dependsOn: Array.isArray(row.dependsOn) ? row.dependsOn as string[] : [], done: row.done });
 
 const taskScheduleColumns = `recurrence, time_zone AS "timeZone", next_run_at AS "nextRunAt", last_run_at AS "lastRunAt", last_outcome AS "lastOutcome", scheduled_since AS "scheduledSince",
-  trigger, approval, trigger_payload AS "triggerPayload", webhook_signing AS "webhookSigning", workflow`;
+  trigger, approval, trigger_payload AS "triggerPayload", webhook_signing AS "webhookSigning", workflow, runtime_id AS "runtimeId", plan_id AS "planId"`;
 
 /** A schedule begins to apply when its next run goes from none to some (set, restored, reopened); right-hand columns read the old row. */
 const scheduledSinceSql = (next: string, old: string) =>
@@ -3013,6 +3034,7 @@ function toIso(value: Date | string | null): string | null {
 }
 
 function parseVectorDimensions(formattedType: string | null | undefined): number | null {
+  // format: sql-identifier
   const match = formattedType?.match(/^vector\((\d+)\)$/);
   if (!match?.[1]) return null;
   const parsed = Number.parseInt(match[1], 10);
@@ -3086,7 +3108,7 @@ function normalizePlanSteps(stepsJson: unknown): PlanStep[] {
           ? Math.max(0, Math.min(100, Math.round(stepObj.progress)))
           : (status === "COMPLETED" ? 100 : 0);
 
-      const parsed = planStepSchema.parse({
+      const fields: Record<string, unknown> = {
         modelId: stepObj.modelId, reasoningEffort: stepObj.reasoningEffort, instructions: stepObj.instructions, completionCriteria: stepObj.completionCriteria,
         id,
         order: rawOrder,
@@ -3096,15 +3118,30 @@ function normalizePlanSteps(stepsJson: unknown): PlanStep[] {
         agent: typeof stepObj.agent === "string" && stepObj.agent.trim() ? stepObj.agent.trim() : null,
         notes: typeof stepObj.notes === "string" ? stepObj.notes : null,
         proof: typeof stepObj.proof === "string" ? stepObj.proof : null,
-        startedAt: stepObj.startedAt ? toIso(stepObj.startedAt as string | Date) : null,
-        completedAt: stepObj.completedAt ? toIso(stepObj.completedAt as string | Date) : null
-      });
-      results.push(parsed);
+        startedAt: planStepTime(stepObj.startedAt),
+        completedAt: planStepTime(stepObj.completedAt)
+      };
+      // 19/12 clipboard:G4TViMv5ia8q lost 38 of 39 steps: a field that fails the schema is dropped, never the whole step.
+      const first = planStepSchema.safeParse(fields);
+      if (!first.success) for (const issue of first.error.issues) delete fields[String(issue.path[0])];
+      results.push(first.success ? first.data : planStepSchema.parse(fields));
     } catch {
       continue;
     }
   }
   return results;
+}
+
+function planStepTime(value: unknown): string | null {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+}
+
+/** How many entries the stored steps_json holds, before any normalization. */
+function storedPlanStepCount(stepsJson: unknown): number {
+  let raw = stepsJson;
+  if (typeof raw === "string") try { raw = JSON.parse(raw); } catch { return 0; }
+  return Array.isArray(raw) ? raw.length : 0;
 }
 
 function mapClipboardItem(row: ClipboardItemRow): ClipboardItem {
@@ -3141,10 +3178,11 @@ function mapTaskItem(row: TaskItemRow): TaskItem {
   });
 }
 
-const taskStepRunColumns = `r.step_id AS "stepId", r.parent_run_id::text AS "parentRunId", r.input, r.output`;
-type TaskRunRow = Omit<TaskStepRun, "id" | "dueAt" | "at" | "reportAt"> & { id: string | number; dueAt: Date | string; at: Date | string; reportAt: Date | string | null };
+const taskStepRunColumns = `r.step_id AS "stepId", r.parent_run_id::text AS "parentRunId", r.input, r.output, r.reason, r.runtime_id AS "runtimeId", r.model_id AS "modelId",
+  r.ended_at AS "endedAt", r.events`;
+type TaskRunRow = Omit<TaskStepRun, "id" | "dueAt" | "at" | "reportAt" | "endedAt"> & { id: string | number; dueAt: Date | string; at: Date | string; reportAt: Date | string | null; endedAt: Date | string | null };
 function mapTaskRunRow(row: TaskRunRow): TaskStepRun {
-  return { ...row, id: String(row.id), dueAt: toIso(row.dueAt), at: toIso(row.at), reportAt: row.reportAt ? toIso(row.reportAt) : null };
+  return { ...row, id: String(row.id), dueAt: toIso(row.dueAt), at: toIso(row.at), reportAt: row.reportAt ? toIso(row.reportAt) : null, endedAt: row.endedAt ? toIso(row.endedAt) : null };
 }
 
 function mapUserLink(row: UserLinkRow): UserLink {
@@ -3292,6 +3330,7 @@ function mapSpaceAgentMessage(row: SpaceAgentMessageRow): SpaceAgentMessageRecor
     role: row.role,
     content: row.content,
     status: row.status,
+    clientRequestId: row.clientRequestId,
     createdAt: toIso(row.createdAt),
     updatedAt: toIso(row.updatedAt)
   });
@@ -4296,10 +4335,7 @@ function mergeUserSettings(current: UserSettings, input: UpdateUserSettingsInput
   return userSettingsSchema.parse({
     ...current,
     ...input,
-    dateTime: {
-      ...current.dateTime,
-      ...(input.dateTime ?? {})
-    },
+    dateTime: mergeDateTimeSettings(current.dateTime, input.dateTime),
     voice: {
       ...current.voice,
       ...(input.voice ?? {})
@@ -4339,8 +4375,8 @@ export interface PostgresSpaceStoreOptions {
   tolerantPaneRows?: boolean;
 }
 
-/** steps_json with every step neither COMPLETED nor FAILED closed as COMPLETED (closeOpenPlanSteps in SQL; migration 0355 ran it once). */
-const CLOSE_OPEN_STEPS_SQL = `(SELECT jsonb_agg(CASE WHEN step->>'status' IN ('COMPLETED', 'FAILED') THEN step
+/** steps_json with every open step closed as COMPLETED (closeOpenPlanSteps in SQL; migration 0355 ran it once). */
+const CLOSE_OPEN_STEPS_SQL = `(SELECT jsonb_agg(CASE WHEN step->>'status' IN ('COMPLETED', 'FAILED', 'CANCELLED') THEN step
   ELSE step || jsonb_build_object('status', 'COMPLETED', 'progress', 100, 'completedAt', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END
   ORDER BY position) FROM jsonb_array_elements(steps_json) WITH ORDINALITY AS each_step(step, position))`;
 
@@ -4356,6 +4392,7 @@ export class PostgresSpaceStore implements SpaceStore {
 
   private readonly tolerantPaneRows: boolean;
   private readonly managedBox: boolean;
+  private readonly localOwner: boolean;
 
   constructor(
     private readonly pool: PgPoolLike,
@@ -4363,6 +4400,7 @@ export class PostgresSpaceStore implements SpaceStore {
   ) {
     this.tolerantPaneRows = options.tolerantPaneRows === true;
     this.managedBox = options.managedBox === true;
+    this.localOwner = options.localOwner === true;
     this.planExecutions = new PostgresPlanExecutionRepository(pool);
     const catalog = createStaticCatalog(options);
     this.providers = catalog.providers;
@@ -4626,6 +4664,8 @@ export class PostgresSpaceStore implements SpaceStore {
     );
     const row = result.rows[0];
     if (!row?.ownerUserId) {
+      // The desktop signs in its local owner without a claim (local-auth.ts), so no owner setup waits there.
+      if (this.localOwner) return { onboardingVersion: currentSetupOnboardingVersion, isComplete: true, completedAt: null, starterRoomId: null };
       throw new SpaceConflictError("SpaceApp owner setup has not been claimed.");
     }
     return {
@@ -4978,13 +5018,9 @@ export class PostgresSpaceStore implements SpaceStore {
     return result.rows[0] ? mapSetupConnectionCheckRun(result.rows[0]) : null;
   }
 
-  async listSetupConnectionCheckRuns(limit = 50): Promise<SetupConnectionCheckRun[]> {
-    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
-      throw new Error("Setup connection check run limit is invalid.");
-    }
+  async listSetupConnectionCheckRuns(): Promise<SetupConnectionCheckRun[]> {
     const result = await this.pool.query<SetupConnectionCheckRunRow>(
-      `${setupConnectionCheckRunsSelect} ORDER BY created_at DESC, id DESC LIMIT $1`,
-      [limit]
+      `${setupConnectionCheckRunsSelect} ORDER BY created_at DESC, id DESC`
     );
     return result.rows.map(mapSetupConnectionCheckRun);
   }
@@ -5279,7 +5315,7 @@ export class PostgresSpaceStore implements SpaceStore {
           client.query<PlanDependencyRow>(planDependencySelect, [parsed.ownerUserId, parsed.dependsOn])
         ]);
         const checked = checkPlanDependencies(self.rows[0]?.id ?? null, parsed.dependsOn, plans.rows.map(mapPlanDependency));
-        if (checked.problem) throw new SpaceConflictError(checked.problem);
+        if (checked.problem) throw withHoldCode(new SpaceConflictError(checked.problem), "PLAN_DEPENDENCY");
         parsed.dependsOn = checked.dependsOn;
       }
       const result = await client.query<ClipboardItemRow>(
@@ -5326,12 +5362,16 @@ export class PostgresSpaceStore implements SpaceStore {
           parsed.dueAt ?? null
         ]
       );
-      // Only COPY/PASTE history is capped (newest 100); plans and notes go only by an explicit delete.
+      // Only COPY/PASTE history goes, past the newest 100 and the longest history period (a clip with a credential: past the newest 100); plans and notes go only by an explicit delete.
+      // One save moves at most one clip past the newest 100, so only that one is read. shortcut: a clipboard import of 100+ clips leaves its older ones to the 90 days, read them all when imports carry credentials.
+      const passed = (await client.query<{ id: string; text: string }>(
+        "SELECT id, text FROM clipboard_items WHERE owner_user_id = $1 AND source IN ('COPY', 'PASTE') ORDER BY last_used_at DESC, id DESC OFFSET 100 LIMIT 1", [parsed.ownerUserId])).rows[0];
       await client.query(
         `
           DELETE FROM clipboard_items
           WHERE owner_user_id = $1
             AND source IN ('COPY', 'PASTE')
+            AND last_used_at < now() - make_interval(days => CASE WHEN id = $2 THEN 0 ELSE ${HISTORY_PERIOD_DEFAULT_DAYS} END)
             AND id NOT IN (
               SELECT id
               FROM clipboard_items
@@ -5341,10 +5381,17 @@ export class PostgresSpaceStore implements SpaceStore {
               LIMIT 100
             )
         `,
-        [parsed.ownerUserId]
+        [parsed.ownerUserId, passed && holdsSecretText(passed.text) ? passed.id : null]
       );
       return mapClipboardItem(firstOrNotFound(result.rows, "Clipboard item was not stored."));
     });
+  }
+
+  async listPlanProgress(ownerUserId: string, planIds: string[]) {
+    if (!planIds.length) return [];
+    return (await this.pool.query<Pick<ClipboardItem, "id" | "progressPercentage" | "isCompleted" | "executionStatus">>(
+      `SELECT id, progress_percentage AS "progressPercentage", is_completed AS "isCompleted", execution_status AS "executionStatus"
+        FROM clipboard_items WHERE owner_user_id = $1 AND id = ANY($2::text[])`, [ownerUserId, planIds])).rows;
   }
 
   async getClipboardItem(ownerUserId: string, clipboardItemId: string): Promise<ClipboardItem | null> {
@@ -5380,7 +5427,7 @@ export class PostgresSpaceStore implements SpaceStore {
       conditions.push(`pane_id = $${values.length}`);
     }
     if (parsed.parked) conditions.push("parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL");
-    if (parsed.unfinished) conditions.push("(is_completed = false OR progress_percentage < 100 OR (parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL) OR jsonb_path_exists(COALESCE(steps_json, '[]'::jsonb), '$[*] ? (@.status != \"COMPLETED\" && @.status != \"FAILED\")'))");
+    if (parsed.unfinished) conditions.push("(is_completed = false OR progress_percentage < 100 OR (parked_json IS NOT NULL AND parked_json->>'resumedAt' IS NULL) OR jsonb_path_exists(COALESCE(steps_json, '[]'::jsonb), '$[*] ? (@.status != \"COMPLETED\" && @.status != \"FAILED\" && @.status != \"CANCELLED\")'))");
     if (parsed.q) {
       const escapedSearch = parsed.q.replace(/[\\%_]/g, "\\$&");
       values.push(`%${escapedSearch}%`);
@@ -5460,6 +5507,15 @@ export class PostgresSpaceStore implements SpaceStore {
     return item;
   }
 
+  /** The plan's own tasks that still run on a date ahead, soonest first (operator 23/12: they keep the plan open). */
+  private async planChecks(client: PgClientLike, ownerUserId: string, planId: string): Promise<PlanCheck[]> {
+    const { rows } = await client.query<{ id: string; title: string; nextRunAt: string | Date | null }>(
+      `SELECT id, title, next_run_at AS "nextRunAt" FROM task_items
+        WHERE owner_user_id = $1 AND plan_id = $2 AND status NOT IN ('DONE', 'ARCHIVED')
+          AND (next_run_at IS NOT NULL OR (trigger = 'WEBHOOK' AND recurrence IS NULL)) ORDER BY next_run_at NULLS LAST, id`, [ownerUserId, planId]);
+    return rows.map((row) => ({ ...row, nextRunAt: row.nextRunAt && new Date(row.nextRunAt).toISOString() }));
+  }
+
   async setClipboardItemCompleted(
     ownerUserId: string,
     clipboardItemId: string,
@@ -5469,6 +5525,8 @@ export class PostgresSpaceStore implements SpaceStore {
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [ownerUserId]);
     const managed = await client.query("SELECT id FROM managed_plan_executions WHERE owner_user_id=$1 AND plan_id=$2 LIMIT 1", [ownerUserId, clipboardItemId]);
     if (managed.rows.length) throw new SpaceConflictError("Managed plan progress is controlled by its execution.");
+    const checks = completed ? await this.planChecks(client, ownerUserId, clipboardItemId) : [];
+    if (checks.length) throw new SpaceConflictError(planChecksProblem(checks));
     const result = await client.query<ClipboardItemRow>(
       `
         UPDATE clipboard_items
@@ -5477,7 +5535,7 @@ export class PostgresSpaceStore implements SpaceStore {
           execution_status = CASE WHEN $3 = TRUE THEN 'COMPLETED' ELSE 'IN_PROGRESS' END,
           -- A plan parked now keeps its open steps, so closing it must not claim 100% while one is open (engproj:KPoP9TbbO5Pl).
           progress_percentage = CASE WHEN $3 = TRUE AND (parked_json IS NULL OR parked_json->>'resumedAt' IS NOT NULL
-              OR NOT jsonb_path_exists(CASE WHEN jsonb_typeof(steps_json) = 'array' THEN steps_json ELSE '[]'::jsonb END, '$[*] ? (@.status != "COMPLETED" && @.status != "FAILED")'))
+              OR NOT jsonb_path_exists(CASE WHEN jsonb_typeof(steps_json) = 'array' THEN steps_json ELSE '[]'::jsonb END, '$[*] ? (@.status != "COMPLETED" && @.status != "FAILED" && @.status != "CANCELLED")'))
             THEN 100 ELSE progress_percentage END,
           -- Operator 22/11: closing takes the open steps with it (not a parked plan's: Space reopens it when its conditions are met).
           steps_json = CASE WHEN $3 = TRUE AND jsonb_typeof(steps_json) = 'array' AND jsonb_array_length(steps_json) > 0 AND (parked_json IS NULL OR parked_json->>'resumedAt' IS NOT NULL)
@@ -5491,7 +5549,7 @@ export class PostgresSpaceStore implements SpaceStore {
       [ownerUserId, clipboardItemId, completed]
     );
     return mapClipboardItem(
-      firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`)
+      (result.rows[0] ?? noClipboardItem(clipboardItemId))
     );
     });
   }
@@ -5510,13 +5568,18 @@ export class PostgresSpaceStore implements SpaceStore {
     const rows = await client.query<ClipboardItemRow>(`${clipboardItemSelect} WHERE owner_user_id=$1 AND id=$2`, [ownerUserId, clipboardItemId]);
     const existing = rows.rows[0] ? mapClipboardItem(rows.rows[0]) : null;
     if (!existing) {
-      throw new SpaceNotFoundError(`Clipboard item ${clipboardItemId} was not found.`);
+      noClipboardItem(clipboardItemId);
+    }
+    const storedStepCount = storedPlanStepCount(rows.rows[0]!.stepsJson);
+    // Writing back a list that lost steps on read would delete them for good (19/12, clipboard:G4TViMv5ia8q): refuse the write instead.
+    if (!input.steps && existing.steps.length < storedStepCount) {
+      throw new SpaceConflictError(`Plan ${clipboardItemId} stores ${storedStepCount} steps but only ${existing.steps.length} could be read; the update was refused so no step is lost. Send the whole list with steps to repair it.`);
     }
     let dependsOn = existing.dependsOn;
     if (input.dependsOn) {
       const plans = await client.query<PlanDependencyRow>(planDependencySelect, [ownerUserId, input.dependsOn]);
       const checked = checkPlanDependencies(clipboardItemId, input.dependsOn, plans.rows.map(mapPlanDependency));
-      if (checked.problem) throw new SpaceConflictError(checked.problem);
+      if (checked.problem) throw withHoldCode(new SpaceConflictError(checked.problem), "PLAN_DEPENDENCY");
       dependsOn = checked.dependsOn;
     }
     const map = { dependsOn, dueAt: input.dueAt !== undefined ? input.dueAt : existing.dueAt, waitsOn: input.waitsOn !== undefined ? input.waitsOn : existing.waitsOn,
@@ -5529,7 +5592,7 @@ export class PostgresSpaceStore implements SpaceStore {
         [ownerUserId, clipboardItemId, JSON.stringify(map.dependsOn), map.dueAt, map.waitsOn ? JSON.stringify(map.waitsOn) : null, map.parked ? JSON.stringify(map.parked) : null,
           input.minimumModel ?? null, input.minimumReasoning ?? null]
       );
-      return mapClipboardItem(firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`));
+      return mapClipboardItem((result.rows[0] ?? noClipboardItem(clipboardItemId)));
     }
 
     let steps = [...existing.steps];
@@ -5556,22 +5619,33 @@ export class PostgresSpaceStore implements SpaceStore {
         };
       } else {
         // An unknown reference used to append a junk "Step N" (plan clipboard:8KybGR6f9Ms5, 10/12): new steps go only through a full steps list (addSteps).
-        throw new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
+        const error = new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
+        throw steps.length ? error : withHoldCode(error, "PLAN_HAS_NO_STEPS");
       }
     }
 
     // Report audit 8/12: a plan with steps reports their percentage; only an explicit 100 (closing the plan) overrides them.
     const calculatedPercentage = steps.length > 0 && input.progressPercentage !== 100 ? planStepsPercentage(steps) : input.progressPercentage;
-    const finalPercentage = Math.max(0, Math.min(100, calculatedPercentage ?? existing.progressPercentage));
+    let finalPercentage = Math.max(0, Math.min(100, calculatedPercentage ?? existing.progressPercentage));
 
     let executionStatus = input.executionStatus ?? existing.executionStatus;
-    if (finalPercentage === 100 || (steps.length > 0 && steps.every((s) => s.status === "COMPLETED"))) {
+    if (finalPercentage === 100 || (steps.length > 0 && steps.every(planStepSettled))) {
       executionStatus = "COMPLETED";
     } else if (finalPercentage > 0 && executionStatus === "PLANNED") {
       executionStatus = "IN_PROGRESS";
     }
 
-    const isCompleted = executionStatus === "COMPLETED" || finalPercentage === 100;
+    let isCompleted = executionStatus === "COMPLETED" || finalPercentage === 100;
+    // Checked when the plan closes, and when a closed one is written to again.
+    const checks = isCompleted || existing.isCompleted ? await this.planChecks(client, ownerUserId, clipboardItemId) : [];
+    if (checks.length) {
+      const held = holdPlanForChecks(steps, checks);
+      steps = held.steps;
+      map.waitsOn = held.waitsOn;
+      executionStatus = "IN_PROGRESS";
+      finalPercentage = 99;
+      isCompleted = false;
+    }
     // Reopening a closed parked plan resumes its park, as Space's own resume does: the Score's open-plan age starts there (operator 4/12, clipboard:g8S69Tp0HRwg -18 parked → -807 open).
     if (existing.isCompleted && !isCompleted && planIsParked(map)) map.parked = { ...map.parked, resumedAt: new Date().toISOString() };
     // A step reopened on a plan already closed stays open; only closing the plan (now, or explicitly) closes its steps.
@@ -5624,8 +5698,18 @@ export class PostgresSpaceStore implements SpaceStore {
       throw error;
     });
 
+    // Every steps change leaves an audit row with the previous steps, the backup to restore from.
+    if (result.rows.length && (input.steps || input.stepUpdate)) {
+      await client.query(
+        "INSERT INTO audit_events (id, actor_user_id, trace_id, action, target_type, target_id, metadata, created_at) VALUES ($1, $2, $3, 'plan.steps_changed', 'clipboard_item', $4, $5, $6)",
+        [makeSpaceId("audit"), ownerUserId, makeSpaceId("trace"), clipboardItemId, JSON.stringify({
+          before: storedStepCount, after: steps.length, paneId: nextPaneId, roomId: nextRoomId, paneTitle: nextPaneTitle, previousSteps: rows.rows[0]!.stepsJson ?? null
+        }), nowIso()]
+      );
+    }
+
     return mapClipboardItem(
-      firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`)
+      (result.rows[0] ?? noClipboardItem(clipboardItemId))
     );
     });
   }
@@ -5640,7 +5724,7 @@ export class PostgresSpaceStore implements SpaceStore {
       [ownerUserId, clipboardItemId]
     );
     return mapClipboardItem(
-      firstOrNotFound(result.rows, `Clipboard item ${clipboardItemId} was not found.`)
+      (result.rows[0] ?? noClipboardItem(clipboardItemId))
     );
   }
 
@@ -5666,10 +5750,10 @@ export class PostgresSpaceStore implements SpaceStore {
         `
           INSERT INTO task_items (
             id, owner_user_id, content_hash, title, objective, status, source, room_id, pane_id, pane_title,
-            occurrence_count, character_count, created_at, last_used_at, recurrence, time_zone, next_run_at, trigger, approval
+            occurrence_count, character_count, created_at, last_used_at, recurrence, time_zone, next_run_at, trigger, approval, runtime_id, plan_id
           )
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, char_length($5), clock_timestamp(), clock_timestamp(), $11::jsonb, $12, $13,
-            COALESCE($14, 'SCHEDULE'), COALESCE($15, 'NONE'))
+            COALESCE($14, 'SCHEDULE'), COALESCE($15, 'NONE'), $16, $17)
           ON CONFLICT (owner_user_id, content_hash)
           DO UPDATE SET
             title = EXCLUDED.title,
@@ -5686,6 +5770,8 @@ export class PostgresSpaceStore implements SpaceStore {
             next_run_at = EXCLUDED.next_run_at,
             trigger = COALESCE($14, task_items.trigger),
             approval = COALESCE($15, task_items.approval),
+            runtime_id = COALESCE($16, task_items.runtime_id),
+            plan_id = CASE WHEN $18::boolean THEN $17 ELSE task_items.plan_id END,
             scheduled_since = ${scheduledSinceSql("EXCLUDED.next_run_at", "task_items.")}
           RETURNING ${taskItemReturning}
         `,
@@ -5704,16 +5790,20 @@ export class PostgresSpaceStore implements SpaceStore {
           schedule?.timeZone ?? null,
           nextRunAt,
           parsed.trigger ?? null,
-          parsed.approval ?? null
+          parsed.approval ?? null,
+          parsed.runtimeId ?? null,
+          parsed.planId ?? null,
+          parsed.planId !== undefined
         ]
       );
-      // Only finished, unscheduled tasks are capped (newest 100); open and scheduled tasks go only by an explicit delete.
+      // Only finished, unscheduled tasks go, past the newest 100 and the longest history period; open and scheduled tasks go only by an explicit delete.
       await client.query(
         `
           DELETE FROM task_items
           WHERE owner_user_id = $1
             AND status IN ('DONE', 'ARCHIVED')
             AND recurrence IS NULL
+            AND last_used_at < now() - make_interval(days => ${HISTORY_PERIOD_DEFAULT_DAYS})
             AND id NOT IN (
               SELECT id
               FROM task_items
@@ -5787,7 +5877,8 @@ export class PostgresSpaceStore implements SpaceStore {
       const nextRunAt = taskScheduleNextRunAt(schedule, parsed.status ?? current.status, Date.now(), current.schedule,
         { createdAt: current.createdAt, lastRunAt: toIso(currentRow!.lastRunAt) });
       const values: unknown[] = [ownerUserId, taskItemId, schedule ? JSON.stringify(schedule.recurrence) : null, schedule?.timeZone ?? null, nextRunAt];
-      const updates = ["recurrence = $3::jsonb", "time_zone = $4", "next_run_at = $5", `scheduled_since = ${scheduledSinceSql("$5::timestamptz", "")}`];
+      // A new next run replaces a pending INFRA_QUOTA retry (retryQuotaTaskRuns).
+      const updates = ["recurrence = $3::jsonb", "time_zone = $4", "next_run_at = $5", `scheduled_since = ${scheduledSinceSql("$5::timestamptz", "")}`, "retry_run_id = NULL", "retry_next_at = NULL"];
       if (parsed.title !== undefined) {
         values.push(parsed.title);
         updates.push(`title = $${values.length}`);
@@ -5808,12 +5899,17 @@ export class PostgresSpaceStore implements SpaceStore {
         values.push(parsed[field]);
         updates.push(`${field} = $${values.length}`);
       }
+      for (const [field, column] of [["runtimeId", "runtime_id"], ["planId", "plan_id"]] as const) {
+        if (parsed[field] === undefined) continue;
+        values.push(parsed[field]);
+        updates.push(`${column} = $${values.length}`);
+      }
       updates.push("last_used_at = clock_timestamp()");
       const result = await client.query<TaskItemRow>(
         `UPDATE task_items SET ${updates.join(", ")} WHERE owner_user_id = $1 AND id = $2 RETURNING ${taskItemReturning}`,
         values
       ).catch((error: unknown) => {
-        if ((error as { code?: string }).code === "23505") throw new SpaceConflictError("Another task already has this exact objective.");
+        if ((error as { code?: string }).code === "23505") throw withHoldCode(new SpaceConflictError("Another task already has this exact objective."), "OBJECTIVE_TAKEN");
         throw error;
       });
       return mapTaskItem(firstOrNotFound(result.rows, `Task item ${taskItemId} was not found.`));
@@ -5840,14 +5936,34 @@ export class PostgresSpaceStore implements SpaceStore {
   async claimTaskSchedule(taskItemId: string, expectedNextRunAt: string, update: TaskScheduleClaim): Promise<boolean> {
     const typed = update.status === "RUNNING" && update.typed !== false;
     const result = await this.pool.query(
+      // A retry (retryQuotaTaskRuns) is its first run's child and gives the regular next run back; o reads the row before the update.
       `WITH claimed AS (
-        UPDATE task_items SET next_run_at = $3, last_outcome = $4, last_run_at = CASE WHEN $6 = 'RUNNING' THEN $7::timestamptz ELSE last_run_at END
-          WHERE id = $1 AND next_run_at = $2 RETURNING owner_user_id, id, title, room_id, pane_id)
-      INSERT INTO task_runs (owner_user_id, task_id, task_title, room_id, pane_id, due_at, at, status, typed, detail)
-        SELECT owner_user_id, id, title, COALESCE($8, room_id), COALESCE($9, pane_id), $2, $7, $6, $5, $4 FROM claimed`,
-      [taskItemId, expectedNextRunAt, update.nextRunAt, update.outcome.slice(0, 500), typed, update.status, update.at, update.roomId ?? null, update.paneId ?? null]
+        UPDATE task_items t SET next_run_at = COALESCE(o.retry_next_at, $3), last_outcome = $4, last_run_at = CASE WHEN $6 = 'RUNNING' THEN $7::timestamptz ELSE t.last_run_at END,
+            retry_run_id = NULL, retry_next_at = NULL
+          FROM task_items o WHERE o.id = t.id AND t.id = $1 AND t.next_run_at = $2 RETURNING t.owner_user_id, t.id, t.title, t.room_id, t.pane_id, o.retry_run_id)
+      INSERT INTO task_runs (owner_user_id, task_id, task_title, room_id, pane_id, due_at, at, status, typed, detail, reason, input, runtime_id, model_id, parent_run_id)
+        SELECT owner_user_id, id, title, COALESCE($8, room_id), COALESCE($9, pane_id), $2, $7, $6, $5, $4, $10, $11, $12, $13, retry_run_id FROM claimed`,
+      [taskItemId, expectedNextRunAt, update.nextRunAt, update.outcome.slice(0, 500), typed, update.status, update.at, update.roomId ?? null, update.paneId ?? null,
+        taskRunReasonOf(update.status, update), update.input ?? null, update.runtimeId ?? null, update.modelId ?? null]
     );
     return (result.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Operator 18/12: a one-step run that failed on infrastructure quota (INFRA_QUOTA) runs again: its task falls due now and the dispatcher routes it to a pane
+   * with room or holds it WAITING. Each chain (first run and its retries, parent_run_id) gets TASK_QUOTA_RETRIES retries, each TASK_QUOTA_RETRY_GAP_MS after the
+   * last failure, only while no later regular run of the task started and within TASK_QUOTA_RETRY_WINDOW_MS. Never touches credits.
+   */
+  async retryQuotaTaskRuns(nowIso: string): Promise<number> {
+    const result = await this.pool.query(`WITH failed AS (
+        SELECT DISTINCT ON (r.task_id) r.task_id, r.status, r.reason, COALESCE(r.ended_at, r.at) AS ended, COALESCE(r.parent_run_id, r.id) AS root FROM task_runs r
+        WHERE r.step_id IS NULL AND COALESCE(r.ended_at, r.at) >= $2 ORDER BY r.task_id, r.id DESC),
+      due AS (SELECT f.* FROM failed f WHERE f.status = 'FAILED' AND f.reason = 'INFRA_QUOTA' AND f.ended <= $3
+        AND (SELECT count(*) FROM task_runs c WHERE c.parent_run_id = f.root AND c.step_id IS NULL) < $4)
+      UPDATE task_items t SET retry_run_id = d.root, retry_next_at = t.next_run_at, next_run_at = $1
+      FROM due d WHERE t.id = d.task_id AND t.status = 'OPEN' AND t.workflow IS NULL AND t.retry_run_id IS NULL AND (t.next_run_at IS NULL OR t.next_run_at > $1)`,
+      [nowIso, new Date(Date.parse(nowIso) - TASK_QUOTA_RETRY_WINDOW_MS).toISOString(), new Date(Date.parse(nowIso) - TASK_QUOTA_RETRY_GAP_MS).toISOString(), TASK_QUOTA_RETRIES]);
+    return result.rowCount ?? 0;
   }
 
   async listTaskRuns(ownerUserId: string, query: ListTaskRunsQuery & { since?: string }): Promise<TaskRunListResponse> {
@@ -5859,23 +5975,28 @@ export class PostgresSpaceStore implements SpaceStore {
             ${taskStepRunColumns}
           FROM task_runs r LEFT JOIN panes p ON p.id = r.pane_id LEFT JOIN rooms rm ON rm.id = COALESCE(p.room_id, r.room_id)
           WHERE r.owner_user_id = $1 AND r.parent_run_id IS NULL AND ($2::bigint IS NULL OR r.id < $2) AND ($3::text IS NULL OR r.status = $3) AND ($4::text IS NULL OR r.task_id = $4)
-            AND ($6::timestamptz IS NULL OR r.at >= $6)
+            AND ($6::timestamptz IS NULL OR r.at >= $6) AND ($7::text IS NULL OR r.reason = $7)
           ORDER BY r.id DESC LIMIT $5`,
-        [ownerUserId, query.before ?? null, query.status ?? null, query.taskId ?? null, query.limit + 1, since]),
-      this.pool.query<{ status: TaskRun["status"]; count: number }>(
-        `SELECT status, count(*)::int AS count FROM task_runs WHERE owner_user_id = $1 AND parent_run_id IS NULL AND ($2::text IS NULL OR task_id = $2) AND ($3::timestamptz IS NULL OR at >= $3)
-          GROUP BY status`, [ownerUserId, query.taskId ?? null, since]),
+        [ownerUserId, query.before ?? null, query.status ?? null, query.taskId ?? null, query.limit + 1, since, query.reason ?? null]),
+      this.pool.query<{ status: TaskRun["status"]; reason: TaskRunReason | null; count: number }>(
+        `SELECT status, reason, count(*)::int AS count FROM task_runs WHERE owner_user_id = $1 AND parent_run_id IS NULL AND ($2::text IS NULL OR task_id = $2) AND ($3::timestamptz IS NULL OR at >= $3)
+          GROUP BY status, reason`, [ownerUserId, query.taskId ?? null, since]),
       this.pool.query<{ taskId: string; title: string; runs: number }>(
         `SELECT task_id AS "taskId", (array_agg(task_title ORDER BY id DESC))[1] AS title, count(*)::int AS runs FROM task_runs
           WHERE owner_user_id = $1 AND parent_run_id IS NULL AND ($2::timestamptz IS NULL OR at >= $2) GROUP BY task_id ORDER BY max(id) DESC`, [ownerUserId, since])
     ]);
-    const counted = new Map(counts.rows.map((row) => [row.status, Number(row.count)]));
+    const tally = <K extends string>(key: (row: (typeof counts.rows)[number]) => K | null) => counts.rows.reduce((map, row) => {
+      const k = key(row);
+      return k ? map.set(k, (map.get(k) ?? 0) + Number(row.count)) : map;
+    }, new Map<K, number>());
+    const counted = tally((row) => row.status);
     const shown = page.rows.slice(0, query.limit);
     const steps = await this.taskStepRuns(shown.map((row) => String(row.id)));
     return {
       runs: shown.map((row) => ({ ...mapTaskRunRow(row), steps: steps.filter((step) => step.parentRunId === String(row.id)) })),
       hasMore: page.rows.length > query.limit,
       counts: Object.fromEntries(TASK_RUN_STATUSES.map((status) => [status, counted.get(status) ?? 0])) as TaskRunListResponse["counts"],
+      reasonCounts: Object.fromEntries(tally((row) => row.reason)),
       tasks: tasks.rows.map((row) => ({ ...row, runs: Number(row.runs) }))
     };
   }
@@ -5888,7 +6009,8 @@ export class PostgresSpaceStore implements SpaceStore {
     const result = await this.pool.query<{ runs: string }>(
       `WITH run AS (UPDATE task_runs r SET status = CASE WHEN $4 = 'WAITING' AND r.decision_id IS NULL AND r.status = 'RUNNING'
             AND EXISTS (SELECT 1 FROM task_items t WHERE t.id = r.task_id AND t.approval = 'BEFORE_ACTION') THEN 'AWAITING_APPROVAL' ELSE COALESCE($4, r.status) END,
-          report_at = $3, report = $5, output = $6
+          report_at = $3, report = $5, output = $6,
+          reason = CASE WHEN $4::text IS NULL THEN r.reason WHEN $4 = 'FAILED' THEN $7 END
         WHERE id = (SELECT id FROM task_runs WHERE owner_user_id = $1 AND pane_id = $2 AND typed AND at <= $3 ORDER BY at DESC, id DESC LIMIT 1)
           AND (CASE WHEN $4::text IS NULL THEN r.status = 'RUNNING' ELSE r.status IN ('RUNNING', 'WAITING', 'NO_REPORT') END)
         RETURNING task_id, status),
@@ -5896,7 +6018,8 @@ export class PostgresSpaceStore implements SpaceStore {
         WHERE run.status = 'SUCCEEDED' AND t.owner_user_id = $1 AND t.id = run.task_id AND t.source = 'AGENT' AND t.status = 'OPEN'
           AND t.trigger = 'SCHEDULE' AND t.recurrence->>'kind' = 'ONCE' AND t.next_run_at IS NULL)
       SELECT count(*) AS runs FROM run`,
-      [ownerUserId, report.paneId, report.at, decided, report.summary.slice(0, 500), [report.summary, report.body].filter(Boolean).join("\n\n")]
+      [ownerUserId, report.paneId, report.at, decided, report.summary.slice(0, 500), [report.summary, report.body].filter(Boolean).join("\n\n"),
+        decided ? taskRunReasonOf(decided, report) : null]
     );
     return Number(result.rows[0]?.runs ?? 0) > 0;
   }
@@ -6033,9 +6156,12 @@ export class PostgresSpaceStore implements SpaceStore {
 
   async settleTaskRuns(nowIso: string): Promise<number> {
     // 11/12 automation audit: 25 runs/day ended NO_REPORT although their pane had answered (its turn end, e.g. NERO "nothing released").
-    const result = await this.pool.query(`UPDATE task_runs r SET status = CASE WHEN EXISTS (SELECT 1 FROM pane_reports p WHERE p.owner_user_id = r.owner_user_id
-        AND p.pane_id = r.pane_id AND p.at = r.report_at AND p.status = 'TURN_END') THEN 'SUCCEEDED' ELSE 'NO_REPORT' END
-      WHERE status = 'RUNNING' AND typed AND COALESCE(report_at, at) < $1`,
+    // 18/12: 67 more had answered with their result as a progress report and no turn end recorded.
+    const result = await this.pool.query(`WITH answered AS (SELECT r.id, EXISTS (SELECT 1 FROM pane_reports p WHERE p.owner_user_id = r.owner_user_id
+        AND p.pane_id = r.pane_id AND p.at = r.report_at AND p.status IN ('TURN_END', 'PROGRESS')) AS yes FROM task_runs r
+      WHERE r.status = 'RUNNING' AND r.typed AND COALESCE(r.report_at, r.at) < $1)
+      UPDATE task_runs r SET status = CASE WHEN a.yes THEN 'SUCCEEDED' ELSE 'NO_REPORT' END, reason = CASE WHEN a.yes THEN NULL ELSE 'NO_REPORT_TIMEOUT' END
+      FROM answered a WHERE r.id = a.id AND status = 'RUNNING' AND typed AND COALESCE(report_at, at) < $1`,
       [new Date(Date.parse(nowIso) - TASK_RUN_NO_REPORT_MS).toISOString()]);
     return result.rowCount ?? 0;
   }
@@ -6495,9 +6621,9 @@ export class PostgresSpaceStore implements SpaceStore {
         SELECT
           r.id AS "roomId",
           (SELECT COUNT(*)::integer FROM panes p
-            WHERE p.room_id = r.id AND p.is_closed = false) AS "paneCount",
+            WHERE p.room_id = r.id AND p.is_closed = false AND ${notTab("p")}) AS "paneCount",
           ARRAY(SELECT DISTINCT p.mode FROM panes p
-            WHERE p.room_id = r.id AND p.is_closed = false ORDER BY p.mode) AS "paneModes",
+            WHERE p.room_id = r.id AND p.is_closed = false AND ${notTab("p")} ORDER BY p.mode) AS "paneModes",
           COUNT(s.session_id)::integer AS "runningCliCount",
           COALESCE(
             ARRAY_AGG(DISTINCT s.runtime_id ORDER BY s.runtime_id)
@@ -6510,7 +6636,7 @@ export class PostgresSpaceStore implements SpaceStore {
          AND s.status = 'RUNNING'
          AND ($1::text[] IS NULL OR s.runtime_id = ANY($1::text[]))
          -- Only open TERMINAL panes: a closed pane's leftover RUNNING row or a copilot's own CLI kept the CLI logo on (operator 14/11).
-         AND EXISTS (SELECT 1 FROM panes sp WHERE sp.id = s.pane_id AND sp.is_closed = false AND sp.mode = 'TERMINAL')
+         AND EXISTS (SELECT 1 FROM panes sp WHERE sp.id = s.pane_id AND sp.is_closed = false AND sp.mode = 'TERMINAL' AND ${notTab("sp")})
         GROUP BY r.id, r.room_order, r.created_at
         ORDER BY r.room_order ASC, r.created_at ASC
       `,
@@ -6802,11 +6928,9 @@ export class PostgresSpaceStore implements SpaceStore {
     return result.rows[0] ? mapAdminOperationRun(result.rows[0]) : null;
   }
 
-  async listAdminOperationRuns(limit = 50): Promise<AdminOperationRun[]> {
-    const boundedLimit = Math.max(1, Math.min(Math.trunc(limit), 500));
+  async listAdminOperationRuns(): Promise<AdminOperationRun[]> {
     const result = await this.pool.query<AdminOperationRunRow>(
-      `${adminOperationRunsSelect} ORDER BY created_at DESC, id DESC LIMIT $1`,
-      [boundedLimit]
+      `${adminOperationRunsSelect} ORDER BY created_at DESC, id DESC`
     );
     return result.rows.map(mapAdminOperationRun);
   }
@@ -7099,6 +7223,7 @@ export class PostgresSpaceStore implements SpaceStore {
     const provider = sourceControlProviderSchema.parse(input.provider);
     const secretRef = input.secretRef === null
       ? null
+      // format: id-prefix
       : /^source_control_(?:gitea|github)_[A-Za-z0-9_-]{8,96}$/.test(input.secretRef)
         ? input.secretRef
         : (() => {
@@ -7354,7 +7479,7 @@ export class PostgresSpaceStore implements SpaceStore {
         );
       }
       const paneResult = await client.query<PaneRow>(
-        `${paneSelect} WHERE room_id = $1 AND is_closed = false ORDER BY pane_order ASC, created_at ASC`,
+        `${paneSelect} WHERE room_id = $1 AND is_closed = false AND ${notTab("panes")} ORDER BY pane_order ASC, created_at ASC`,
         [roomId]
       );
       await this.appendEvent(client, { roomId, paneId: null, turnId: null, traceId, type: "PANE_UPDATED",
@@ -7402,7 +7527,7 @@ export class PostgresSpaceStore implements SpaceStore {
     return this.withTransaction(async (client) => {
       await this.getRoomForUpdate(client, roomId);
       const currentResult = await client.query<{ id: string }>(
-        "SELECT id FROM panes WHERE room_id = $1 AND is_closed = false FOR UPDATE",
+        `SELECT id FROM panes WHERE room_id = $1 AND is_closed = false AND ${notTab("panes")} FOR UPDATE`,
         [roomId]
       );
       const currentIds = currentResult.rows.map((row) => row.id);
@@ -7430,12 +7555,12 @@ export class PostgresSpaceStore implements SpaceStore {
         [roomId, paneIds]
       );
       await client.query(
-        "UPDATE panes SET pane_order = -pane_order - 1, updated_at = $2 WHERE room_id = $1 AND is_closed = false",
+        `UPDATE panes SET pane_order = -pane_order - 1, updated_at = $2 WHERE room_id = $1 AND is_closed = false AND ${notTab("panes")}`,
         [roomId, nowIso()]
       );
 
       const result = await client.query<PaneRow>(
-        `${paneSelect} WHERE room_id = $1 AND is_closed = false ORDER BY pane_order ASC, created_at ASC`,
+        `${paneSelect} WHERE room_id = $1 AND is_closed = false AND ${notTab("panes")} ORDER BY pane_order ASC, created_at ASC`,
         [roomId]
       );
       await this.appendEvent(client, { roomId, paneId: null, turnId: null, traceId, type: "PANE_UPDATED",
@@ -7449,13 +7574,20 @@ export class PostgresSpaceStore implements SpaceStore {
       await client.query("SELECT pg_advisory_xact_lock(hashtext('rooms_order_lock'))");
       const room = await this.getRoomForUpdate(client, roomId);
       // The FK leaves the room's files with room_id NULL, reachable by no user (12.5 GB on 1/12); the expiry sweep removes them after a 7-day grace, pinned ones stay.
-      const expiring = await client.query<{ id: string }>(
-        "SELECT id FROM artifacts WHERE room_id = $1 AND expires_at IS NULL AND pinned_at IS NULL AND deleted_at IS NULL",
-        [roomId]
+      const files = await client.query<{ id: string; release: boolean; expirable: boolean }>(
+        `SELECT id, COALESCE(metadata->>'folder' = $2, false) AS release, (expires_at IS NULL AND pinned_at IS NULL) AS expirable
+         FROM artifacts WHERE room_id = $1 AND deleted_at IS NULL`,
+        [roomId, NOUS_APK_RELEASE_FOLDER]
       );
       await client.query("DELETE FROM rooms WHERE id = $1", [roomId]);
+      // The Nous app updater reads Apps/Android: release APKs move to the owner's first room instead of expiring (13/12: 0.7.0 vanished with its build room).
+      const keeper = (await client.query<{ id: string }>("SELECT id FROM rooms WHERE owner_user_id = $1 ORDER BY room_order ASC, created_at ASC LIMIT 1",
+        [room.ownerUserId])).rows[0]?.id;
+      const kept = keeper ? files.rows.filter((row) => row.release).map((row) => row.id) : [];
+      if (kept.length) await client.query("UPDATE artifacts SET room_id = $2 WHERE id = ANY($1::text[])", [kept, keeper]);
       // After the delete (4/12: room Alex failed 3 times): a row updated earlier in this transaction makes the FK SET NULL re-check its pane_id, whose pane the cascade already removed.
-      await client.query("UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE id = ANY($1::text[])", [expiring.rows.map((row) => row.id)]);
+      await client.query("UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE id = ANY($1::text[])",
+        [files.rows.filter((row) => row.expirable && !kept.includes(row.id)).map((row) => row.id)]);
       await client.query(
         `
           WITH ordered AS (
@@ -7473,11 +7605,11 @@ export class PostgresSpaceStore implements SpaceStore {
     }, { deadlockRetries: 3 });
   }
 
-  async listPanes(roomId: string, includeClosed = false): Promise<Pane[]> {
+  async listPanes(roomId: string, includeClosed = false, withTabs = false): Promise<Pane[]> {
     await this.getRoom(roomId);
     const result = await this.pool.query<PaneRow>(
-      `${paneSelect} WHERE room_id = $1 AND ($2::boolean OR is_closed = false) ORDER BY pane_order ASC`,
-      [roomId, includeClosed]
+      `${paneSelect} WHERE room_id = $1 AND ($2::boolean OR is_closed = false) AND ($3::boolean OR ${notTab("panes")}) ORDER BY pane_order ASC`,
+      [roomId, includeClosed, withTabs]
     );
     return result.rows.map((row) => this.tolerantPaneRows ? mapPaneTolerantly(row) : mapPane(row));
   }
@@ -7488,17 +7620,10 @@ export class PostgresSpaceStore implements SpaceStore {
     return this.tolerantPaneRows ? mapPaneTolerantly(row) : mapPane(row);
   }
 
-  async createPane(input: CreatePaneInput, traceId = makeSpaceId("trace")): Promise<Pane> {
+  async createPane(input: CreatePaneInput & EngineerTabMark, traceId = makeSpaceId("trace")): Promise<Pane> {
     return this.withTransaction(async (client) => {
       const room = await this.getRoomForUpdate(client, input.roomId);
-      const activeResult = await client.query<CountRow>("SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false", [
-        input.roomId
-      ]);
-      const activeCount = countValue(activeResult.rows);
-      if (activeCount >= room.paneCap) {
-        throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
-      }
-      await this.assertBrowserPaneRoom(client, room, input.mode === "BROWSER" ? 1 : 0);
+      await this.assertRoomTakes(client, room, [input]);
 
       const timestamp = nowIso();
       const pane = await this.insertPane(client, input, await this.getNextOpenPaneOrder(client, input.roomId), traceId, timestamp);
@@ -7553,15 +7678,7 @@ export class PostgresSpaceStore implements SpaceStore {
           [roomId, claim.actorId, claim.requestId, claim.payloadHash]
         );
       }
-      const activeResult = await client.query<CountRow>(
-        "SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false",
-        [roomId]
-      );
-      const activeCount = countValue(activeResult.rows);
-      if (activeCount + inputs.length > room.paneCap) {
-        throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
-      }
-      await this.assertBrowserPaneRoom(client, room, inputs.filter((input) => input.mode === "BROWSER").length);
+      await this.assertRoomTakes(client, room, inputs);
 
       const timestamp = nowIso();
       const firstOrder = await this.getNextOpenPaneOrder(client, roomId);
@@ -7595,6 +7712,7 @@ export class PostgresSpaceStore implements SpaceStore {
     });
   }
 
+  async getRoomAgentPaneId(roomId: string): Promise<string | null> { return roomAgentPaneId(this.pool, roomId); }
   async getOrCreateRoomAgentPane(roomId: string, traceId = makeSpaceId("trace")): Promise<Pane> {
     return this.withTransaction(async (client) => {
       await this.getRoomForUpdate(client, roomId);
@@ -7688,21 +7806,6 @@ export class PostgresSpaceStore implements SpaceStore {
     });
   }
 
-  async interruptRoomAgentChatTurns(note: string): Promise<number> {
-    const result = await this.pool.query(
-      `
-        UPDATE space_agent_messages AS message
-        SET status = 'INTERRUPTED', content = left(message.content || $1, 50000), updated_at = now()
-        FROM room_agent_requests AS request
-        WHERE request.response_message_id = message.message_id
-          AND request.direct_action->>'type' = 'CHAT'
-          AND message.status = 'RUNNING'
-      `,
-      [note]
-    );
-    return result.rowCount ?? 0;
-  }
-
   async getRoomAgentRequest(roomId: string, clientRequestId: string): Promise<RoomAgentRequestRecord | null> {
     const result = await this.pool.query<RoomAgentRequestRow>(
       `
@@ -7727,11 +7830,7 @@ export class PostgresSpaceStore implements SpaceStore {
   }
 
   async getRoomAgentTranscriptClearedAt(roomId: string): Promise<string | null> {
-    const result = await this.pool.query<{ transcriptClearedAt: Date | string | null }>(
-      `SELECT transcript_cleared_at AS "transcriptClearedAt" FROM room_agent_bindings WHERE room_id = $1`,
-      [roomId]
-    );
-    return toIso(result.rows[0]?.transcriptClearedAt ?? null);
+    return toIso(await roomAgentTranscriptClearedAt(this.pool, roomId));
   }
 
   async clearRoomAgentTranscript(roomId: string, clearedAt: string): Promise<string> {
@@ -8757,14 +8856,9 @@ export class PostgresSpaceStore implements SpaceStore {
       const current = await this.getPaneForUpdate(client, paneId);
       let nextOpenOrder: number | null = null;
       if (input.isClosed === false && current.isClosed) {
+        if (await roomAgentPaneId(client, current.roomId) === paneId) throw new SpaceConflictError(ROOM_AGENT_PANE_HIDDEN);
         const room = await this.getRoomForUpdate(client, current.roomId);
-        const activeResult = await client.query<CountRow>("SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false", [
-          current.roomId
-        ]);
-        if (countValue(activeResult.rows) >= room.paneCap) {
-          throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
-        }
-        await this.assertBrowserPaneRoom(client, room, current.mode === "BROWSER" ? 1 : 0);
+        await this.assertRoomTakes(client, room, [current]);
         nextOpenOrder = await this.getNextOpenPaneOrder(client, current.roomId);
       }
 
@@ -8933,7 +9027,7 @@ export class PostgresSpaceStore implements SpaceStore {
     return this.withTransaction(async (client) => {
       const current = await this.getPaneForUpdate(client, paneId);
       if (current.isClosed) {
-        throw new SpaceConflictError(`Pane ${current.title} is already closed and cannot be moved. Reopen it first (space_execute {kind:"pane",operation:"reopen"}), then move it.`);
+        throw withHoldCode(new SpaceConflictError(`Pane ${current.title} is already closed and cannot be moved. Reopen it first (space_execute {kind:"pane",operation:"reopen"}), then move it.`), "PANE_CLOSED");
       }
       if (parsed.targetRoomId === current.roomId) {
         throw new SpaceConflictError("Choose a different room before moving this pane.");
@@ -8946,13 +9040,7 @@ export class PostgresSpaceStore implements SpaceStore {
         }
       }
       const targetRoom = lockedRooms.get(parsed.targetRoomId)!;
-      const activeResult = await client.query<CountRow>("SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false", [
-        parsed.targetRoomId
-      ]);
-      if (countValue(activeResult.rows) >= targetRoom.paneCap) {
-        throw new SpaceConflictError(`Room ${targetRoom.id} is capped at ${targetRoom.paneCap} active panes.`);
-      }
-      await this.assertBrowserPaneRoom(client, targetRoom, current.mode === "BROWSER" ? 1 : 0);
+      await this.assertRoomTakes(client, targetRoom, [current]);
 
       const timestamp = nowIso();
       const sourcePane = current;
@@ -9059,7 +9147,7 @@ export class PostgresSpaceStore implements SpaceStore {
         sourceRoomId: sourcePane.roomId,
         targetRoomId: targetPane.roomId
       };
-    });
+    }, { deadlockRetries: 2 }); // 18/12 12:17Z: concurrent CLI-row writes deadlocked (40P01) in reassignPaneRoomReferences; the work is DB-only, so a retry is safe.
   }
 
   async getAgentPaneBinding(paneId: string): Promise<AgentPaneBinding | null> {
@@ -9775,7 +9863,9 @@ export class PostgresSpaceStore implements SpaceStore {
     const boundedLimit = limit === undefined ? null : Math.max(1, Math.min(500, Math.trunc(limit)));
     const result = await this.pool.query<SpaceAgentMessageRow>(
       `
-        SELECT * FROM (
+        SELECT recent_messages.*,
+          (SELECT r.client_request_id FROM space_agent_runs r WHERE r.prompt_message_id = recent_messages."messageId" LIMIT 1) AS "clientRequestId"
+        FROM (
           ${spaceAgentMessageSelect}
           WHERE session_id = $1
           ORDER BY created_at DESC, (CASE role WHEN 'user' THEN 2 WHEN 'assistant' THEN 1 ELSE 0 END) DESC, message_id DESC
@@ -10288,7 +10378,7 @@ export class PostgresSpaceStore implements SpaceStore {
                 SELECT count(*)::text
                 FROM panes AS numbered_pane
                 WHERE numbered_pane.room_id = p.room_id
-                  AND (numbered_pane.is_closed = false OR numbered_pane.id = p.id)
+                  AND ((numbered_pane.is_closed = false AND ${notTab("numbered_pane")}) OR numbered_pane.id = p.id)
                   AND (
                     numbered_pane.pane_order < p.pane_order
                     OR (numbered_pane.pane_order = p.pane_order AND numbered_pane.id <= p.id)
@@ -10656,6 +10746,13 @@ export class PostgresSpaceStore implements SpaceStore {
             s.updated_at AS "updatedAt",
             s.ended_at AS "endedAt",
             coalesce(nullif(trim(revision.display_title), ''), p.title) AS "paneTitle",
+            p.mode AS "paneMode",
+            p.is_closed AS "paneClosed",
+            coalesce(p.engineer_copilot_metadata->>'role' = 'WORKER', false) AS "engineerWorker",
+            -- Same lookup as migration 0320: a pane a Nous turn opened carries its "nous:" request id.
+            p.id IN (
+              SELECT opened->>'id' FROM room_pane_commands, jsonb_array_elements(result) AS opened WHERE request_id LIKE 'nous:%'
+            ) AS "openedByNous",
             coalesce(nullif(trim(revision.first_user_message), ''), first_input.content, '') AS "firstUserMessage",
             coalesce(nullif(trim(revision.preview), ''), latest_output.content, first_input.content, '') AS preview,
             greatest(revision.updated_at, coalesce(latest_chunk.created_at, s.updated_at)) AS "recencyAt"
@@ -10726,6 +10823,10 @@ export class PostgresSpaceStore implements SpaceStore {
       }),
       session: mapPaneCliSession(row),
       paneTitle: row.paneTitle,
+      paneMode: row.paneMode,
+      paneClosed: row.paneClosed,
+      engineerWorker: row.engineerWorker,
+      openedByNous: row.openedByNous,
       firstUserMessage: row.firstUserMessage,
       preview: row.preview,
       recencyAt: toIso(row.recencyAt)!
@@ -11553,10 +11654,9 @@ export class PostgresSpaceStore implements SpaceStore {
     client: PgClientLike,
     session: Pick<PaneCliSession, "cliTaskId" | "cliTaskRevisionId">,
     stream: PaneCliTranscriptChunk["stream"],
-    content: string,
-    timestamp: string
+    content: string, timestamp: string
   ): Promise<void> {
-    if (!session.cliTaskId || !session.cliTaskRevisionId || stream === "system" || !content.trim()) return;
+    if (!session.cliTaskId || !session.cliTaskRevisionId || stream === "system" || !content.trim() || (stream === "stdin" && isTerminalReport(content))) return;
     await client.query(
       `UPDATE cli_task_revisions revision
        SET first_user_message = CASE
@@ -12024,7 +12124,7 @@ export class PostgresSpaceStore implements SpaceStore {
               SELECT count(*)::text
               FROM panes AS numbered_pane
               WHERE numbered_pane.room_id = p.room_id
-                AND (numbered_pane.is_closed = false OR numbered_pane.id = p.id)
+                AND ((numbered_pane.is_closed = false AND ${notTab("numbered_pane")}) OR numbered_pane.id = p.id)
                 AND (
                   numbered_pane.pane_order < p.pane_order
                   OR (numbered_pane.pane_order = p.pane_order AND numbered_pane.id <= p.id)
@@ -13268,7 +13368,7 @@ export class PostgresSpaceStore implements SpaceStore {
                   SELECT count(*)::text
                   FROM panes AS numbered_pane
                   WHERE numbered_pane.room_id = p.room_id
-                    AND (numbered_pane.is_closed = false OR numbered_pane.id = p.id)
+                    AND ((numbered_pane.is_closed = false AND ${notTab("numbered_pane")}) OR numbered_pane.id = p.id)
                     AND (
                       numbered_pane.pane_order < p.pane_order
                       OR (numbered_pane.pane_order = p.pane_order AND numbered_pane.id <= p.id)
@@ -13542,9 +13642,11 @@ export class PostgresSpaceStore implements SpaceStore {
     return { items: rows.rows.map(mapAuditEvent), total };
   }
 
-  async listAuditEventsSince(input: { actions: string[]; since: string; limit?: number }): Promise<AuditEvent[]> {
-    const result = await this.pool.query<AuditEventRow>(`${auditEventSelect} WHERE action = ANY($1::text[]) AND created_at > $2 ORDER BY created_at DESC, id DESC LIMIT $3`,
-      [input.actions, input.since, input.limit ?? null]);
+  /** `actions` empty with a `targetId`: every action on that target (Pane Watch's pane timeline, index idx_audit_target). */
+  async listAuditEventsSince(input: { actions: string[]; since: string; limit?: number; targetId?: string }): Promise<AuditEvent[]> {
+    const result = await this.pool.query<AuditEventRow>(`${auditEventSelect} WHERE (cardinality($1::text[]) = 0 OR action = ANY($1::text[])) AND created_at > $2 AND ($4::text IS NULL OR target_id = $4)
+      AND (cardinality($1::text[]) > 0 OR $4::text IS NOT NULL) ORDER BY created_at DESC, id DESC LIMIT $3`,
+      [input.actions, input.since, input.limit ?? null, input.targetId ?? null]);
     return result.rows.map(mapAuditEvent);
   }
 
@@ -15476,11 +15578,10 @@ export class PostgresSpaceStore implements SpaceStore {
     });
   }
 
-  async listMemoryConsolidationFindings(runId: string, limit = 500): Promise<MemoryConsolidationFinding[]> {
-    const boundedLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
+  async listMemoryConsolidationFindings(runId: string): Promise<MemoryConsolidationFinding[]> {
     const result = await this.pool.query<MemoryConsolidationFindingRow>(
-      `${memoryConsolidationFindingSelect} WHERE run_id = $1 ORDER BY created_at ASC, id ASC LIMIT $2`,
-      [runId, boundedLimit]
+      `${memoryConsolidationFindingSelect} WHERE run_id = $1 ORDER BY created_at ASC, id ASC`,
+      [runId]
     );
     return result.rows.map(mapMemoryConsolidationFinding);
   }
@@ -15577,11 +15678,10 @@ export class PostgresSpaceStore implements SpaceStore {
     });
   }
 
-  async listMemoryConsolidationOperations(runId: string, limit = 500): Promise<MemoryConsolidationOperation[]> {
-    const boundedLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
+  async listMemoryConsolidationOperations(runId: string): Promise<MemoryConsolidationOperation[]> {
     const result = await this.pool.query<MemoryConsolidationOperationRow>(
-      `${memoryConsolidationOperationSelect} WHERE run_id = $1 ORDER BY created_at ASC, id ASC LIMIT $2`,
-      [runId, boundedLimit]
+      `${memoryConsolidationOperationSelect} WHERE run_id = $1 ORDER BY created_at ASC, id ASC`,
+      [runId]
     );
     return result.rows.map(mapMemoryConsolidationOperation);
   }
@@ -15960,6 +16060,8 @@ export class PostgresSpaceStore implements SpaceStore {
           AND expires_at <= $1
           AND pinned_at IS NULL
           AND deleted_at IS NULL
+          -- The CV and cover letter a Job Copilot profile names outlive their deleted room (23/12: the CV was swept 7 days after it).
+          AND NOT EXISTS (SELECT 1 FROM job_apply_profiles WHERE artifacts.id IN (cv_artifact_id, cover_letter_artifact_id))
         RETURNING
           id, room_id AS "roomId", pane_id AS "paneId", turn_id AS "turnId", workflow_id AS "workflowId",
           kind, mime_type AS "mimeType", storage_uri AS "storageUri", sha256, byte_size AS "byteSize", metadata,
@@ -16751,12 +16853,17 @@ export class PostgresSpaceStore implements SpaceStore {
     }
   }
 
-  /** Settings → Workspace → Rooms → Browser panes per room, checked under the room lock the caller holds. */
-  private async assertBrowserPaneRoom(client: PgClientLike, room: Room, adding: number): Promise<void> {
-    if (adding === 0 || !room.ownerUserId) return;
-    const open = await client.query<CountRow>("SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false AND mode = 'BROWSER'", [room.id]);
-    const refusal = roomBrowserPaneRefusal(room.id, countValue(open.rows), adding, (await this.getUserSettings(room.ownerUserId)).browserPanesPerRoom);
-    if (refusal) throw new SpaceConflictError(refusal);
+  /** Settings → Workspace → Rooms → Panes per room and Browser panes per room, checked under the room lock the caller holds. */
+  private async assertRoomTakes(client: PgClientLike, room: Room, adding: Parameters<typeof panesTowardCap>[0]): Promise<void> {
+    const { rows: open } = await client.query<{ mode: string; title: string }>(`SELECT mode, title FROM panes WHERE room_id = $1 AND is_closed = false AND ${notTab("panes")}`, [room.id]);
+    const counted = panesTowardCap(adding);
+    if (counted && panesTowardCap(open) + counted > room.paneCap) {
+      throw withHoldCode(new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`), "ROOM_FULL", { paneCap: room.paneCap });
+    }
+    const browsers = (panes: readonly { mode?: string }[]) => panes.filter((pane) => pane.mode === "BROWSER").length;
+    if (!browsers(adding) || !room.ownerUserId) return;
+    const refusal = roomBrowserPaneRefusal(room.id, browsers(open), browsers(adding), (await this.getUserSettings(room.ownerUserId)).browserPanesPerRoom);
+    if (refusal) throw withHoldCode(new SpaceConflictError(refusal), "BROWSER_PANES_FULL");
   }
 
   private async getRoomForUpdate(client: PgClientLike, roomId: string): Promise<Room> {
@@ -16935,7 +17042,7 @@ export class PostgresSpaceStore implements SpaceStore {
 
   private async insertPane(
     client: PgClientLike,
-    input: CreatePaneInput,
+    input: CreatePaneInput & EngineerTabMark,
     order: number,
     _traceId: string,
     timestamp: string
@@ -16982,10 +17089,11 @@ export class PostgresSpaceStore implements SpaceStore {
           split,
           vnc_target,
           category_color,
+          engineer_copilot_metadata,
           created_at,
           updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, 'IDLE', $6, $7, $8, CASE WHEN $8 = 'cli:gemini' THEN 'high' ELSE 'medium' END, $9, $10, 1, false, false, false, $11, $12, $14, $13, $13)
+        VALUES ($1, $2, $3, $4, $5, 'IDLE', $6, $7, $8, CASE WHEN $8 = 'cli:gemini' THEN 'high' ELSE 'medium' END, $9, $10, 1, false, false, false, $11, $12, $14, $15::jsonb, $13, $13)
         RETURNING
           id,
           room_id AS "roomId",
@@ -17006,6 +17114,7 @@ export class PostgresSpaceStore implements SpaceStore {
           split,
           vnc_target AS "vncTarget",
           category_color AS "categoryColor",
+          engineer_copilot_metadata AS "engineerCopilotMetadata",
           created_at AS "createdAt",
           updated_at AS "updatedAt"
       `,
@@ -17017,13 +17126,16 @@ export class PostgresSpaceStore implements SpaceStore {
         input.mode,
         input.providerId ?? null,
         input.modelId ?? null,
-        input.terminalRuntimeId ?? null,
+        // A TERMINAL pane without a runtime launches Codex (cli-terminal.ts); stored, so quota resume and every quotaPool() reader see it (Alex/Hugo 16/12).
+        input.terminalRuntimeId ?? (input.mode === "TERMINAL" ? "cli:codex" : null),
         input.cwd ?? null,
         order,
         JSON.stringify(split),
         input.vncTarget ? JSON.stringify(input.vncTarget) : null,
         timestamp,
-        input.categoryColor ?? null
+        // Operator 19/12: every pane has its opener's color; one nobody colored was opened by a Task or an agent.
+        input.categoryColor ?? "purple",
+        input.engineerCopilotMetadata ? JSON.stringify(input.engineerCopilotMetadata) : null
       ]
     );
     return mapPane(firstOrNotFound(result.rows, `Pane ${paneId} was not created.`));

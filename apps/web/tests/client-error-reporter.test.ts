@@ -108,3 +108,20 @@ it("sends only real Error objects to Sentry; message-only events and string reje
   expect(captureWebError).toHaveBeenCalledWith(error);
   stop();
 });
+
+it("classes a location-less error by a fixed category and never sends its message (PROBLEMS Π8)", () => {
+  const send = vi.fn().mockResolvedValue(null);
+  const target = new EventTarget();
+  const stop = installClientErrorReporter({ send, target: target as unknown as Window, origin });
+  target.dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
+  const chunk = new Event("unhandledrejection") as Event & { reason?: unknown };
+  chunk.reason = new TypeError("Failed to fetch dynamically imported module: https://space.example/assets/Dock-abc.js");
+  target.dispatchEvent(Object.assign(new Event("vite:preloadError"), { payload: chunk.reason }));
+  target.dispatchEvent(chunk);
+  target.dispatchEvent(new ErrorEvent("error", { error: new RangeError("Minified React error #310; visit https://react.dev/errors/310 for the full message") }));
+  target.dispatchEvent(new ErrorEvent("error", { error: Object.assign(new Error("The operation was aborted."), { name: "AbortError" }) }));
+  target.dispatchEvent(new ErrorEvent("error", { error: new SyntaxError("Loading chunk 4 failed, network error") }));
+  expect(send.mock.calls.map(([report]) => (report as { category?: string }).category)).toEqual(["resize-observer", "chunk-load", "react", "fetch", "other"]);
+  expect(JSON.stringify(send.mock.calls)).not.toContain("ResizeObserver loop");
+  stop();
+});

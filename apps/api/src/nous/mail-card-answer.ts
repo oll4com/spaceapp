@@ -1,4 +1,4 @@
-import { MAIL_FLAG_YES_NO, mailFlagFixNote, needsYouAsk, type Pane, type SpaceNotification } from "@space/contracts";
+import { holdCodeOf, MAIL_FLAG_YES_NO, mailFlagFixNote, needsYouAsk, withHoldCode, type Pane, type SpaceNotification } from "@space/contracts";
 
 type MailFix = { account: string; threadId: string; note: string };
 // A NousToolOutcome, kept structural so this file imports no tool deps (dependency cycles).
@@ -22,8 +22,12 @@ export async function mailCardAnswer(id: string, answer: string, act: { get(id: 
   const option = ask.options?.find((each) => each.toLowerCase() === answer.trim().toLowerCase());
   const yesNo = MAIL_FLAG_YES_NO.some((each) => each === option);
   if (!option || yesNo) {
-    if (!target.account || !target.threadId || !act.fix) return { ok: false, display: "Not answered", result: `${id} cannot take words here (no mail thread or no Mail Copilot): answer with one of its options (${(ask.options ?? []).join(" | ")}). Nothing answered.` };
-    await act.fix(card.paneId!, { account: target.account, threadId: target.threadId, note: option ? mailFlagFixNote(ask.question, option) : answer });
+    if (!target.account || !target.threadId || !act.fix) return { ok: false, refused: true, display: "Not answered", result: `${id} cannot take words here (no mail thread or no Mail Copilot): answer with one of its options (${(ask.options ?? []).join(" | ")}). Nothing answered.` };
+    // Slice 25 (17/12 12:03Z): words for a closed Mail Copilot have no one to do them; the card stays open and its options are the next call.
+    try { await act.fix(card.paneId!, { account: target.account, threadId: target.threadId, note: option ? mailFlagFixNote(ask.question, option) : answer }); } catch (error) {
+      if (holdCodeOf(error) !== "PANE_CLOSED") throw error;
+      return { ok: false, refused: true, display: "Not answered", result: `${(error as Error).message} Its options: ${(ask.options ?? []).join(" | ") || "none"}. Nothing answered; the card stays open.` };
+    }
   }
   await act.resolve(card.id, `Nous answered: ${answer}`);
   return { ok: true, display: "Answered the mail copilot's card", result: option && !yesNo ? `${id} ("${card.title}") answered "${option}"; the card is closed.`
@@ -34,6 +38,6 @@ export async function mailCardAnswer(id: string, answer: string, act: { get(id: 
 export const mailFixOnPane = (mail: { requestFix(owner: string, pane: Pane, fix: MailFix): Promise<unknown> }, ownerPanes: (owner: string, mode: Pane["mode"]) => Promise<Pane[]>) =>
   async (owner: string, paneId: string, fix: MailFix): Promise<void> => {
     const pane = (await ownerPanes(owner, "MAIL_COPILOT")).find((each) => each.id === paneId);
-    if (!pane) throw new Error(`Mail Copilot pane ${paneId} is closed: answer its card with one of its options.`);
+    if (!pane) throw withHoldCode(new Error(`Mail Copilot pane ${paneId} is closed: answer its card with one of its options.`), "PANE_CLOSED");
     await mail.requestFix(owner, pane, fix);
   };

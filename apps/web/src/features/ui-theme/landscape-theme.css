@@ -1,0 +1,69 @@
+/* Shared base of the landscape themes (Aurora, Jarvis, Aira): clear dark glass over the wallpaper.
+   Each theme file adds only its palette, --landscape-line, --landscape-radius and one signature rule. */
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) ::selection {
+  background: color-mix(in srgb, var(--room-accent) 36%, transparent);
+}
+
+/* Seen only with the background "none"; every other choice paints its wallpaper over it. */
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell[data-ui-theme="modern"],
+.modern-theme-page:is(.aurora-theme-page, .jarvis-theme-page, .aira-theme-page) {
+  background:
+    radial-gradient(ellipse 70% 45% at 50% -10%, color-mix(in srgb, var(--modern-accent) 16%, transparent), transparent 70%),
+    var(--modern-bg);
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell .board {
+  background: transparent;
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell :is(.topbar, .board-toolbar),
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .help-page .help-header {
+  border-bottom-color: transparent;
+  background:
+    var(--landscape-line) left bottom / 100% 1px no-repeat,
+    color-mix(in srgb, var(--modern-surface) 80%, transparent);
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell .side-surface {
+  background: color-mix(in srgb, var(--modern-surface) 86%, transparent);
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell .topbar .brand h1 a {
+  background: var(--landscape-line);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* No backdrop-filter here: it would re-blur the wallpaper on every terminal frame. */
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell .pane-card,
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .help-page :is(.help-section, .help-navigation, .help-entry) {
+  border-color: var(--modern-border);
+  border-radius: var(--landscape-radius);
+  background: color-mix(in srgb, var(--modern-surface) 88%, transparent);
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell .pane-card > header {
+  border-bottom-color: var(--modern-border);
+  background: var(--modern-surface-raised);
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell .pane-card.is-target {
+  border-color: var(--modern-accent);
+  box-shadow: 0 0 28px color-mix(in srgb, var(--modern-accent) 20%, transparent);
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell .pane-card.is-completion-pending {
+  border-color: var(--modern-danger);
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell :is(button.primary, .primary-action, .codex-send):not(:disabled) {
+  border-color: var(--modern-accent);
+  background: var(--modern-accent);
+  color: var(--modern-on-accent);
+}
+
+:root:is([data-interface-theme="aurora"], [data-interface-theme="jarvis"], [data-interface-theme="aira"]) .space-shell :is(button.primary, .primary-action, .codex-send):hover:not(:disabled) {
+  border-color: var(--modern-accent-strong);
+  background: var(--modern-accent-strong);
+}

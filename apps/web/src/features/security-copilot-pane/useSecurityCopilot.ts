@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRuntimeRegistry, Pane, SecurityCopilotPaneMetadata } from "@space/contracts";
 import { api } from "../../api.js";
 import { usePanePolling } from "../../use-pane-polling.js";
+import { useKeptAnswer } from "../copilot-kit/kept-answers.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { subscribeSecurityCopilotLiveEvents } from "./live-events.js";
 import type { SecurityCopilotState } from "./types.js";
 
 export interface SecurityCopilotData {
   state: SecurityCopilotState | null;
+  /** False while `state` is only the kept copy of the last visit: settings and Start/Stop wait. */
+  live: boolean;
   runtimes: AgentRuntimeRegistry | null;
   error: string | null;
   refresh(): Promise<void>;
@@ -22,16 +25,22 @@ export function useSecurityCopilotData(pane: Pane, enabled: boolean): SecurityCo
   const [runtimes, setRuntimes] = useState<AgentRuntimeRegistry | null>(() => api.cliRuntimesSnapshot());
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
+  const lastJson = useRef("");
   // The refresh keeps one identity; it reads the language when an error happens.
   const language = useUiLanguage();
   const languageRef = useRef(language);
   languageRef.current = language;
 
+  const { live, keep } = useKeptAnswer<SecurityCopilotState>(`security:${pane.id}`, enabled, setState);
+
   const refresh = useCallback(async () => {
     if (inFlight.current) return inFlight.current;
     inFlight.current = (async () => {
       try {
-        setState(await api.securityCopilotState(pane.id));
+        const next = await api.securityCopilotState(pane.id);
+        // The poll and every live event refetch everything; an unchanged answer keeps the old objects, so the pane does not redraw.
+        const json = JSON.stringify(next);
+        if (json !== lastJson.current) { lastJson.current = json; setState(next); keep(next); }
         setError(null);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : uiText(languageRef.current, "The Security Copilot could not be loaded."));
@@ -40,7 +49,7 @@ export function useSecurityCopilotData(pane: Pane, enabled: boolean): SecurityCo
       }
     })();
     return inFlight.current;
-  }, [pane.id]);
+  }, [keep, pane.id]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -62,6 +71,7 @@ export function useSecurityCopilotData(pane: Pane, enabled: boolean): SecurityCo
 
   usePanePolling(() => refresh(), 30_000, enabled, true, pane.id);
 
-  const setSettings = useCallback((metadata: SecurityCopilotPaneMetadata) => setState((current) => current ? { ...current, metadata } : current), []);
-  return useMemo(() => ({ state, runtimes, error, refresh, setSettings }), [state, runtimes, error, refresh, setSettings]);
+  // Local edits bypass the poll, so the next answer must apply even if it equals the previous one.
+  const setSettings = useCallback((metadata: SecurityCopilotPaneMetadata) => { lastJson.current = ""; setState((current) => current ? { ...current, metadata } : current); }, []);
+  return useMemo(() => ({ state, live, runtimes, error, refresh, setSettings }), [state, live, runtimes, error, refresh, setSettings]);
 }

@@ -1,27 +1,100 @@
 {
  "schemaVersion": 1,
- "candidateDigest": "2178baaeb302a3e4ec61d8701abedab72ba4804d14fb3f7b0eda592e5a6732fa",
- "sourceCommit": "b52ae8e0",
- "testedCommit": "b52ae8e0",
- "spaceSourceCommit": "97a72bdbc9",
- "launcherVersion": "1.2.7",
- "runtimeVersion": "1.2.7",
- "createdAt": "2026-12-13T22:15:09.796Z",
- "launcherTarballSha256": "462efca92c0b5e7073f4de8d7858d0b523bf60bba459961384a48fbefc5f6d40",
- "labProof": {
-  "allCasesPass": true,
-  "ci": "ci/out (b52ae8e0): provenance, export, npm ci, lint, test:public (9231 + 5056 + 355 passed), check, build, pack all exit 0.",
-  "candidateDelta": "none: images, the npm package and CI were all run on b52ae8e0 itself; only release/acceptance.json is added on top (outside the candidate digest)."
+ "candidateDigest": "1c12c86a0b573c20b8536483c6603e5f33ed6efde258839ac839ca4766ab8b72",
+ "testedCommit": "1c5e502b93fa5449ed73b4b9ef66a42a9fe40d85",
+ "testedCommits": {
+  "linux": "1c5e502b93fa5449ed73b4b9ef66a42a9fe40d85",
+  "linux/first-agent": "f4f32acc9eec45056c7b357da79512d5e1b9192c",
+  "windows": "f4f32acc9eec45056c7b357da79512d5e1b9192c",
+  "macos": "f4f32acc9eec45056c7b357da79512d5e1b9192c"
  },
- "knownExceptions": [
+ "spaceSourceCommit": "bf4d226b872e8da124697775dcb5eca8b8ce9c53",
+ "launcherVersion": "1.3.2",
+ "runtimeVersion": "1.3.2",
+ "createdAt": "2026-12-25T14:47:03.226Z",
+ "launcherTarballSha256": "554172ec283ea39d80e06f27ad68bc5cf0ab12dd94fa2465ee3aa13269815a69",
+ "labProof": {
+  "allCasesPass": false,
+  "ci": "public CI jobs on 1c5e502b: rest, api 1-4, static, web, all exit 0; api 2 on its second run, after one unrelated test that depends on the clock failed (web: 5540 passed, 9 skipped)",
+  "rollback": "1.3.2 to 1.3.0 keeps data, Linux and Windows",
+  "notProven": "windows/profiles: see knownExceptions"
+ },
+ "checks": [
   {
    "platform": "macos",
-   "scenario": "all",
-   "decision": "engevt:zOXuCZlEnrQ0",
-   "reason": "not tested: no runner. the macOS lab runners were retired on 2026-11-30 and none was available on 2026-12-13."
-  }
- ],
- "checks": [
+   "scenario": "fresh-install",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "artifact": "macos/6-small.log",
+   "artifactSha256": "2fa46f4d7b87b0e6b299b9d17f837f782fdbeaf032d80999358fa67767ad3b87"
+  },
+  {
+   "platform": "macos",
+   "scenario": "upgrade",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "artifact": "macos/2-update-132.log",
+   "artifactSha256": "82b48913363ccb8a254d575bbd47565679ba59d0d4cf085867b63ef8248a9504",
+   "dataPreserved": true
+  },
+  {
+   "platform": "macos",
+   "scenario": "repair",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "artifact": "macos/3-repair.log",
+   "artifactSha256": "94933d8c9d25d78ea6a48313e4443e91234046ce175674405f0b453806dc8545",
+   "dataPreserved": true
+  },
+  {
+   "platform": "macos",
+   "scenario": "docker-stopped",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "artifact": "macos/9-docker-stopped.log",
+   "artifactSha256": "3c02db4d2032aa3b16d4252490fb210f802e55c83435a007094e65ad0df2ff33",
+   "dataPreserved": true,
+   "dockerInitiallyStopped": true
+  },
+  {
+   "platform": "macos",
+   "scenario": "first-agent",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "artifact": "macos/native-session.json",
+   "artifactSha256": "9b749e0378cc653235353eba03f03b509b88ec1abfb9b8f90d8a888869d34955",
+   "uiOpened": true,
+   "responseObserved": true,
+   "freeModel": true,
+   "modelId": "opencode/big-pickle",
+   "nativeTaskId": "ses_d570ddbefffeLCqtgV8t0VsRiA"
+  },
+  {
+   "platform": "macos",
+   "scenario": "profiles",
+   "pass": true,
+   "executed": true,
+   "exitCode": 0,
+   "ready": true,
+   "artifact": "macos/8-large.log",
+   "artifactSha256": "2b55ccf80c11d3e0df7fdd711f9bc01bdcb0340da64b7225b716b13bf4dfc9b8",
+   "dataPreserved": true,
+   "profilesObserved": [
+    "small",
+    "medium",
+    "large"
+   ]
+  },
   {
    "platform": "linux",
    "scenario": "fresh-install",
@@ -29,10 +102,8 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/run9-b52ae8e0/install.log",
-   "artifactSha256": "48a2080d0ea8fbe9e680d0a47d6687b0d08e0e1dc2b253d524ace98d19ae0844",
-   "unattended": true,
-   "note": "Fresh install of b52ae8e0 images (dind), ready at :4911; Fresh install and Nous first turn from the second lab host (run9-b52ae8e0/nous-turn.log; the first lab address got provider.quota in run8-b52ae8e0). Root/systemd without sudo: sysd-b52ae8e0/S1b-install.log EXIT 0."
+   "artifact": "linux4/2-small-install.log",
+   "artifactSha256": "6ac840bc9a0e6d0a315126bc9beb0dfb613ac6925e03142b6bc5a20334cf0906"
   },
   {
    "platform": "linux",
@@ -41,10 +112,9 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/n1-b52ae8e0/2-update-127.log",
-   "artifactSha256": "f6f1f4bb82fe454a45b8c0ef93e9f1cf314fef18479e53aff740a2655a856a77",
-   "dataPreserved": true,
-   "note": "1.2.5 (registry) -> 1.2.7; LAB-MARKER-125 message and workspace file kept (n1-b52ae8e0/2-check.log)."
+   "artifact": "linux3/2-update-132.log",
+   "artifactSha256": "f125f7088ab2121846648d36c077ebafe4c9c1ecf84f40af8eaf6f3ff8e002d1",
+   "dataPreserved": true
   },
   {
    "platform": "linux",
@@ -53,10 +123,9 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/n1-b52ae8e0/3-repair.log",
-   "artifactSha256": "301b73953eda26fdf2fa33c0c069d639101b603c9623b3f57dfa8809d3c1a9ee",
-   "dataPreserved": true,
-   "note": "readyz ok after repair (3-check.log)."
+   "artifact": "linux3/3-repair.log",
+   "artifactSha256": "89e92f3c612e63835cc2c165dd288d9b3bd058f7f4d6980b846e5e315016d19b",
+   "dataPreserved": true
   },
   {
    "platform": "linux",
@@ -65,11 +134,10 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/sysd-b52ae8e0/S2-docker-stopped.log",
-   "artifactSha256": "c9e405e60a09008488d784634ed01f4cec74767ea8bcf80c5b1f63a3fdefc064",
+   "artifact": "linux4/4-docker-stopped.log",
+   "artifactSha256": "765be98019ea3a927f5a98fe6cd2b18fdd40b870519cd8652bb4112cec4eb7b3",
    "dataPreserved": true,
-   "dockerInitiallyStopped": true,
-   "note": "Root/systemd box, Docker stopped; launcher started it, readyz ok (S2-check.log)."
+   "dockerInitiallyStopped": true
   },
   {
    "platform": "linux",
@@ -78,15 +146,13 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/fa-b52-r/native-session.json",
-   "artifactSha256": "643d0408daf88057014a11bccd55e0cf4f2ba4fb8af9b49847f137cf573fa99b",
+   "artifact": "linux-arm64/native-session.json",
+   "artifactSha256": "7f999a14e053d5f01da454c1ca08365622b296d452ca243cd802f1a4de273548",
    "uiOpened": true,
    "responseObserved": true,
    "freeModel": true,
-   "cli": "opencode",
    "modelId": "opencode/big-pickle",
-   "nativeTaskId": "ses_d8eb0b993ffeoH1wSogXJJsOwJ",
-   "note": "Run from a second lab host: the first lab address gets provider.quota from the OpenCode free model (run8-b52ae8e0 Nous turn). Product state leaves nativeTaskRef null; the session id is read from OpenCode's own db (separate finding, not this release)."
+   "nativeTaskId": "ses_d570766faffexOObSqRc4ArKNI"
   },
   {
    "platform": "linux",
@@ -95,15 +161,14 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/prof-b52ae8e0/large-facts.log",
-   "artifactSha256": "7008b63983b062041ee6cc0d7349c2ada7ca028c8c535f7d7447665fcdedb92b",
+   "artifact": "linux4/6-large.log",
+   "artifactSha256": "8d6e26d04efabfc931ba772344653f26a4a4f52e48c56fc089464902bb366cdc",
+   "dataPreserved": true,
    "profilesObserved": [
     "small",
     "medium",
     "large"
-   ],
-   "dataPreserved": true,
-   "note": "small -> medium -> large on one install, marker written on small kept (prof-b52ae8e0/*-facts.log)."
+   ]
   },
   {
    "platform": "linux",
@@ -112,11 +177,10 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "artifact": "lab/n1-b52ae8e0/4-check.log",
-   "artifactSha256": "4443aa6596893c7a22c2be2986051a16ab7b1c2ba9f57725f4cd586875e50a91",
+   "artifact": "linux3/4-rollback-130.log",
+   "artifactSha256": "f650fe0000cdc14330e1dd05390376196ef42f7a7b6d16588f8b664e14d306ab",
    "dataPreserved": true,
-   "toVersion": "1.2.5",
-   "note": "1.2.7 -> run-spaceapp rollback 1.2.5: markers written on 1.2.5 and on 1.2.7 both present, login 200."
+   "toVersion": "1.3.0"
   },
   {
    "platform": "windows",
@@ -125,10 +189,9 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run/fresh-install.log",
-   "artifactSha256": "f5568976b100a970150dc32412867ce2c80f1122999d464c6cce0beb8f8d5861",
-   "note": "Windows 11 lab VM, Docker Desktop; Nous turn EXIT 0 (nous-turn.log)."
+   "artifact": "windows/A/A2-exit.txt",
+   "artifactSha256": "07c7306707fe2922548797c0b89650d71228bc7a79d60c3af8adde2c80646fbf",
+   "interactiveDesktop": true
   },
   {
    "platform": "windows",
@@ -137,11 +200,10 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run-upg/upgrade.log",
-   "artifactSha256": "52cfd848e12ccf43f5e8b64fdb8cfa475de2bb44c5d6e337ec91d8f600501cc3",
+   "artifact": "windows/B2/2-update.log",
+   "artifactSha256": "71386097c9dd2d841967507d99755adfd1a51e137d71d88e8cd76f18fdad23c7",
    "dataPreserved": true,
-   "note": "1.2.5 -> 1.2.7, marker written-on-1.2.5 kept (win-b52-run-upg/run.log)."
+   "interactiveDesktop": true
   },
   {
    "platform": "windows",
@@ -150,10 +212,10 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run/repair.log",
-   "artifactSha256": "a5de49a38718ba2ed31383a49e4ba08944719845ae00b7bd7f534657693329e4",
-   "dataPreserved": true
+   "artifact": "windows/C1/repair.log",
+   "artifactSha256": "f5c69e006762478ca4a5a1cf6db2008231593cc51ddd3b87bbbfa3d3dbba3977",
+   "dataPreserved": true,
+   "interactiveDesktop": true
   },
   {
    "platform": "windows",
@@ -162,12 +224,11 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run/dstop.log",
-   "artifactSha256": "fda243a4371631f74d2a12d041ed83c3181b680a59041212b94553ae478f38a8",
+   "artifact": "windows/C2/docker-stopped.log",
+   "artifactSha256": "0e8b4e97b86fb4c45525057674cb76dd0caf93ae5925ae4152ce791d9544c402",
    "dataPreserved": true,
    "dockerInitiallyStopped": true,
-   "note": "DOCKER_BEFORE=1 stopped; readyz 200 after."
+   "interactiveDesktop": true
   },
   {
    "platform": "windows",
@@ -176,34 +237,22 @@
    "executed": true,
    "exitCode": 0,
    "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run-upg/F/opencode.db",
-   "artifactSha256": "d3abb3674d6eeacf0fc7ae2f7a13919796ebd2e990f6aa1e1c767bdcd91fc294",
+   "artifact": "windows/F/native-session.json",
+   "artifactSha256": "03b808c07e542a49ec079591b4aae25cfc6f9fc7f5fc2017b70c69542eefa8bf",
    "uiOpened": true,
    "responseObserved": true,
    "freeModel": true,
-   "cli": "opencode",
    "modelId": "opencode/big-pickle",
-   "nativeTaskId": "ses_d8e1fc0abffercI8liFCDZDXyS",
-   "note": "Answered on the free model; session id from OpenCode's db (product nativeTaskRef null, separate finding)."
-  },
+   "nativeTaskId": "ses_d540b0a88ffeqdwl688eqSPrOz",
+   "interactiveDesktop": true
+  }
+ ],
+ "knownExceptions": [
   {
    "platform": "windows",
    "scenario": "profiles",
-   "pass": true,
-   "executed": true,
-   "exitCode": 0,
-   "ready": true,
-   "interactiveDesktop": true,
-   "artifact": "lab/win-b52-run-prof/run.log",
-   "artifactSha256": "1459d50923ac73cd6efb1432ca7364d78fd92a4d4845eb1164e44678cee2f4a8",
-   "profilesObserved": [
-    "small",
-    "medium",
-    "large"
-   ],
-   "dataPreserved": true,
-   "note": "The Windows lab VM was raised to 8 CPU/18 GiB and WSL to 14 GB/8 CPU; small -> medium -> large EXIT 0, marker written-on-1.2.5 kept. On 6 CPU/8.9 GiB the launcher refused medium/large at preflight with data kept (win-prof-b52ae8e0)."
+   "decision": "nous-20261225-report-107409",
+   "reason": "The medium and large profiles were not tested on Windows: memory pressure on the lab host stopped the Windows VM; small passed"
   }
  ]
 }

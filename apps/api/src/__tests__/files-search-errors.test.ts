@@ -48,7 +48,7 @@ describe("file search error semantics", () => {
       .rejects.toMatchObject({ statusCode: 504, code: "TIMEOUT" });
   }, 20_000);
   it("reports permission errors from the search tool instead of returning zero matches", async () => {
-    await fakeRg("echo 'rg: ./private: Permission denied (os error 13)' >&2\nexit 2");
+    await fakeRg("exit 2"); // what rg --no-messages does on an unreadable folder
     await expect(searchFiles({ targetPath: root, query: "file", mode: "admin", user }))
       .rejects.toMatchObject({ statusCode: 403, code: "PERMISSION_DENIED" });
   });

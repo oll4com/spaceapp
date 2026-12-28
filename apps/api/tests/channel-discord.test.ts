@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChannelBotRecord } from "@space/db";
-import { createDiscordChannel, DISCORD_INTENTS, DiscordApiError, DiscordChannelError, parseDiscordChannelMessage, type DiscordRestClient, type DiscordSocket } from "../src/channel-discord.js";
+import { createDiscordChannel, DISCORD_INTENTS, discordResumeUrl, DiscordApiError, DiscordChannelError, parseDiscordChannelMessage, type DiscordRestClient, type DiscordSocket } from "../src/channel-discord.js";
 import { createConnectorCrypto } from "../src/dot-connectors.js";
 
 const TOKEN = "MTIzNDU2Nzg5MDEyMzQ1Njc4.Gabcde.discord-secret-token-for-tests";
@@ -52,6 +52,13 @@ describe("parseDiscordChannelMessage", () => {
   });
 });
 
+describe("discordResumeUrl", () => {
+  it("keeps only Discord's own wss hosts, without path or query", () => {
+    expect(discordResumeUrl("wss://gateway-us-east1-b.discord.gg/x?y=1")).toBe("wss://gateway-us-east1-b.discord.gg");
+    for (const url of ["wss://evil.example", "ws://gateway.discord.gg", "wss://discord.gg.evil.example", "wss://notdiscord.gg", "not a url", undefined]) expect(discordResumeUrl(url)).toBeNull();
+  });
+});
+
 describe("Discord channel bots", () => {
   it("seals the token, never returns it, refuses a bad token and a bot another user connected, sends in parts and to DMs", async () => {
     const memory = memoryBots();
@@ -84,7 +91,7 @@ describe("Discord channel bots", () => {
     await vi.waitFor(() => expect(sockets.opened).toHaveLength(1));
     sockets.push(0, { op: 10, d: { heartbeat_interval: 1000 } });
     expect(sockets.opened[0]!.socket.sent[0]).toEqual({ op: 2, d: { token: TOKEN, intents: DISCORD_INTENTS, properties: expect.any(Object) } });
-    sockets.push(0, { op: 0, t: "READY", s: 1, d: { session_id: "s1", resume_gateway_url: "wss://resume.example" } });
+    sockets.push(0, { op: 0, t: "READY", s: 1, d: { session_id: "s1", resume_gateway_url: "wss://gateway-us-east1-b.discord.gg" } });
     sockets.push(0, { op: 0, t: "MESSAGE_CREATE", s: 2, d: dm });
     expect(handle).toHaveBeenCalledWith(expect.objectContaining({ provider: "DISCORD", eventId: "900:1", text: "hi" }));
     vi.advanceTimersByTime(1000);
@@ -94,7 +101,7 @@ describe("Discord channel bots", () => {
     expect(sockets.opened[0]!.socket.closed).toBe(4000);
     sockets.opened[0]!.socket.onclose?.({ code: 4000 });
     vi.advanceTimersByTime(5000);
-    expect(sockets.opened[1]!.url).toBe("wss://resume.example/?v=10&encoding=json");
+    expect(sockets.opened[1]!.url).toBe("wss://gateway-us-east1-b.discord.gg/?v=10&encoding=json");
     sockets.push(1, { op: 10, d: { heartbeat_interval: 1000 } });
     expect(sockets.opened[1]!.socket.sent[0]).toEqual({ op: 6, d: { token: TOKEN, session_id: "s1", seq: 2 } });
     sockets.opened[1]!.socket.onclose?.({ code: 4004 });

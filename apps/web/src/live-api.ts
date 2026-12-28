@@ -1,6 +1,12 @@
 import type { ManagedPlanExecution, StartPlanExecutionRequest, PlanExecutionControlRequest, PlanStageOverrideRequest } from "@space/contracts";
 import type { AppDeviceSession, Appointment, AppointmentInput, AppointmentList, AppointmentUpdate } from "@space/contracts";
 import type { SavedSignature, SignatureField, SignaturePlacement, SignatureRequest, SignerDetails } from "@space/contracts";
+/** Settings › Modules (SpaceApp Native Phase 6): module-registry.ts's view. */
+export interface ModulesView {
+  changeable: boolean;
+  modules: Array<{ id: string; title: string; description: string; dependsOn: string[]; services: string[]; entitlement: string; platforms: string[];
+    serverOnly: boolean; enabled: boolean; available: boolean; downloadBytes: number; downloadedBytes: number }>;
+}
 /** Settings > Mobile app (Nous Pro 1b, apps/api/src/mobile/routes.ts). */
 export interface MobileInstanceStatus { configured: boolean; fingerprint?: string; createdAt?: string; retiring?: Array<{ fingerprint: string; until: string }> }
 export interface MobilePairingOffer { offerId: string; qr: string; fingerprint: string; scopes: string[]; expiresAt: string }
@@ -46,12 +52,12 @@ import type { SecurityCopilotState, SecurityFindingView, SecurityRunView } from 
 import type { MonitoringChartWindow, MonitoringCopilotPaneMetadata, MonitoringEvent, MonitoringMemory } from "@space/contracts";
 import type { EngineerCopilotPaneMetadata, EngineerCopilotPaneSettings, EngineerEvent, EngineerMemory, EngineerProject } from "@space/contracts";
 import type { MonitoringCharts, MonitoringCopilotState, MonitoringRunView, MonitoringTargetView } from "./features/monitoring-copilot-pane/types.js";
-import type { VideoAsset, VideoAssetKind, VideoEvent, VideoJob, VideoPaneMetadata, VideoRequest, VideoRequestCreateInput, VideoRequestStatus, VideoView } from "@space/contracts";
+import type { VideoAsset, VideoAssetKind, VideoEvent, VideoJob, VideoPaneMetadata, VideoRequest, VideoRequestCreateInput, VideoRequestStatus, VideoTwinCreate, VideoView } from "@space/contracts";
 import type { SetupClientRuntimeFeatureId, SetupClientRuntimeChallenge, SetupClientRuntimeObservation } from "@space/contracts";
 import type { MaintenancePlanRequest, MaintenanceApplyRequest, MaintenanceAutopilotStatus, MaintenanceAutopilotScheduleUpdate } from "@space/contracts";
 import { singleFlightRequest } from "./single-flight-request.js";
 import type { TaskTitleSettings, TaskTitleCandidateStatus } from "@space/contracts";
-import type { VaultHandoffKey, VaultPendingSecret, VaultSignupGrant, VaultSignupGrantRequest, VaultAuditRecord, VaultItemMetadata, VaultItemRecord, VaultItemRecordInput, VaultKdfParams, VaultRecovery, VaultSymmetricEnvelope, VaultTransportEnvelope } from "@space/contracts";
+import type { GatewayFreeKeyProvider, VaultHandoffKey, VaultPendingSecret, VaultSignupGrant, VaultSignupGrantRequest, VaultAuditRecord, VaultItemMetadata, VaultItemRecord, VaultItemRecordInput, VaultKdfParams, VaultPinMode, VaultRecovery, VaultSymmetricEnvelope, VaultTransportEnvelope } from "@space/contracts";
 import type {
   DemoAccountsResponse,
   DemoConnection,
@@ -77,7 +83,7 @@ import type {
   RestartT3CodeInput,
   UpdateT3CodeEnabledInput
 } from "@space/contracts";
-import type { SystemHealthSnapshot, SystemHealthHistory, SystemHealthRange, SystemTopologySnapshot, SpaceConfigBundle, ImportConfigResult, ImportConfigMode } from "@space/contracts";
+import type { SystemHealthSnapshot, SystemHealthHistory, SystemHealthRange, SpaceConfigBundle, ImportConfigResult, ImportConfigMode } from "@space/contracts";
 import type {
   DatabaseCatalog,
   DatabaseConnection,
@@ -251,9 +257,9 @@ import type {
   NousDecisionAnswerInput,
   NousMessage,
   NousTurnFacts,
-  NousOperatorRequest,
   NousRequestStatus,
   TaskRunListResponse,
+  TaskRunReason,
   TaskRunStatus,
   NousLinkedLoad,
   NousLoad,
@@ -284,7 +290,15 @@ import type {
   NousContactsListing,
   NousJobReport,
   NousCryptoReport,
+  NousRuleAnswer,
+  NousRuleFinding,
+  NousRulesView,
+  NousLaneLogPage,
+  NousLaneStats,
+  NousLaneView,
+  NousModelsView,
   NousMarketingReport,
+  UnboxExpertReport,
   NousGoalHistoryPage,
   NousStandingApproval,
   NousSettings,
@@ -346,14 +360,11 @@ import type {
   AgentSessionHistoryResponse,
   SystemServicesResponse,
   SystemAnalyticsCliSessionsResponse,
-  SystemAnalyticsInstallsResponse,
   SystemAnalyticsModelsResponse,
-  SystemAnalyticsOverviewResponse,
   SystemAnalyticsProcessesResponse,
   SystemAnalyticsRange,
   SystemAnalyticsTokenRoute,
   SystemAnalyticsResourcesResponse,
-  OpencodeBenchResponse,
   CodexHistoryPurgeExecuteRequest,
   CodexHistoryPurgePreviewResponse,
   CodexHistoryPurgeResponse,
@@ -389,8 +400,8 @@ import type {
   GatewayClaudeApiKeyUse,
   GatewayAnthropicAdminStatus,
   GatewayAnthropicBillingReport,
-  NousCloudReport,
   GatewayPoolModels,
+  GatewayAzureLimits,
   GatewayFreeLedger,
   CodexUsageAccountList,
   AntigravityUsageAccountList,
@@ -517,14 +528,6 @@ import type {
   UpdateStreamingBotSettingsInput,
   SourceControlConnection,
   SourceControlProvider,
-  SwarmLock,
-  SwarmMessage,
-  SwarmReconcile,
-  SwarmReconcileDecision,
-  SwarmState,
-  SwarmTask,
-  SwarmTaskRole,
-  SwarmTaskStatus,
   TaskItem,
   TaskWorkflow,
   TaskStatus,
@@ -547,6 +550,7 @@ import type {
   UpdateUserSettingsInput,
   UpdateStreamingOverlaySettingsInput,
   VoiceRealtimeSessionRequest,
+  VoiceRealtimeDelegateResponse,
   VoiceRealtimeSessionResponse,
   VoiceRealtimeHistoryItem,
   VoiceTranscriptionSettings,
@@ -560,17 +564,20 @@ import type {
   FileSearchResponse,
   FileDiskUsageResponse
 } from "@space/contracts";
+/** A binary file a decision sends (nous/files.ts decisionFiles): the card shows it, its type and size. */
+export interface DecisionBinaryFile { name: string; mimeType: string; size: number; preview: "IMAGE" | "VIDEO" | "AUDIO" | "PDF" | "TEXT" | "DOCX" | "NONE" }
 /** Which signature goes on each spot: a saved one's id or "drawn" (the `png` drawn now, kept under `label` when `remember`). */
 type SignatureChoice = { png?: string; remember?: boolean; label?: string; signatureId?: string; spotSignatures?: string[] };
-import { SpaceApiError } from "./runtime/SpaceRuntime.js";
+import { pinDialog, SpaceApiError } from "./runtime/SpaceRuntime.js";
 import { reportCoreApiFailure, reportCoreApiSuccess } from "./core-api-state.js";
 import { consumeAuthBootstrap, noteSignedInUser } from "./auth-bootstrap-cache.js";
-import { noteServerModules } from "./features/pane-visibility/server-modules.js";
+import { noteChatPaneReady, noteServerModules } from "./features/pane-visibility/server-modules.js";
 import {
   CLI_RUNTIME_VISIBILITY_EVENT,
   readCliRuntimeVisibilityChange
 } from "./cli-runtime-visibility-events.js";
 
+import { forgetKeptAnswers } from "./features/copilot-kit/kept-answers.js";
 import { gatewayLogFilterParams } from "./features/space-gateway/gateway-log-query.js";
 import { clientHeader } from "./client-context.js";
 
@@ -895,10 +902,11 @@ export interface CliClipboardDebugReportInput {
 let csrfToken: string | null = null;
 let csrfHeaderName = "x-space-csrf-token";
 
-export function eventStreamUrl(query?: { roomId?: string; replayLimit?: number }): string {
+export function eventStreamUrl(query?: { roomId?: string; replayLimit?: number; afterId?: string }): string {
   const params = new URLSearchParams();
   if (query?.roomId) params.set("roomId", query.roomId);
   if (query?.replayLimit !== undefined) params.set("replayLimit", String(query.replayLimit));
+  if (query?.afterId) params.set("afterId", query.afterId);
   const suffix = params.toString();
   return `/api/events/stream${suffix ? `?${suffix}` : ""}`;
 }
@@ -983,7 +991,7 @@ function formatHttpFailure(status: number, payload: unknown): string {
   }
   if (typeof payload === "string") {
     const compact = payload.replace(/\s+/g, " ").trim();
-    if (compact.startsWith("<!doctype html") || compact.startsWith("<html")) {
+    if (compact.startsWith("<!doctype html") || compact.startsWith("<html")) { // format: html
       return `Request failed: ${status} (received HTML error page from the proxy or web server).`;
     }
     if (compact.length > 0) {
@@ -1056,6 +1064,8 @@ export interface VaultStateResponse {
   vault: { vaultId: string; epoch: number; delegationGeneration: number; kdf: VaultKdfParams; unlockKeyVersion: number; hasRecovery: boolean; auditSeq: number } | null;
 }
 
+export interface VaultPinStatus { challenge: string; mode: VaultPinMode; state: "NOT_SET" | "SET" | "LOST"; wrongTries: number; lockedUntil: string | null; resetAt: string | null }
+
 /** The CSRF and client headers a write needs, for uploads sent outside request() (Uppy in the Files pane). */
 async function writeRequestHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { [csrfHeaderName]: csrfToken ?? (await singleFlightRequest("csrf", fetchCsrfToken)) };
@@ -1072,6 +1082,20 @@ export interface CustomAgentView {
 
 export interface PublicSiteView { id: string; slug: string; url: string; title: string; status: "PENDING" | "LIVE" | "EXPIRED" | "DELETED"; fileCount: number; byteSize: number;
   expiresAt: string; createdAt: string; publishedAt: string | null }
+
+export const SESSION_COOKIE_REFUSED_MESSAGE = "Signed in, but this browser did not keep the session cookie, so the next page would ask you to sign in again. Allow cookies for this site (Safari: Settings > Privacy), open Space at the exact address the installer printed, or use another browser.";
+
+/** A sign-in the browser did not store (cookie refused) would silently reload the login form; say why instead. */
+async function confirmSessionKept<T>(result: T): Promise<T> {
+  const me = await request<AuthMe>("/api/auth/me");
+  if (!me.isAuthenticated) throw new Error(SESSION_COOKIE_REFUSED_MESSAGE);
+  return result;
+}
+
+type PinPrompt = (held: { action: string; target?: string; targets?: string[]; method: string; url: string; body: unknown }) => Promise<string | null>;
+let pinPrompt: PinPrompt | null = null;
+/** main.tsx hands over the PIN dialog; importing it here would close a dependency cycle. */
+export const setPinPrompt = (prompt: PinPrompt): void => { pinPrompt = prompt; };
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
@@ -1112,12 +1136,20 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     if (isApiErrorPayload(payload)) {
+      // Held for the protection PIN: the person types it, and this same request goes again with the grant. Cancel leaves the refusal.
+      if (payload.error.code === "PIN_REQUIRED" && pinPrompt && !headers[VAULT_PIN_GRANT_HEADER]) {
+        const prompt = pinPrompt({ ...payload.error.details as { action: string; target?: string; targets?: string[] }, method: init?.method ?? "GET", url, body: init?.body });
+        pinDialog.open = prompt;
+        const grant = await prompt.finally(() => { if (pinDialog.open === prompt) pinDialog.open = null; });
+        if (grant) return request<T>(url, { ...init, headers: { ...headers, [VAULT_PIN_GRANT_HEADER]: grant } });
+      }
       reportMissingPane(url, response.status, payload.error.message);
       throw new SpaceApiError(formatApiError(payload, `Request failed: ${response.status}`), {
         code: payload.error.code,
         status: response.status,
         requestId: payload.error.requestId,
-        details: payload.error.details
+        details: payload.error.details,
+        plainMessage: payload.error.message
       });
     }
     throw new SpaceApiError(formatHttpFailure(response.status, payload), { status: response.status });
@@ -1139,6 +1171,9 @@ async function requestWithTimeout<T>(url: string, timeoutMs: number, timeoutMess
     globalThis.clearTimeout(timeoutId);
   }
 }
+
+/** The rows of each polled clipboard page by their hash, as this window last read it. */
+const heldClipboardPages = new Map<string, Map<string, ClipboardItem>>();
 
 /** A Control MCP JSON-RPC reply: its result shape differs per tool and live-session.ts reads it dynamically. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- one named escape hatch instead of four inline `any`s
@@ -1462,12 +1497,30 @@ function createKeyedDeduplicatedFlight<T>(fetcher: (key: string) => Promise<T>, 
   };
 }
 
-const fetchCodexEnvironment = createDeduplicatedFlight(() => request<CodexEnvironment>("/api/codex/environment"), 15_000);
+const fetchCodexEnvironment = createDeduplicatedFlight(() => request<CodexEnvironment>("/api/codex/environment").then(noteChatPaneReady), 15_000);
 const fetchToolbarUsageAccounts = createDeduplicatedFlight(() => request<CodexUsageAccountList>("/api/admin/codex-usage-accounts"), 15_000);
 const fetchToolbarAntigravityUsageAccounts = createDeduplicatedFlight(() => request<AntigravityUsageAccountList>("/api/admin/antigravity-usage-accounts"), 15_000);
 const fetchToolbarClaudeUsageAccounts = createDeduplicatedFlight(() => request<ClaudeUsageAccountList>("/api/admin/claude-usage-accounts"), 15_000);
 const fetchToolbarApiProviderAccounts = createDeduplicatedFlight(() => request<ApiProviderAccountList>("/api/admin/api-provider-accounts"), 15_000);
 const fetchToolbarCliSessions = createDeduplicatedFlight(() => request<CliSessionStats>("/api/admin/cli-sessions"), 10_000);
+/** `/api/toolbar/status` (toolbar-status-routes.ts): the toolbar's ADMIN reads in one call, a part its route failed is null. */
+export type ToolbarStatus = {
+  health: SystemHealthSnapshot | null; sessions: CliSessionStats | null; models: SystemAnalyticsModelsResponse | null;
+  accounts: CodexUsageAccountList | null; claudeAccounts: ClaudeUsageAccountList | null; antigravityAccounts: AntigravityUsageAccountList | null;
+  apiProviderAccounts: ApiProviderAccountList | null; environment: CodexEnvironment | null; runtimeSettings: CliRuntimeSettingsResponse | null;
+};
+// PROBLEMS Π3 18/12: App and System Health each read it every 30 s; within 25 s they share one call. The query names the tags of the
+// parts held; the answer leaves those out when unchanged, and the held copy fills them in.
+let toolbarStatusHeld: { status: Partial<ToolbarStatus>; tags: Record<string, string> } = { status: {}, tags: {} };
+const fetchToolbarStatus = createDeduplicatedFlight(() => {
+  const query = new URLSearchParams(toolbarStatusHeld.tags).toString();
+  return request<Partial<ToolbarStatus> & { tags?: Record<string, string> }>(`/api/toolbar/status${query ? `?${query}` : ""}`).then(({ tags, ...fresh }) => {
+    const status = { ...toolbarStatusHeld.status, ...fresh } as ToolbarStatus;
+    toolbarStatusHeld = { status, tags: tags ?? {} };
+    if (status.environment) noteChatPaneReady(status.environment);
+    return status;
+  });
+}, 25_000);
 const fetchCliAccountProfiles = createKeyedDeduplicatedFlight(
   (runtimeId) => request<ListCliAccountProfilesResponse>(`/api/cli/runtimes/${encodeURIComponent(runtimeId)}/account-profiles`),
   15_000
@@ -1492,7 +1545,6 @@ export const api = {
   healthPing: (path = "/healthz") => request<{ ok: boolean }>(path, { cache: "no-store" }),
   systemHealth: (userView = false) => request<SystemHealthSnapshot>(userView ? "/api/system-health" : "/api/admin/system-analytics/health", { cache: "no-cache" }),
   systemHealthHistory: (range: SystemHealthRange) => request<SystemHealthHistory>(`/api/admin/system-analytics/health/history?range=${encodeURIComponent(range)}`),
-  systemTopology: () => request<SystemTopologySnapshot>("/api/admin/system-analytics/topology", { cache: "no-store" }),
   readyz: () => request<ReadyzPayload>("/readyz"),
   ensureProject: (input: { name?: string; path?: string }) =>
     request<{ ok: boolean; path: string; name: string }>("/api/projects/ensure", { method: "POST", body: JSON.stringify(input) }),
@@ -1523,7 +1575,7 @@ export const api = {
     request<SetupClaimResponse>("/api/setup/claim", {
       method: "POST",
       body: JSON.stringify(input)
-    }).then(noteServerModules).then(noteSignedInUser),
+    }).then(confirmSessionKept).then(noteServerModules).then(noteSignedInUser),
   setupOverview: () => request<SetupOverview>("/api/setup/overview"),
   askSetupAssistant: (question: string, signal?: AbortSignal) => request<{ available: boolean; modelId: string | null; message: string }>("/api/setup/assistant", { method: "POST", body: JSON.stringify({ question }), signal }),
   beginSetupCaptureCheck: (draftRevision: number) => request<{ checkId: string; colors: string[] }>("/api/setup/capture/checks", { method: "POST", body: JSON.stringify({ draftRevision }) }),
@@ -1561,9 +1613,12 @@ export const api = {
     request<{ run: SetupRun; plan: SetupPlan; tasks: SetupTask[]; receipts: SetupReadinessReceipt[] }>(
       `/api/setup/runs/${encodeURIComponent(runId)}/reconcile`, { method: "POST", body: JSON.stringify({ taskId }) }),
   finishSetupRun: (run: Pick<SetupRun, "id">, plan: Pick<SetupPlan, "draftRevision" | "planDigest">) =>
-    request<SetupOverview>("/api/setup/finish", { method: "POST", body: JSON.stringify({ runId: run.id, draftRevision: plan.draftRevision, planDigest: plan.planDigest }) }),
+    // The CLI list cached during setup still shows OpenCode not ready, so the first pane never attached (plan RSGA3 step 6).
+    request<SetupOverview>("/api/setup/finish", { method: "POST", body: JSON.stringify({ runId: run.id, draftRevision: plan.draftRevision, planDigest: plan.planDigest }) })
+      .then((overview) => { invalidateCliRuntimes(); return overview; }),
   setupStarterRoom: () =>
-    request<SetupStarterRoomResponse>("/api/setup/starter-room", { method: "POST" }),
+    request<SetupStarterRoomResponse>("/api/setup/starter-room", { method: "POST" })
+      .then((room) => { invalidateCliRuntimes(); return room; }),
   startSetupConnectionChecks: () =>
     request<SetupConnectionCheckRun>("/api/setup/connection-check-runs", { method: "POST" }),
   startSetupConnectionCheck: (connectionId: string) =>
@@ -1595,7 +1650,7 @@ export const api = {
     return request<AuthMe>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password })
-    }).then(noteServerModules).then(noteSignedInUser);
+    }).then(confirmSessionKept).then(noteServerModules).then(noteSignedInUser);
   },
   /** inApp: the desktop app's sign-in, where the mailed link is pasted back (its links open in another browser). */
   requestPasswordReset: (email: string, inApp = false) =>
@@ -1609,7 +1664,7 @@ export const api = {
   completeOwnPasswordReset: (token: string, newPassword: string) =>
     request<{ ok: true }>("/api/auth/password-reset/mine/complete", { method: "POST", body: JSON.stringify({ token, newPassword }) }),
   logout: async () => {
-    const result = await request<{ ok: true }>("/api/auth/logout", { method: "POST" });
+    const result = await request<{ ok: true }>("/api/auth/logout", { method: "POST" }).finally(forgetKeptAnswers);
     csrfToken = null;
     resetCliRuntimeSettingsCache();
     return result;
@@ -1716,7 +1771,8 @@ export const api = {
       body: JSON.stringify({ token, password })
     }).then(noteServerModules).then(noteSignedInUser);
   },
-  clipboardItems: (query: { q?: string; source?: ClipboardSource; includeCompleted?: boolean; unfinished?: boolean; paneId?: string; page?: number; pageSize?: number } = {}) => {
+  /** `poll`: the server leaves out the rows this window holds from its last read of the same page (a page of plans is over 1 MB). */
+  clipboardItems: async (query: { q?: string; source?: ClipboardSource; includeCompleted?: boolean; unfinished?: boolean; paneId?: string; page?: number; pageSize?: number } = {}, poll = false): Promise<Paginated<ClipboardItem>> => {
     const params = new URLSearchParams();
     if (query.q) params.set("q", query.q);
     if (query.source) params.set("source", query.source);
@@ -1726,7 +1782,13 @@ export const api = {
     if (query.page !== undefined) params.set("page", String(query.page));
     if (query.pageSize !== undefined) params.set("pageSize", String(query.pageSize));
     const suffix = params.toString();
-    return request<Paginated<ClipboardItem>>(`/api/clipboard-items${suffix ? `?${suffix}` : ""}`);
+    if (!poll) return request<Paginated<ClipboardItem>>(`/api/clipboard-items${suffix ? `?${suffix}` : ""}`);
+    const held = heldClipboardPages.get(suffix) ?? new Map<string, ClipboardItem>();
+    params.set("have", [...held.keys()].join("."));
+    const answer = await request<Paginated<{ hash: string; item?: ClipboardItem }>>(`/api/clipboard-items?${params}`);
+    const rows = new Map(answer.data.map(({ hash, item }) => [hash, item ?? held.get(hash)!]));
+    heldClipboardPages.set(suffix, rows);
+    return { ...answer, data: [...rows.values()] };
   },
   createClipboardItem: (input: CreateClipboardItemRequest) =>
     request<ClipboardItem>("/api/clipboard-items", {
@@ -1837,10 +1899,16 @@ export const api = {
   vaultRevokeSignupGrant: (id: string) => request<{ revoked: true }>(`/api/space-vault/signup-grants/${encodeURIComponent(id)}`, { method: "DELETE" }),
   // API keys handed to agents (plan clipboard:-qvpC_Q0rAVg): the value goes in once and never comes back out here.
   vaultHandoffKeys: () => request<{ keys: VaultHandoffKey[] }>("/api/space-vault/keys"),
-  vaultCreateHandoffKey: (body: { label: string; value: string; expiresInHours: number | null; kept: boolean }) => request<{ key: VaultHandoffKey }>("/api/space-vault/keys", { method: "POST", body: JSON.stringify(body) }),
+  vaultCreateHandoffKey: (body: { label: string; value: string; expiresInHours: number | null; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null }) => request<{ key: VaultHandoffKey }>("/api/space-vault/keys", { method: "POST", body: JSON.stringify(body) }),
   vaultDeleteHandoffKey: (id: string) => request<{ deleted: true }>(`/api/space-vault/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
   vaultRevealHandoffKey: (body: { id: string; epoch: number; operatorSignature: string }) => request<{ value: string }>("/api/space-vault/keys/reveal", { method: "POST", body: JSON.stringify(body) }),
-  vaultUpdateHandoffKey: (id: string, body: { label: string; value: string; kept: boolean }) => request<{ updated: true }>(`/api/space-vault/keys/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
+  vaultUpdateHandoffKey: (id: string, body: { label: string; value: string; kept: boolean; gatewayProvider: GatewayFreeKeyProvider | null }) => request<{ updated: true }>(`/api/space-vault/keys/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
+  // The protection PIN: sealed to the Vault broker in the browser (pin-client.ts), never sent readable.
+  vaultPinStatus: () => request<VaultPinStatus>("/api/space-vault/pin/challenge", { method: "POST", body: "{}" }),
+  vaultPinSet: (body: { sealedPin: VaultTransportEnvelope; operatorSignature?: string }) => request<{ set: true }>("/api/space-vault/pin/set", { method: "POST", body: JSON.stringify(body) }),
+  vaultPinReset: (body: { challenge: string; cancel: boolean; operatorSignature?: string }) => request<{ resetAt: string | null }>("/api/space-vault/pin/reset", { method: "POST", body: JSON.stringify(body) }),
+  vaultPinMode: (body: { sealedPin: VaultTransportEnvelope }) => request<{ mode: VaultPinMode }>("/api/space-vault/pin/mode", { method: "POST", body: JSON.stringify(body) }),
+  vaultPinVerify: (body: { sealedPin: VaultTransportEnvelope }) => request<{ grant: unknown }>("/api/space-vault/pin/verify", { method: "POST", body: JSON.stringify(body) }),
   vaultAudit: (beforeSeq?: number) => request<{ entries: Array<{ id: string; seq: number; event: VaultAuditRecord; createdAt: string }>; nextBeforeSeq: number | null }>(
     `/api/space-vault/audit?limit=50${beforeSeq ? `&beforeSeq=${beforeSeq}` : ""}`),
   councilModels: () => request<CouncilModelsResponse>("/api/council/models"),
@@ -1856,6 +1924,8 @@ export const api = {
   deleteCouncilRun: (id: string) => request<void>(`/api/council/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   nousProviders: () => request<{ providers: NousProviderOption[] }>("/api/nous/providers"),
   nous: () => request<{ state: NousState }>("/api/nous"),
+  /** Only the text Nous is writing; an older server answers with the whole state, so no `draft`. */
+  nousDraft: () => request<{ draft?: string }>("/api/nous?draft=1"),
   nousSharedMemory: () => request<{ entries: SharedMemoryEntry[]; policy: SharedMemoryPolicy }>("/api/nous/shared-memory"),
   createNousSharedMemory: (input: SharedMemoryContent) => request<{ entry: SharedMemoryEntry }>("/api/nous/shared-memory", { method: "POST", body: JSON.stringify(input) }),
   updateNousSharedMemory: (id: string, input: Partial<SharedMemoryContent> & { revision: number; status?: SharedMemoryEntry["status"] }) =>
@@ -1867,11 +1937,6 @@ export const api = {
     `/api/nous/messages${page.before ? `?before=${encodeURIComponent(page.before)}` : page.cleared ? "?cleared=1" : page.since ? `?since=${encodeURIComponent(page.since)}` : ""}`),
   /** Moves the Conversation's shared last-read mark forward (nous_msg:443bb5d5); answers the mark now. */
   nousReadMark: (at: string) => request<{ readUpTo: string }>("/api/nous/read-mark", { method: "PUT", body: JSON.stringify({ at }) }),
-  /** The Requests tab: every operator message, newest first, with how it ended; `before` a message id pages further back, `status` filters; `q` keeps those holding any of its words; `counts` cover every message `q` keeps. */
-  nousRequests: (before?: string, status?: NousRequestStatus, limit?: number, q?: string) => {
-    const query = new URLSearchParams({ ...(before ? { before } : {}), ...(status ? { status } : {}), ...(limit ? { limit: String(limit) } : {}), ...(q ? { q } : {}) }).toString();
-    return request<{ requests: NousOperatorRequest[]; hasMore: boolean; counts: Record<NousRequestStatus, number> }>(`/api/nous/requests${query ? `?${query}` : ""}`, { cache: "no-cache" });
-  },
   /** Signature from the phone (plan clipboard:2qSLIT_csvPm): the owner's saved signatures and phone, agents' requests, signing a PDF of Agent Files. */
   signatures: () => request<{ signatures: SavedSignature[] }>("/api/signatures"),
   savedSignatureImageUrl: (id: string) => `/api/signatures/${encodeURIComponent(id)}/image`,
@@ -1898,7 +1963,7 @@ export const api = {
   addAppointment: (input: AppointmentInput) => request<Appointment>("/api/appointments", { method: "POST", body: JSON.stringify(input) }),
   updateAppointment: (id: string, patch: AppointmentUpdate) => request<Appointment>(`/api/appointments/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   /** Task runs (ADMIN, plan clipboard:GA__W4qBxSPR): every run of the scheduled tasks, newest first; `before` a run id pages back; `counts` cover the chosen task's runs. */
-  taskRuns: (query: { before?: string; status?: TaskRunStatus; taskId?: string } = {}) => {
+  taskRuns: (query: { before?: string; status?: TaskRunStatus; reason?: TaskRunReason; taskId?: string } = {}) => {
     const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1]))).toString();
     return request<TaskRunListResponse>(`/api/tasks/runs${search ? `?${search}` : ""}`);
   },
@@ -1933,7 +1998,7 @@ export const api = {
     request<{ decision: NousDecision }>(`/api/nous/decisions/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify(input) }),
   /** "Show everything": the texts a decision sends, read whole from the files Nous named (operator request 2026-10-21). */
   nousDecisionFiles: (id: string) =>
-    request<{ files: Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string }> }>(`/api/nous/decisions/${encodeURIComponent(id)}/files`),
+    request<{ files: Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; file?: DecisionBinaryFile }> }>(`/api/nous/decisions/${encodeURIComponent(id)}/files`),
   nousDecisionFeedback: (id: string, couldHaveDecided: boolean) =>
     request<{ decision: NousDecision }>(`/api/nous/decisions/${encodeURIComponent(id)}/feedback`, { method: "POST", body: JSON.stringify({ couldHaveDecided }) }),
   /** Nous Goals (plan clipboard:DR51jZJEB0j1): the operator's standing objectives; every write from a person only. */
@@ -1976,7 +2041,15 @@ export const api = {
   /** Job applications and Crypto (operator 3/11 22:33 BKK): every application with its company's mails; the crypto team's final table. */
   nousJobReport: () => request<{ report: NousJobReport }>("/api/nous/job-report", { cache: "no-store" }),
   nousCryptoReport: () => request<{ report: NousCryptoReport }>("/api/nous/crypto-report", { cache: "no-store" }),
+  nousRules: (base = "/api/nous/rules") => request<NousRulesView>(base, { cache: "no-cache" }),
+  nousLanes: () => request<{ lanes: NousLaneView[] }>("/api/nous/lanes", { cache: "no-cache" }),
+  nousModels: () => request<NousModelsView>("/api/nous/models", { cache: "no-cache" }),
+  nousLaneLog: (query: { since: string; before?: string; lane?: string; problems?: boolean }) => request<NousLaneLogPage>(`/api/nous/lanes/log?${new URLSearchParams({ since: query.since, ...(query.before ? { before: query.before } : {}), ...(query.lane ? { lane: query.lane } : {}), ...(query.problems ? { problems: "true" } : {}) })}`, { cache: "no-cache" }),
+  nousLaneStats: (since: string, bucket: "hour" | "day") => request<{ stats: NousLaneStats }>(`/api/nous/lanes/stats?since=${encodeURIComponent(since)}&bucket=${bucket}`, { cache: "no-cache" }),
+  nousRuleReview: (base = "/api/nous/rules") => request<{ started: boolean }>(`${base}/review`, { method: "POST", body: "{}" }),
+  answerNousRuleFinding: (id: string, input: NousRuleAnswer, base = "/api/nous/rules") => request<{ finding: NousRuleFinding }>(`${base}/findings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(input) }),
   /** Marketing (operator 5/11 10:42 BKK): every post, platform and stats source with their scores. */
+  nousUnboxExpert: () => request<{ report: UnboxExpertReport }>("/api/nous/unboxexpert", { cache: "no-store" }),
   nousMarketingReport: () => request<{ report: NousMarketingReport }>("/api/nous/marketing-report", { cache: "no-store" }),
   /** Operator 2/11 15:08 BKK: Nous is on with "May send", so the copilots' reviews and Mail campaigns are Nous's (panes show "Nous reviewing"). */
   nousApprovals: () => request<{ nousReviewing: boolean }>("/api/nous/approvals"),
@@ -2119,33 +2192,8 @@ export const api = {
     }),
   roomAgentHistory: (roomId: string) =>
     request<Paginated<AgentPaneHistoryItem>>(`/api/rooms/${encodeURIComponent(roomId)}/agent-history`),
-  roomAgent: (roomId: string) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent`),
-  inspectRoomMission: (roomId: string) =>
-    request<{ roomId: string; snapshot: RoomAgentSession["missionSnapshot"] }>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/missions`),
-  startRoomAgentMission: (roomId: string, objective: string, clientRequestId: string) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/missions`, {
-      method: "POST", body: JSON.stringify({ objective, clientRequestId })
-    }),
-  sendRoomAgentMessage: (roomId: string, content: string, clientRequestId: string, selectedBrowserPaneId?: string) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/messages`, {
-      method: "POST",
-      body: JSON.stringify({ content, clientRequestId, selectedBrowserPaneId })
-    }),
-  acknowledgeRoomAgentCommand: (roomId: string, clientRequestId: string, ok: boolean) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/commands/${encodeURIComponent(clientRequestId)}/ack`, {
-      method: "POST", body: JSON.stringify({ ok })
-    }),
-  stopRoomAgent: (roomId: string, reason: string, expectedMissionId?: string) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/stop`, {
-      method: "POST",
-      body: JSON.stringify({ reason, expectedMissionId })
-    }),
-  controlRoomAgent: (roomId: string, input: ({ action: "PAUSE"; reason: string } | { action: "RESUME" }) & { expectedMissionId?: string }) =>
-    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/control`, {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
+  roomAgent: (roomId: string, events?: number) =>
+    request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent${events ? `?events=${events}` : ""}`),
   clearRoomAgentTranscript: (roomId: string) =>
     request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/transcript`, {
       method: "DELETE"
@@ -2154,9 +2202,9 @@ export const api = {
     request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/monitor`, {
       method: "PATCH", body: JSON.stringify(settings)
     }),
-  acknowledgeRoomAgentEvent: (roomId: string, eventId: string) =>
+  acknowledgeRoomAgentEvent: (roomId: string, eventId: string, allFinished = false) =>
     request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/events/${encodeURIComponent(eventId)}/ack`, {
-      method: "POST", body: JSON.stringify({})
+      method: "POST", body: JSON.stringify(allFinished ? { allFinished } : {})
     }),
   answerRoomAgentEvent: (roomId: string, eventId: string, input: { answer?: string; submit?: boolean; decline?: boolean }) =>
     request<RoomAgentSession>(`/api/rooms/${encodeURIComponent(roomId)}/room-agent/events/${encodeURIComponent(eventId)}/answer`, {
@@ -2168,9 +2216,10 @@ export const api = {
   workspaceAgentFile: (path: string) => request<{ artifact: Artifact }>("/api/nous/files/agent-file", { method: "POST", body: JSON.stringify({ path }) }),
   // no-cache: the browser revalidates with the ETag, so an unchanged poll is a 304 without a body.
   notificationsPending: () => request<import("@space/contracts").NotificationsPending>("/api/notifications/pending", { cache: "no-cache" }),
-  notifications: (query: { status?: "OPEN" | "ALL" | "NEEDS_YOU"; source?: string; kind?: string; limit?: number; before?: string } = {}) =>
+  notifications: (query: { status?: "OPEN" | "ALL" | "NEEDS_YOU"; source?: string; kind?: string; limit?: number; before?: string; updatedSince?: string } = {}) =>
     request<{ notifications: import("@space/contracts").SpaceNotification[] }>(`/api/notifications?${new URLSearchParams({ ...(query.status ? { status: query.status } : {}),
-      ...(query.source ? { source: query.source } : {}), ...(query.kind ? { kind: query.kind } : {}), ...(query.limit ? { limit: String(query.limit) } : {}), ...(query.before ? { before: query.before } : {}) })}`, { cache: "no-cache" }),
+      ...(query.source ? { source: query.source } : {}), ...(query.kind ? { kind: query.kind } : {}), ...(query.limit ? { limit: String(query.limit) } : {}), ...(query.before ? { before: query.before } : {}),
+      ...(query.updatedSince ? { updatedSince: query.updatedSince } : {}) })}`, { cache: "no-cache" }),
   notification: (id: string) => request<{ notification: import("@space/contracts").SpaceNotification }>(`/api/notifications/${encodeURIComponent(id)}`, { cache: "no-store" }),
   // Show everything on a needs-you card (plan clipboard:wPbwNNNHg2q7 stage 3); `cursor` reads the history's next page.
   needsYouDossier: (id: string, cursor?: string) => request<{ dossier: import("@space/contracts").NeedsYouDossier }>(`/api/notifications/${encodeURIComponent(id)}/dossier${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { cache: "no-store" }),
@@ -2251,7 +2300,9 @@ export const api = {
     includeArchived?: boolean;
     q?: string;
     interval?: "all" | "today" | "24h" | "3d" | "7d";
-    status?: "all" | "active" | "completed";
+    status?: "all" | "active" | "completed" | "closed";
+    roomId?: string;
+    openedBy?: "operator" | "nous" | "copilot";
   }) => {
     const params = new URLSearchParams();
     if (input) {
@@ -2261,6 +2312,8 @@ export const api = {
       if (input.q) params.set("q", input.q);
       if (input.interval && input.interval !== "all") params.set("interval", input.interval);
       if (input.status && input.status !== "all") params.set("status", input.status);
+      if (input.roomId) params.set("roomId", input.roomId);
+      if (input.openedBy) params.set("openedBy", input.openedBy);
     }
     return request<AgentSessionHistoryResponse>(`/api/agent/sessions?${params.toString()}`);
   },
@@ -2304,14 +2357,13 @@ export const api = {
       }
     ),
   toolbarCliSessions: (force?: boolean) => fetchToolbarCliSessions(force),
+  toolbarStatus: () => fetchToolbarStatus(),
   toolbarModelStats: (_roomId: string, windowMinutes: number) =>
     request<ToolbarModelStats>(
       `/api/admin/toolbar-model-stats?windowMinutes=${encodeURIComponent(String(windowMinutes))}`
     ),
-  systemAnalyticsOverview: (range: SystemAnalyticsRange) =>
-    request<SystemAnalyticsOverviewResponse>(`/api/admin/system-analytics/overview?range=${encodeURIComponent(range)}`),
-  systemAnalyticsModels: (range: SystemAnalyticsRange, route: SystemAnalyticsTokenRoute = "all") =>
-    request<SystemAnalyticsModelsResponse>(`/api/admin/system-analytics/models?range=${encodeURIComponent(range)}${route === "all" ? "" : `&route=${route}`}`),
+  systemAnalyticsModels: (range: SystemAnalyticsRange, route: SystemAnalyticsTokenRoute = "all", fresh = false) =>
+    request<SystemAnalyticsModelsResponse>(`/api/admin/system-analytics/models?range=${encodeURIComponent(range)}${route === "all" ? "" : `&route=${route}`}${fresh ? "&fresh=1" : ""}`),
   systemAnalyticsResources: (range: SystemAnalyticsRange) =>
     request<SystemAnalyticsResourcesResponse>(`/api/admin/system-analytics/resources?range=${encodeURIComponent(range)}`),
   systemAnalyticsProcesses: (input: {
@@ -2333,11 +2385,6 @@ export const api = {
   },
   systemAnalyticsCliSessions: (range: SystemAnalyticsRange) =>
     request<SystemAnalyticsCliSessionsResponse>(`/api/admin/system-analytics/cli-sessions?range=${encodeURIComponent(range)}`),
-  systemAnalyticsInstalls: () => request<SystemAnalyticsInstallsResponse>("/api/admin/system-analytics/installs"),
-  opencodeBench: (range: SystemAnalyticsRange = "7d", refresh = false) =>
-    request<OpencodeBenchResponse>(`/api/admin/system-analytics/opencode-bench?range=${encodeURIComponent(range)}${refresh ? "&refresh=true" : ""}`),
-  opencodeBenchProbe: (provider: string, model: string) =>
-    request<unknown>(`/api/admin/system-analytics/opencode-bench/probe/${encodeURIComponent(provider)}/${encodeURIComponent(model)}`),
   reapToolbarCliSessions: () => request<CliSessionReapResponse>("/api/admin/cli-session-reaps", {
     method: "POST",
     body: JSON.stringify({})
@@ -2355,8 +2402,8 @@ export const api = {
   removeGatewayAnthropicAdminKey: () => request<{ removed: boolean }>("/api/admin/gateway/anthropic-admin", { method: "DELETE" }),
   syncGatewayAnthropicBilling: () => request<GatewayAnthropicAdminStatus>("/api/admin/gateway/anthropic-admin/sync", { method: "POST", body: JSON.stringify({}) }),
   gatewayAnthropicBilling: (days: number) => request<GatewayAnthropicBillingReport>(`/api/admin/gateway/anthropic-billing?days=${days}`),
-  nousCloud: (days: number) => request<NousCloudReport>(`/api/admin/nous-cloud?days=${days}`),
   gatewayPoolModels: () => request<GatewayPoolModels>("/api/admin/gateway/pool-models"),
+  gatewayAzureLimits: () => request<GatewayAzureLimits>("/api/admin/gateway/azure-limits"),
   gatewayFreeLedger: () => request<GatewayFreeLedger>("/api/admin/gateway/free-ledger"),
   gatewayAccounts: () => request<GatewayAccountList>("/api/admin/gateway/accounts"),
   setGatewayAccountPaused: (accountId: string, paused: boolean) =>
@@ -2421,6 +2468,35 @@ export const api = {
     "/api/admin/gateway/codex/import", { method: "POST", body: JSON.stringify({ authJson }) }),
   refreshGatewayAccountUsage: (accountId: string) => request<{ status: string }>(
     `/api/admin/gateway/accounts/${encodeURIComponent(accountId)}/usage`, { method: "POST", body: JSON.stringify({}) }),
+  startGatewayAccountVerify: (accountId: string) => request<{
+    status: "STARTED" | "ALREADY_VERIFIED" | "NO_VALIDATION_URL" | "BROWSER_UNAVAILABLE";
+    verifyId?: string;
+    sessionId?: string;
+    token?: string;
+    viewport?: { width: number; height: number };
+    currentUrl?: string;
+    validationUrl?: string | null;
+    message?: string | null;
+  }>(`/api/admin/gateway/accounts/${encodeURIComponent(accountId)}/verify/start`, { method: "POST", body: JSON.stringify({}) }),
+  gatewayAccountVerifyStatus: (verifyId: string) => request<{
+    verifyId: string;
+    accountId: string;
+    active: boolean;
+    currentUrl: string | null;
+    completed: boolean;
+    refreshed: boolean;
+  }>(`/api/admin/gateway/verify/${encodeURIComponent(verifyId)}/status`),
+  stopGatewayAccountVerify: (verifyId: string, refresh = false) => request<{ stopped: boolean }>(
+    `/api/admin/gateway/verify/${encodeURIComponent(verifyId)}/stop`, { method: "POST", body: JSON.stringify(refresh ? { refresh: true } : {}) }),
+  gatewayAccountVerifyStreamUrl: (verifyId: string, token: string): string | null => {
+    if (typeof window === "undefined") return null;
+    const path = `/api/admin/gateway/verify/${encodeURIComponent(verifyId)}/stream?token=${encodeURIComponent(token)}`;
+    if (!window.location.host) return path;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${protocol}//${window.location.host}${path}`;
+  },
+  gatewayAccountVerifyInput: (verifyId: string, input: Record<string, unknown>) => request<{ ok: boolean }>(
+    `/api/admin/gateway/verify/${encodeURIComponent(verifyId)}/input`, { method: "POST", body: JSON.stringify(input) }),
   testGatewayAccount: (accountId: string, model?: string) => request<{ ok: boolean; model: string; status: number; latencyMs: number; error: string | null }>(
     `/api/admin/gateway/accounts/${encodeURIComponent(accountId)}/test`, { method: "POST", body: JSON.stringify(model ? { model } : {}) }),
   useGatewayResetCredit: (accountId: string, idempotencyKey: string) => request<{ outcome: string; windowsReset: number | string[] }>(
@@ -2933,6 +3009,10 @@ export const api = {
   saveToolRouting: (input: { expectedRevision: number; enabledRuntimeIds: string[]; overrides: import("@space/contracts").ToolRoutingOverride[] }) =>
     request<import("@space/contracts").ToolRoutingStateV1>("/api/agent-tools/policies", { method: "PUT", body: JSON.stringify(input) }),
   agentToolsCatalog: () => request<AgentToolsCatalogResponse>("/api/agent-tools/catalog"),
+  userMcpServers: () => request<{ servers: import("./features/agent-tools/user-mcp-server.js").UserMcpServer[] }>("/api/mcp-servers"),
+  addUserMcpServer: (input: { name: string; url: string; key?: string }) =>
+    request<{ ok: true; toolCount: number }>("/api/mcp-servers", { method: "POST", body: JSON.stringify(input) }),
+  removeUserMcpServer: (name: string) => request<{ ok: true; removed: boolean }>("/api/mcp-servers?" + new URLSearchParams({ name }), { method: "DELETE" }),
   agentToolsUsage: () => request<import("./features/agent-tools/agent-tools-usage.js").AgentToolsUsage>("/api/agent-tools/usage"),
   updateAgentToolAssignment: (toolId: string, input: UpdateAgentToolAssignmentInput) =>
     request<AgentToolAssignment>(`/api/agent-tools/assignments/${encodeURIComponent(toolId)}`, {
@@ -3026,7 +3106,7 @@ export const api = {
   promoteRelease: () => request<ReleaseActionResponse>("/api/admin/releases/promote", { method: "POST" }),
   serverOps: () => request<ServerOpsStatus>("/api/admin/server-ops", { cache: "no-store" }),
   runServerOp: (op: "clean-disk" | "deploy-remotes" | "clean-worktrees" | "restart", service?: ServerOpsService) =>
-    request<{ status: string; message: string }>(`/api/admin/server-ops/${op}`, { method: "POST", body: JSON.stringify(service ? { service } : {}) }),
+    request<{ status: string; message: string; service?: string; cleaned?: unknown[]; preserved?: unknown[] }>(`/api/admin/server-ops/${op}`, { method: "POST", body: JSON.stringify(service ? { service } : {}) }),
   approveHotfix: (ticketId: string) =>
     request<ReleaseActionResponse>(`/api/admin/releases/hotfixes/${encodeURIComponent(ticketId)}/approve`, { method: "POST" }),
   updateAppDiagnosticsStatus: (isEnabled: boolean) =>
@@ -3052,6 +3132,10 @@ export const api = {
     const suffix = params.toString();
     return request<Paginated<ActivityLogEvent>>(`/api/activity-log${suffix ? `?${suffix}` : ""}`);
   },
+  modules: () => request<ModulesView>("/api/admin/modules"),
+  setModule: (id: string, enabled: boolean) =>
+    request<{ restarting: boolean; modules: string[] }>(`/api/admin/modules/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  removeModuleFiles: (id: string) => request<{ removedBytes: number }>(`/api/admin/modules/${encodeURIComponent(id)}/files`, { method: "DELETE" }),
   activityLogSettings: () => request<ActivityLogSettings>("/api/activity-log/settings"),
   updateActivityLogSettings: (enabled: boolean) =>
     request<ActivityLogSettings>("/api/admin/activity-log/settings", {
@@ -3155,10 +3239,10 @@ export const api = {
     invalidateCliRuntimeSettings();
     return result;
   },
-  cliLogin: async (roomId: string, runtimeId: string) => {
+  cliLogin: async (roomId: string, runtimeId: string, paneId?: string) => {
     const result = await request<CliLoginResponse>(`/api/rooms/${encodeURIComponent(roomId)}/cli-login`, {
       method: "POST",
-      body: JSON.stringify({ runtimeId })
+      body: JSON.stringify({ runtimeId, paneId })
     });
     invalidateCliRuntimes();
     invalidateCliRuntimeSettings();
@@ -3207,6 +3291,10 @@ export const api = {
   paneWorkingTime: (paneId: string) =>
     request<{ paneId: string; cumulativeWorkingMs: number; isWorking: boolean; state: string }>(
       `/api/panes/${encodeURIComponent(paneId)}/working-time`
+    ),
+  paneTimeline: (paneId: string) =>
+    request<{ paneId: string; tasks: Array<{ title: string; status: string; startedAt: string | null; completedAt: string | null; durationMs: number | null }> }>(
+      `/api/panes/${encodeURIComponent(paneId)}/timeline`
     ),
   createCliSession: (
     paneId: string,
@@ -3333,7 +3421,8 @@ export const api = {
   /** The download's job; the server answers when it ends or after 20 s. */
   youtubeDownloadJob: (paneId: string, jobId: string) =>
     request<{ job: VideoJob }>(`/api/panes/${encodeURIComponent(paneId)}/youtube/download/${encodeURIComponent(jobId)}`, { cache: "no-store" }),
-  browserSession: (paneId: string) => request<PaneBrowserSessionResponse>(`/api/panes/${encodeURIComponent(paneId)}/browser/session`),
+  /** `withFrame` false: the session without its last picture (up to 1 MB), for callers that only read its state. */
+  browserSession: (paneId: string, withFrame = true) => request<PaneBrowserSessionResponse>(`/api/panes/${encodeURIComponent(paneId)}/browser/session${withFrame ? "" : "?frame=0"}`),
   startBrowserSession: (
     paneId: string,
     input: { viewport?: BrowserSessionViewport; targetUrl?: string | null; ownerAgentId?: string | null; streamMode?: BrowserStreamMode; includeInitialFrame?: boolean } = {}
@@ -3355,7 +3444,8 @@ export const api = {
   setBrowserViewport: (paneId: string, viewport: BrowserSessionViewport, dimensions?: { width: number; height: number }) =>
     request<PaneBrowserSessionResponse>(`/api/panes/${encodeURIComponent(paneId)}/browser/viewport`, {
       method: "POST",
-      body: JSON.stringify({ viewport, dimensions })
+      body: JSON.stringify({ viewport, dimensions }),
+      keepalive: true // a phone gives the view back as its page closes
     }),
   browserAction: (
     paneId: string,
@@ -3590,21 +3680,25 @@ export const api = {
         runtime: input.runtime ?? "DUMMY_TEMPORAL"
       })
     }),
-  memory: (query?: { roomId?: string; q?: string; scope?: MemoryEntry["scope"]; searchMode?: MemorySearchMode }) => {
+  memory: (query?: { roomId?: string; q?: string; scope?: MemoryEntry["scope"]; searchMode?: MemorySearchMode; page?: number; pageSize?: number }) => {
     const params = new URLSearchParams();
     if (query?.roomId) params.set("roomId", query.roomId);
     if (query?.q) params.set("q", query.q);
     if (query?.scope) params.set("scope", query.scope);
     if (query?.searchMode && query.searchMode !== "keyword") params.set("searchMode", query.searchMode);
+    if (query?.page) params.set("page", String(query.page));
+    if (query?.pageSize) params.set("pageSize", String(query.pageSize));
     const suffix = params.toString();
     return request<MemoryPayload>(`/api/memory${suffix ? `?${suffix}` : ""}`);
   },
+  memoryEntry: (id: string) => request<MemoryEntry>(`/api/memory/${encodeURIComponent(id)}`),
   createMemory: (input: {
     scope: MemoryEntry["scope"];
     roomId?: string | null;
     title: string;
     body: string;
     provenance: string;
+    tags?: string[];
   }) =>
     request<MemoryEntry>("/api/memory", {
       method: "POST",
@@ -3906,7 +4000,8 @@ export const api = {
   artifactFileUrl: (artifactId: string) => `/api/artifacts/${encodeURIComponent(artifactId)}/file`,
   /** The Details dialog: the record, an image's measured size and the metadata a PNG carries inside. */
   artifactMetadata: (artifactId: string) => request<ArtifactMetadataPayload>(`/api/artifacts/${encodeURIComponent(artifactId)}/metadata`),
-  agentFilePreviewUrl: (artifactId: string) => `/api/artifacts/${encodeURIComponent(artifactId)}/preview`,
+  /** `thumb`: a small JPEG of an image for a list's tile, or an error. */
+  agentFilePreviewUrl: (artifactId: string, thumb = false) => `/api/artifacts/${encodeURIComponent(artifactId)}/preview${thumb ? "?thumb=1" : ""}`,
   agentFileDownloadUrl: (artifactId: string) => `/api/artifacts/${encodeURIComponent(artifactId)}/download`,
   browserRecordingManifest: (artifactId: string) =>
     request<BrowserRecordingManifestPayload>(`/api/artifacts/${encodeURIComponent(artifactId)}/file`),
@@ -3984,7 +4079,7 @@ export const api = {
       body: form
     });
   },
-  liveSearch: (input: { query: string; limit?: number }) =>
+  liveSearch: (input: { query: string; limit?: number; weatherPlace?: string }) =>
     request<{ results: Array<{ title: string; snippet: string; url?: string }> }>("/api/live/search", {
       method: "POST",
       body: JSON.stringify(input)
@@ -4009,7 +4104,7 @@ export const api = {
     return request<{ text: string }>("/api/voice/realtime/attachments", { method: "POST", body: form });
   },
   delegateVoiceIntent: (input: { query: string; roomId?: string; tools?: Array<Record<string, unknown>> }) =>
-    request<{ toolCall: { name: string; args: Record<string, unknown> } | null; message: string | null }>("/api/voice/realtime/delegate", {
+    request<VoiceRealtimeDelegateResponse>("/api/voice/realtime/delegate", {
       method: "POST",
       body: JSON.stringify(input)
     }),
@@ -4081,74 +4176,6 @@ export const api = {
     summary: string;
   }) =>
     request<ReviewDiffSummary>("/api/review-diffs", {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
-  swarm: (roomId?: string | null) => {
-    const params = new URLSearchParams();
-    if (roomId) params.set("roomId", roomId);
-    const suffix = params.toString();
-    return request<SwarmState>(`/api/swarm${suffix ? `?${suffix}` : ""}`);
-  },
-  createSwarmTask: (input: {
-    roomId: string;
-    parentTaskId?: string | null;
-    role: SwarmTaskRole;
-    title: string;
-    goal: string;
-    assignee?: string | null;
-    dependsOnTaskIds?: string[];
-  }) =>
-    request<SwarmTask>("/api/swarm/tasks", {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
-  updateSwarmTask: (taskId: string, input: {
-    status?: SwarmTaskStatus;
-    assignee?: string | null;
-    dependsOnTaskIds?: string[];
-    lockIds?: string[];
-    resultSummary?: string | null;
-  }) =>
-    request<SwarmTask>(`/api/swarm/tasks/${encodeURIComponent(taskId)}`, {
-      method: "PATCH",
-      body: JSON.stringify(input)
-    }),
-  claimSwarmLock: (input: {
-    roomId: string;
-    taskId?: string | null;
-    resource: string;
-    holder: string;
-    reason: string;
-  }) =>
-    request<SwarmLock>("/api/swarm/locks", {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
-  releaseSwarmLock: (lockId: string, reason: string) =>
-    request<SwarmLock>(`/api/swarm/locks/${encodeURIComponent(lockId)}/release`, {
-      method: "POST",
-      body: JSON.stringify({ reason })
-    }),
-  postSwarmMessage: (input: {
-    roomId: string;
-    taskId?: string | null;
-    fromRole: SwarmTaskRole;
-    toRole?: SwarmTaskRole | null;
-    body: string;
-  }) =>
-    request<SwarmMessage>("/api/swarm/messages", {
-      method: "POST",
-      body: JSON.stringify(input)
-    }),
-  createSwarmReconcile: (input: {
-    roomId: string;
-    taskIds: string[];
-    decision: SwarmReconcileDecision;
-    summary: string;
-    nextSteps: string;
-  }) =>
-    request<SwarmReconcile>("/api/swarm/reconciles", {
       method: "POST",
       body: JSON.stringify(input)
     }),
@@ -4370,10 +4397,13 @@ export const api = {
   resetJobApply: (expectedCampaignStartedAt: string | null) =>
     request<{ reset: JobApplyResetResult }>("/api/job-apply/reset", { method: "POST", body: JSON.stringify({ confirm: "RESET", expectedCampaignStartedAt }) }),
   jobApplyStats: (tz: string) => request<{ stats: JobApplyStats }>(`/api/job-apply/stats?tz=${encodeURIComponent(tz)}`, { cache: "no-store" }),
-  /** `unless`: the version held; the answer's `applications` is null while the tracker is the same. */
-  jobApplications: (status?: JobApplicationStatus, unless?: string) => {
-    const text = new URLSearchParams({ ...(status ? { status } : {}), ...(unless ? { unless } : {}) }).toString();
-    return request<{ applications: JobApplication[] | null; version?: string }>(`/api/job-apply/applications${text ? `?${text}` : ""}`, { cache: "no-store" });
+  /**
+   * `unless`: the version held; the answer's `applications` is null while the tracker is the same.
+   * `since`: the newest updatedAt held; the answer has only the applications written since, and `total` counts them all.
+   */
+  jobApplications: (status?: JobApplicationStatus, unless?: string, since?: string) => {
+    const text = new URLSearchParams({ ...(status ? { status } : {}), ...(unless ? { unless } : {}), ...(since ? { since } : {}) }).toString();
+    return request<{ applications: JobApplication[] | null; version?: string; total?: number }>(`/api/job-apply/applications${text ? `?${text}` : ""}`, { cache: "no-store" });
   },
   createJobApplication: (input: JobApplicationCreate) =>
     request<{ application: JobApplication; created: boolean }>("/api/job-apply/applications", { method: "POST", body: JSON.stringify(input) }),
@@ -4408,8 +4438,8 @@ export const api = {
   designPreviewUrl: (paneId: string) => `/api/panes/${encodeURIComponent(paneId)}/design/preview`,
   designGenerate: (paneId: string, input: { engine: "NANO_BANANA" | "NANO_BANANA_PRO" | "GPT_IMAGE"; prompt: string; formatId: string; requestId?: string | null; label?: string | null }) =>
     request<{ asset: DesignAsset; text: string | null }>(`/api/panes/${encodeURIComponent(paneId)}/design/generate`, { method: "POST", body: JSON.stringify(input) }),
-  designAssets: (paneId: string, query: { network?: DesignNetwork; formatId?: string; brandKitId?: string; requestId?: string; q?: string; favorite?: boolean; limit?: number } = {}) =>
-    request<{ assets: DesignAsset[] }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
+  designAssets: (paneId: string, query: { network?: DesignNetwork; formatId?: string; brandKitId?: string; requestId?: string; q?: string; favorite?: boolean; limit?: number; pages?: number } = {}) =>
+    request<{ assets: DesignAsset[]; hasMore?: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
   uploadDesignAsset: (paneId: string, file: Blob, fields: { formatId: string; label?: string; parentAssetId?: string; requestId?: string }) => {
     const form = new FormData();
     for (const [key, value] of Object.entries(fields)) if (value) form.append(key, value);
@@ -4427,8 +4457,8 @@ export const api = {
     request<{ asset: DesignAsset }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}`, { method: "PATCH", body: JSON.stringify({ favorite }) }),
   deleteDesignAsset: (paneId: string, assetId: string) =>
     request<{ deleted: true }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}`, { method: "DELETE" }),
-  designRequests: (paneId: string) =>
-    request<{ requests: DesignRequest[] }>(`/api/panes/${encodeURIComponent(paneId)}/design/requests`, { cache: "no-store" }),
+  designRequests: (paneId: string, pages?: number) =>
+    request<{ requests: DesignRequest[]; hasMore?: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/design/requests${pages ? `?pages=${pages}` : ""}`, { cache: "no-store" }),
   createDesignRequest: (paneId: string, input: Partial<DesignRequestCreate> & { brief: string }) =>
     request<{ request: DesignRequest }>(`/api/panes/${encodeURIComponent(paneId)}/design/requests`, { method: "POST", body: JSON.stringify(input) }),
   deliverDesignRequest: (paneId: string, requestId: string, input: { assetIds?: string[]; message?: string | null } = {}) =>
@@ -4485,9 +4515,12 @@ export const api = {
     form.append("file", file, file.name || "music");
     return request<{ asset: VideoAsset }>(`/api/panes/${encodeURIComponent(paneId)}/video/music`, { method: "POST", body: form });
   },
+  /** The AI twin: the owner's cloned voice and Digital Twin look speak the script (spends ElevenLabs and HeyGen credit). */
+  videoTwin: (paneId: string, input: { text: string; aspect: VideoTwinCreate["aspect"]; heygenVideoId?: string }) =>
+    request<{ job: VideoJob }>(`/api/panes/${encodeURIComponent(paneId)}/video/twin`, { method: "POST", body: JSON.stringify(input) }),
   videoJob: (paneId: string, jobId: string) => request<{ job: VideoJob }>(`/api/panes/${encodeURIComponent(paneId)}/video/jobs/${encodeURIComponent(jobId)}`, { cache: "no-store" }),
-  videoRequests: (paneId: string, query: { status?: VideoRequestStatus; limit?: number } = {}) =>
-    request<{ requests: VideoRequest[] }>(`/api/panes/${encodeURIComponent(paneId)}/video/requests?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
+  videoRequests: (paneId: string, query: { status?: VideoRequestStatus; limit?: number; pages?: number } = {}) =>
+    request<{ requests: VideoRequest[]; hasMore?: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/video/requests?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
   createVideoRequest: (paneId: string, input: VideoRequestCreateInput) =>
     request<VideoRequestView & { videoPaneId: string | null; runStarted: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/video/requests`, { method: "POST", body: JSON.stringify(input) }),
   videoRequest: (paneId: string, requestId: string) =>
@@ -4520,7 +4553,7 @@ export const api = {
   answerAppStudioQuestion: (paneId: string, questionId: string, answer: string) =>
     request<{ question: AppStudioEvent }>(`/api/panes/${encodeURIComponent(paneId)}/app-studio/questions/${encodeURIComponent(questionId)}/answer`, { method: "POST", body: JSON.stringify({ answer }) }),
   // Security Copilot pane: everything the pane shows in one read, settings, briefs, answers, reviews, findings, memory and "Check now".
-  securityCopilotState: (paneId: string) => request<SecurityCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/state`, { cache: "no-store" }),
+  securityCopilotState: (paneId: string) => request<SecurityCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/state`, { cache: "no-cache" }),
   updateSecurityCopilotSettings: (paneId: string, metadata: SecurityCopilotPaneMetadata) =>
     request<{ metadata: SecurityCopilotPaneMetadata }>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/settings`, { method: "PUT", body: JSON.stringify(metadata) }),
   createSecurityCopilotBrief: (paneId: string, text: string) =>
@@ -4541,8 +4574,10 @@ export const api = {
   checkSecurityCopilotNow: (paneId: string) =>
     request<{ owners: number; newFindings: number; kicked: number }>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/watch`, { method: "POST", body: "{}" }),
   // Engineer Copilot lead pane (apps/api/src/engineer-copilot/routes.ts): one read of settings, projects and events, then settings, cancel/release, answers and memory.
-  engineerCopilotState: (paneId: string) =>
-    request<{ metadata: EngineerCopilotPaneMetadata; projects: EngineerProject[]; events: EngineerEvent[] }>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/state`, { cache: "no-store" }),
+  // Pages: the feed's and the finished projects' pages to read (1 each by default); open projects, questions and answers come whole.
+  engineerCopilotState: (paneId: string, pages?: { eventPages: number; finishedPages: number }) =>
+    request<{ metadata: EngineerCopilotPaneMetadata; projects: EngineerProject[]; events: EngineerEvent[]; more?: { events: boolean; finished: boolean } }>(
+      `/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/state${pages ? `?eventPages=${pages.eventPages}&finishedPages=${pages.finishedPages}` : ""}`, { cache: "no-cache" }),
   updateEngineerCopilotSettings: (paneId: string, settings: EngineerCopilotPaneSettings) =>
     request<{ metadata: EngineerCopilotPaneMetadata }>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/settings`, { method: "PUT", body: JSON.stringify(settings) }),
   setEngineerProjectStatus: (paneId: string, projectId: string, status: "READY" | "QUEUED" | "CANCELLED", reason: string) =>
@@ -4553,7 +4588,7 @@ export const api = {
   deleteEngineerCopilotMemory: (paneId: string, memoryId: string) =>
     request<unknown>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/memory/${encodeURIComponent(memoryId)}`, { method: "DELETE" }),
   // Monitoring Copilot pane: everything the pane shows in one read, the collector's targets, settings, briefs, answers, memory, the run and "Check now".
-  monitoringCopilotState: (paneId: string) => request<MonitoringCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/state`, { cache: "no-store" }),
+  monitoringCopilotState: (paneId: string) => request<MonitoringCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/state`, { cache: "no-cache" }),
   monitoringCopilotTargets: (paneId: string) => request<{ targets: MonitoringTargetView[] }>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/targets`, { cache: "no-store" }),
   monitoringCopilotCharts: (paneId: string, window: MonitoringChartWindow) => request<MonitoringCharts>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/charts?window=${window}`, { cache: "no-store" }),
   updateMonitoringCopilotSettings: (paneId: string, metadata: MonitoringCopilotPaneMetadata) =>
@@ -4591,7 +4626,7 @@ export const api = {
     request<{ events: MarketingEvent[] }>(`/api/marketing-copilot/events?paneId=${encodeURIComponent(paneId)}&limit=${limit}`, { cache: "no-store" }),
   answerMarketingQuestion: (paneId: string, input: { questionId: string; answer: string }) =>
     request<{ memory: MarketingMemory }>(`/api/panes/${encodeURIComponent(paneId)}/marketing-copilot/answer`, { method: "POST", body: JSON.stringify(input) }),
-  marketingPosts: () => request<{ posts: MarketingPost[] }>("/api/marketing-copilot/posts?limit=300", { cache: "no-store" }),
+  marketingPosts: () => request<{ posts: MarketingPost[] }>("/api/marketing-copilot/posts", { cache: "no-store" }),
   decideMarketingPost: (paneId: string, postId: string, input: { decision: "approve" | "edit" | "revise" | "reject"; title?: string | null; body?: string; scheduledAt?: string | null; note?: string }) =>
     request<{ post: MarketingPost }>(`/api/panes/${encodeURIComponent(paneId)}/marketing-copilot/posts/${encodeURIComponent(postId)}/review`, { method: "POST", body: JSON.stringify(input) }),
   retryMarketingPost: (paneId: string, postId: string) =>
@@ -4631,7 +4666,7 @@ export const api = {
     request<{ events: FreelanceEvent[] }>(`/api/freelance-copilot/events?paneId=${encodeURIComponent(paneId)}&limit=${limit}`, { cache: "no-store" }),
   answerFreelanceQuestion: (paneId: string, input: { questionId: string; answer: string }) =>
     request<{ memory: FreelanceMemory }>(`/api/panes/${encodeURIComponent(paneId)}/freelance-copilot/answer`, { method: "POST", body: JSON.stringify(input) }),
-  freelanceLeads: () => request<{ leads: FreelanceLead[] }>("/api/freelance-copilot/leads?limit=300", { cache: "no-store" }),
+  freelanceLeads: () => request<{ leads: FreelanceLead[] }>("/api/freelance-copilot/leads", { cache: "no-store" }),
   freelanceLead: (leadId: string) => request<{ lead: FreelanceLead; messages: FreelanceMessage[] }>(`/api/freelance-copilot/leads/${encodeURIComponent(leadId)}`, { cache: "no-store" }),
   decideFreelanceLead: (paneId: string, leadId: string, input: FreelanceLeadDecision) =>
     request<{ lead: FreelanceLead }>(`/api/freelance-copilot/leads/${encodeURIComponent(leadId)}/decide?paneId=${encodeURIComponent(paneId)}`, { method: "POST", body: JSON.stringify(input) }),
@@ -4984,7 +5019,7 @@ export const api = {
     })
 };
 import type { SharedMemoryContent, SharedMemoryEntry, SharedMemoryPolicy } from "@space/contracts";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, VAULT_PIN_GRANT_HEADER } from "@space/contracts";
 
 /** One Nous turn's steps from the step log (apps/api/src/nous/turn-trace.ts). */
 export interface NousTurnTrace {

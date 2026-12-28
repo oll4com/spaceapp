@@ -4,6 +4,7 @@ import type {
   StreamingMetricState,
   StreamingOAuthProvider
 } from "@space/contracts";
+import { oauthErrorCode } from "@space/streaming";
 import {
   streamingProviderScopes,
   type StreamingProviderClient
@@ -112,7 +113,7 @@ const providerName: Record<StreamingOAuthProvider, string> = { YOUTUBE: "YouTube
 async function failedResponseError(provider: StreamingOAuthProvider, response: Response): Promise<StreamingProviderError> {
   if (response.status === 400 || response.status === 401) {
     const body = await response.text().catch(() => "");
-    if (/"error"\s*:\s*"invalid_grant"/.test(body.slice(0, 4096))) {
+    if (oauthErrorCode(body) === "invalid_grant") {
       return new StreamingProviderError(`${provider}_REAUTH_REQUIRED`,
         `${providerName[provider]} sign-in expired or was revoked. Reconnect it in Overview.`, false, response.status);
     }

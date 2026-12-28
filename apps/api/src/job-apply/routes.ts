@@ -31,6 +31,7 @@ import {
   type Pane
 } from "@space/contracts";
 import { createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
+import { requestRunStarter } from "../copilot-run-starter.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
@@ -76,7 +77,9 @@ export async function jobApplyBacklog(service: Pick<JobApplyService, "pacing">, 
 /** A RUNNING run with no activity this long, whose CLI sits at an empty prompt with postings queued, lost its loop. */
 const RUN_IDLE_MS = 10 * 60_000;
 /** Between applications the agent ends its turn (one application per Claude session, plan clipboard:qH5emwVaV6yO step 6): kick the next soon. */
-const BETWEEN_APPLICATIONS_MS = 60_000;
+const BETWEEN_APPLICATIONS_MS = 15_000;
+/** A kickoff may still be on its way into the CLI this long after the start or the last kickoff. */
+const KICKOFF_SETTLE_MS = 60_000;
 
 /** The stalled-run kick of Job Copilot panes (see registerJobApplyRoutes); `now` for tests. */
 export function createJobApplyRunKick(service: Pick<JobApplyService, "runView" | "markKickoff" | "pacing" | "targetPace" | "startRun" | "stopRun" | "noteTargetMiss" | "listEvents">,
@@ -123,7 +126,7 @@ export function createJobApplyRunKick(service: Pick<JobApplyService, "runView" |
       await deps.waited?.(owner, pane, reason);
     },
     start: async (owner, pane) => {
-      const started = await service.startRun(owner, pane.id);
+      const started = await service.startRun(owner, pane.id, "SCHEDULE");
       try {
         await deps.kickoff(pane, started.run, started.discover);
         await service.markKickoff(owner, started.run.id);
@@ -135,7 +138,8 @@ export function createJobApplyRunKick(service: Pick<JobApplyService, "runView" |
     runView: async (owner, pane) => {
       const { run, queue } = await service.runView(owner, pane.id);
       if (run === null) return { run, backlog: 0, start: await behind(owner, pane) };
-      if (now() - Date.parse(run.lastActivityAt) < (run.currentApplicationId ? RUN_IDLE_MS : BETWEEN_APPLICATIONS_MS)) return { run, backlog: 0 };
+      if (now() - Date.parse(run.lastActivityAt) < (run.currentApplicationId ? RUN_IDLE_MS : BETWEEN_APPLICATIONS_MS)
+        || now() - Date.parse(run.kickoffSentAt ?? run.startedAt) < KICKOFF_SETTLE_MS) return { run, backlog: 0 };
       // 27/10 (queue item 22): with every site at its daily cap the kick re-typed all night and the agent answered PACING; a capped
       // site's postings wait for 00:00 UTC, when the count changes and the kick fires again.
       const eligible = jobApplicationQueueHolds(queue, new Date(now()).toISOString()).eligible;
@@ -238,8 +242,8 @@ export function registerJobApplyRoutes(app: FastifyInstance, service: JobApplySe
 
   app.get("/api/job-apply/applications", routeOptions, async (request) => {
     const owner = await deps.authenticatedOwner(request);
-    const { unless, ...query } = parseQuery(jobApplicationListQuerySchema, request.query ?? {});
-    return service.applicationsUnless(owner, query, unless);
+    const { unless, since, ...query } = parseQuery(jobApplicationListQuerySchema, request.query ?? {});
+    return service.applicationsUnless(owner, query, unless, since);
   });
 
   app.get("/api/job-apply/stats", routeOptions, async (request) => {
@@ -391,7 +395,7 @@ export function registerJobApplyRoutes(app: FastifyInstance, service: JobApplySe
   app.post("/api/panes/:id/job-apply/run/start", routeOptions, async (request) => {
     const owner = await deps.authenticatedOwner(request);
     const pane = await jobApplyPane(request);
-    const started = await service.startRun(owner, pane.id);
+    const started = await service.startRun(owner, pane.id, requestRunStarter(request));
     let kickoffSent = false;
     if (started.kickoff) {
       await deps.kickoff(pane, started.run, started.discover);

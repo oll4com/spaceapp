@@ -63,9 +63,9 @@ export function NousSharedMemory() {
     {open ? null : errorBlock}
     {!entries && !error ? <p role="status">{t("Loading shared memory…")}</p> : null}
     {policy ? <>
-      <SpaceToggle className="settings-flat-row" label="Daily upgrade" ariaLabel="Daily shared memory upgrade" help="Once a day, Nous proposes reusable lessons for your team. Private memory stays personal."
+      <SpaceToggle className="settings-flat-row settings-flat-toggle-row" label="Daily upgrade" ariaLabel="Daily shared memory upgrade" help="Once a day, Nous proposes reusable lessons for your team. Private memory stays personal."
         checked={policy.dailyUpgrade} disabled={busy} onChange={(dailyUpgrade) => void run(async () => setPolicy((await api.updateNousSharedMemoryPolicy({ dailyUpgrade })).policy))} />
-      <SpaceToggle className="settings-flat-row" label="Auto-approve proposals" ariaLabel="Auto-approve shared memory proposals" help="Activates screened proposals immediately. Off: you review each proposal first. Privacy checks always apply."
+      <SpaceToggle className="settings-flat-row settings-flat-toggle-row" label="Auto-approve proposals" ariaLabel="Auto-approve shared memory proposals" help="Activates screened proposals immediately. Off: you review each proposal first. Privacy checks always apply."
         checked={policy.autoApprove} disabled={busy} onChange={(autoApprove) => void run(async () => setPolicy((await api.updateNousSharedMemoryPolicy({ autoApprove })).policy))} />
     </> : null}
     {entries ? <div className="settings-flat-row nous-shared-memory-row" onClick={() => setOpen(true)}>

@@ -18,7 +18,8 @@ export async function uploadFilesWithUppy(options: {
     // The server's own message ({ error }) instead of Uppy's generic one.
     onAfterResponse: (xhr) => { if (xhr.status >= 400 && !busy(xhr)) throw new Error(serverError(xhr) ?? `Upload failed (HTTP ${xhr.status})`); }
   });
-  uppy.on("progress", (percent) => options.onProgress?.(percent));
+  const onProgress = (percent: number) => options.onProgress?.(percent);
+  uppy.on("progress", onProgress);
   try {
     for (const file of options.files) uppy.addFile({ name: file.name, type: file.type, data: file, source: "Local" });
     const result = await uppy.upload();
@@ -27,6 +28,7 @@ export async function uploadFilesWithUppy(options: {
       failed: (result?.failed ?? []).map((file: UppyFile<Meta, Body>) => ({ name: file.name ?? "file", message: uploadErrorMessage(file) }))
     };
   } finally {
+    uppy.off("progress", onProgress); // Uppy still sends a delayed 0% after destroy, which left "Uploading… 0%" on screen
     uppy.destroy();
   }
 }
@@ -35,8 +37,8 @@ const busy = (xhr: XMLHttpRequest) => xhr.status === 429 || xhr.status === 503;
 
 function serverError(xhr: XMLHttpRequest): string | null {
   try {
-    const body = JSON.parse(xhr.responseText) as { error?: unknown; message?: unknown };
-    return typeof body.error === "string" ? body.error : typeof body.message === "string" ? body.message : null;
+    const { error } = JSON.parse(xhr.responseText) as { error?: string | { message?: string } };
+    return (typeof error === "string" ? error : error?.message) ?? null;
   } catch { return null; }
 }
 

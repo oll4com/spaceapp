@@ -6,9 +6,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { isAgentFileArtifact, isRoomMediaArtifact, type Artifact, type NousDecisionAction, type Room } from "@space/contracts";
 import { redactMemoryText, SpaceNotFoundError } from "@space/runtime";
 import { artifactFilename, localArtifactFilePath } from "../artifact-storage.js";
-import { agentFileMaxBytes, agentFilePreviewKind } from "../cli-agent-files.js";
+import { agentFileMaxBytes, agentFilePreviewKind, type AgentFilePreviewKind } from "../cli-agent-files.js";
 import { descriptorPath, openWorkspacePath } from "../workspace-filesystem.js";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { holdCodeOf, withHoldCode, type NousHoldCode } from "@space/contracts";
 
 /**
  * Nous reads files (operator order 2026-10-19, plan clipboard:ajcJqa3IW6Eh step 3): text only, read only, from the agents' scratch
@@ -16,8 +17,9 @@ import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
  * a symlink may not lead outside the root, and every returned slice goes through the memory redaction.
  */
 export const NOUS_FILES_ROOT = `${SPACE_AGENT_HOME}/agent-workspace`;
-// The slice plus its header line stays within the 12,000-character tool result.
-export const NOUS_FILE_SLICE = 11_500;
+// Technical: a slice and its header within one tool answer page (NOUS_TOOL_RESULT_MAX_CHARS, 40,000); the answer names the offset of the next slice.
+export const NOUS_FILE_SLICE = 39_000;
+/** Technical: a file is read into the API process to be sliced; a larger one is refused naming its size. */
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** Technical: entries a find walks (the 2-core VM's disk and the API's event loop); past it the answer says where to narrow. */
 const FIND_MAX_SCANNED = 60_000;
@@ -31,8 +33,10 @@ export const NOUS_OWN_FILE_MAX_BYTES = 2 * 1024 * 1024;
 /** "Show everything" on a decision reads each file it sends whole, up to this many characters. */
 export const NOUS_DECISION_FILE_MAX = 200_000;
 /** Any path segment like these is never listed or read. */
+// format: file-path
 const DENIED_SEGMENT = /^(?:secrets?|\.env(?:\..*)?|\.config|\.ssh|\.gnupg|\.aws|\.azure|\.docker|\.kube|\.netrc|\.npmrc|\.pypirc|\.git-credentials|cookies?(?:\..*)?|credentials?(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks|kdbx|secret|keystore)|tokens?|login data|web data|local state|.*(?:password|passwd|cookie|secret)s?(?:\..*)?)$/i;
 /** 8/11 REVIEW (reads of nous/free-tokens/*.md refused): "token" in a file name is a secret, in a folder name only when it is the whole name. */
+// format: file-path
 const SECRET_FILE = /^.*tokens?(?:\..*)?$/i;
 
 /** The store's page of artifacts a read holds at a time (technical: one room's page, never every page at once). */
@@ -61,7 +65,7 @@ const inside = (root: string, candidate: string) => candidate === root || candid
 const code = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code;
 // Daily review 2026-10-21: raw EACCES came back as the answer; files agents keep private (mode 600) are not the API's to read.
 // 12/11 (operator «Internal error» on a click): the caller's 403 with this reason, never the logged 500.
-const privateFile = (label: string, hint = "") => Object.assign(new Error(`${label} is private to the agent that wrote it (its file mode lets only that agent read it), so Space cannot read it: ask that pane for the part you need.${hint ? ` ${hint}` : ""}`), { statusCode: 403 });
+const privateFile = (label: string, hint = "") => Object.assign(new Error(`${label} is private to the agent that wrote it (its file mode lets only that agent read it), so Space cannot read it: ask that pane for the part you need.${hint ? ` ${hint}` : ""}`), { statusCode: 403, holdCode: "PRIVATE_FILE" as const });
 
 export function createNousFiles(deps: NousFilesDeps) {
   const root = resolve(deps.root ?? NOUS_FILES_ROOT);
@@ -80,23 +84,23 @@ export function createNousFiles(deps: NousFilesDeps) {
       const repo = ([["dev", `${SPACE_INSTALL_ROOT}-dev`], ["stable", SPACE_INSTALL_ROOT]] as const).find(([, base]) => inside(base, absolute));
       // Goal 401b115b (9/11: 3 reads outside the workspace in 7 d): the refusal names the workspace-relative path to send next.
       const tail = /\/agent-workspace\/(.+)$/.exec(absolute)?.[1];
-      throw new Error(`Only files under ${root} (your own folder: ${root}/${NOUS_OWN_LINK}) can be read.`
+      throw withHoldCode(new Error(`Only files under ${root} (your own folder: ${root}/${NOUS_OWN_LINK}) can be read.`
         + (repo ? ` ${absolute} is in Space's ${repo[0]} checkout: read it with space_git op "file", repo "${repo[0]}", path "${relative(repo[1], absolute)}".`
           : tail ? ` Read it relative to the workspace: path "${tail}".`
-          : ` Name a path relative to the workspace, e.g. path "reports/<folder>/${basename(absolute)}" or "${NOUS_OWN_LINK}/${basename(absolute)}"; space_files_list find "${basename(absolute)}" searches the names.`));
+          : ` Name a path relative to the workspace, e.g. path "reports/<folder>/${basename(absolute)}" or "${NOUS_OWN_LINK}/${basename(absolute)}"; space_files_list find "${basename(absolute)}" searches the names.`)), "SECRET_PATH");
     }
     const shown = relative(root, absolute);
     // Read as a folder here; the real path below knows whether it is a file.
-    if (deniedPath(`${shown}/`)) throw new Error("That path looks like a secret (keys, tokens, cookies, .env, .config, secrets/): it is never read.");
+    if (deniedPath(`${shown}/`)) throw withHoldCode(new Error("That path looks like a secret (keys, tokens, cookies, .env, .config, secrets/): it is never read."), "SECRET_PATH");
     // Stable 2026-10-22: a path inside a folder its agent keeps private (mode 700) answered "No file or folder" and Nous kept looking.
     // API audit 5/11: a missing path is the caller's 404 (a clicked workspace path in a text answered 500 and logged an error).
     const real = await realpath(absolute).catch(async (error: unknown) => { throw code(error) === "EACCES" ? await privatePath(shown)
-      : new SpaceNotFoundError(`No file or folder ${shown || "."} under the agent workspace. ${await nearest(shown)} Search names with space_files_list find instead of guessing.`); });
+      : withHoldCode(new SpaceNotFoundError(`No file or folder ${shown || "."} under the agent workspace. ${await nearest(shown)} Search names with space_files_list find instead of guessing.`), "NOT_FOUND"); });
     const realRoot = await realpath(root);
     const realOwn = await ownReal();
     const folder = await stat(real).then((info) => info.isDirectory(), () => false);
     const within = (base: string | null) => base !== null && inside(base, real) && !deniedPath(`${relative(base, real)}${folder ? "/" : ""}`);
-    if (!within(realRoot) && !within(realOwn)) throw new Error("That path leads outside the agent workspace or to a secret.");
+    if (!within(realRoot) && !within(realOwn)) throw withHoldCode(new Error("That path leads outside the agent workspace or to a secret."), "SECRET_PATH");
     return { absolute: real, shown: shown || "." };
   }
 
@@ -115,7 +119,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     const absolute = resolve(own, raw);
     if (!inside(own, absolute) || absolute === own) throw new Error(`Give a file path inside your folder (${root}/${NOUS_OWN_LINK}), e.g. research/dns-oll4.md.`);
     const shown = relative(own, absolute);
-    if (deniedPath(shown)) throw new Error("That name looks like a secret (keys, tokens, cookies, .env, .config, secrets/): choose another name.");
+    if (deniedPath(shown)) throw withHoldCode(new Error("That name looks like a secret (keys, tokens, cookies, .env, .config, secrets/): choose another name."), "SECRET_PATH");
     return { absolute, shown: `${NOUS_OWN_LINK}/${shown}` };
   }
 
@@ -125,7 +129,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     // Tool error samples 8/11 (45 of 52 failed reads, 6/11 07:00-08:00 UTC: 45 files of 3 folders made with mode 700, read one by one).
     if (!near.blocked || near.blocked === shown) return privateFile(shown, near.text);
     return Object.assign(new Error(`${shown} is inside ${near.blocked}, a folder the agent that made it keeps private (mode 700): Space can read nothing in it, so every other `
-      + `file there fails the same way; do not read them one by one. Ask that pane for the part you need. ${near.text}`), { statusCode: 403 });
+      + `file there fails the same way; do not read them one by one. Ask that pane for the part you need. ${near.text}`), { statusCode: 403, holdCode: "PRIVATE_FILE" as const });
   }
 
   /** Queue item 45c: the nearest folder Space can read above a private path, and up to 5 readable names beside it. */
@@ -242,7 +246,8 @@ export function createNousFiles(deps: NousFilesDeps) {
     if (evidence && artifact && !artifact.deletedAt && !artifact.roomId && artifact.metadata.source === "BROWSER_CAPTURE_JOB" && await deps.jobEvidence?.(owner, artifact).catch(() => false)) return artifact;
     const rooms = new Set((await deps.rooms(owner)).map((room) => room.id));
     if (!artifact || artifact.deletedAt || !artifact.roomId || !rooms.has(artifact.roomId) || !(isAgentFileArtifact(artifact) || isRoomMediaArtifact(artifact))) {
-      throw new Error(`No Agent Files or Media artifact ${id} in your rooms. ${await nearArtifacts(owner, id)}`);
+      const deleted = artifact?.deletedAt ? ` It was deleted ${artifact.deletedAt.slice(0, 10)}, so nothing reads it again.` : "";
+      throw withHoldCode(new Error(`No Agent Files or Media artifact ${id} in your rooms.${deleted} ${await nearArtifacts(owner, id)}`), "NOT_FOUND");
     }
     return artifact;
   }
@@ -253,13 +258,13 @@ export function createNousFiles(deps: NousFilesDeps) {
     // 4/11 REVIEW (refs.files named a folder): a folder's answer names its files, so the next call names them.
     if (info.isDirectory()) {
       const names = (await readdir(file, { withFileTypes: true })).filter((entry) => entry.isFile() && !deniedPath(entry.name)).map((entry) => `${label.replace(/\/+$/, "")}/${entry.name}`).sort();
-      throw Object.assign(new Error(`${label} is a folder; name its files one by one${names.length ? `: ${names.join(", ")}` : " (it holds no files)"}.`), { folder: true });
+      throw withHoldCode(new Error(`${label} is a folder; name its files one by one${names.length ? `: ${names.join(", ")}` : " (it holds no files)"}.`), "IS_FOLDER");
     }
     if (!info.isFile()) throw new Error(`${label} is not a file.`);
     // R65-2: a PDF/video need not contain an early NUL, and the text reader's size limit is not an artifact limit.
     if (binaryArtifact) {
       await access(file, constants.R_OK).catch((error: unknown) => { throw code(error) === "EACCES" ? privateFile(label) : error; });
-      throw Object.assign(new Error(`${label} is a binary file; only text is read.`), { binary: true });
+      throw withHoldCode(new Error(`${label} is a binary file; only text is read.`), "BINARY_FILE");
     }
     const handle = await open(file, "r").catch((error: unknown) => { throw code(error) === "EACCES" ? privateFile(label) : error; });
     // No Arbitrary Limits (Daily errors 12/11 10:00 UTC: a 46 MB log refused "files up to 8 MB are read"): a file past 8 MB streams and
@@ -268,7 +273,7 @@ export function createNousFiles(deps: NousFilesDeps) {
       try {
         const head = Buffer.alloc(8_192);
         const { bytesRead } = await handle.read(head, 0, head.length, 0);
-        if (head.subarray(0, bytesRead).includes(0)) throw Object.assign(new Error(`${label} is a binary file; only text is read.`), { binary: true });
+        if (head.subarray(0, bytesRead).includes(0)) throw withHoldCode(new Error(`${label} is a binary file; only text is read.`), "BINARY_FILE");
         let total = 0;
         let part = "";
         for await (const chunk of handle.createReadStream({ encoding: "utf8", start: 0, autoClose: false }) as AsyncIterable<string>) {
@@ -282,7 +287,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     }
     let buffer: Buffer;
     try { buffer = await handle.readFile(); } finally { await handle.close(); }
-    if (buffer.subarray(0, 8_192).includes(0)) throw Object.assign(new Error(`${label} is a binary file; only text is read.`), { binary: true });
+    if (buffer.subarray(0, 8_192).includes(0)) throw withHoldCode(new Error(`${label} is a binary file; only text is read.`), "BINARY_FILE");
     const text = buffer.toString("utf8");
     const start = Math.min(Math.max(0, offset), text.length);
     const part = text.slice(start, start + size);
@@ -379,13 +384,13 @@ export function createNousFiles(deps: NousFilesDeps) {
     async image(owner: string, artifactId: string, maxBytes: number): Promise<{ label: string; mimeType: string; bytes: Buffer }> {
       const artifact = await ownedArtifact(owner, artifactId, true);
       const label = `${artifactFilename(artifact)} (${artifact.id})`;
-      if (!LOOK_IMAGE_TYPES.has(artifact.mimeType)) throw new Error(`${label} is ${artifact.mimeType}, not an image (PNG, JPEG, WebP or GIF): read text with space_files_read.`);
-      if (artifact.byteSize > maxBytes) throw new Error(`${label} is ${Math.round(artifact.byteSize / 1_048_576)} MB, over the ${maxBytes / 1_048_576} MB a look may carry.`);
+      if (!LOOK_IMAGE_TYPES.has(artifact.mimeType)) throw withHoldCode(new Error(`${label} is ${artifact.mimeType}, not an image (PNG, JPEG, WebP or GIF): read text with space_files_read.`), "NOT_IMAGE");
+      if (artifact.byteSize > maxBytes) throw withHoldCode(new Error(`${label} is ${Math.round(artifact.byteSize / 1_048_576)} MB, over the ${maxBytes / 1_048_576} MB a look may carry.`), "TOO_BIG");
       const handle = await open(localArtifactFilePath({ artifactRoot: deps.artifactRoot, artifact }), "r").catch((error: unknown) => { throw code(error) === "EACCES" ? privateFile(label) : error; });
       try { return { label, mimeType: artifact.mimeType, bytes: await handle.readFile() }; } finally { await handle.close(); }
     },
 
-    /** 12,000 characters of a text file from `offset`: a workspace path or an Agent Files / Media artifact id. */
+    /** NOUS_FILE_SLICE characters of a text file from `offset`: a workspace path or an Agent Files / Media artifact id. */
     async read(owner: string, input: { path?: string; artifactId?: string; offset?: number }): Promise<string> {
       const { file, label } = await target(owner, input);
       const part = await slice(file, label, input.offset ?? 0);
@@ -410,11 +415,11 @@ export function createNousFiles(deps: NousFilesDeps) {
       const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK
         | (input.mode === "write" ? constants.O_EXCL : input.mode === "replace" ? constants.O_TRUNC : constants.O_APPEND);
       const name = basename(absolute);
-      const refused = (error: unknown) => code(error) === "EEXIST" ? new Error(`${shown} exists: replace it (mode replace) or add to it (mode append).`)
-        : ["ELOOP", "ENXIO", "EISDIR"].includes(code(error) ?? "") ? new Error(`${shown} is not a regular file: choose another name.`)
-        : ["EACCES", "EPERM"].includes(code(error) ?? "") ? new Error(`${shown} is not writable by Space: have the pane that wrote it run chmod 664 on it, or write another file.`) : error;
+      const refused = (error: unknown) => code(error) === "EEXIST" ? withHoldCode(new Error(`${shown} exists: replace it (mode replace) or add to it (mode append).`), "FILE_EXISTS")
+        : ["ELOOP", "ENXIO", "EISDIR"].includes(code(error) ?? "") ? withHoldCode(new Error(`${shown} is not a regular file: choose another name.`), "NOT_REGULAR_FILE")
+        : ["EACCES", "EPERM"].includes(code(error) ?? "") ? withHoldCode(new Error(`${shown} is not writable by Space: have the pane that wrote it run chmod 664 on it, or write another file.`), "NOT_WRITABLE") : error;
       // 2/12 (×2 raw ENOENT on /proc/self/fd/N): a folder a pane made (2755) takes no new file in any mode; name the folder, not the descriptor.
-      const folderShut = () => new Error(`${dirname(shown)}/ is a folder a pane made that Space may not write: write the file in another folder of yours, or have that pane run chmod 2775 on it.`);
+      const folderShut = () => withHoldCode(new Error(`${dirname(shown)}/ is a folder a pane made that Space may not write: write the file in another folder of yours, or have that pane run chmod 2775 on it.`), "NOT_WRITABLE");
       let handle: FileHandle | null = null;
       try {
         handle = await open(join(descriptorPath(parent), name), flags, 0o644).catch((error: unknown) => {
@@ -427,7 +432,7 @@ export function createNousFiles(deps: NousFilesDeps) {
           return written(input.mode, shown, bytes, size);
         }
         const before = await handle.stat();
-        if (!before.isFile()) throw new Error(`${shown} is not a regular file: choose another name.`);
+        if (!before.isFile()) throw withHoldCode(new Error(`${shown} is not a regular file: choose another name.`), "NOT_REGULAR_FILE");
         if (before.size + bytes > NOUS_OWN_FILE_MAX_BYTES) throw new Error(`${shown} would grow past ${NOUS_OWN_FILE_MAX_BYTES} bytes: start another file.`);
         await handle.writeFile(input.text);
         await handle.chmod(0o664).catch(() => undefined);
@@ -478,11 +483,11 @@ export function createNousFiles(deps: NousFilesDeps) {
       const file = await workspacePath(path);
       const info = await stat(file.absolute);
       if (!info.isFile()) throw new Error(`${file.shown} is not a file.`);
-      if (info.size > MAX_FILE_BYTES) throw new Error(`${file.shown} is ${Math.round(info.size / 1_048_576)} MB; files up to 8 MB are read.`);
+      if (info.size > MAX_FILE_BYTES) throw withHoldCode(new Error(`${file.shown} is ${Math.round(info.size / 1_048_576)} MB; files up to 8 MB are read.`), "TOO_BIG");
       const handle = await open(file.absolute, "r").catch((error: unknown) => { throw code(error) === "EACCES" ? privateFile(file.shown) : error; });
       let buffer: Buffer;
       try { buffer = await handle.readFile(); } finally { await handle.close(); }
-      if (buffer.subarray(0, 8_192).includes(0)) throw new Error(`${file.shown} is a binary file; only text is read.`);
+      if (buffer.subarray(0, 8_192).includes(0)) throw withHoldCode(new Error(`${file.shown} is a binary file; only text is read.`), "BINARY_FILE");
       return { label: file.shown, text: buffer.toString("utf8") };
     },
     /**
@@ -526,7 +531,7 @@ export function createNousFiles(deps: NousFilesDeps) {
         }
       }));
     },
-    async decisionFiles(owner: string, refs: string[]): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; binary?: true }>> {
+    async decisionFiles(owner: string, refs: string[]): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; holdCode?: NousHoldCode; binary?: true; file?: DecisionBinaryFile }>> {
       return Promise.all(refs.map(async (ref) => {
         try {
           // Daily Nous errors 14/11 (13/11 17:26: refs.files ["mailrev:exampleRev34"]): a Mail review named there shows its own draft.
@@ -540,21 +545,27 @@ export function createNousFiles(deps: NousFilesDeps) {
           const part = await slice(file, label, 0, NOUS_DECISION_FILE_MAX, !!artifact && agentFilePreviewKind(artifact) !== "TEXT").catch(async (error: unknown) => {
             // R28-1 (31/10 20:04, 1/11 11:12 UTC: a signed PDF and a demo video, both Agent Files, were refused "binary"): an artifact the
             // operator opens in Agent Files or the room's Media is named as what it is; a binary path stays refused.
-            if (!(error as { binary?: unknown }).binary || !ref.startsWith("artifact:")) throw error;
+            if (holdCodeOf(error) !== "BINARY_FILE" || !ref.startsWith("artifact:")) throw error;
             const artifact = await ownedArtifact(owner, ref);
-            return { binary: `${label}: a ${artifact.mimeType} file of ${artifact.byteSize.toLocaleString("en-US")} bytes, not text: `
-              + `the operator opens it in ${isAgentFileArtifact(artifact) ? "Agent Files" : "the room's Media"}.` };
+            const agentFile = isAgentFileArtifact(artifact);
+            // Operator 18/12: the card shows the file itself (preview, MB), not only this line.
+            return { binary: `${label}: a ${artifact.mimeType} file of ${megabytes(artifact.byteSize)}, not text: `
+              + `the operator opens it in ${agentFile ? "Agent Files" : "the room's Media"}.`,
+              file: { name: artifactFilename(artifact), mimeType: artifact.mimeType, size: artifact.byteSize, preview: agentFile ? agentFilePreviewKind(artifact) : "NONE" } };
           });
-          if ("binary" in part) return { ref, text: part.binary, total: null, truncated: false, binary: true as const };
+          if ("binary" in part) return { ref, text: part.binary, total: null, truncated: false, binary: true as const, file: part.file };
           return { ref, text: part.text, total: part.total, truncated: part.end < part.total };
         } catch (error) {
-          return { ref, text: null, total: null, truncated: false, error: error instanceof Error ? error.message : "The file could not be read." };
+          const holdCode = holdCodeOf(error);
+          return { ref, text: null, total: null, truncated: false, error: error instanceof Error ? error.message : "The file could not be read.", ...(holdCode ? { holdCode } : {}) };
         }
       }));
     }
   };
 }
 export type NousFiles = ReturnType<typeof createNousFiles>;
+export interface DecisionBinaryFile { name: string; mimeType: string; size: number; preview: AgentFilePreviewKind }
+const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(2)} MB`;
 export interface ReviewDraftReader { reviewDraft(owner: string, id: string): Promise<{ headers: Array<[string, string]>; body: string; answers?: string } | null> }
 
 /**
@@ -567,7 +578,7 @@ export async function reviewDraftFile(owner: string, action: NousDecisionAction 
   const ref = `${action.itemId} (the review's own draft)`;
   const draft = await reader.reviewDraft(owner, action.itemId).catch((error: Error) => error);
   if (!draft || draft instanceof Error) return [{ ref, text: null, total: null, truncated: false, error: draft ? `The review's draft could not be read: ${draft.message}` : "The copilot has no draft for this review." }];
-  const text = reviewText(draft, /^edit$/i.test(action.decision) && action.text !== undefined ? action.text : draft.body);
+  const text = reviewText(draft, action.decision.toLowerCase() === "edit" && action.text !== undefined ? action.text : draft.body);
   return [{ ref, text, total: text.length, truncated: false }];
 }
 const reviewText = (draft: { headers: Array<[string, string]>; answers?: string }, body: string) => [...draft.headers.filter(([, value]) => value).map(([name, value]) => `${name}: ${value}`), "", body,

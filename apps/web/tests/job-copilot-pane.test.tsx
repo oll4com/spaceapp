@@ -1,14 +1,14 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRuntime, JobApplication, JobApplyPaneMetadata, JobApplyProfile, Pane } from "@space/contracts";
 import { JobCopilotPane } from "../src/features/job-apply-pane/JobCopilotPane.js";
 import { JobCopilotLaunchDialog } from "../src/features/job-apply-pane/JobCopilotLaunchDialog.js";
 import { JobCopilotSettingsCard } from "../src/features/job-apply-pane/JobCopilotSettingsCard.js";
 import { defaultJobCopilotRuntimeId, jobCopilotLaunchDecision, jobCopilotRuntimeOptions } from "../src/features/job-apply-pane/agent-runtimes.js";
-import { applicationWhen, postingsFromText, QueueTab } from "../src/features/job-apply-pane/QueueTab.js";
+import { applicationWhen, postingsFromText, QUEUE_PAGE_ROWS, QueueTab } from "../src/features/job-apply-pane/QueueTab.js";
 import { profileCompleteness } from "../src/features/job-apply-pane/SetupWizard.js";
 import { StartOver } from "../src/features/job-apply-pane/StartOver.js";
-import { handoffPostingFor, todayCounts } from "../src/features/job-apply-pane/useJobApply.js";
+import { handoffPostingFor, todayCounts, useJobApplyData } from "../src/features/job-apply-pane/useJobApply.js";
 import { SpaceToggle } from "../src/features/ui-controls/SpaceToggle.js";
 import { resetNousReviewing } from "../src/features/copilot-kit/nous-reviewing.js";
 
@@ -199,7 +199,7 @@ describe("JobCopilotPane", () => {
     expect(screen.queryByText("Disabled")).toBeNull();
   });
 
-  it("shows the agent chip, run pill, counters, hosts browser and terminal, and saves the pause toggle", async () => {
+  it("shows the agent chip, run pill, counters, hosts browser and terminal, and has no Paused switch in the header", async () => {
     renderPane();
     expect(screen.getByTestId("terminal")).toBeTruthy();
     expect(screen.getByTestId("browser")).toBeTruthy();
@@ -212,9 +212,7 @@ describe("JobCopilotPane", () => {
     expect(screen.getByTitle("Waiting for you").textContent).toContain("1");
     expect(apiMock.jobApplyStats).toHaveBeenCalledWith(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(document.body.textContent).not.toContain("Enabled");
-    const paused = screen.getByRole("switch", { name: "Paused" });
-    await act(async () => { fireEvent.click(paused); });
-    await waitFor(() => expect(apiMock.updateJobApplySettings).toHaveBeenCalledWith(pane.id, expect.objectContaining({ settings: expect.objectContaining({ paused: true }) })));
+    expect(screen.queryByRole("switch", { name: "Paused" })).toBeNull();
     // The terminal stays mounted behind the queue tab and is revealed by its tab.
     const terminalPanel = screen.getByTestId("terminal").parentElement!;
     expect(terminalPanel.getAttribute("data-active")).toBe("false");
@@ -284,7 +282,7 @@ describe("JobCopilotPane", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Agent/ }));
     const account = await screen.findByRole("combobox", { name: "Claude Code account" }) as HTMLSelectElement;
     await waitFor(() => expect(account.value).toBe("main"));
-    expect(screen.getByText(/New Job Copilot panes ask which agent to use. Change it in Settings → Job Copilot./)).toBeTruthy();
+    expect(screen.getByText(/New Job Copilot panes ask which agent to use. Change it in Settings → Copilots./)).toBeTruthy();
     await act(async () => { fireEvent.change(account, { target: { value: "work" } }); });
     await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalledWith(pane.id, { runtimeId: "cli:claude", forceRestart: true, includeTranscript: false, accountProfileId: "work" }));
     expect(apiMock.updatePane).not.toHaveBeenCalled();
@@ -450,12 +448,12 @@ describe("JobCopilotPane", () => {
         payload: { category: "ARCHIVED" }, artifactId: null, createdAt: now }
     ] });
     renderPane();
-    const needed = await screen.findByText("Action needed: Interview with Acme from Acme");
+    const needed = await screen.findByText("Action needed: Interview with Acme from Acme", { selector: "li *" });
     expect(needed.closest("li")?.className).toContain("tone-warn");
     expect(screen.getByText("Archived 2 confirmations from me@gmail.com under Job Applications").closest("li")?.className).toContain("tone-muted");
   });
 
-  it("renders the activity timeline with screenshot thumbnails and starts, pauses the run from the command bar", async () => {
+  it("renders the activity timeline with screenshot thumbnails and starts and stops the run from the command bar", async () => {
     renderPane();
     await waitFor(() => expect(screen.getByText("Run started: 2 queued")).toBeTruthy());
     expect(screen.getByText("Filled 4 fields on Application")).toBeTruthy();
@@ -476,14 +474,15 @@ describe("JobCopilotPane", () => {
     await act(async () => { fireEvent.click(start); });
     await waitFor(() => expect(apiMock.startJobApplyRun).toHaveBeenCalledWith(pane.id));
     await waitFor(() => expect(screen.getByText("Running 0/1")).toBeTruthy());
-    const paused = { ...running, status: "PAUSED" as const, run: { ...running.run, status: "PAUSED" as const } };
-    apiMock.pauseJobApplyRun.mockResolvedValue(paused);
-    apiMock.jobApplyRun.mockResolvedValue(paused);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Pause/ })); });
-    await waitFor(() => expect(apiMock.pauseJobApplyRun).toHaveBeenCalledWith(pane.id));
-    await waitFor(() => expect(screen.getByText("Paused 0/1")).toBeTruthy());
-    expect(screen.getByRole("button", { name: /Resume/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Stop/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Pause/ })).toBeNull();
+    const stopped = { ...running, status: "STOPPED" as const, run: { ...running.run, status: "STOPPED" as const } };
+    apiMock.stopJobApplyRun.mockResolvedValue(stopped);
+    apiMock.jobApplyRun.mockResolvedValue(stopped);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Stop/ })); });
+    await waitFor(() => expect(apiMock.stopJobApplyRun).toHaveBeenCalledWith(pane.id));
+    // Stop also sets Paused, so nothing starts the copilot again by itself.
+    await waitFor(() => expect(apiMock.updateJobApplySettings).toHaveBeenCalledWith(pane.id, expect.objectContaining({ settings: expect.objectContaining({ paused: true }) })));
+    expect(await screen.findByRole("button", { name: /^Start$/ })).toBeTruthy();
   });
 
   it("shows a pending question as a card and sends the operator's answer", async () => {
@@ -541,6 +540,23 @@ describe("JobCopilotPane", () => {
     await waitFor(() => expect(apiMock.jobApplyFields).toHaveBeenCalledWith("jobapp:a00002"));
     expect(screen.queryByText("Pick an application")).toBeNull();
     expect(screen.getByText("Globex")).toBeTruthy();
+  });
+
+  it("merges the applications written since into the tracker it holds, and reads it whole when one was removed", async () => {
+    const [first, ...rest] = applications;
+    apiMock.jobApplications.mockResolvedValueOnce({ applications, version: "v1" })
+      .mockResolvedValueOnce({ applications: [{ ...rest[0]!, company: "Renamed" }], version: "v2", total: applications.length })
+      .mockResolvedValueOnce({ applications: [], version: "v3", total: applications.length - 1 })
+      .mockResolvedValue({ applications: [first!], version: "v3" });
+    const { result } = renderHook(() => useJobApplyData(pane, true));
+    await waitFor(() => expect(result.current.applications).toHaveLength(applications.length));
+    await act(() => result.current.refresh());
+    expect(apiMock.jobApplications).toHaveBeenLastCalledWith(undefined, "v1", first!.updatedAt);
+    expect(result.current.applications.map((row) => row.company).sort()).toEqual([first!.company, "Renamed", ...rest.slice(1).map((row) => row.company)].sort());
+    await act(() => result.current.refresh());
+    expect(apiMock.jobApplications).toHaveBeenLastCalledWith(undefined, undefined, undefined);
+    expect(result.current.applications).toEqual([first]);
+    expect(apiMock.browserSession).toHaveBeenCalledWith(pane.id, false);
   });
 
   it("keeps imported tracker history out of the Queue counts until the operator asks for it", async () => {
@@ -642,7 +658,7 @@ describe("JobCopilotPane", () => {
   it("teaches the copilot a memory from the Memory tab", async () => {
     apiMock.rememberJobApplyMemory.mockResolvedValue({ memory: { id: "jobmem:m00002" } });
     renderPane();
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Memory" })).toBeTruthy());
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
     await waitFor(() => expect(screen.getByText("Nothing remembered yet")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: /Teach/ }));
@@ -713,6 +729,24 @@ describe("QueueTab history", () => {
     expect(applicationWhen({ status: "QUEUED", appliedAt: null, updatedAt: "2026-10-13T07:00:00.000Z" }, Date.parse("2026-10-13T08:00:00.000Z")).text).toBe("1 h ago");
   });
 
+  it("draws the list a page at a time with Show more, keeps the selected row and the counts of every row, and starts over on a new filter", () => {
+    const many: JobApplication[] = Array.from({ length: 250 }, (_, index) => ({ ...applications[0]!, id: `jobapp:page${index}`, company: `Company ${index}`, status: "QUEUED" as const,
+      url: `https://boards.greenhouse.io/acme/jobs/${9000 + index}`, notes: null, evidenceArtifactIds: [], externalConfirmation: null }));
+    render(<QueueTab applications={many} paneId={pane.id} selectedId="jobapp:page249" onSelect={() => undefined} onCreated={() => undefined} onRefresh={() => undefined} />);
+    const rows = () => within(screen.getByRole("list", { name: "Applications" })).getAllByRole("listitem");
+    expect(rows()).toHaveLength(QUEUE_PAGE_ROWS + 1);
+    expect(screen.getByText("Company 249")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "All 250" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Queued 250" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(rows()).toHaveLength(2 * QUEUE_PAGE_ROWS + 1);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(rows()).toHaveLength(250);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Queued 250" }));
+    expect(rows()).toHaveLength(QUEUE_PAGE_ROWS + 1);
+  });
+
   it("checks sent applications with Gmail and marks those without a confirmation email", async () => {
     const onRefresh = vi.fn();
     const unconfirmed = { ...applications[0]!, id: "jobapp:imp00003", company: "snowflake", status: "SUBMITTED" as const, evidenceArtifactIds: [], externalConfirmation: null,
@@ -753,7 +787,7 @@ describe("JobCopilotLaunchDialog", () => {
     expect(screen.getByRole("button", { name: "Open with OpenCode" })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /Claude Code CLI/ }));
     fireEvent.click(screen.getByRole("switch", { name: "Remember as my default" }));
-    expect(screen.getByText(/Change it in Settings → Job Copilot/)).toBeTruthy();
+    expect(screen.getByText(/Change it in Settings → Copilots/)).toBeTruthy();
     await waitFor(() => expect((screen.getByRole("button", { name: "Open with Claude Code" }) as HTMLButtonElement).disabled).toBe(false));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open with Claude Code" })); });
     expect(onCreate).toHaveBeenCalledWith({ terminalRuntimeId: "cli:claude", accountProfileId: "space-gateway" });

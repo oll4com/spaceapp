@@ -13,7 +13,7 @@ import { issueCliBrowserBridgeToken, cliBrowserBridgeTokenHeader } from "../src/
 import { getApiConfig } from "../src/config.js";
 import { createVaultAgent, VAULT_PANE_LATCHED_NEXT } from "../src/vault/agent.js";
 import { VaultBrokerRefusedError } from "../src/vault/broker-client.js";
-import { assertVaultBrowserActionAllowed, createVaultProtection, registerVaultFences, vaultFillPageGone, VAULT_BLIND_FENCE, type VaultOpenPage, type VaultProtectionStore } from "../src/vault/protection.js";
+import { assertVaultBrowserActionAllowed, checkNamedVaultTab, createVaultProtection, registerVaultFences, vaultFillPageGone, VAULT_BLIND_FENCE, type VaultOpenPage, type VaultProtectionStore } from "../src/vault/protection.js";
 import { fenceCompletedHandoff, vaultFencedTargets } from "../src/vault/fence-hooks.js";
 import { registerVault, registerVaultAgentBridge, type VaultModule } from "../src/vault/wiring.js";
 import { SENTINEL, enrollment, fakeRepository, itemRecord } from "./support/vault-fakes.js";
@@ -27,6 +27,7 @@ const OTHER = "pane:otherpane01";
 const LOGIN = "https://login.example";
 // The public example authenticator key (synthetic): what a setup QR carries.
 const OTP_KEY = "JBSWY3DPEHPK3PXP";
+const CAPTURED_KEY = "sk_test_SYNTHETIC0captured0key0value"; // gitleaks:allow (synthetic Stripe-shaped test key)
 const page = (patch: Partial<VaultHostTarget> = {}): VaultHostTarget =>
   ({ eligible: true, reason: null, targetId: "target-1", frameId: "frame-1", origin: LOGIN, document: "doc-1", ...patch });
 
@@ -48,7 +49,8 @@ async function fencedApp(user: { id: string; automationScope?: string } | null, 
   const app = Fastify();
   const { protection, rows } = memoryProtection(() => live.current, pages ? () => pages.current : undefined);
   app.addHook("onRequest", async (request) => { (request as { user?: unknown }).user = user ?? undefined; });
-  registerVaultFences(app, { protection, config });
+  const fencedRuns: string[][] = [];
+  registerVaultFences(app, { protection, config, solverFenced: async (_request, solver, cliPaneId, browserPaneId) => { fencedRuns.push([solver, cliPaneId, browserPaneId]); } });
   for (const path of ["/api/panes/:id/browser/session", "/api/panes/:id/browser/diagnostics", "/api/panes/:id/browser/captures"]) app.get(path, async () => ({ ok: true }));
   app.post("/api/cli/browser/actions", async () => ({ ok: true }));
   // Like LIST_PAGES and CLOSE_PAGE: the pane's tabs with their addresses and titles.
@@ -57,7 +59,7 @@ async function fencedApp(user: { id: string; automationScope?: string } | null, 
       { pageId: "target-1", kind: "page", url: "https://login.example/account?step=password", title: "Sign in", isActive: false, account: null }] }));
   app.get("/api/cli/browser/cdp/status", async () => ({ ok: true }));
   await protection.protect("user:alice", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" });
-  return { app, protection, rows, live };
+  return { app, protection, rows, live, fencedRuns };
 }
 const agentToken = (paneId: string) => issueCliBrowserBridgeToken(config, { roomId: "room:vaultroom1", paneId, cliSessionId: "cli_session:vault01" })!;
 
@@ -156,7 +158,7 @@ describe("Vault protected browser", () => {
   });
 
   it("gives the agent that asked for a handoff masked screenshots of the page the operator left, nothing else (2026-10-25)", async () => {
-    const { app, protection } = await fencedApp(null);
+    const { app, protection, fencedRuns } = await fencedApp(null);
     // A completed handoff fences the page with its requester (fence-hooks.ts); other agents keep no view of it.
     await protection.protect("user:alice", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" }, "cli:cli_session:asker01");
     const headers = (cliSessionId: string) => ({ [cliBrowserBridgeTokenHeader]: issueCliBrowserBridgeToken(config, { roomId: "room:vaultroom1", paneId: OTHER, cliSessionId })!,
@@ -170,6 +172,8 @@ describe("Vault protected browser", () => {
       payload: { targetPaneId: PROTECTED, command: { type: "TEXT_CAPTCHA", action: "inspect" } } });
     expect((await captcha("cli_session:asker01")).statusCode).toBe(200);
     expect((await captcha("cli_session:other002")).json().error.code).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
+    // 14/12 DestockPlus: only the refused run is recorded (FENCED), so Nous can raise the CAPTCHA card the fence leaves to the operator.
+    expect(fencedRuns).toEqual([["Text CAPTCHA", OTHER, PROTECTED]]);
     for (const type of ["screenshot", "extract_text", "record"]) expect((await action("cli_session:asker01", type)).json().error.code, type).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
     await app.close();
   });
@@ -268,6 +272,59 @@ describe("Vault protected browser", () => {
     await app.close();
   });
 
+  it("reads a subagent's own tab named by pageId in a shared browser after fills, and checks a fenced one once the tab turn shows it (operator 14/12)", async () => {
+    // Two subagents filled target-1 and target-2 of one Subagent Browser; target-3 holds no fill. Each tab keeps its own page.
+    const docs: Record<string, { origin: string; document: string }> = { "target-1": { origin: LOGIN, document: "doc-1" },
+      "target-2": { origin: LOGIN, document: "doc-2" }, "target-3": { origin: "https://app.example", document: "doc-3" } };
+    let active = "target-1";
+    const { protection, rows } = memoryProtection(() => page({ targetId: active, ...docs[active] }),
+      () => tabs(active, ...Object.keys(docs).filter((id) => id !== active)));
+    await protection.protect("user:alice", PROTECTED, { targetId: "target-2", origin: LOGIN, document: "doc-2" });
+    await protection.protect("user:alice", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" });
+    const app = Fastify();
+    registerVaultFences(app, { protection, config });
+    let runCheck = true;
+    let showDuringRead: string | null = null;
+    // Like the bridge routes: the tab turn activates the named tab, then the fence checks it before the read.
+    app.post("/api/cli/browser/actions", async (request, reply) => {
+      const pageId = (request.body as { pageId?: string }).pageId;
+      if (pageId) active = pageId;
+      try { if (runCheck) await checkNamedVaultTab(request); } catch (error) { return reply.code(409).send({ error: { message: (error as Error).message } }); }
+      const text = `page of ${active}`;
+      if (showDuringRead) active = showDuringRead;
+      return { text };
+    });
+    const headers = { [cliBrowserBridgeTokenHeader]: agentToken(OTHER), "content-type": "application/json" };
+    const read = (pageId?: string) => app.inject({ method: "POST", url: "/api/cli/browser/actions", headers,
+      payload: { ...(pageId ? { pageId } : {}), actions: [{ targetPaneId: PROTECTED, action: { type: "extract_text" } }] } });
+    // The unfenced tab reads while a fenced one is in front (16/12 live test: every shared-browser read was refused).
+    expect((await read("target-3")).json()).toEqual({ text: "page of target-3" });
+    // Without a pageId only the shown tab counts; a fenced tab named while it still holds its fill stays locked.
+    active = "target-1";
+    expect((await read()).statusCode).toBe(409);
+    expect((await read("target-2")).json().error.message).toMatch(/locked for agents after a Vault fill/);
+    // target-2 signed in (a new document): named by its subagent, it leaves the fence; target-1 stays fenced.
+    docs["target-2"] = { origin: LOGIN, document: "doc-2b" };
+    active = "target-1";
+    expect((await read("target-2")).json()).toEqual({ text: "page of target-2" });
+    expect(await protection.fencedTargets(PROTECTED)).toEqual(["target-1"]);
+    expect((await read("target-1")).statusCode).toBe(409);
+    // A route that skipped the check never sends the answer of a named tab.
+    runCheck = false;
+    expect((await read("target-3")).statusCode).toBe(409);
+    runCheck = true;
+    // The operator showing the fenced tab during the read withholds the answer.
+    showDuringRead = "target-1";
+    expect((await read("target-3")).json().error.message).toMatch(/became active during this read/);
+    showDuringRead = null;
+    // The last fenced tab moved on: its read lifts the whole fence and is answered (live test 14/12: withheld as "became active").
+    docs["target-1"] = { origin: LOGIN, document: "doc-1b" };
+    active = "target-3";
+    expect((await read("target-1")).json()).toEqual({ text: "page of target-1" });
+    expect(rows.has(PROTECTED)).toBe(false);
+    await app.close();
+  });
+
   it("covers every filled or handed-off tab of a pane and lets each go once it is gone", async () => {
     const live = { current: page() };
     const pages = { current: tabs("target-1") };
@@ -346,6 +403,12 @@ describe("Vault protected browser", () => {
     const window = dom.window;
     window.Element.prototype.getBoundingClientRect = () => ({ width: 120, height: 24 }) as DOMRect;
     Object.defineProperty(window.HTMLElement.prototype, "innerText", { get(this: HTMLElement) { return this.textContent; } });
+    // jsdom has constructed sheets but no adoptedStyleSheets: mirror them into a <style> so its computed style sees the mask.
+    let adopted: CSSStyleSheet[] = [];
+    const mirror = window.document.head.appendChild(window.document.createElement("style"));
+    Object.defineProperty(window.document, "adoptedStyleSheets", { get: () => adopted, set(sheets: CSSStyleSheet[]) {
+      adopted = sheets; mirror.textContent = sheets.map((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText).join("\n")).join("\n");
+    } });
     // What a shot draws: the page's text, with each field's text as dots where the page's style hides it (-webkit-text-security).
     const draw = () => [window.document.title, ...[...window.document.querySelectorAll<HTMLElement>("h1,[role=alert],input,textarea,[contenteditable]")].map((el) => {
       const text = "value" in el ? String((el as HTMLInputElement).value) : el.textContent ?? "";
@@ -447,8 +510,10 @@ describe("Vault fill path for agents and Nous", () => {
     card?: boolean; hostCards?: boolean;
     /** The host reads a setup QR (mode OTP_QR, nous_msg:cb10eefe6cc544e7af63ff64); otpQrStatus: what it answers. */
     hostOtpQr?: boolean; otpQrStatus?: "SAVED" | "BLOCKED";
+    /** The host reads a key off the page (mode KEY_CAPTURE, operator 18/12); keyCaptureStatus: what it answers. */
+    hostKeyCapture?: boolean; keyCaptureStatus?: "SAVED" | "BLOCKED";
     /** The browser's tabs (the flow hold, nous_msg:722364f3); absent: the browser lists none. */
-    tabs?: { activePageId: string; pages: Array<{ pageId: string; isActive: boolean }> } } = {}) {
+    tabs?: { activePageId: string; pages: Array<{ pageId: string; isActive: boolean; url?: string }> } } = {}) {
     const repository = fakeRepository();
     const { body } = await enrollment((await generateVaultTransportKey()).publicKey, "user:alice");
     const { sealedServerShare: _sealed, ...rest } = body;
@@ -473,6 +538,7 @@ describe("Vault fill path for agents and Nous", () => {
       if (options.autoGrantRefusal) throw new VaultBrokerRefusedError(options.autoGrantRefusal);
       return { certificate: { claims: "minted by the broker" } };
     });
+    const fenceAtRead: Array<{ viewer?: string } | undefined> = [];
     const sealed = { v: 1, alg: "X25519-HKDF-A256GCM", purpose: "TRANSPORT", keyVersion: 1, epk: "E".repeat(43), nonce: "N".repeat(16), ct: "C".repeat(40) };
     const vaultFill = vi.fn(async (_pane: unknown, request: { mode: string; certificate?: unknown }) => {
       // Like the real Browser Host: a SIGNUP request with any key its strict schema does not know is refused (the certificate is the broker's to check).
@@ -486,20 +552,29 @@ describe("Vault fill path for agents and Nous", () => {
         return options.otpQrStatus === "BLOCKED" ? { status: "BLOCKED" as const, reason: "QR_NOT_FOUND", sealedGenerated: null }
           : { status: "SAVED" as const, reason: null, sealedGenerated: await sealToVaultPublicKey(vaultBase64url.decode(qr.inboxPublicKey), new TextEncoder().encode(OTP_KEY), { ownerUserId: qr.ownerUserId, vaultId: qr.vaultId, keyVersion: 1 }) };
       }
+      // Like the real host's KEY_CAPTURE: the page's key sealed to the API's one-time reply key; `fenceAtRead`: the pane's fence then.
+      if (request.mode === "KEY_CAPTURE") {
+        const capture = request as unknown as { replyPublicKey: string; ownerUserId: string; vaultId: string };
+        fenceAtRead.push(rows.get(PROTECTED)?.fill as { viewer?: string } | undefined);
+        return options.keyCaptureStatus === "BLOCKED" ? { status: "BLOCKED" as const, reason: "KEY_NOT_FOUND", sealedGenerated: null }
+          : { status: "SAVED" as const, reason: null, sealedGenerated: await sealToVaultPublicKey(vaultBase64url.decode(capture.replyPublicKey), new TextEncoder().encode(CAPTURED_KEY), { ownerUserId: capture.ownerUserId, vaultId: capture.vaultId, keyVersion: 1 }) };
+      }
       const reported = { ...(options.hostTyped !== undefined ? { typed: options.hostTyped } : {}), ...(options.hostDocument ? { document: options.hostDocument } : {}) };
       if (request.mode === "SIGNUP" && options.signup) { const answer = options.signup(request as { certificate: unknown }); return { ...answer, sealedGenerated: answer.status === "FILLED" ? sealed : null, ...reported }; }
       const status = options.hostStatus ?? "FILLED";
       return { status, reason: status === "FILLED" ? null : "FIELD_NOT_FOUND", sealedGenerated: status === "FILLED" && (request.mode === "GENERATE" || request.mode === "SIGNUP") ? sealed : null, ...reported };
     });
     const vaultTarget = vi.fn(async () => page({ origin: options.origin ?? LOGIN, ...((options.hostAcceptsFresh ?? Boolean(options.documentDirty)) ? { freshDocument: true } : {}),
-      ...(options.hostTakesPolicy ? { generatePolicy: true } : {}), ...(options.hostCards ? { cards: true } : {}), ...(options.hostOtpQr ? { otpQr: true } : {}) }));
+      ...(options.hostTakesPolicy ? { generatePolicy: true } : {}), ...(options.hostCards ? { cards: true } : {}), ...(options.hostOtpQr ? { otpQr: true } : {}), ...(options.hostKeyCapture ? { keyCapture: true } : {}) }));
     const tabsState = options.tabs;
     const activatePage = vi.fn(async (_pane: Pane, pageId: string) => { tabsState!.activePageId = pageId; });
     const browserTabs = tabsState ? { listPages: async () => tabsState, activatePage } : {};
     const panes = [{ id: "pane:cliterminal1", roomId: "room:vaultroom1", mode: "TERMINAL", isClosed: false }, { id: PROTECTED, roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false },
       { id: OTHER, roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false }, { id: "pane:bobsbrowser", roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false }] as Pane[];
     const siteSignins = new InMemorySiteSigninsRepository();
-    const agent = createVaultAgent({ siteSignins, paneAccount: async () => "google:synthetic", repository, broker: { issueUse, signupAutoGrant } as never, protection, browser: { vaultTarget, vaultFill, ...browserTabs }, listPanes: async () => panes,
+    // The connector seal, reversible here so a test can read what was kept.
+    const crypto = { seal: (value: string, context: string) => `${context}|${value}`, open: (sealedValue: string, context: string) => sealedValue.slice(context.length + 1) };
+    const agent = createVaultAgent({ siteSignins, paneAccount: async () => "google:synthetic", repository, crypto: crypto as never, broker: { issueUse, signupAutoGrant } as never, protection, browser: { vaultTarget, vaultFill, ...browserTabs }, listPanes: async () => panes,
       paneOwner: async (paneId) => paneId === "pane:bobsbrowser" ? "user:bob" : "user:alice", documentDirty: options.documentDirty, documentDirtiedBy: options.documentDirtiedBy, paneLatchedBy: options.paneLatchedBy, openerDirtiedBy: options.openerDirtiedBy });
     const vault = { repository, protection, broker: { issueUse }, agent } as unknown as VaultModule;
     const app = Fastify();
@@ -509,7 +584,7 @@ describe("Vault fill path for agents and Nous", () => {
     const generate = (purpose: "NEW_ACCOUNT" | "CHANGE_PASSWORD") => post("generate-fill",
       purpose === "CHANGE_PASSWORD" ? { purpose, handle, roles: ["NEW_PASSWORD", "CONFIRM_PASSWORD"] } : { purpose, label: "Synthetic new", username: "synthetic@example.com" });
     const audits = async () => (await repository.listAudit("user:alice", { limit: 50 })).map((entry) => entry.event);
-    return { app, post, fill, generate, siteSignins, issueUse, signupAutoGrant, vaultFill, vaultTarget, activatePage, audits, repository, rows, sealed, handle, inbox, vault, vaultId: body.vaultId };
+    return { app, post, fill, generate, siteSignins, fenceAtRead, protection, issueUse, signupAutoGrant, vaultFill, vaultTarget, activatePage, audits, repository, rows, sealed, handle, inbox, vault, vaultId: body.vaultId };
   }
 
   it("refuses a password reset while the stored sign-in works, unless the operator's order is passed (nous_msg:fe72e061)", async () => {
@@ -551,6 +626,93 @@ describe("Vault fill path for agents and Nous", () => {
       expect((await same.generate("NEW_ACCOUNT")).json()).toMatchObject({ status: "BLOCKED", reason: "SIGNIN_WORKS" });
       expect(same.vaultFill).not.toHaveBeenCalled();
     } finally { await same.app.close(); }
+  });
+
+  it("keeps each SuccessFactors company's sign-in apart by the live page's company (ČSOB and Allianz, 23/12)", async () => {
+    const SF = "https://career5.successfactors.eu";
+    const at = (query: string, origin = SF) => bridgeApp({ grants: [[SF]], origin, hostTakesPolicy: true,
+      tabs: { activePageId: "target-1", pages: [{ pageId: "target-1", isActive: true, url: `${SF}/career${query}` }] } });
+    /** The domain record holds another company's working login, whose label names that company. */
+    const allianz = async (app: Awaited<ReturnType<typeof at>>, label = "Allianz careers (SuccessFactors AZGROUPPROD)") => {
+      await app.repository.addPending("user:alice", { id: newVaultHandle("vault_pending"), kind: "NEW_ACCOUNT", handle: "vault_item:allianz", label, origin: SF,
+        sealedUsername: null, sealedPassword: null, paneId: null, createdAt: new Date().toISOString(), loginPage: null } as never);
+      await app.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "SUCCESS", method: "VAULT_LOGIN", vaultHandle: "vault_item:allianz" }, "cli:test");
+    };
+    const works = { status: "BLOCKED", reason: "SIGNIN_WORKS" };
+    const other = await at("?company=C0016941732P&lang=en");
+    try {
+      await allianz(other);
+      const created = (await other.generate("NEW_ACCOUNT")).json();
+      expect(created).toMatchObject({ status: "FILLED" });
+      expect(created.next).toContain('accountLabel "C0016941732P"');
+      expect((await other.siteSignins.get("user:alice", SF, "C0016941732P"))!.history.map((event) => event.outcome)).toEqual(["CHANGED"]);
+      expect(await other.siteSignins.get("user:alice", SF)).toMatchObject({ vaultHandle: "vault_item:allianz", successCount: 1 });
+      // Once its own sign-in works, that company is refused too.
+      await other.siteSignins.record("user:alice", { site: SF, accountLabel: "C0016941732P", outcome: "SUCCESS" }, "cli:test");
+      expect((await other.generate("NEW_ACCOUNT")).json()).toMatchObject(works);
+    } finally { await other.app.close(); }
+    // The same company (any case), no company, and a tab that is on another origin than the fill: the domain record refuses.
+    for (const [query, origin] of [["?company=azgroupprod", SF], ["", SF], ["?company=C0016941732P", "https://career2.successfactors.eu"]] as const) {
+      const same = await at(query, origin);
+      try {
+        await allianz(same);
+        if (origin !== SF) await same.siteSignins.record("user:alice", { site: SF, accountLabel: new URL(origin).host, outcome: "SUCCESS", method: "VAULT_LOGIN" }, "cli:test");
+        expect((await same.generate("NEW_ACCOUNT")).json(), query).toMatchObject(works);
+        expect(same.vaultFill).not.toHaveBeenCalled();
+      } finally { await same.app.close(); }
+    }
+    // An older record whose login's label lacks the id: its notes name the company, or it counts as another company's (Nous's decision 23/12).
+    for (const [notes, answer] of [["Allianz candidate account, company=AZGROUPPROD", works], [undefined, { status: "FILLED" }]] as const) {
+      const legacy = await at("?company=AZGROUPPROD");
+      try {
+        await allianz(legacy, "Allianz careers");
+        if (notes) await legacy.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "CHANGED", notes }, "cli:test");
+        expect((await legacy.generate("NEW_ACCOUNT")).json(), notes).toMatchObject(answer);
+      } finally { await legacy.app.close(); }
+    }
+    // An unusual tab address falls back to the domain record instead of failing the call.
+    const odd = await bridgeApp({ grants: [[SF]], origin: SF, hostTakesPolicy: true, tabs: { activePageId: "target-1", pages: [{ pageId: "target-1", isActive: true, url: "not a url" }] } });
+    try {
+      await allianz(odd);
+      expect((await odd.generate("NEW_ACCOUNT")).json()).toMatchObject(works);
+    } finally { await odd.app.close(); }
+    // An unknown main login that does not work is no reason to keep the company out of its own record.
+    const failed = await at("?company=C0016941732P");
+    try {
+      await failed.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "FAILURE", method: "VAULT_LOGIN" }, "cli:test");
+      expect((await failed.generate("NEW_ACCOUNT")).json()).toMatchObject({ status: "FILLED" });
+      expect((await failed.siteSignins.list("user:alice")).map((row) => row.accountLabel)).toContain("C0016941732P");
+    } finally { await failed.app.close(); }
+    // 24/12: a main record whose login left the Vault counts as another company's, unless its notes name this one.
+    for (const [query, answer] of [["?company=C0016941732P", { status: "FILLED" }], ["?company=AZGROUPPROD", works]] as const) {
+      const gone = await at(query);
+      try {
+        await gone.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "SUCCESS", method: "VAULT_LOGIN", vaultHandle: "vault_item:gone", notes: "Allianz AZGROUPPROD" }, "cli:test");
+        expect((await gone.generate("NEW_ACCOUNT")).json(), query).toMatchObject(answer);
+      } finally { await gone.app.close(); }
+    }
+    // A working main record without a Vault login (SSO) keeps guarding.
+    const unknown = await at("?company=C0016941732P");
+    try {
+      await unknown.siteSignins.record("user:alice", { site: SF, accountLabel: "main", outcome: "SUCCESS", method: "VAULT_LOGIN" }, "cli:test");
+      expect((await unknown.generate("NEW_ACCOUNT")).json()).toMatchObject(works);
+    } finally { await unknown.app.close(); }
+  });
+
+  it("still refuses a password change on a company's page while the domain's or the company's sign-in works", async () => {
+    const SF = "https://career5.successfactors.eu";
+    for (const accountLabel of ["main", "C0016941732P"]) {
+      const app = await bridgeApp({ origin: SF, hostStatus: "SUBMITTED", hostTakesPolicy: true, tabs: { activePageId: "target-1", pages: [{ pageId: "target-1", isActive: true, url: `${SF}/career?company=C0016941732P` }] } });
+      try {
+        const claims = (await app.repository.getActiveDelegation("user:alice"))!.certificate.claims;
+        claims.items[0]!.origins.push(SF);
+        await app.siteSignins.record("user:alice", { site: SF, accountLabel, outcome: "SUCCESS", method: "VAULT_LOGIN", vaultHandle: app.handle }, "cli:test");
+        expect((await app.generate("CHANGE_PASSWORD")).json(), accountLabel).toMatchObject({ status: "BLOCKED", reason: "SIGNIN_WORKS" });
+        // A submitted fill there is an attempt on the record that guards the page.
+        expect((await app.fill({ submit: true })).json(), accountLabel).toMatchObject({ status: "SUBMITTED" });
+        expect((await app.siteSignins.get("user:alice", SF, accountLabel))!.pendingAttempt, accountLabel).toMatchObject({ vaultHandle: app.handle });
+      } finally { await app.app.close(); }
+    }
   });
 
   it("records a submitted Vault login as pending, without claiming sign-in success", async () => {
@@ -966,6 +1128,48 @@ describe("Vault fill path for agents and Nous", () => {
       try {
         expect((await other.post("otp-save", { handle: other.handle, targetPaneId: PROTECTED })).json()).toMatchObject(expected);
         expect(await other.repository.listPending("user:alice")).toEqual([]);
+      } finally { await other.app.close(); }
+    }
+  });
+
+  it("keeps a key a page shows once, read by the host behind a blind fence, also on a page fenced already: never in an answer, the audit or a view (operator 18/12, Stripe)", async () => {
+    const { app, post, repository, vaultFill, rows, fenceAtRead, protection } = await bridgeApp({ hostKeyCapture: true });
+    try {
+      // The page is fenced already (a Vault fill signed in): the agent sees it masked only, and the capture still reads it.
+      await protection.protect("user:alice", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" }, "cli:cli_session:vault01");
+      const saved = await post("key-capture", { label: "Stripe secret key", near: "Secret key", targetPaneId: PROTECTED });
+      expect(saved.json()).toEqual({ status: "SAVED", auditId: expect.stringMatching(/^vault_audit:/), reason: null, id: expect.stringMatching(/^vault_key:/) });
+      expect(saved.body).not.toContain(CAPTURED_KEY);
+      expect(vaultFill).toHaveBeenCalledWith(expect.objectContaining({ id: PROTECTED }), expect.objectContaining({ mode: "KEY_CAPTURE", origin: LOGIN, near: "Secret key", replyPublicKey: expect.any(String) }), expect.any(String));
+      // The fence: blind (no masked view for any pane) before the host read the page, and after.
+      expect(fenceAtRead).toEqual([expect.objectContaining({ viewer: VAULT_BLIND_FENCE })]);
+      expect(rows.get(PROTECTED)!.fill).toMatchObject({ viewer: VAULT_BLIND_FENCE });
+      // Kept for every agent, saved by the calling pane; only the connector seal holds the value.
+      const [key] = await repository.listHandoffKeys("user:alice");
+      expect(key).toMatchObject({ id: saved.json().id, label: "Stripe secret key", kept: true, expiresAt: null, savedBy: "pane:cliterminal1", hasValue: true });
+      const taken = await repository.takeHandoffKey("user:alice", key!.id, "pane:cliterminal1");
+      expect(taken!.valueSealed.endsWith(`|${CAPTURED_KEY}`)).toBe(true);
+      const [audit] = await repository.listAudit("user:alice", { limit: 1 });
+      expect(audit!.event).toMatchObject({ actor: "AGENT", action: "KEY_HANDOFF", result: "SAVED", origin: LOGIN });
+      expect(JSON.stringify(audit)).not.toContain(CAPTURED_KEY);
+      // Neither or both of selector and near: refused before the host reads anything.
+      vaultFill.mockClear();
+      for (const body of [{ label: "x" }, { label: "x", near: "a", selector: "#k" }]) expect((await post("key-capture", { ...body, targetPaneId: PROTECTED })).statusCode).toBeGreaterThanOrEqual(400);
+      expect(vaultFill).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+    // Another owner's fence is never taken over; an older host, a key not found and agent access off keep nothing.
+    const elsewhere = await bridgeApp({ hostKeyCapture: true });
+    try {
+      await elsewhere.protection.protect("user:bob", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" }, "cli:cli_session:bob01");
+      expect((await elsewhere.post("key-capture", { label: "x", near: "Secret key", targetPaneId: PROTECTED })).json()).toMatchObject({ status: "BLOCKED", reason: "PANE_PROTECTED_ELSEWHERE" });
+      expect(elsewhere.vaultFill).not.toHaveBeenCalled();
+    } finally { await elsewhere.app.close(); }
+    for (const [options, expected] of [[{}, { status: "BLOCKED", reason: "KEY_CAPTURE_NEEDS_HOST_RESTART" }], [{ hostKeyCapture: true, keyCaptureStatus: "BLOCKED" }, { status: "BLOCKED", reason: "KEY_NOT_FOUND" }],
+      [{ hostKeyCapture: true, access: false }, { status: "BLOCKED" }]] as const) {
+      const other = await bridgeApp(options);
+      try {
+        expect((await other.post("key-capture", { label: "x", selector: "#key", targetPaneId: PROTECTED })).json()).toMatchObject(expected);
+        expect(await other.repository.listHandoffKeys("user:alice")).toEqual([]);
       } finally { await other.app.close(); }
     }
   });

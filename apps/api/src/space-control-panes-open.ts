@@ -1,5 +1,6 @@
+import { holdCodeOf, panesTowardCap, withHoldCode } from "@space/contracts";
 import { appendFile, mkdir } from "node:fs/promises";
-import { PANE_CATALOG_VERSION, SPACE_INSTALL_ROOT, paneCountsSchema, PANE_TYPES, isAgentRuntimeReady, type AntigravityUsageAccountList, type Pane } from "@space/contracts";
+import { PANE_CATALOG_VERSION, paneCountsSchema, PANE_TYPES, isAgentRuntimeReady, type AntigravityUsageAccountList, type Pane } from "@space/contracts";
 import { SpaceConflictError, makeSpaceId, type SpaceStore } from "@space/runtime";
 import type { createCliSessionAccounts } from "./cli-session-account-profile.js";
 import type { CliRuntimeVisibilityPolicy } from "./cli-runtime-visibility.js";
@@ -23,13 +24,14 @@ export function paneCountsByName(counts: unknown) {
     const exact = PANE_TYPES.find(type => type.typeId === key)?.typeId ?? names.find(([name]) => name === want)?.[1];
     const started = want.length >= 3 ? [...new Set(names.filter(([name]) => name.startsWith(want)).map(([, typeId]) => typeId))] : [];
     const typeId = exact ?? (started.length === 1 ? started[0] : undefined);
-    if (!typeId) throw new SpaceConflictError(`Unknown pane type '${key}'. Use one of: ${PANE_TYPES.map(type => type.typeId).join(", ")}`);
+    if (!typeId) throw withHoldCode(new SpaceConflictError(`Unknown pane type '${key}'. Use one of: ${PANE_TYPES.map(type => type.typeId).join(", ")}`), "SCHEMA");
     resolved[typeId] = typeof resolved[typeId] === "number" && typeof count === "number" ? (resolved[typeId] as number) + count : count;
   }
   return resolved;
 }
 
 type SpaceControlPanesOpenDeps = {
+  installRoot: string;
   store: SpaceStore;
   cliTerminalManager: CliTerminalManager;
   cliRuntimeRegistryCache: Pick<ReturnType<typeof createAgentRuntimeRegistryCache>, "read" | "readFresh">;
@@ -47,12 +49,12 @@ type SpaceControlPanesOpenDeps = {
  * an incident report (also kept in the live voice logs) instead of an error.
  */
 export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
-  const { store, cliTerminalManager, cliRuntimeRegistryCache, cliRuntimeVisibility, gatewayCliAccounts, antigravityUsageProvider, roomPaneCommands,
+  const { installRoot, store, cliTerminalManager, cliRuntimeRegistryCache, cliRuntimeVisibility, gatewayCliAccounts, antigravityUsageProvider, roomPaneCommands,
     youtubePlaybackStore, controlSend } = deps;
   async function openControlPanes(actor: ControlActor, roomId: string, action: ResourceAction, requestId?: string) {
     const recordDebugIncident = async (incident: Record<string, unknown>) => {
       try {
-        const dir = `${SPACE_INSTALL_ROOT}/var/live-voice-logs`;
+        const dir = `${installRoot}/var/live-voice-logs`;
         await mkdir(dir, { recursive: true });
         await appendFile(`${dir}/debug-incidents.jsonl`, JSON.stringify(incident) + "\n", "utf8");
       } catch (err) {
@@ -63,8 +65,8 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
     const isDebug = Boolean(action.input?.debug);
     // Daily Nous errors 14/11 ("FAILED panes.open: [" ×5 in 7 d, zod's raw issue list): a bad count names the shape counts take.
     const counted = paneCountsSchema.safeParse(paneCountsByName(action.input.counts));
-    if (!counted.success) throw new SpaceConflictError(`panes.open counts must be {"<pane type>": n}, each n a whole number from 1 to 16 and 1 to 16 panes in total `
-      + `(${counted.error.issues.map(issue => `${issue.path.join(".") || "counts"}: ${issue.message}`).join("; ")}). Pane types: ${PANE_TYPES.map(type => type.typeId).join(", ")}`);
+    if (!counted.success) throw withHoldCode(new SpaceConflictError(`panes.open counts must be {"<pane type>": n}, each n a whole number from 1 to 16 and 1 to 16 panes in total `
+      + `(${counted.error.issues.map(issue => `${issue.path.join(".") || "counts"}: ${issue.message}`).join("; ")}). Pane types: ${PANE_TYPES.map(type => type.typeId).join(", ")}`), "SCHEMA");
     const originalCounts = counted.data;
     const supportedTypeIds = new Set<string>(PANE_TYPES.map(t => t.typeId));
     for(const [id,count] of Object.entries(originalCounts)) {
@@ -100,7 +102,7 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
     let registry = cachedRegistry;
     const activePanes = allPanes.filter(p => !p.isClosed);
     const totalRequested = Object.values(originalCounts).reduce((s, c) => s + (typeof c === "number" ? c : 0), 0);
-    const slots = Math.max(0, room.paneCap - activePanes.length);
+    const slots = Math.max(0, room.paneCap - panesTowardCap(activePanes));
     if (slots <= 0) {
       const overMsg = `Room capacity exceeded: room currently has ${activePanes.length} open panes, maximum capacity is ${room.paneCap} panes. No free slots for ${totalRequested} requested panes.`;
       const incidentId = `dbg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -120,7 +122,7 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
       if (isDebug) {
         return { status: "FAILED", isError: true, error: overMsg, debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
       }
-      throw new SpaceConflictError(overMsg);
+      throw withHoldCode(new SpaceConflictError(overMsg), "ROOM_FULL", { paneCap: room.paneCap });
     }
     // Fill-up-to-cap: clip counts in catalog order when request exceeds free slots.
     let counts: Record<string, number> = { ...(originalCounts as Record<string, number>) };
@@ -225,9 +227,9 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
               agentHandoffPrompt: `Space agent incident report ${incidentId}: All Google accounts exhausted for Gemini CLI in room ${roomId}.${resetMsg}`
             };
             void recordDebugIncident(diagnosis);
-            return { status: "FAILED", isError: true, error: errMsg, debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
+            return { status: "FAILED", isError: true, error: errMsg, holdCode: "GEMINI_NO_QUOTA", debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
           }
-          throw new SpaceConflictError(errMsg);
+          throw withHoldCode(new SpaceConflictError(errMsg), "GEMINI_NO_QUOTA");
         }
         availableAccounts.sort((a, b) => (b.gemini?.fiveHourRemainingPercent ?? 0) - (a.gemini?.fiveHourRemainingPercent ?? 0));
         const best = availableAccounts[0]!;
@@ -259,7 +261,7 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
       };
       void recordDebugIncident(diagnosis);
       if (isDebug) {
-        return { status: "FAILED", isError: true, error: errDetail, debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
+        return { status: "FAILED", isError: true, error: errDetail, holdCode: holdCodeOf(err), debugIncidentId: incidentId, debugDiagnosis: diagnosis, agentHandoffPrompt: diagnosis.agentHandoffPrompt };
       }
       throw err;
     }

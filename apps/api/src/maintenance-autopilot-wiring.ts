@@ -1,5 +1,6 @@
 import type {} from "./request-context.js";
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import type { FastifyInstance } from "fastify";
 import { type HostMemoryDetails, hostMemoryDetailsSchema } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
@@ -84,7 +85,7 @@ export function registerMaintenanceAutopilot(app: FastifyInstance, options: {
           }
         },
         minimumReclaimBytes: minimumKernelCacheReclaimBytes,
-        audit: (result, actorId) => recordAutopilotAudit(actorId, "admin.memory.reclaimed", "vm_lab_i", {
+        audit: (result, actorId) => recordAutopilotAudit(actorId, "admin.memory.reclaimed", hostname(), {
           status: result.status,
           killedCliCount: result.stoppedCliCount,
           kernelCacheStatus: result.status,

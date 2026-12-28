@@ -941,6 +941,8 @@ describe("CLI runtime settings API", () => {
     const environment = await app.inject({ method: "GET", url: "/api/codex/environment", headers });
     expect(environment.statusCode).toBe(200);
     expect(environment.json().isCodexEnabled).toBe(false);
+    // SPACE_AGENT_PANE_ENABLED is unset here, as on a public install: Create hides the chat pane.
+    expect(environment.json().isChatPaneReady).toBe(false);
 
     const goals = await app.inject({ method: "GET", url: "/api/tasks?source=codex_goal&page=1&pageSize=1", headers });
     expect(goals.statusCode).toBe(200);
@@ -994,7 +996,6 @@ describe("CLI runtime settings API", () => {
       app.inject({ method: "GET", url: "/api/admin/provider-switch-targets", headers }),
       app.inject({ method: "GET", url: "/api/admin/codex-lb-speed-defaults", headers }),
       app.inject({ method: "PATCH", url: "/api/provider-settings", headers, payload: {} }),
-      app.inject({ method: "POST", url: "/api/integrations/telegram/pairings", headers, payload: {} }),
       app.inject({ method: "POST", url: "/api/admin/codex-app-server/handshake", headers, payload: {} }),
       app.inject({
         method: "POST",
@@ -1052,18 +1053,6 @@ describe("CLI runtime settings API", () => {
         url: "/api/panes/pane:missing/agent/interrupt",
         headers,
         payload: {}
-      }),
-      app.inject({
-        method: "POST",
-        url: "/api/rooms/room:missing/room-agent/stop",
-        headers,
-        payload: { reason: "Emergency cleanup." }
-      }),
-      app.inject({
-        method: "POST",
-        url: "/api/rooms/room:missing/room-agent/control",
-        headers,
-        payload: { action: "STOP", reason: "Emergency cleanup." }
       })
     ]);
     for (const response of emergency) {

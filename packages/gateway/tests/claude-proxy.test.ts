@@ -39,6 +39,7 @@ async function setup(upstream: (token: string, body: Record<string, unknown>, ur
   compression?: { run: (text: string) => Promise<ReturnType<typeof compressBlock>>; record: (rows: never[]) => Promise<void> },
   refresher: CredentialRefresher = { needsRefresh: () => false, refresh: vi.fn() }, overflow?: ClaudeProxyOptions["overflow"]) {
   const repository = new InMemoryGatewayRepository();
+  const clock = { at: nowMs };
   for (const [accountId, name, used] of [[accountA, "claude-a", 10], [accountB, "claude-b", 50]] as const) {
     const credentials: StoredCredentials = { accessToken: `token-${name}`, refreshToken: "rt", idToken: null, upstreamAccountId: name, accessExpiresAtMs: null };
     await repository.upsertAccount({ accountId, provider: "CLAUDE", label: name, email: `${name}@example.test`, externalAccountId: name, planType: "max5x",
@@ -66,9 +67,9 @@ async function setup(upstream: (token: string, body: Record<string, unknown>, ur
   const server = createGatewayServer({ repository, version: "test", credentialKeyPresent: () => true, now: () => new Date(nowMs),
     requestLog: (record) => apiLog.push(record),
     routes: (app, helpers) => {
-      const claude = registerClaudeProxyRoutes(app, helpers, { pool, logs, settings: () => repository.getSettings(), fetchImpl, now: () => nowMs,
+      const claude = registerClaudeProxyRoutes(app, helpers, { pool, logs, settings: () => repository.getSettings(), fetchImpl, now: () => clock.at,
         upstreamBaseUrl: "https://claude.test", settleKeyUsage: (keyId, usage) => repository.settleApiKeyUsage(keyId, usage), compression: compression as never,
-        priorityPanes, overflow });
+        priorityPanes, overflow, internalToken: "recovery-test", recovery: { repository, pollMs: 300_000 } });
       registerCodexModelRoutes(app, helpers, { pool, fetchImpl, anthropicModels: claude.models });
     } });
   const post = (payload: Record<string, unknown>, headers: Record<string, string> = {}, url = "/v1/messages?beta=true") => server.app.inject({
@@ -76,7 +77,7 @@ async function setup(upstream: (token: string, body: Record<string, unknown>, ur
     headers: { "x-api-key": plainKey, "anthropic-version": "2023-06-01", "anthropic-beta": "claude-code-20250219", "user-agent": "claude-cli/2.1.206 (external, cli)", ...headers }
   });
   const get = (url: string, headers: Record<string, string> = {}) => server.app.inject({ method: "GET", url, headers: { "x-api-key": plainKey, ...headers } });
-  return { repository, pool, logs, calls, post, get, apiLog, server, priorityPanes };
+  return { repository, pool, logs, calls, post, get, apiLog, server, priorityPanes, clock };
 }
 
 it("correlates Claude CLI's validated id across Gateway API logs, rows, upstream and response (OBS-006)", async () => {
@@ -132,7 +133,7 @@ describe("Claude stream inspection", () => {
   it("prices the Claude 5.x cards: cache reads per model, 1-hour writes, Haiku's long prompts and fast mode", () => {
     const million = { inputTokens: 1_000_000, cacheReadInputTokens: 1_000_000, cacheCreationInputTokens: 1_000_000, outputTokens: 1_000_000 };
     expect(claudeCostUsd(million, "claude-opus-5-5")).toBeCloseTo(4 + 0.2 + 5 + 20, 6);
-    expect(claudeCostUsd(million, "claude-sonnet-5-5")).toBeCloseTo(2 + 0.2 + 2.5 + 10, 6);
+    expect(claudeCostUsd(million, "claude-sonnet-5-5")).toBeCloseTo(2 + 0.1 + 2.5 + 10, 6);
     expect(claudeCostUsd(million, "claude-fable-5-1")).toBeCloseTo(10 + 0.25 + 12.5 + 50, 6);
     expect(claudeCostUsd({ ...million, cacheCreation1hInputTokens: 400_000 }, "claude-opus-5-5")).toBeCloseTo(4 + 0.2 + 0.6 * 5 + 0.4 * 8 + 20, 6);
     expect(claudeCostUsd({ ...million, speed: "fast" }, "claude-opus-5-5")).toBeCloseTo(2 * (4 + 0.2 + 5 + 20), 6);
@@ -184,6 +185,38 @@ describe("Claude proxy", () => {
     const first = (await repository.listAccounts()).find((account) => account.id === accountA)!;
     expect(first.status).toBe("RATE_LIMITED");
     expect(first.blockedUntil).toBe(new Date(nowMs + 3_600_000).toISOString());
+  });
+
+  it("names the key's own cap in the Anthropic error shape too (Space Pool reads limit_scope, never the message)", async () => {
+    const { repository, post, calls } = await setup(() => { throw new Error("Unexpected model call"); });
+    await repository.updateApiKey(`gw_key:${"c".repeat(32)}`, { limits: [{ limitType: "REQUESTS", limitWindow: "DAILY", maxValue: 1, modelFilter: null }] });
+    await repository.settleApiKeyUsage(`gw_key:${"c".repeat(32)}`, { inputTokens: 1, outputTokens: 1, costMicros: 0, model: null, at: new Date(nowMs).toISOString() });
+    const refused = await post({ model: "claude-sonnet-4-5", messages: [] });
+    expect(refused.statusCode).toBe(429);
+    expect(refused.json()).toMatchObject({ type: "error", error: { code: "rate_limit_exceeded", limit_scope: "gateway_key" } });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("checks this pane's routed Claude subscription and fresh quota without a model request", async () => {
+    const f = await setup(() => { throw new Error("Unexpected model call"); });
+    const pane = "pane:recoverTest", resetAt = new Date(nowMs + 3_600_000).toISOString();
+    const check = (project = pane, token = "recovery-test") => f.server.app.inject({ method: "POST", url: "/__space-gateway/admin/claude/quota-recovery",
+      payload: { paneId: project, startedAt: new Date(nowMs - 1000).toISOString(), stoppedAt: new Date(nowMs).toISOString() }, headers: { "x-space-internal-token": token } });
+    try {
+      for (const id of [accountA, accountB]) {
+        await f.repository.saveUsageWindows(id, [{ window: "PRIMARY", usedPercent: 100, resetAt, windowMinutes: 300 }]);
+        await f.repository.recordAccountState(id, { status: "RATE_LIMITED", statusReason: null, blockedUntil: resetAt });
+      }
+      expect((await f.post({ model: "claude-sonnet-4-5", messages: [] }, { "x-space-project": pane })).statusCode).toBe(429); await f.logs.flush();
+      f.clock.at += 5_000;
+      expect((await check(pane, "wrong")).statusCode).toBe(403); expect((await check()).json()).toEqual({ ready: false });
+      await f.repository.saveUsageWindows(accountA, [{ window: "PRIMARY", usedPercent: 10, resetAt, windowMinutes: 300 }]);
+      await f.repository.recordAccountState(accountA, { status: "ACTIVE", statusReason: null, blockedUntil: null }); f.pool.invalidate();
+      expect((await check()).json()).toEqual({ ready: false });
+      for (const window of ["PRIMARY", "SECONDARY"] as const) f.repository.history.push({ accountId: accountA, window, recordedAt: new Date(f.clock.at).toISOString(), usedPercent: 10, quotaKey: "", resetAt });
+      expect((await check()).json()).toEqual({ ready: true }); expect((await check("pane:another")).json()).toEqual({ ready: false });
+      expect(f.calls).toHaveLength(0);
+    } finally { await f.server.app.close(); }
   });
 
   it("says when the first account is back once every pooled account is at its limit", async () => {
@@ -296,6 +329,8 @@ describe("Claude proxy", () => {
     expect(held.statusCode).toBe(429);
     expect((held.json() as { error: { message: string } }).error.message).toMatch(/kept for Nous's answers to the operator/);
     expect(full.calls).toHaveLength(0);
+    await full.logs.flush();
+    expect((await full.repository.listRequestLogs({ limit: 1 }))[0]).toMatchObject({ errorCode: "POOL_RESERVED" });
     expect((await full.ask({ "x-space-project": "nous-operator" })).statusCode).toBe(200);
     expect(full.calls.at(-1)!.token).toBe("token-claude-a");
     await full.repository.updateSettings({ claudeReservePercent: 10 });
@@ -355,6 +390,25 @@ describe("Claude proxy", () => {
     expect(harness.calls.every((call) => call.token.startsWith("token-claude-"))).toBe(true);
     harness.priorityPanes.set([], { all: true, paneIds: [], until: nowMs - 1 });
     expect((await ask({ "x-space-project": "pane:andy0001" })).statusCode).toBe(429);
+  });
+
+  it("sends optional work to the account with a full week reset credit, never a Fable one, during a pace cap emergency too, and Nous's and operator-request work elsewhere", async () => {
+    const harness = await setup(() => streamResponse(messageStream("msg")));
+    await harness.repository.updateSettings({ subscriptionRouting: "FILL_FIRST" });
+    await harness.repository.saveResetCredits(accountA, 1, [{ kind: "full", left: 1, endsAt: null }]);
+    await harness.repository.saveResetCredits(accountB, 1, [{ kind: "fable", left: 1, endsAt: null }]);
+    const original = harness.pool.toBalancerState.bind(harness.pool);
+    vi.spyOn(harness.pool, "toBalancerState").mockImplementation((account) => ({ ...original(account), usedPercent: 10, primaryResetAt: nowMs / 1000 + 3_600,
+      secondaryUsedPercent: account.id === accountA ? 90 : 20, secondaryResetAt: nowMs / 1000 + 5 * 86_400 }));
+    harness.priorityPanes.set(["pane:emma0001"], { all: true, paneIds: [], until: nowMs + 60_000 });
+    const served = async (project: string) => {
+      expect((await harness.post({ model: "claude-sonnet-4-5", stream: true, max_tokens: 10, messages: [{ role: "user", content: "hi" }] }, { "x-space-project": project })).statusCode).toBe(200);
+      return harness.calls.at(-1)!.token;
+    };
+    const credited = await served("pane:finn0001");
+    expect(credited).toBe("token-claude-a");
+    for (const project of ["nous", "nous-operator", "pane:emma0001"]) expect(await served(project), project).not.toBe(credited);
+    expect(await served("pane:finn0001")).toBe(credited);
   });
 
   it("reselects an earlier-reset subscription after recovery instead of keeping a later account sticky", async () => {
@@ -491,28 +545,29 @@ describe("Claude proxy", () => {
   it("retries an edited history once on the same account with the stale thinking blocks dropped", async () => {
     const bound = "messages.1.content.21: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, "
       + "or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".";
+    const messages = [{ role: "user", content: "hi" }, { role: "assistant", content: [{ type: "thinking", thinking: "t", signature: "s" }] }, { role: "user", content: "go on" }];
     const refuse = (message: string) => new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message } }),
       { status: 400, headers: { "content-type": "application/json" } });
     const { post, calls } = await setup((_token, body) => (body.thinking as { block_binding?: unknown } | undefined)?.block_binding ? streamResponse(messageStream("msg_ok")) : refuse(bound));
-    const response = await post({ model: "claude-opus-5-5", stream: true, max_tokens: 10, thinking: { type: "adaptive" }, messages: [{ role: "user", content: "hi" }] });
+    const response = await post({ model: "claude-opus-5-5", stream: true, max_tokens: 10, thinking: { type: "adaptive" }, messages });
     expect(response.body).toContain("msg_ok");
     expect(calls.map((call) => call.token)).toEqual(["token-claude-a", "token-claude-a"]);
     expect(calls[1]!.body.thinking).toEqual({ type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } });
     expect(calls[1]!.headers["anthropic-beta"]).toBe("claude-code-20250219,oauth-2025-04-20,thinking-binding-controls-2026-08-01");
 
-    // Retried once only; thinking off, a client's own binding and a forged signature go back as they are.
+    // Retried once only; thinking off, a client's own binding and a history without thinking blocks go back as they are.
     const always = await setup(() => refuse(bound));
-    expect((await always.post({ model: "claude-opus-5-5", max_tokens: 10, messages: [] })).statusCode).toBe(400);
+    expect((await always.post({ model: "claude-opus-5-5", max_tokens: 10, messages })).statusCode).toBe(400);
     expect(always.calls).toHaveLength(2);
     expect(always.calls[1]!.body.thinking).toEqual({ type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } });
     for (const [model, thinking] of [["claude-haiku-5-5", { type: "disabled" }], ["claude-opus-5-5", { type: "adaptive", block_binding: { prefix_mismatch_behavior: "error" } }]] as const) {
       const kept = await setup(() => refuse(bound));
-      expect((await kept.post({ model, max_tokens: 10, thinking, messages: [] })).statusCode).toBe(400);
+      expect((await kept.post({ model, max_tokens: 10, thinking, messages })).statusCode).toBe(400);
       expect(kept.calls).toHaveLength(1);
     }
-    const forged = await setup(() => refuse("messages.1.content.0: Invalid `signature` in `thinking` block."));
-    expect((await forged.post({ model: "claude-opus-5-5", max_tokens: 10, messages: [] })).statusCode).toBe(400);
-    expect(forged.calls).toHaveLength(1);
+    const plain = await setup(() => refuse("max_tokens: too large"));
+    expect((await plain.post({ model: "claude-opus-5-5", max_tokens: 10, messages: messages.slice(0, 1) })).statusCode).toBe(400);
+    expect(plain.calls).toHaveLength(1);
   });
 
   it("keeps a session on the same account for the prompt cache", async () => {

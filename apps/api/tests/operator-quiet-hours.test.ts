@@ -31,7 +31,7 @@ describe("operator quiet hours", () => {
 
   it("puts the operator's time and night first in Nous's world, and tells agents until when a hand request is held", () => {
     const night = ownerQuietState(bangkok, at("2026-10-19T17:44:00Z"));
-    expect(ownerTimeHeader(night)).toBe("Operator's time: Tue 20 Oct 00:44 GMT+7 (night, quiet until 09:00 GMT+7: every alert but an urgent one waits for the morning batch; prepare decisions, ask none unless urgent)");
+    expect(ownerTimeHeader(night)).toBe("Operator's time: Tue 20 Oct 00:44 GMT+7 (night, quiet until 09:00 GMT+7: every alert but an urgent one waits for the morning batch; ask each decision once it is ready: Space holds it silently for that batch)");
     expect(ownerTimeHeader(ownerQuietState(bangkok, at("2026-10-20T05:00:00Z")))).toBe("Operator's time: Tue 20 Oct 12:00 GMT+7 (day; quiet hours 23:00-09:00)");
     // A handoff asked at 00:44 lives until an hour after 09:00 (9h16m), by day 30 minutes.
     expect(handoffTtlSeconds(night, Date.parse("2026-10-19T17:44:00Z"))).toBe((8 * 60 + 16) * 60 + 3600);

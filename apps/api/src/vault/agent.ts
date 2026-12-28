@@ -1,4 +1,5 @@
-import { siteSigninKeySchema } from "@space/contracts";
+import { isSlotBrowser } from "../browser-slot.js";
+import { signinOfCompany, siteSigninCompany, siteSigninKey, siteSigninKeySchema, type SiteSignin } from "@space/contracts";
 import type { SiteSigninsRepository, VaultAuditEntry } from "@space/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
@@ -6,18 +7,19 @@ import {
   newVaultHandle, sealToVaultPublicKey, vaultAgentAuditRequestSchema, vaultAgentAuditResultSchema, vaultAgentCardFillRequestSchema, vaultAgentEmptyRequestSchema, vaultAgentFillRequestSchema, canonicalVaultOrigin, isVaultCardRole,
   vaultAgentGenerateRequestSchema, vaultAgentListRequestSchema, vaultDirtiedBySchema, vaultAgentListResultSchema, vaultAgentResultSchema, vaultAgentSaveRequestSchema, vaultAgentSaveSite, vaultAgentStatusResultSchema, vaultLoginPageProblem, vaultOriginCovers,
   vaultAgentTotpRequestSchema, vaultBase64url, vaultAgentKeyRequestSchema, vaultAgentKeyTakeResultSchema, vaultAgentKeyListRequestSchema, vaultAgentKeyListResultSchema,
-  vaultAgentKeySaveRequestSchema, vaultAgentKeySaveResultSchema, vaultAgentOtpSaveRequestSchema, vaultPasswordPolicyForField, vaultPolicyConstraints,
-  type Pane, type VaultGeneratePolicy, type VaultAgentResult, type VaultAuditEvent, type VaultHostFillResult, type VaultHostTarget
+  vaultAgentKeySaveRequestSchema, vaultAgentKeySaveResultSchema, vaultAgentKeyCaptureRequestSchema, vaultAgentOtpSaveRequestSchema, generateVaultTransportKey, openWithVaultPrivateKey, wipeVaultBytes, vaultPasswordPolicyForField, vaultPolicyConstraints, VAULT_ADB_FRAME, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, VAULT_ADB_PANE,
+  type Pane, type VaultGeneratePolicy, type VaultAgentResult, type VaultAuditEvent, type VaultHostFillResult, type VaultHostTarget, type GatewayFreeKeyProvider
 } from "@space/contracts";
 import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js";
 import { ownBrowserPane, type BrowserControlActivity } from "../browser-control-activity.js";
 import { isBrowserPane } from "../pane-guards.js";
+import { browserTabTurns } from "../browser-tab-turn.js";
 import type { VaultBroker } from "./broker-client.js";
 import { VAULT_BLIND_FENCE, vaultFlowStep, type VaultFlowBrowser, type VaultProtection } from "./protection.js";
 import { cliVaultPathPrefix, type VaultStore } from "./routes.js";
 import { handOverPendingLogin, queueWipedKeyItems } from "./handover.js";
 import { runVaultSignup } from "./signup.js";
-import { markOriginRefused, markSignin, namedAccounts, resetHold, resetRefusal, VAULT_OTP_SWAP_REASON, VAULT_RESET_REASON } from "../signin-readback.js";
+import { markOriginRefused, markSignin, namedAccounts, resetHold, resetRefusal, workingSignin, VAULT_OTP_SWAP_REASON, VAULT_RESET_REASON } from "../signin-readback.js";
 import { SpaceConflictError } from "@space/runtime";
 
 // What agents and Nous may do with the Vault (operator decision 2026-10-18, plan clipboard:Ml8zElMcc4Ac). One switch in the
@@ -26,11 +28,11 @@ import { SpaceConflictError } from "@space/runtime";
 // the filled page is gone, and every answer is a status, a reason in the audit and, for a list, handles and origins only.
 // Nous calls the same paths as the agents' bridge, so both have identical access.
 
-export const VAULT_AGENT_PATHS = ["status", "list", "audit", "fill", "card-fill", "totp-fill", "generate-fill", "save", "key-take", "key-used", "key-list", "key-save", "otp-save"] as const;
+export const VAULT_AGENT_PATHS = ["status", "list", "audit", "fill", "card-fill", "totp-fill", "generate-fill", "save", "key-take", "key-used", "key-list", "key-save", "key-capture", "otp-save"] as const;
 export type VaultAgentPath = (typeof VAULT_AGENT_PATHS)[number];
 const actions: Record<VaultAgentPath, VaultAuditEvent["action"]> = {
   status: "AGENT_LIST", list: "AGENT_LIST", audit: "AGENT_LIST", fill: "FILL", "card-fill": "FILL", "totp-fill": "FILL", "generate-fill": "GENERATE", save: "ITEM_SAVE",
-  "key-take": "KEY_HANDOFF", "key-used": "KEY_HANDOFF", "key-list": "KEY_HANDOFF", "key-save": "KEY_HANDOFF", "otp-save": "ITEM_SAVE"
+  "key-take": "KEY_HANDOFF", "key-used": "KEY_HANDOFF", "key-list": "KEY_HANDOFF", "key-save": "KEY_HANDOFF", "key-capture": "KEY_HANDOFF", "otp-save": "ITEM_SAVE"
 };
 /** The calls that need the delegation to hold every saved login (joinMissing). */
 /** Exported for the test; kept under the result schema's 400 characters. */
@@ -71,7 +73,7 @@ export function createVaultAgent(deps: {
   /** The Google account a pane's browser opens with (its id), or null. */
   paneAccount?(owner: string, pane: Pane): Promise<string | null>;
   /** A kept key an agent just saved (Space Gateway takes the free ones). */
-  keySaved?(owner: string, key: { label: string; value: string }): void;
+  keySaved?(owner: string, key: { label: string; value: string; gatewayProvider: GatewayFreeKeyProvider | null }): void;
   /**
    * Whether an agent session scripted or changed this document in the page's own world (the CDP proxy's marks): the host then
    * starts from a fresh document. Absent: the host reloads every time (its safe default).
@@ -112,17 +114,64 @@ export function createVaultAgent(deps: {
   }
 
   /** Another agent's Vault/MFA flow holds the browser: refused; the caller's own flow tab comes back to front before its fill. */
-  const flowStep = (browser: VaultFlowBrowser, pane: Pane, call: VaultAgentCall): Promise<Outcome | null> => vaultFlowStep(deps.protection, browser, pane, call.viewer, call.traceId)
+  const flowStep = (browser: VaultFlowBrowser, pane: Pane, call: VaultAgentCall): Promise<Outcome | null> => vaultFlowStep(deps.protection, browser, pane, call.viewer, call.traceId, callTab(call))
     .then(() => null, (error: unknown) => blocked(error instanceof SpaceConflictError ? "BROWSER_HELD_BY_FLOW" : "FLOW_TAB_UNAVAILABLE"));
   /** A CLI agent's fill or key capture starts (or moves) its flow's hold onto the filled tab. */
   const holdFlow = (pane: Pane, call: VaultAgentCall, tab: string) => { if (call.viewer?.startsWith("cli:")) deps.protection.holdFlow(pane.id, call.viewer, tab); };
+
+  const callTab = (call: VaultAgentCall) => typeof call.body.pageId === "string" ? call.body.pageId : undefined;
+  /** Operator 14/12: a fill naming its tab runs in that tab, in the same per-pane turn as the subagents' browser actions. */
+  async function onCallTab(call: VaultAgentCall, run: () => Promise<Outcome>): Promise<Outcome> {
+    const host = deps.browser;
+    const pane = host ? await browserPane(call) : null;
+    // A Subagent Browser's active tab is whichever subagent acted last: a fill there must name its own tab.
+    if (pane && !callTab(call) && isSlotBrowser(pane)) return blocked("SLOT_TAB_REQUIRED");
+    if (!pane || !host || !callTab(call)) return run();
+    const held = await flowStep(host, pane, call);
+    if (held) return held;
+    const release = await browserTabTurns(host)(pane, callTab(call), { holderType: "AGENT", holderId: call.viewer ?? "vault" }, call.traceId).catch(() => null);
+    if (!release) return blocked("FLOW_TAB_UNAVAILABLE");
+    try { return await run(); } finally { release(); }
+  }
+  /**
+   * A login or code typed into an Android lab device's focused field (operator 15/12, public-host): the lab Google account only. The
+   * Browser Host checks the device's focus is Google's sign-in and types; no browser exists here, so there is no fence.
+   */
+  async function deviceFill(repository: VaultStore, call: VaultAgentCall): Promise<Outcome> {
+    const { owner, path, body } = call;
+    const serial = (body.target as { serial: string }).serial;
+    const vaultFill = deps.browser?.vaultFill;
+    if (!vaultFill) return blocked("FILL_PATH_UNAVAILABLE");
+    const totp = path === "totp-fill";
+    const fields = totp ? ["OTP"] : body.fields as string[];
+    if (fields.length !== 1) return blocked("ONE_FIELD_PER_DEVICE_FILL");
+    const handle = String(body.handle);
+    if (!VAULT_ADB_HANDLES.includes(handle)) return blocked("NOT_LAB_ITEM");
+    const delegation = await repository.getActiveDelegation(owner);
+    const delegated = delegation?.certificate.claims.items.find((item) => item.handle === handle);
+    if (!delegation || !delegated || !delegated.fields.includes(fields[0] as never)) return blocked("NOT_DELEGATED");
+    const item = await repository.getItem(owner, handle);
+    if (item ? item.metadata.status !== "ACTIVE" || !item.metadata.policy.agentUse : !(await repository.listPending(owner)).some((entry) => entry.handle === handle)) return blocked("NOT_DELEGATED");
+    if (!vaultOriginCovers(delegated.origins, VAULT_ADB_ORIGIN)) return { status: "ORIGIN_MISMATCH", reason: "ORIGIN_NOT_DELEGATED" };
+    const submit = body.submit === true;
+    if (submit && !delegated.submit) return blocked("SUBMIT_NOT_ALLOWED");
+    const epoch = (await repository.getVault(owner))?.epoch;
+    if (!epoch) return blocked("NOT_ENROLLED");
+    // The host RPC carries a pane; the device fill ignores it, so the caller's own is sent.
+    const pane = (await deps.listPanes(call.roomId)).find((entry) => entry.id === call.paneId);
+    if (!pane) return blocked("NO_PANE");
+    const { capability } = await deps.broker.issueUse({ ownerUserId: owner, vaultId: delegation.certificate.claims.vaultId, certificate: delegation.certificate, epoch,
+      handle, fields, submit, paneId: VAULT_ADB_PANE, targetId: serial, pageId: serial, frameId: VAULT_ADB_FRAME, origin: VAULT_ADB_ORIGIN });
+    const result = await vaultFill(pane, { mode: "ADB", totp, capability, keyEnvelope: delegation.keyEnvelope, fieldEnvelopes: delegation.fillEnvelopes[handle] ?? {} }, call.traceId);
+    return { status: result.status, reason: result.reason, itemId: handle, origin: VAULT_ADB_ORIGIN };
+  }
 
   /** The browser to fill: the named pane, else the caller itself when it is a browser, else its own browser (never another agent's); always the owner's. */
   async function browserPane(call: VaultAgentCall): Promise<Pane | null> {
     const panes = (await deps.listPanes(call.roomId)).filter((pane) => !pane.isClosed);
     const named = call.body.targetPaneId;
     const pane = typeof named === "string" ? panes.find((entry) => entry.id === named)
-      : panes.find((entry) => entry.id === call.paneId && isBrowserPane(entry)) ?? ownBrowserPane(panes, call.paneId, deps.controlActivity);
+      : panes.find((entry) => entry.id === call.paneId && isBrowserPane(entry)) ?? ownBrowserPane(panes.filter((entry) => !isSlotBrowser(entry)), call.paneId, deps.controlActivity);
     return pane && isBrowserPane(pane) && await deps.paneOwner(pane.id) === call.owner ? pane : null;
   }
 
@@ -173,7 +222,7 @@ export function createVaultAgent(deps: {
       const fresh = await freshness(target).catch(() => ({ freshDocument: true }));
       const outcome = await run(fresh).catch((): Outcome => blocked("FILL_FAILED"));
       if (outcome.status === "SUBMITTED" && path !== "totp-fill" && siteSigninKeySchema.safeParse({site: target.origin}).success) {
-        await deps.siteSignins?.record(owner, {site: target.origin, accountLabel: "main", outcome: "PENDING", method: "VAULT_LOGIN",
+        await deps.siteSignins?.record(owner, {site: target.origin, accountLabel: company?.label ?? "main", outcome: "PENDING", method: "VAULT_LOGIN",
           username: outcome.itemId ? (await repository.getItem(owner, outcome.itemId))?.metadata.label ?? (typeof body.label === "string" ? body.label : null) : null,
           vaultHandle: outcome.itemId ?? null, browserProfileId: await deps.paneAccount?.(owner, pane) ?? null}, `${pane.mode}:${pane.id}`);
       }
@@ -198,6 +247,7 @@ export function createVaultAgent(deps: {
       const latched = by && (outcome.reason === "FIELD_NOT_FOUND_AFTER_RELOAD" || outcome.reason === "RELOAD_WOULD_RESUBMIT")
         ? await Promise.resolve(deps.paneLatchedBy?.(pane.id)).catch(() => null) : null;
       const extra = { ...(reloaded ? { reloaded: true } : {}), ...(by && vaultDirtiedBySchema.safeParse(by).success ? { dirtiedBy: by } : {}),
+        ...(entered && company ? { next: `This company's sign-in has its own record: pass accountLabel "${company.label}" to space_site_signin_record.` } : {}),
         ...(latched ? { next: VAULT_PANE_LATCHED_NEXT } : {}) };
       return Object.keys(extra).length ? { ...outcome, extra: { ...outcome.extra, ...extra } } : outcome;
     };
@@ -207,18 +257,43 @@ export function createVaultAgent(deps: {
     let operatorOrder: string | null = null;
     let signinLabel = "main";
     // Unknown login (deleted, a key): null, so the domain's record keeps guarding.
-    const loginOrigins = async (handle: string): Promise<string[] | null> => {
+    const storedLogin = async (handle: string): Promise<{ origins: string[]; labels: string[] } | null> => {
       const item = await repository.getItem(owner, handle);
-      if (item) return item.metadata.origins;
+      if (item) return { origins: item.metadata.origins, labels: [item.metadata.label] };
       const saved = (await repository.listPending(owner)).filter((entry) => entry.handle === handle || entry.id === handle);
-      return saved.length ? saved.map((entry) => entry.origin) : null;
+      return saved.length ? { origins: saved.map((entry) => entry.origin), labels: saved.map((entry) => entry.label) } : null;
+    };
+    // 23/12 (ČSOB refused for Allianz's sign-in on career5.successfactors.eu): the live page's company and its own record; null: the domain record stands.
+    let company: { label: string; signin: SiteSignin | null } | null = null;
+    const companySignin = async (target: { targetId: string; origin: string }): Promise<typeof company> => {
+      const url = (await host.listPages?.(pane).catch(() => null))?.pages.find((page) => page.pageId === target.targetId)?.url;
+      const id = url ? siteSigninCompany(url) : null;
+      if (!id || URL.parse(url!)?.origin !== target.origin || !deps.siteSignins) return null;
+      const own: SiteSignin[] = [];
+      let unknownMain = false;
+      for (const row of (await deps.siteSignins.list(owner)).filter((entry) => entry.site === siteSigninKey(target.origin))) {
+        const login = row.vaultHandle ? await storedLogin(row.vaultHandle) : null;
+        // shortcut: a record from before companies had their own is known by the company id in its notes or its login's label; without it, it counts as another company's.
+        const ids = (login?.labels ?? []).flatMap((label) => label.split(/[^\w-]+/));
+        // A filled login belongs to the record that already holds it, whatever its label says.
+        if (path === "fill" && row.vaultHandle === body.handle) return { label: row.accountLabel, signin: row };
+        if (signinOfCompany(row, id) || ids.some((entry) => entry.toLowerCase() === id.toLowerCase())) own.push(row);
+        else if (row.accountLabel === "main" && !row.vaultHandle && workingSignin(row)) unknownMain = true;
+      }
+      const signin = own.find((row) => workingSignin(row)) ?? own[0] ?? null;
+      return !signin && unknownMain ? null : { label: signin?.accountLabel ?? id, signin };
     };
     const resetRefused = async (origin: string, retryOf?: { createdAt: string }): Promise<Outcome | null> => {
       if (path !== "generate-fill" || !deps.siteSignins || !siteSigninKeySchema.safeParse({site: origin}).success) return null;
       let signin = await deps.siteSignins.get(owner, origin);
       // 30/11 GoAffPro (one store per subdomain): a sign-up on a host the domain's stored login never had is another account, checked and recorded under that host.
-      const stored = body.purpose === "NEW_ACCOUNT" && signin?.vaultHandle ? await loginOrigins(signin.vaultHandle) : null;
-      if (stored && !stored.includes(origin)) {
+      const stored = body.purpose === "NEW_ACCOUNT" && !company && signin?.vaultHandle ? await storedLogin(signin.vaultHandle) : null;
+      if (company) {
+        signinLabel = company.label;
+        // A sign-up answers to its company's record alone; a password change also to the domain's, as before.
+        const guards = body.purpose === "NEW_ACCOUNT" ? [company.signin] : [signin, company.signin];
+        signin = guards.find((row) => workingSignin(row)) ?? guards.find((row) => resetHold(owner, origin, row)) ?? guards[0] ?? null;
+      } else if (stored && !stored.origins.includes(origin)) {
         signinLabel = new URL(origin).host;
         signin = await deps.siteSignins.get(owner, origin, signinLabel);
       }
@@ -244,6 +319,7 @@ export function createVaultAgent(deps: {
       // label the dock has not filed yet is retried on its handle; its new password arrives as that login's change, the old one kept in history.
       const label = String(body.label);
       const retryOf = (await repository.listPending(owner)).findLast((entry) => entry.kind === "NEW_ACCOUNT" && entry.origin === target.origin && entry.label === label.trim());
+      company = await companySignin(target);
       const resetWait = await resetRefused(target.origin, retryOf);
       if (resetWait) return resetWait;
       const delegation = await repository.getActiveDelegation(owner);
@@ -288,6 +364,7 @@ export function createVaultAgent(deps: {
       if (path === "fill") markOriginRefused(owner, target.origin, "ORIGIN_NOT_DELEGATED", await ownMailboxOf(owner, label, target.origin).catch(() => null));
       return { status: "ORIGIN_MISMATCH", reason: "ORIGIN_NOT_DELEGATED" };
     }
+    if (path === "fill" || path === "generate-fill") company = await companySignin(target);
     const resetWait = await resetRefused(target.origin);
     if (resetWait) return resetWait;
     // A generated password is sealed by the Browser Host to the operator's inbox key and joins the delegation at once.
@@ -425,6 +502,46 @@ export function createVaultAgent(deps: {
   }
 
   /**
+   * A key a page shows once (operator 18/12, Max/Bruno: Stripe's "Your new secret key"): the Browser Host reads it off the caller's
+   * browser page, also a fenced one, and seals it to this call's one-time key; it is kept like key-save. The page shows the key as
+   * text, so the browser is fenced blind before the read and stays so until that page is gone, as for a setup QR (otpSave).
+   */
+  async function keyCapture(repository: VaultStore, call: VaultAgentCall, vault: { vaultId: string }): Promise<Outcome> {
+    const { owner, traceId } = call;
+    const host = deps.browser;
+    if (!host?.vaultTarget || !host.vaultFill) return blocked("FILL_PATH_UNAVAILABLE");
+    const pane = await browserPane(call);
+    if (!pane) return blocked("NO_BROWSER");
+    const held = await flowStep(host, pane, call);
+    if (held) return held;
+    const target = await host.vaultTarget(pane);
+    if (!target.eligible || !target.targetId || !target.frameId || !target.origin) return blocked(target.reason ?? "NOT_ELIGIBLE");
+    // An older Browser Host has no KEY_CAPTURE mode (its strict schema would refuse it).
+    if (target.keyCapture !== true) return blocked("KEY_CAPTURE_NEEDS_HOST_RESTART");
+    const wasProtected = await deps.protection.ownerOf(pane.id) === owner;
+    if (!await deps.protection.protect(owner, pane.id, { targetId: target.targetId, origin: target.origin, document: target.document ?? null }, VAULT_BLIND_FENCE)) return blocked("PANE_PROTECTED_ELSEWHERE");
+    holdFlow(pane, call, target.targetId);
+    const reply = await generateVaultTransportKey();
+    const scope = { ownerUserId: owner, vaultId: vault.vaultId, keyVersion: 1 };
+    const { label, selector, near, gatewayProvider } = call.body as { label: string; selector?: string; near?: string; gatewayProvider: GatewayFreeKeyProvider | null };
+    try {
+      const result = await host.vaultFill(pane, { mode: "KEY_CAPTURE", ownerUserId: owner, vaultId: vault.vaultId, paneId: pane.id, targetId: target.targetId, frameId: target.frameId,
+        origin: target.origin, replyPublicKey: vaultBase64url.encode(reply.publicKey), ...(selector ? { selector } : { near }) }, traceId).catch((): null => null);
+      // The fence stays for any read: the key was on screen. Only a call that never reached the page leaves the browser as it was.
+      if (!result) {
+        if (!wasProtected) await deps.protection.unprotect(owner, pane.id);
+        return blocked("FILL_FAILED");
+      }
+      if (result.status !== "SAVED" || !result.sealedGenerated) return { status: result.status === "SAVED" ? "BLOCKED" : result.status, reason: result.reason, origin: target.origin };
+      const opened = await openWithVaultPrivateKey(reply.privateKey, reply.publicKey, result.sealedGenerated, scope);
+      const value = new TextDecoder().decode(opened);
+      wipeVaultBytes(opened);
+      if (!vaultAgentKeySaveRequestSchema.safeParse({ label, value }).success) return blocked("KEY_INVALID");
+      return { ...await keptKeys(repository, { ...call, path: "key-save", body: { label, value, gatewayProvider } }), origin: target.origin };
+    } finally { wipeVaultBytes(reply.privateKey); }
+  }
+
+  /**
    * An API key the operator pasted for agents (operator request 2026-10-22, plan clipboard:-qvpC_Q0rAVg): this pane takes its
    * value once (the relay writes the file, the agent never sees it) and confirms the write, which deletes the value.
    */
@@ -443,11 +560,11 @@ export function createVaultAgent(deps: {
    */
   async function keptKeys(repository: VaultStore, call: VaultAgentCall): Promise<Outcome> {
     if (call.path === "key-save") {
-      const { label, value } = call.body as { label: string; value: string };
+      const { label, value, gatewayProvider } = call.body as { label: string; value: string; gatewayProvider: GatewayFreeKeyProvider | null };
       const id = newVaultHandle("vault_key");
       const stored = await repository.addHandoffKey(call.owner, { id, label, valueSealed: deps.crypto.seal(value, connectorSealContext("vault-handoff-key", call.owner, id)),
-        expiresAt: null, kept: true, savedBy: call.paneId });
-      if (stored) deps.keySaved?.(call.owner, { label, value });
+        expiresAt: null, kept: true, savedBy: call.paneId, gatewayProvider });
+      if (stored) deps.keySaved?.(call.owner, { label, value, gatewayProvider });
       return stored ? { status: "SAVED", reason: null, extra: { id } } : blocked("KEY_NOT_STORED");
     }
     const words = typeof call.body.q === "string" ? call.body.q.toLowerCase().split(/\s+/) : [];
@@ -477,7 +594,8 @@ export function createVaultAgent(deps: {
     if (!vault) return blocked("NOT_ENROLLED");
     if (!vault.agentAccess) return blocked("AGENT_ACCESS_OFF");
     if (call.path === "save") return save(repository, call);
-    if (call.path === "otp-save") return otpSave(repository, call);
+    if (call.path === "otp-save") return onCallTab(call, () => otpSave(repository, call));
+    if (call.path === "key-capture") return onCallTab(call, () => keyCapture(repository, call, vault));
     if (call.path === "key-take" || call.path === "key-used") return handoff(repository, call);
     if (call.path === "key-list" || call.path === "key-save") return keptKeys(repository, call);
     if (call.path === "list") {
@@ -502,7 +620,7 @@ export function createVaultAgent(deps: {
       }
       return { status: "LISTED", reason: null, extra: { items } };
     }
-    return fill(repository, call);
+    return call.body.target ? deviceFill(repository, call) : onCallTab(call, () => fill(repository, call));
   }
 
   return {
@@ -516,7 +634,7 @@ export function createVaultAgent(deps: {
       const answer = { status: result.status, auditId: audited?.id ?? null, ...result.extra };
       // The one answer that carries a value: the relay writes it into the file and never shows it to the agent.
       if (call.path === "key-take" && result.status === "TAKEN") return vaultAgentKeyTakeResultSchema.parse({ ...answer, reason: null });
-      if (call.path === "key-save" && result.status === "SAVED") return vaultAgentKeySaveResultSchema.parse({ ...answer, reason: null });
+      if ((call.path === "key-save" || call.path === "key-capture") && result.status === "SAVED") return vaultAgentKeySaveResultSchema.parse({ ...answer, reason: null });
       if (call.path === "key-list" && result.status === "LISTED") return vaultAgentKeyListResultSchema.parse(answer);
       // The audit's short code goes with the status (2026-10-22), so a fill answer can be acted on (FIELD_NOT_FOUND_AFTER_RELOAD).
       if (result.status !== "LISTED") return vaultAgentResultSchema.parse({ ...answer, reason: result.reason ?? null });
@@ -546,7 +664,7 @@ const agentSchemas: Record<VaultAgentPath, z.ZodTypeAny> = {
   status: vaultAgentEmptyRequestSchema, list: vaultAgentListRequestSchema, audit: vaultAgentAuditRequestSchema, fill: vaultAgentFillRequestSchema, "card-fill": vaultAgentCardFillRequestSchema,
   "totp-fill": vaultAgentTotpRequestSchema, "generate-fill": vaultAgentGenerateRequestSchema, save: vaultAgentSaveRequestSchema,
   "key-take": vaultAgentKeyRequestSchema, "key-used": vaultAgentKeyRequestSchema, "key-list": vaultAgentKeyListRequestSchema, "key-save": vaultAgentKeySaveRequestSchema,
-  "otp-save": vaultAgentOtpSaveRequestSchema
+  "key-capture": vaultAgentKeyCaptureRequestSchema, "otp-save": vaultAgentOtpSaveRequestSchema
 };
 
 /** Every agent call is validated and audited; a pane without an owner has no Vault to use. */

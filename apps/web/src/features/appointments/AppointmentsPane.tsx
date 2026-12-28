@@ -27,7 +27,7 @@ type Draft = { zone: string; id?: string; title: string; starts: string; ends: s
   format: NonNullable<Appointment["format"]>; timing: NonNullable<Appointment["timing"]>; deadline: string;
   repeat: "" | (typeof APPOINTMENT_REPEATS)[number]; until: string };
 // The sections the server requires of an upcoming appointment (appointment-content.ts in contracts), to fill in.
-const NOTES_TEMPLATE = "WHAT IT IS: \nTIME: \nHOW TO JOIN: \nWHY IT MATTERS: \nWHAT YOU NEED: \nSOURCE: ";
+const NOTES_TEMPLATE = "WHAT IT IS: \nTIME: \nHOW TO JOIN: \nACCOUNT: \nWHY IT MATTERS: \nWHAT YOU NEED: \nSOURCE: ";
 const blank = (zone: string): Draft => ({ zone, title: "", starts: "", ends: "", kind: "CALL", location: "", notes: NOTES_TEMPLATE,
   format: "LIVE_HUMAN_VIDEO", timing: "FIXED", deadline: "", repeat: "", until: "" });
 type View = "list" | "week" | "month";

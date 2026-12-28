@@ -13,7 +13,7 @@ vi.mock("../src/streaming-service.js", () => ({
 vi.mock("../src/streaming-credential-store.js", () => ({ StreamingCredentialStore: class { root: string; constructor(root: string) { this.root = root; } } }));
 vi.mock("@space/streaming", async (orig) => ({ ...await orig<object>(), formatStreamingBotLiveMetrics: (snapshot: unknown) => ({ formatted: snapshot }) }));
 vi.mock("../src/active-agent-count.js", () => ({ createActiveAgentCountProvider: (input: Record<string, unknown>) => ({ provider: true, input }) }));
-vi.mock("../src/room-terminal-screen.js", async (orig) => ({ ...await orig<object>(), roomTerminalState: (text: string) => (text === "busy" ? "RUNNING" : text ? "IDLE" : "UNKNOWN") }));
+vi.mock("../src/cli-adapters/screen.js", async (orig) => ({ ...await orig<object>(), roomTerminalState: (text: string) => (text === "busy" ? "RUNNING" : text ? "IDLE" : "UNKNOWN") }));
 vi.mock("../src/gemini-native-turns.js", async (orig) => ({ ...await orig<object>(),
   loadGeminiNativeTurns: async (input: { rootPid: number | null }) => ({ turns: [{ status: input.rootPid === 7 ? "RUNNING" : "DONE" }] }) }));
 vi.mock("@space/opencode-control", async (orig) => ({ ...await orig<object>(),

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OwnerSetupScreen } from "../src/features/auth/OwnerSetupScreen.js";
+import { forgetSetupTokenLink, OwnerSetupScreen } from "../src/features/auth/OwnerSetupScreen.js";
 import { LiveSpaceApp } from "../src/live/LiveSpaceApp.js";
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -20,6 +20,7 @@ function neverAnswered() {
 }
 
 afterEach(() => {
+  forgetSetupTokenLink();
   for (const reject of unanswered.splice(0)) reject(new Error("test ended"));
   vi.unstubAllGlobals();
   window.localStorage.clear();
@@ -170,11 +171,32 @@ describe("first-owner setup", { timeout: 60_000 }, () => {
     expect(screen.getByText(/factory-reset/i)).toBeTruthy();
   });
 
+  it("takes the setup token from the launcher link fragment, keeps it out of any input and the address bar, and survives a remount", () => {
+    const token = "T".repeat(43);
+    window.history.replaceState(null, "", `/#setup-token=${token}`);
+    render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />).unmount();
+    expect(window.location.hash).toBe("");
+
+    render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />);
+    expect(screen.queryByLabelText("One-time setup token")).toBeNull();
+    expect(screen.getByText(/filled from the install link/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Enter another token" }));
+    expect((screen.getByLabelText("One-time setup token") as HTMLInputElement).value).toBe(token);
+  });
+
+  it("masks the setup token without a password field, so Safari offers no strong password over it", () => {
+    render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />);
+    const input = screen.getByLabelText("One-time setup token") as HTMLInputElement;
+    expect(input.type).toBe("text");
+    expect(input.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(input.style.getPropertyValue("-webkit-text-security") || (input.style as unknown as Record<string, string>).webkitTextSecurity).toBe("disc");
+  });
+
   it("shows the owner a first-run checklist before the setup claim", () => {
     render(<OwnerSetupScreen expiresAt={null} onClaim={vi.fn(async () => undefined)} />);
 
-    expect(screen.getByText(/shown at the end of/i).textContent).toMatch(/spaceapp install/i);
-    expect(screen.getByText(/spaceapp owner rotate-setup-token/i)).toBeTruthy();
+    expect(screen.getByText(/shown at the end of/i).textContent).toMatch(/npx --yes run-spaceapp@latest install/);
+    expect(screen.getByText("npx --yes run-spaceapp@latest owner rotate-setup-token")).toBeTruthy();
     expect(screen.queryByText(/spaceapp init/i)).toBeNull();
     expect(screen.getByRole("heading", { name: "After you sign in" })).toBeTruthy();
     expect(screen.getByText(/register only the workspaces/i)).toBeTruthy();

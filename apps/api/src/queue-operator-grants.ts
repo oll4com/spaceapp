@@ -1,11 +1,14 @@
 import type {} from "./request-context.js";
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { CliBridgeClaims } from "./mail-copilot/agent-routes.js";
 import { withoutNegatedRelease } from "./nous/guardrails.js";
 import { BROWSER_IDLE_DEFAULT_MINUTES, type Pane } from "@space/contracts";
 import { isCliPane } from "./pane-guards.js";
+import { defaultDeployQueueRoot } from "./deploy-queue.js";
 import { lastSpacePromptAt, nousOpened, onSpacePrompt, spacePromptAt } from "./space-prompts.js";
 
 /**
@@ -13,8 +16,8 @@ import { lastSpacePromptAt, nousOpened, onSpacePrompt, spacePromptAt } from "./s
  * promote`, `approve <ticket>` and setting `default-target` run only with one (scripts/space-queue-operator-grant.mjs
  * verifies it with the same key). The API signs one for the operator's own Settings → Releases actions, and for a pane
  * the server itself tells to run the command on the operator's authorization: an approved Nous decision, the "May
- * promote dev to stable" allowance, an Away PROMOTE grant, or the operator typing "promote" into the pane themselves
- * (operator request 2026-10-21). That pane fetches its grant once, within 30 minutes. Held grants and promote lines survive
+ * promote dev to stable" allowance, an Away PROMOTE grant, or the operator typing "promote" (2026-10-21) or `space-queue approve <ticket>` (19/12)
+ * into the pane themselves. That pane fetches its grant once, within 30 minutes. Held grants and promote lines survive
  * API restarts in a state file (a promote's own stable deploy restarts the API; 2026-10-21 lost the operator's grant that way).
  * So do the prompt marks (who prompted each pane, and when; 28/11 plan clipboard:CTVaL1V3kAFM step 1): a restart made the
  * operator's own pane read as nobody's, and a pane Nous had prompted read as never prompted.
@@ -81,10 +84,15 @@ function saveState(nowMs: number): void {
 /** The operator-only queue command a text asks for: `promote` or `approve:<ticket>`; null for anything else. */
 export function queueOperatorOp(raw: string): string | null {
   const text = withoutNegatedRelease(raw);
-  const approve = /space-queue\s+approve\s+(q-\d{8}-\d{6}-[0-9a-f]{4})\b/i.exec(text);
-  if (approve) return `approve:${approve[1]}`;
-  return /space-queue\s+promote\b/i.test(text) ? "promote" : null;
+  const commands = queueCommands(text);
+  const approve = commands.find(({ verb, ticket }) => verb === "approve" && ticket);
+  if (approve) return `approve:${approve.ticket}`;
+  return commands.some(({ verb }) => verb === "promote") ? "promote" : null;
 }
+
+/** Every `space-queue <verb> [ticket]` written in a text, in order. */
+export const queueCommands = (text: string): Array<{ verb: string; ticket: string | null }> =>
+  [...text.matchAll(/space-queue\s+([a-z]+(?:-[a-z]+)*)\b(?:\s+(q-\d{8}-\d{6}-[0-9a-f]{4})\b)?/gi)].map((match) => ({ verb: match[1]!.toLowerCase(), ticket: match[2] ?? null }));
 
 /** Signs a five-minute grant for exactly `op`; `by` names the authorization (kept in the queue's audit log). */
 export function signQueueOperatorGrant(op: string, by: string, nowMs = Date.now()): string {
@@ -137,12 +145,23 @@ const promoteLines = new Map<string, PromoteLine>();
  */
 export function noteOperatorPromoteLine(paneId: string, line: string, source: OperatorLineSource, nowMs = Date.now()): void {
   if (line.trim()) noteOperatorLine(paneId, nowMs, line);
+  // Operator 19/12: their own `space-queue approve <ticket>` line approves exactly that ticket, as a promote line does.
+  const approve = queueOperatorOp(line.replace(TERMINAL_CONTROL, ""));
+  if (approve?.startsWith("approve:")) {
+    pending.set(paneId, { op: approve, by: `operator:${source}`, until: nowMs + PENDING_MS });
+    saveState(nowMs);
+    return;
+  }
   const verdict = promoteLineVerdict(line);
   if (!verdict) return;
   promoteLines.delete(paneId);
   promoteLines.set(paneId, { at: nowMs, negation: verdict.negation, usedAt: null });
   if (promoteLines.size > 1000) promoteLines.delete(promoteLines.keys().next().value!);
-  if (!verdict.negation) pending.set(paneId, { op: "promote", by: `operator:${source}`, until: nowMs + PENDING_MS });
+  if (!verdict.negation) {
+    pending.set(paneId, { op: "promote", by: `operator:${source}`, until: nowMs + PENDING_MS });
+    // Operator 19/12 (option A): the same line lets this pane approve the stable hotfixes it submitted itself, for 30 minutes.
+    pending.set(paneId + OWN_HOTFIX, { op: "approve-own", by: `operator:${source}`, until: nowMs + PENDING_MS });
+  }
   saveState(nowMs);
 }
 
@@ -179,6 +198,9 @@ function noteOperatorLine(paneId: string, nowMs: number, text: string): void {
 // Operator 8/11 20:08 BKK: who prompted each pane last (Space's prompts: space-prompts.ts).
 /** Whether the operator in person sent this pane its newest prompt (the pane works or answered for them). */
 export const operatorPromptedLast = (paneId: string): boolean => (operatorLineAt.get(paneId) ?? -Infinity) > lastSpacePromptAt(paneId);
+/** `operatorPromptedLast` while it still says something: a line older than OPERATOR_ORDER_MS holds nothing (operator 22/12), for readers that know no turn state. */
+export const operatorPromptedRecently = (paneId: string, nowMs = Date.now()): boolean =>
+  operatorPromptedLast(paneId) && nowMs - operatorLineAt.get(paneId)! < OPERATOR_ORDER_MS;
 /** What the operator in person typed into this pane in the last OPERATOR_ORDER_MS, while they (not Space) prompted it last; [] otherwise. */
 export const operatorLinesSince = (paneId: string, nowMs = Date.now()): string[] => !operatorPromptedLast(paneId) ? []
   : (operatorLines.get(paneId) ?? []).filter((line) => nowMs - line.at < OPERATOR_ORDER_MS).map((line) => line.text);
@@ -186,19 +208,18 @@ export const operatorLinesSince = (paneId: string, nowMs = Date.now()): string[]
 export const operatorHeldPanes = (nowMs = Date.now()): string[] => [...operatorLineAt].filter(([, at]) => nowMs - at < OPERATOR_TURN_GRACE_MS).map(([paneId]) => paneId);
 /** When this pane last got a prompt from anyone (the operator in person or Space), -Infinity when it never got one. */
 export const lastPromptAt = (paneId: string): number => Math.max(operatorLineAt.get(paneId) ?? -Infinity, lastSpacePromptAt(paneId));
-/** The reasons that rest on the operator's own prompt (operatorPaneReason, operatorWorkHold). */
+/** Who prompted the pane, however long ago: it holds a pane only with "Close your own panes too" off (operatorPaneReason); every other hold is operatorWorkHold's. */
 export const operatorPromptReason = (paneId: string): string | null =>
   operatorPromptedLast(paneId) ? "the operator prompted it last" : operatorFirst.has(paneId) ? "the operator gave it its first prompt" : null;
 /**
  * Plan clipboard:CTVaL1V3kAFM decision A (operator 28/11: Nous's work went into the operator's own pane with no guard): why this pane takes no
- * work from Nous now, null when it may. Only a pane they prompted (one they only opened takes work, as a pane Nous just opened must), while its
- * turn runs and OPERATOR_TURN_GRACE_MS after it settled or they last typed there. Then it is free capacity again, as the load hand-out reads it
- * (their rule of 21/11, nous_msg:694ff0a9), so the board lists no pane the send refuses.
+ * work from Nous now, null when it may. Only a pane they prompted last, while its turn runs and OPERATOR_TURN_GRACE_MS after it settled or they
+ * last typed there; then it is a pane like any other, so the board lists no pane the send refuses. Operator 22/12: a line they once typed (their
+ * first prompt, a last prompt of days ago) is no standing rule; standing rules are settings, saved memory and lessons.
  */
 export function operatorWorkHold(paneId: string, working: boolean, since: string | null, nowMs = Date.now(), graceMs = OPERATOR_TURN_GRACE_MS): string | null {
-  const why = operatorPromptReason(paneId);
   const settled = Math.max(Date.parse(since ?? "") || -Infinity, operatorLineAt.get(paneId) ?? -Infinity);
-  return why && (working || nowMs - settled < graceMs) ? why : null;
+  return operatorPromptedLast(paneId) && (working || nowMs - settled < graceMs) ? "the operator prompted it last" : null;
 }
 /** How long after its turn settled, or they last typed there, a pane the operator prompted stays theirs to close (operatorCloseHold). */
 // Operator 13/12: the owner's "Close unused browsers and CLI panes after" (browserIdle) sets it; this is its default.
@@ -216,7 +237,8 @@ export function operatorCloseHold(pane: Pick<Pane, "id" | "mode" | "createdAt">,
 export const OPERATOR_FRESH_PANE_MS = 30 * 60_000;
 /**
  * Operator 21/11 23:27 BKK nous_msg:63896af5 («σταματα ν αμου κλεινεις πραθυρα antigravity που δουλευω εγω στο room dino»: Dino/Finn closed 75 s after
- * the operator opened it, at "Needs input"): why this pane is the operator's own and never Nous's to close or list as finished, null when it is not.
+ * the operator opened it, at "Needs input"): why this pane is the operator's own, null when it is not. A fresh pane they opened, or with "Close your
+ * own panes too" off any pane they prompted; with it on, operatorCloseHold bounds the prompt to their time on the pane.
  */
 export function operatorPaneReason(pane: Pick<Pane, "id" | "mode" | "createdAt">, nowMs = Date.now(), afterOperatorGrace = false): string | null {
   // afterOperatorGrace: the load hand-out (nous_msg:694ff0a9) may give work to a pane the operator prompted once their turn's grace passed.
@@ -269,13 +291,27 @@ export function takePaneQueueGrant(paneId: string, op: string, nowMs = Date.now(
   return signQueueOperatorGrant(op, held.by, nowMs);
 }
 
+const OWN_HOTFIX = "#own-hotfix";
+
+/** A grant for `approve:<ticket>` when the operator's promote line in this pane still holds and this pane submitted that waiting hotfix; never a lock change. */
+export async function ownHotfixApprovalGrant(paneId: string, op: string, nowMs = Date.now(), queueRoot = defaultDeployQueueRoot): Promise<string | null> {
+  const held = pending.get(paneId + OWN_HOTFIX);
+  const ticketId = /^approve:(q-\d{8}-\d{6}-[0-9a-f]{4})$/.exec(op)?.[1];
+  if (!held || held.until < nowMs || !ticketId) return null;
+  // shortcut: ticket files are agent-writable, so `submitter` is the submitter's own claim; check a queue-owned record once tickets/ is locked down.
+  type Ticket = { status?: unknown; lockChange?: unknown; submitter?: { paneId?: unknown } } | null;
+  const ticket = await readFile(join(queueRoot, "tickets", `${ticketId}.json`), "utf8").then((text) => JSON.parse(text) as Ticket, () => null);
+  if (ticket?.status !== "AWAITING_APPROVAL" || ticket.lockChange === true || ticket.submitter?.paneId !== paneId) return null;
+  return signQueueOperatorGrant(op, `${held.by}:own-hotfix`, nowMs);
+}
+
 const utcClock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 /** Why this pane holds no grant for `op`, as exactly as the server knows it. */
 export function paneQueueGrantRefusal(paneId: string, op: string, nowMs = Date.now()): string {
   const held = pending.get(paneId);
   if (held && held.until >= nowMs && held.op !== op) return `this pane holds a grant for ${held.op}, not ${op}`;
-  if (op !== "promote") return "no approved Nous decision or Settings → Releases action authorized this pane for it";
+  if (op !== "promote") return "no approved Nous decision, Settings → Releases action, `space-queue approve <ticket>` line you typed into this pane, or promote line you typed here for a hotfix this pane submitted, in the last 30 minutes authorized it";
   const line = promoteLines.get(paneId);
   if (!line) return "no line you typed or sent into this pane from your own browser asked to promote";
   const when = `your line at ${utcClock(line.at)} UTC`;
@@ -288,15 +324,17 @@ export function paneQueueGrantRefusal(paneId: string, op: string, nowMs = Date.n
 export function registerQueueOperatorGrantRoute(app: FastifyInstance, deps: {
   routeOptions: Record<string, unknown>;
   requireBridge(request: FastifyRequest, reply: FastifyReply): Promise<{ claims: CliBridgeClaims } | null>;
+  queueRoot?: string;
 }): void {
   app.post(queueOperatorGrantPath, deps.routeOptions, async (request, reply) => {
     const bridge = await deps.requireBridge(request, reply);
     if (!bridge) return reply;
     const op = (request.body as { op?: unknown } | undefined)?.op;
+    // format: id-prefix
     if (typeof op !== "string" || !/^(?:promote|approve:q-\d{8}-\d{6}-[0-9a-f]{4}|default-target:(?:dev|stable))$/.test(op)) {
       return reply.code(400).send({ error: { code: "INVALID_OP", message: "op is promote, approve:<ticket> or default-target:<dev|stable>." } });
     }
-    const grant = takePaneQueueGrant(bridge.claims.paneId, op);
+    const grant = takePaneQueueGrant(bridge.claims.paneId, op) ?? await ownHotfixApprovalGrant(bridge.claims.paneId, op, Date.now(), deps.queueRoot);
     if (!grant) {
       const reason = paneQueueGrantRefusal(bridge.claims.paneId, op);
       request.log.info({ event: "queue_operator_grant.refused", paneId: bridge.claims.paneId, op, reason }, "No operator grant for the pane.");

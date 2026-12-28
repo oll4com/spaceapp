@@ -491,6 +491,10 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
       ["assemblyai/universal-streaming-murf", "Universal-Streaming + Murf Falcon", "AssemblyAI speech to text with a Murf Falcon voice", MURF_VOICES[0]!.id, MURF_VOICES.map((voice) => voice.id)],
       ["assemblyai/universal-streaming-sonic", "Universal-Streaming + Sonic 3.6", "AssemblyAI speech to text with Cartesia Sonic 3.6", SONIC_VOICES[0]!.id, SONIC_VOICES.map((voice) => voice.id)]
     ], [...MURF_VOICES, ...SONIC_VOICES].map((voice) => ({ ...voice, providerId: "assemblyai" as const }))),
+  deepgram: grantProvider("deepgram", "Deepgram Flux", "Deepgram Flux speech to text (Greek too), Space's voice delegate with tools, and Cartesia Sonic 3.6",
+    [`${SPACE_INSTALL_ROOT}/secrets/space-deepgram.key`], ["SPACE_DEEPGRAM_KEY_FILE", "DEEPGRAM_API_KEY"], [
+      ["deepgram/flux-sonic", "Flux + Sonic 3.6", "Deepgram Flux speech to text with Cartesia Sonic 3.6", SONIC_VOICES[0]!.id]
+    ], SONIC_VOICES.map((voice) => ({ ...voice, providerId: "deepgram" as const }))),
   vercel: {
     id: "vercel",
     displayName: "Vercel AI Gateway",
@@ -633,7 +637,7 @@ export function getDefaultVoiceForProvider(providerId?: string | null): string {
 }
 
 /** Providers that hear and speak through Space's bridge while Space's voice delegate answers (Fish and the startup grants). */
-export const CASCADE_LIVE_PROVIDERS: ReadonlySet<LiveAudioProviderId> = new Set<LiveAudioProviderId>(["fish", "livekit", "cartesia", "murf", "assemblyai"]);
+export const CASCADE_LIVE_PROVIDERS: ReadonlySet<LiveAudioProviderId> = new Set<LiveAudioProviderId>(["fish", "livekit", "cartesia", "murf", "assemblyai", "deepgram"]);
 
 export function inferProviderFromModel(modelId?: string | null): LiveAudioProviderId {
   if (!modelId) return "openai";
@@ -642,7 +646,7 @@ export function inferProviderFromModel(modelId?: string | null): LiveAudioProvid
   if (trimmed.startsWith("amazon.nova") || trimmed.startsWith("nova-")) return "amazon";
   if (trimmed === "local-qwen3-greek" || trimmed.startsWith("local-")) return "local";
   if (fishModelParts(trimmed)) return "fish";
-  for (const grant of ["livekit", "cartesia", "murf", "assemblyai"] as const) if (trimmed.startsWith(`${grant}/`)) return grant;
+  for (const grant of ["livekit", "cartesia", "murf", "assemblyai", "deepgram"] as const) if (trimmed.startsWith(`${grant}/`)) return grant;
   if (trimmed.startsWith("openai/") || trimmed.includes("(Vercel)") || trimmed.startsWith("vercel/")) return "vercel";
   return "openai";
 }

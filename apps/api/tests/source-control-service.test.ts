@@ -8,6 +8,7 @@ import { getDefaultAutoSelectFamily, setDefaultAutoSelectFamily } from "node:net
 import { InMemorySourceControlRepository } from "../../../packages/db/src/source-control-repository.js";
 import { DemoCredentialStore } from "../src/demo-projects/credentials.js";
 import { SourceControlService } from "../src/source-control/service.js";
+import { GitControlError } from "../src/source-control/errors.js";
 import { ApiGitProvider, ProviderUrlPolicy, type GitProviderClient } from "../src/source-control/providers.js";
 
 let root: string;
@@ -46,6 +47,12 @@ describe("personal source control connections", () => {
     await service.disconnect("user:a", "github");
     expect((await service.connections("user:a"))[0]?.status).toBe("NOT_CONNECTED");
   });
+  it("asks to reconnect, not a 500, when the saved token file is gone", async () => {
+    await service.connect("user:a", "github", { token: "test-token" });
+    await rm(join(root, "secrets", "credentials"), { recursive: true });
+    await expect(service.repositories("user:a", "github", 1)).rejects.toMatchObject({ code: "NOT_CONNECTED", statusCode: 409 });
+    expect((await service.connections("user:a"))[0]?.status).toBe("ERROR");
+  });
   it("never returns another user's binding", async () => {
     await repository.saveBinding({ id: "binding:proof", ownerUserId: "user:a", projectPath: root, provider: "github", serverUrl: "https://github.com", repository: null });
     await expect(service.binding("user:b", "binding:proof")).rejects.toThrow(/not found/i);
@@ -62,6 +69,19 @@ describe("personal source control connections", () => {
     const status = await guarded.status("user:a", binding.id);
     await expect(guarded.operate("user:a", "fetch", { bindingId: binding.id, expectedVersion: status.version, paths: [], confirmed: false, private: true }, { name: "Proof", email: "proof@example.invalid" })).rejects.toThrow(/configuration/i);
     expect(execFileSync("git", ["remote"], { cwd: project, encoding: "utf8" }).trim()).toBe("");
+  });
+  it("says why a provider refuses a pull request, not that a repository name is taken", async () => {
+    const remote = { id: "1", fullName: "proof/repo", name: "repo", owner: "proof", cloneUrl: "https://github.com/proof/repo.git", webUrl: "https://github.com/proof/repo", private: true, defaultBranch: "main", permissions: { pull: true, push: true, admin: true } };
+    let refusal = new GitControlError("REPOSITORY_COLLISION", "Repository name is unavailable.", 409);
+    const svc = new SourceControlService({ repository, credentials: new DemoCredentialStore(join(root, "pr-secrets")), credentialRoot: join(root, "pr-secrets"),
+      providerFactory: () => ({ identity: async () => ({ login: "proof", email: null }), repositories: async () => [remote], repository: async () => remote, create: async () => remote, validateCloneUrl: async url => url, createPullRequest: async () => { throw refusal; } }) });
+    await svc.connect("user:a", "github", { token: "proof-token" });
+    await repository.saveBinding({ id: "binding:pr", ownerUserId: "user:a", projectPath: root, provider: "github", serverUrl: "https://github.com", repository: remote });
+    const input = { branch: "feat/x", title: "Add x", body: "" };
+    await expect(svc.createPullRequest("user:a", "binding:pr", input)).rejects.toMatchObject({ code: "PULL_REQUEST_REJECTED", statusCode: 409 });
+    refusal = new GitControlError("INSUFFICIENT_PERMISSION", "Token lacks the required repository permission.", 403);
+    await expect(svc.createPullRequest("user:a", "binding:pr", input)).rejects.toBe(refusal);
+    await expect(svc.createPullRequest("user:b", "binding:pr", input)).rejects.toThrow(/not found/i);
   });
   it("supports optional default repositories per project and provider with manual fallback", async () => {
     const project = join(root, "project-defaults"); await mkdir(project);

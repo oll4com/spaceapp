@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import {
   APP_STUDIO_MAX_ROUTES, APP_STUDIO_TEXT_MAX, appStudioDevice, appStudioPaneMetadataSchema, appStudioRouteSchema, resolveAppStudioPaneMetadata,
   type AppStudioEvent, type AppStudioEventType, type AppStudioPaneMetadata, type AppStudioPaneSettings, type AppStudioPreview, type AppStudioRunStatus,
-  type Artifact, type CreateArtifactInput, type Event as SpaceEvent, type Pane,
+  type Artifact, type CopilotRunStarter, type CreateArtifactInput, type Event as SpaceEvent, type Pane,
   makeNeedsYouAsk
 } from "@space/contracts";
 import type { AppStudioRepository } from "@space/db";
@@ -13,8 +13,10 @@ import type { NotificationService } from "../notifications/service.js";
 import { withPersistedUpload, type StagedFile } from "../multipart-upload.js";
 import { buildGenericUserUploadStorage } from "../upload-media.js";
 import { imageDimensions, sniffDesignMime } from "../design/images.js";
-import { SPACE_INSTALL_ROOT, type NeedsYouStated } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, withHoldCode, type NeedsYouStated } from "@space/contracts";
 import { withStated } from "../notifications/needs-you-gate.js";
+import { runStartOf } from "../copilot-run-starter.js";
+import { runTotalsSince } from "../copilot-run-totals.js";
 
 // The App Studio pane's backend (plan clipboard:v7hyZ76ThCyv): briefs the operator or Nous gives the pane's agent, the agent's
 // questions, the activity timeline, the run Nous starts, pauses and stops, and the latest preview per device and route (a room
@@ -23,6 +25,8 @@ import { withStated } from "../notifications/needs-you-gate.js";
 /** A TAKEN brief without an update this long no longer blocks a kickoff (its agent stopped working on it). */
 export const APP_STUDIO_BRIEF_STALE_MS = 30 * 60_000;
 const KICKOFF_GAP_MS = 60_000;
+/** Why a Start typed no kickoff (run_start's answer names it). */
+type KickoffSkip = "NO_CLI" | "PAUSED" | "RECENT" | "BUSY" | "FAILED";
 const REPLACED_PREVIEW_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const APP_STUDIO_MAX_PREVIEW_BYTES = 10 * 1024 * 1024;
 /** A debug APK of an Expo app (arm64, JS bundled) is tens of MB; the cap leaves room for heavy assets. */
@@ -115,13 +119,16 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
       severity: info ? "INFO" : "ATTENTION", title: trimmed(many ? `App Studio could not finish ${many} briefs` : title, 200),
       body: trimmed(many ? `${many} briefs failed since this card was raised; the newest: ${body}` : body),
       link: { roomId: pane.roomId, paneId: pane.id, target }, dedupeKey: kind === "failed" ? `app-studio:failed:${pane.id}` : `app-studio:${kind}:${event.id}`,
-      payload: { eventId: event.id, ...(kind === "failed" ? { failedBriefs } : {}), ...(kind === "question" ? { ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "APP_STUDIO", questionId: event.id },
+      payload: { eventId: event.id, ...(kind === "failed" ? { failedBriefs } : {}), ...(kind === "question" ? { asker: null, ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "APP_STUDIO", questionId: event.id },
         Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null) } : {}) }, telegram: settings.telegram ? true : null }, event)).catch(() => undefined);
   }
 
   async function eventOf(owner: string, pane: Pane, id: string, type: "BRIEF" | "QUESTION"): Promise<AppStudioEvent> {
     const event = await repository.getEvent(owner, id);
-    if (!event || event.paneId !== pane.id || event.type !== type) throw new SpaceNotFoundError(`App Studio ${type === "BRIEF" ? "brief" : "question"} ${id} was not found.`);
+    if (!event || event.paneId !== pane.id || event.type !== type) {
+      const missing = new SpaceNotFoundError(`App Studio ${type === "BRIEF" ? "brief" : "question"} ${id} was not found.`);
+      throw type === "QUESTION" ? withHoldCode(missing, "QUESTION_GONE") : missing;
+    }
     return event;
   }
   async function runStatus(owner: string, pane: Pane): Promise<AppStudioRunStatus> {
@@ -133,14 +140,19 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
    * Types the kickoff into the pane's CLI, at most once a minute, only at an empty prompt: that, not a TAKEN brief's age, keeps it out of
    * the agent's turn (31/10: a parked TAKEN brief held Alex/Emma's waiting briefs).
    */
-  async function kick(owner: string, pane: Pane): Promise<boolean> {
-    if (!options.kickoff || settingsOf(pane).paused) return false;
-    if (now() - (lastKickoff.get(pane.id) ?? 0) < KICKOFF_GAP_MS || !(await options.kickoff.ready(pane))) return false;
+  async function kickoff(owner: string, pane: Pane): Promise<"SENT" | KickoffSkip> {
+    if (!options.kickoff) return "NO_CLI";
+    if (settingsOf(pane).paused) return "PAUSED";
+    if (now() - (lastKickoff.get(pane.id) ?? 0) < KICKOFF_GAP_MS) return "RECENT";
+    if (!(await options.kickoff.ready(pane))) return "BUSY";
+    // A brief's own kick and the event it raises can both read the same empty prompt.
+    if (now() - (lastKickoff.get(pane.id) ?? 0) < KICKOFF_GAP_MS) return "RECENT";
     lastKickoff.set(pane.id, now());
     const open = await items(owner, pane);
     await options.kickoff.send(pane, !open.questions.length && !open.briefs.some((brief) => brief.status === "TAKEN"));
-    return true;
+    return "SENT";
   }
+  const kick = async (owner: string, pane: Pane) => (await kickoff(owner, pane)) === "SENT";
 
   /** Stores one capture as a pinned SCREENSHOT of the pane's room; the latest per device and route replaces the previous one. */
   async function savePreview(owner: string, pane: Pane, input: { deviceId: string; route: string; bytes: Buffer; apk?: AppStudioApkCapture }): Promise<AppStudioPreview> {
@@ -218,8 +230,17 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
     return { questions, briefs };
   }
   async function runView(owner: string, pane: Pane) {
-    const [status, open] = await Promise.all([runStatus(owner, pane), items(owner, pane)]);
-    return { status, paused: settingsOf(pane).paused, openQuestions: open.questions.length, pendingBriefs: open.briefs.length };
+    const [[latest], open, briefs] = await Promise.all([repository.listEvents(owner, pane.id, { types: ["RUN_STARTED", "RUN_PAUSED", "RUN_STOPPED"], limit: 1 }), items(owner, pane),
+      repository.listEvents(owner, pane.id, { types: ["BRIEF"] })]);
+    const since = runTotalsSince(now());
+    const recent = briefs.filter((brief) => brief.updatedAt >= since);
+    const kicked = lastKickoff.get(pane.id);
+    return { status: latest ? RUN_STATUS[latest.type]! : "IDLE" as AppStudioRunStatus, started: latest?.type === "RUN_STARTED" ? runStartOf(latest) : null,
+      // shortcut: the kickoff time lives in memory and reads null after an API restart; persist it if the header needs it across restarts.
+      kickoffSentAt: kicked ? new Date(kicked).toISOString() : null,
+      last24h: { briefs: briefs.filter((brief) => brief.createdAt >= since).length, done: recent.filter((brief) => brief.status === "DONE").length,
+        failed: recent.filter((brief) => brief.status === "FAILED").length },
+      paused: settingsOf(pane).paused, openQuestions: open.questions.length, pendingBriefs: open.briefs.length };
   }
   const release = (artifactId: string) => Promise.resolve(store.updateArtifactRetention(artifactId, { pinnedAt: null, expiresAt: new Date(now() + REPLACED_PREVIEW_RETENTION_MS).toISOString() }))
     .catch(() => undefined);
@@ -354,7 +375,7 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
     },
     previews: (owner: string, pane: Pane) => repository.listPreviews(owner, pane.id),
     /**
-     * The once-a-minute pass Design and Video have: a PENDING brief's kickoff again for an open, unpaused pane whose run is not paused
+     * The queue pass Design and Video have (pane-work-trigger.ts): a PENDING brief's kickoff again for an open, unpaused pane whose run is not paused
      * or stopped. kick() still types only at an empty prompt, at most once a minute; it never starts a CLI.
      */
     async dispatchPending(): Promise<number> {
@@ -418,12 +439,13 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
     briefs: (owner: string, pane: Pane) => repository.listEvents(owner, pane.id, { types: ["BRIEF"] }),
     items,
     runView,
-    async setRun(owner: string, pane: Pane, action: "start" | "pause" | "stop") {
+    async setRun(owner: string, pane: Pane, action: "start" | "pause" | "stop", startedBy: CopilotRunStarter) {
       assertPane(pane);
       const type = action === "start" ? "RUN_STARTED" : action === "pause" ? "RUN_PAUSED" : "RUN_STOPPED";
-      await record(owner, pane, { type, message: action === "start" ? "Run started" : action === "pause" ? "Run paused: no new brief until it starts again" : "Run stopped" });
-      const kickoffSent = action === "start" ? await kick(owner, pane).catch(() => false) : false;
-      return { ...(await runView(owner, pane)), kickoffSent };
+      await record(owner, pane, { type, message: action === "start" ? "Run started" : action === "pause" ? "Run paused: no new brief until it starts again" : "Run stopped", ...(action === "start" ? { payload: { startedBy } } : {}) });
+      const sent = action === "start" ? await kickoff(owner, pane).catch(() => "FAILED" as const) : null;
+      // Nous 19/12 (Bob): a Start whose kickoff was not typed says why, so run_start's answer is not silent.
+      return { ...(await runView(owner, pane)), kickoffSent: sent === "SENT", ...(sent && sent !== "SENT" ? { kickoffSkipped: sent } : {}) };
     }
   };
 }

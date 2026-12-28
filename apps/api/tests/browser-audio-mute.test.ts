@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
-import { audibleMessagePaneIds, createBrowserAudioMute, pulseBrowserAudioMuteDeps, soundingChromeProfiles } from "../src/browser-audio-mute.js";
+import { audibleMessagePaneIds, createBrowserAudioMute, isNewSinkInput, pulseBrowserAudioMuteDeps, soundingChromeProfiles } from "../src/browser-audio-mute.js";
 
 // Operator 2/11 14:22 BKK: a Twitch tab in a browser pane nobody looked at played on their computer.
 describe("browser audio mute at the source", () => {
@@ -72,6 +72,13 @@ describe("browser audio mute at the source", () => {
     expect(stopWatch).not.toHaveBeenCalled();
     mute.stop();
     expect(stopWatch).toHaveBeenCalledOnce();
+  });
+
+  it("re-checks only on a new sink input, as pactl 17 prints it", () => {
+    expect(isNewSinkInput('{"index":0,"event":"new","on":"sink-input"}')).toBe(true);
+    expect(isNewSinkInput('{"index":0,"event":"change","on":"sink-input"}')).toBe(false);
+    expect(isNewSinkInput('{"index":1,"event":"new","on":"client"}')).toBe(false);
+    expect(isNewSinkInput("Got SIGINT, exiting.")).toBe(false);
   });
 
   it("reads only well-formed audible messages", () => {

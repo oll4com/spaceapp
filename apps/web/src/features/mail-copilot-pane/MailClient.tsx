@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { MAIL_SYSTEM_LABELS, mailCopilotConsentUrl, type MailAccountSummary, type MailActionLogEntry, type MailComposeInput, type MailMessage, type MailThreadAction, type MailThreadLabel, type MailThreadLabels, type MailThreadSummary } from "@space/contracts";
+import { MAIL_RECIPIENTS_MAX, MAIL_SYSTEM_LABELS, mailCopilotConsentUrl, type MailAccountSummary, type MailActionLogEntry, type MailComposeInput, type MailMessage, type MailThreadAction, type MailThreadLabel, type MailThreadLabels, type MailThreadSummary } from "@space/contracts";
 import { api } from "../../api.js";
 // The icon pack has no reply/forward glyphs: Undo2 reads as reply, ChevronRight as forward, Mail as the inbox.
 import { Archive, ArrowLeft, Bot, Check, ChevronDown, ChevronRight, ChevronUp, Folder, Mail, Paperclip, Pencil, RefreshCw, Search, Send, Star, Trash2, Undo2, X } from "../ui-theme/app-icons.js";
@@ -81,6 +81,7 @@ export function composeDraft(mode: ComposeMode, account: string, signature: stri
   const sign = signature ? `\n\n${signature}` : "";
   if (mode.kind === "new") return { account, to: [], cc: [], bcc: [], subject: "", text: sign.trimStart() ? sign : "" };
   const { message } = mode;
+  // format: mail-header
   const subject = message.subject.replace(/^(\s*(re|fwd?)\s*:\s*)+/i, "");
   if (mode.kind === "forward") {
     return { account: message.account, to: [], cc: [], bcc: [], subject: `Fwd: ${subject}`, text: `${sign}\n\n---------- Forwarded message ----------\nFrom: ${participantLabel(message.from)} <${message.from.address}>\nSubject: ${message.subject}\n\n${message.text}` };
@@ -91,7 +92,7 @@ export function composeDraft(mode: ComposeMode, account: string, signature: stri
 }
 
 function parseAddresses(text: string): string[] {
-  return text.split(/[,;\s]+/).map((value) => value.trim()).filter((value) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)).slice(0, 50);
+  return text.split(/[,;\s]+/).map((value) => value.trim()).filter((value) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value));
 }
 
 export function Composer({ mode, accounts, defaultAccount, signature, paneId, onClose, onSent }: {
@@ -119,7 +120,11 @@ export function Composer({ mode, accounts, defaultAccount, signature, paneId, on
   const input = (): MailComposeInput | null => {
     const recipients = parseAddresses(to);
     if (!recipients.length) { setError("Add at least one recipient."); return null; }
-    return { account: draft.account, to: recipients, cc: parseAddresses(cc), bcc: parseAddresses(bcc), subject: draft.subject, text: draft.text,
+    const copies = parseAddresses(cc), blind = parseAddresses(bcc);
+    if ([recipients, copies, blind].some((list) => list.length > MAIL_RECIPIENTS_MAX)) {
+      setError(t("One mail takes up to {count} addresses in each field. Send to more people with a Mail Campaign.", { count: MAIL_RECIPIENTS_MAX })); return null;
+    }
+    return { account: draft.account, to: recipients, cc: copies, bcc: blind, subject: draft.subject, text: draft.text,
       ...(draft.threadId ? { threadId: draft.threadId } : {}), ...(draft.inReplyToMessageId ? { inReplyToMessageId: draft.inReplyToMessageId } : {}) };
   };
   async function submit(event: FormEvent) {
@@ -415,7 +420,7 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
       const result = await api.modifyMailThread(paneId, thread.threadId, { account: thread.account, action: "unlabel", labelIds: [label.id] });
       if (result.labels) patchThread(thread.threadId, { labels: result.labels });
       // Shown under that label, the conversation is no longer in it.
-      if (selection.labelId === label.name || selection.labelId === label.id) mailbox.removeThread(thread.threadId, true);
+      if (selection.labelId === label.name || selection.labelId === label.id) mailbox.removeThread(thread.threadId, true, false);
       await loadThreadLabels(thread.account, thread.threadId);
     } catch (caught) {
       setNotice(caught instanceof Error ? caught.message : t("The label could not be removed."));
@@ -458,13 +463,8 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
   const open = useCallback(async (row: MailThreadSummary) => {
     // A swipe ends with a click on the row; it must not open the conversation.
     if (swipedRef.current) { swipedRef.current = false; return; }
-    await mailbox.openThread(row);
-    // Opening marks the thread read, like any mail client; the account needs full access for that.
-    if (row.unread && accounts.find((account) => account.email === row.account)?.access === "full") {
-      mailbox.patchThread(row.threadId, { unread: false });
-      void api.modifyMailThread(paneId, row.threadId, { account: row.account, action: "read" }).catch(() => undefined);
-    }
-  }, [accounts, mailbox, paneId]);
+    await mailbox.openThread(row); // marks it read too
+  }, [mailbox]);
 
   // Sideways swipes on phones; vertical movement stays a scroll (rows use touch-action: pan-y).
   const onRowPointerDown = (row: MailThreadSummary, event: ReactPointerEvent<HTMLDivElement>) => {
@@ -561,7 +561,7 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
                   : <span className="mc-avatar sm" style={{ "--avatar-hue": senderHue({ name: "", address: selection.account }) } as CSSProperties} aria-hidden="true">{senderInitial({ name: "", address: selection.account })}</span>}
                 <select aria-label={t("Account")} value={selection.account} onChange={(event) => mailbox.setSelection({ account: event.target.value })}>
                   <option value="all">{t("All inboxes")}</option>
-                  {usable.map((account) => <option key={account.email} value={account.email}>{account.email}{account.unread ? ` (${account.unread})` : ""}</option>)}
+                  {usable.map((account) => <option key={account.email} value={account.email}>{account.email}{account.total ? ` (${account.total})` : ""}</option>)}
                 </select>
               </label>
             </form>}
@@ -573,7 +573,7 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
                 const active = label.id === selection.labelId;
                 return (
                   <button key={label.id} type="button" role="tab" aria-selected={active} className={`mc-label${active ? " selected" : ""}`} onClick={() => mailbox.setSelection({ labelId: label.id })}>
-                    <Icon aria-hidden="true" /> {label.name}{label.unread ? <span className="mc-label-count">{label.unread}</span> : null}
+                    <Icon aria-hidden="true" /> {label.name}{label.total ? <span className="mc-label-count">{label.total}</span> : null}
                   </button>
                 );
               })}
@@ -753,7 +753,7 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
           <button type="button" onClick={() => void undoLast()}>{t("Undo")}</button>
         </div>
       ) : null}
-      {!usable.length ? (
+      {!usable.length && !mailbox.loading ? ( /* only after the accounts load, so opening never flashes it */
         <div className="jc-empty mc-no-accounts"><strong>{t("No Gmail account yet")}</strong><span>{t("Allow a Google account in Setup → Accounts.")}</span>
           <a className="jc-button primary" href={mailCopilotConsentUrl()}>{t("Allow a Google account")}</a></div>
       ) : null}

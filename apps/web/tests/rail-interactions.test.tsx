@@ -15,7 +15,7 @@ import {
   useRailVisibility,
 } from '../src/features/ui-theme/use-rail-visibility.js';
 import { normalizeActionOrder } from '../src/icon-toolbar.js';
-import { railPopoverPosition } from '../src/features/rail-popover.js';
+import { railPopoverPosition, useMenuWheel } from '../src/features/rail-popover.js';
 
 vi.mock('../src/runtime/SpaceRuntime.js', () => ({ getSpaceRuntime: () => ({ platform: { localStorage: window.localStorage } }) }));
 
@@ -157,7 +157,7 @@ it('persists upper rail drag order and isolates upper and lower rail drag-and-dr
   view.unmount();
 });
 
-it('normalizes hidden rail ids and refuses non-hideable expand', () => {
+it('normalizes hidden rail ids and drops the retired expand id', () => {
   expect(normalizeHiddenRailIds(['music', 'music', 'unknown', 'expand'], LOWER_RAIL_IDS, LOWER_RAIL_NON_HIDEABLE)).toEqual(['music']);
   expect(normalizeHiddenRailIds(['cpu', 'rtt'], UPPER_RAIL_IDS, UPPER_RAIL_NON_HIDEABLE)).toEqual(['cpu', 'rtt']);
 });
@@ -176,7 +176,7 @@ function VisibilityRail() {
   );
 }
 
-it('persists rail icon visibility and keeps expand visible', () => {
+it('persists rail icon visibility and ignores the retired expand id', () => {
   const view = render(<VisibilityRail />);
   fireEvent.click(screen.getByText('Hide music'));
   expect(screen.getByTestId('music-visible').textContent).toBe('false');
@@ -348,4 +348,20 @@ it('keeps rail popovers below the desktop title bar', () => {
     rail.remove();
     titlebar.remove();
   }
+});
+
+it('lets a scrollable menu list scroll natively with the wheel, and steps the selection once it cannot', () => {
+  function Menu() {
+    const ref = useRef<HTMLDivElement>(null);
+    useMenuWheel(ref, 'button', true);
+    return <div ref={ref}><div data-testid="list" style={{ overflowY: 'auto' }}><button>One</button><button>Two</button></div></div>;
+  }
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+  render(<Menu />);
+  const list = screen.getByTestId('list');
+  Object.defineProperties(list, { scrollHeight: { value: 400 }, clientHeight: { value: 100 } });
+  const wheel = () => { const event = new WheelEvent('wheel', { deltaY: 100, cancelable: true, bubbles: true }); screen.getByText('One').dispatchEvent(event); return event.defaultPrevented; };
+  expect(wheel()).toBe(false);
+  Object.defineProperty(list, 'scrollTop', { value: 300 });
+  expect(wheel()).toBe(true);
 });

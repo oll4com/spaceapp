@@ -85,9 +85,9 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
     const rows = [...this.applications.values()].filter((row) => row.ownerUserId === owner);
     return `${rows.length}:${rows.reduce((sum, row) => sum + Date.parse(row.updatedAt), 0)}`;
   }
-  async listApplications(owner: string, filter: { status?: string; limit?: number }) {
+  async listApplications(owner: string, filter: { status?: string; limit?: number; since?: string }) {
     return [...this.applications.values()]
-      .filter((row) => row.ownerUserId === owner && (!filter.status || row.status === filter.status))
+      .filter((row) => row.ownerUserId === owner && (!filter.status || row.status === filter.status) && (!filter.since || row.updatedAt >= filter.since))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.createdAt.localeCompare(left.createdAt))
       .slice(0, filter.limit ?? undefined)
       .map((row) => structuredClone(row));
@@ -127,6 +127,10 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
   async countApplications(owner: string, ats: string, statuses: string[], sinceIso: string) {
     return [...this.applications.values()].filter((row) => row.ownerUserId === owner && row.ats === ats && statuses.includes(row.status)
       && (row.appliedAt ?? row.updatedAt) >= sinceIso).length;
+  }
+  async latestApplicationAt(owner: string, ats: string, statuses: string[]) {
+    return [...this.applications.values()].filter((row) => row.ownerUserId === owner && row.ats === ats && statuses.includes(row.status))
+      .map((row) => row.appliedAt ?? row.updatedAt).sort().at(-1) ?? null;
   }
   async listQueue(owner: string, paneId: string | null) {
     // shortcut: the twin knows no panes, so a closed pane still holds its postings here; the Postgres test covers the release.
@@ -270,6 +274,16 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
       .slice(0, filter.limit ?? undefined)
       .map((event) => structuredClone(event));
   }
+  async listPendingAsks(owner: string, paneId: string | null, closedStatuses: string[]) {
+    const settled = new Set(this.events.flatMap((event) => event.ownerUserId !== owner ? []
+      : event.type === "ANSWERED" && typeof event.payload.questionId === "string" ? [event.payload.questionId]
+      : event.type === "REVIEW_DECIDED" && typeof event.payload.reviewId === "string" ? [event.payload.reviewId] : []));
+    return (await this.listEvents(owner, { ...(paneId ? { paneId } : {}), types: ["QUESTION", "REVIEW_REQUESTED"] })).filter((event) => {
+      const application = event.applicationId ? this.applications.get(event.applicationId) : undefined;
+      const status = application?.ownerUserId === owner ? application.status : undefined;
+      return !settled.has(String(event.type === "QUESTION" ? event.payload.questionId : event.payload.reviewId)) && !(status && closedStatuses.includes(status));
+    });
+  }
 
   async listActiveRuns(owner: string) {
     return [...this.runs.values()].filter((entry) => entry.ownerUserId === owner && (entry.status === "RUNNING" || entry.status === "PAUSED"))
@@ -302,6 +316,9 @@ export class InMemoryJobApplyRepository implements JobApplyRepository {
   async listRuns(owner: string, paneId: string, limit: number) {
     return [...this.runs.values()].filter((run) => run.ownerUserId === owner && run.paneId === paneId)
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, limit).map((run) => structuredClone(run));
+  }
+  async listRunsSince(paneId: string, since: string) {
+    return [...this.runs.values()].filter((run) => run.paneId === paneId && (!run.stoppedAt || run.stoppedAt >= since)).map((run) => structuredClone(run));
   }
   async dispose() { /* nothing to release */ }
 }

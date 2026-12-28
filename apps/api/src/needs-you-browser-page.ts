@@ -1,4 +1,5 @@
-import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_START_NOW, needsYouAsk, needsYouBrowserPage, siteSigninDomain, type NeedsYouBrowserPage, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_START_NOW, needsYouAsk, needsYouBrowserPage, needsYouLinkedPane, siteSigninDomain, type NeedsYouBrowserPage, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { declaredHands, PAGE_HANDS } from "./nous/operator-hands.js";
 import type { SpaceStore } from "@space/runtime";
 import type { BrowserControlActivity } from "./browser-control-activity.js";
 import { isBrowserPane } from "./pane-guards.js";
@@ -15,18 +16,16 @@ import { vaultFencedTargets } from "./vault/fence-hooks.js";
  */
 export interface LiveBrowser { roomId: string; paneId: string; pages: readonly { pageId: string; url: string | null; isActive: boolean }[]; driverPaneId: string | null; sessionId?: string }
 /** `url`: the page's address the card keeps (`payload.pageUrl`), so a tab id that is gone still finds the page; `ownBrowser`: the card's own
- *  pane is a browser (third choice, after the tab and the address anywhere); `heldPaneId`: the browser that held a tab now gone (its address opens there). */
-export interface BrowserPageAsk { roomId: string; paneId: string; target?: string; text: string; url?: string; ownBrowser?: boolean; heldPaneId?: string }
-
-// Words that make a card about a page: hands work (pane-notices' HANDS_WORK), a link, a handoff or a form.
-const PAGE_WORK = /sign[- ]?in|log[- ]?in|captcha|password|passcode|2fa|\bmfa\b|\botp\b|verif|\bsms\b|handoff|billing|payout|payment|onboarding|install|https?:\/\/|\bpage\b|browser|\bform\b|σελίδ|φόρμ|πληρωμ/i;
+ *  pane is a browser (third choice, after the tab and the address anywhere); `heldPaneId`: the browser that held a tab now gone (its address opens there);
+ *  `handsOnPage`: the card declares hands done on a web page (PAGE_HANDS). */
+export interface BrowserPageAsk { roomId: string; paneId: string; target?: string; text: string; url?: string; ownBrowser?: boolean; heldPaneId?: string; handsOnPage?: boolean }
 
 const pathKey = (url: string | null) => {
   try { const parsed = new URL(url ?? ""); return parsed.protocol.startsWith("http") ? `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}` : null; } catch { return null; }
 };
-const siteOf = (url: string | null) => { try { return url && /^https?:/.test(url) ? siteSigninDomain(url) : null; } catch { return null; } };
+export const siteOf = (url: string | null) => { try { return url && /^https?:/.test(url) ? siteSigninDomain(url) : null; } catch { return null; } };
 /** Whether a text names a site by its first label ("shopify" for shopify.com), 3 letters or more. */
-const namesSite = (text: string, site: string) => { const label = site.split(".")[0]!;
+export const namesSite = (text: string, site: string) => { const label = site.split(".")[0]!;
   return label.length >= 3 && new RegExp(`(?:^|[^\\p{L}\\p{N}])${label.replace(/[^a-z0-9-]/gi, "")}(?![\\p{L}\\p{N}])`, "iu").test(text); };
 
 export function pickBrowserPage(browsers: readonly LiveBrowser[], ask: BrowserPageAsk, roomBrowserPaneIds: readonly string[] = []): NeedsYouBrowserPage | null {
@@ -71,7 +70,7 @@ export function pickBrowserPage(browsers: readonly LiveBrowser[], ask: BrowserPa
   if (found) return found;
   if (ask.ownBrowser) return { roomId: ask.roomId, paneId: ask.paneId, ...(url ? { target: `url:${url}` } : target ? { target } : {}) };
   const driven = ordered.find((browser) => browser.driverPaneId === ask.paneId);
-  if (driven && (url || target === "browser" || PAGE_WORK.test(ask.text))) {
+  if (driven && (url || target === "browser" || ask.handsOnPage)) {
     const active = driven.pages.find((page) => page.isActive) ?? driven.pages[0];
     return { roomId: driven.roomId, paneId: driven.paneId, ...(url ? { target: `url:${url}` } : active ? { target: `tab:${active.pageId}` } : {}) };
   }
@@ -79,6 +78,8 @@ export function pickBrowserPage(browsers: readonly LiveBrowser[], ask: BrowserPa
   const room = url ? free([...ordered.filter((browser) => browser.roomId === ask.roomId).map((browser) => browser.paneId), ...roomBrowserPaneIds]) : undefined;
   return room ? { roomId: ask.roomId, paneId: room, target: `url:${url}` } : null;
 }
+
+const handsOnPage = (payload: Record<string, unknown>) => declaredHands(payload).some((hands) => PAGE_HANDS.has(hands));
 
 type PageDeps = { store: Pick<SpaceStore, "getPane" | "getRoom" | "listPanes" | "listActivePaneBrowserSessions"> & Partial<Pick<SpaceStore, "getActiveBrowserHandoffRequest">>;
   agents?: Pick<BrowserControlActivity, "agentFor">; log?: (error: unknown) => void };
@@ -127,12 +128,13 @@ export function createNeedsYouBrowserPages(deps: PageDeps) {
       // 4/12 (nous_msg:4eed6a40, ID.me card on Bruno/Max): an agent's own answers on a card naming its tab made it a question, so "I'll accept now"
       // closed it and took him nowhere; Go now joins them, so the card leads with Go to the page (needsYouPlace PANE) and keeps the agent's answers.
       const ask = needsYouAsk(input);
+      // format: id-prefix
       if (input.source === "AGENT" && /^(?:tab|url):/.test(input.link?.target ?? "") && ask.answer.kind === "PANE" && !ask.code && !ask.answerKind
         && ask.options?.length && ask.options.length < 6 && !ask.options.includes(NEEDS_YOU_GO_NOW)) {
         stamped.payload = { ...stamped.payload, ask: { ...ask, options: [NEEDS_YOU_GO_NOW, ...ask.options] } };
       }
       const page = pickBrowserPage(browsers, { roomId: input.roomId, paneId: input.paneId, ...(input.link?.target ? { target: input.link.target } : {}),
-        text: cardText(input) }, await roomBrowserIds(deps, input.roomId));
+        handsOnPage: handsOnPage(input.payload ?? {}), text: cardText(input) }, await roomBrowserIds(deps, input.roomId));
       return page ? { ...stamped, payload: { ...stamped.payload, browserPage: page } } : stamped;
     } catch (error) {
       deps.log?.(error);
@@ -230,15 +232,17 @@ export function createNeedsYouPlaceReads(deps: PageDeps) {
 async function findPlace(deps: PageDeps, card: SpaceNotification, live: () => Promise<LiveBrowser[]>): Promise<NeedsYouPlace & { rebind: Record<string, unknown> | null }> {
   const kept = needsYouBrowserPage(card);
   const linkTarget = card.link.target;
-  if (!card.roomId || !card.paneId || !(isPageTarget(linkTarget) || kept)) return { page: false, place: null, url: null, rebind: null };
+  // Operator 17/12: a closed pane's carried card has no pane of its own; the pane it came from still finds its browser and room.
+  const paneId = card.paneId ?? needsYouLinkedPane(card);
+  if (!card.roomId || !paneId || !(isPageTarget(linkTarget) || kept)) return { page: false, place: null, url: null, rebind: null };
   // The card's own tab or address first; the browser page found on raise only when the card names neither.
   const target = isPageTarget(linkTarget) ? linkTarget : kept?.target ?? linkTarget;
   const browsers = await live();
   const stored = typeof card.payload.pageUrl === "string" && pathKey(card.payload.pageUrl) ? card.payload.pageUrl : null;
   const url = stored ?? (target?.startsWith("url:") ? target.slice(4) : null) ?? (kept?.target?.startsWith("url:") ? kept.target.slice(4) : null);
-  const own = await Promise.resolve(deps.store.getPane(card.paneId)).catch(() => null);
-  const place = pickBrowserPage(browsers, { roomId: card.roomId, paneId: card.paneId, ...(target ? { target } : {}), ...(url ? { url } : {}),
-    ownBrowser: Boolean(own && !own.isClosed && isBrowserPane(own)), ...(kept ? { heldPaneId: kept.paneId } : {}), text: cardText(card) }, await roomBrowserIds(deps, card.roomId));
+  const own = await (async () => deps.store.getPane(paneId))().catch(() => null); // a deleted pane throws at once
+  const place = pickBrowserPage(browsers, { roomId: card.roomId, paneId, ...(target ? { target } : {}), ...(url ? { url } : {}),
+    ownBrowser: Boolean(own && !own.isClosed && isBrowserPane(own)), ...(kept ? { heldPaneId: kept.paneId } : {}), handsOnPage: handsOnPage(card.payload), text: cardText(card) }, await roomBrowserIds(deps, card.roomId));
   const seen = tabUrl(browsers, place?.target);
   const learned = !stored && seen ? { pageUrl: seen } : {};
   const rebind = place && (JSON.stringify(place) !== JSON.stringify(kept) || Object.keys(learned).length) ? { browserPage: place, ...learned } : null;

@@ -31,16 +31,13 @@ const BEDROCK_HOLD_MS = 6 * 3600_000;
 const bedrockHeld = new Map<string, number>();
 /** The model Bedrock is sent for a requested one: its fallback while Bedrock refuses it. */
 export const bedrockModel = (model: string, nowMs = Date.now()) => ((bedrockHeld.get(model) ?? 0) > nowMs ? BEDROCK_FALLBACK[model] ?? model : model);
-/** AWS's AccessDeniedException about a model ("not available for this account", "don't have access to the model"), not about the key. */
-const MODEL_REFUSAL = /not available for this account|access to the model|model access|foundation-model/i;
 /**
- * A Bedrock 403 about the model, which never takes the key out: "fallback" when the model is now held and the same key retries on its fallback,
- * "model" when it has none (pass the 403 through), null when the 403 is the key's.
+ * A Bedrock 403 to a key that passes its check is about the model and never takes the key out: "fallback" when the model is now held and the
+ * same key retries on its fallback, "model" when it has none (pass the 403 through).
  */
-export function bedrockModelRefused(model: string, text: string, nowMs = Date.now()): "fallback" | "model" | null {
-  if (!MODEL_REFUSAL.test(text)) return null;
-  if (!BEDROCK_FALLBACK[model] || bedrockModel(model, nowMs) !== model) return "model";
-  bedrockHeld.set(model, nowMs + BEDROCK_HOLD_MS);
+export function bedrockModelRefused(sent: string, nowMs = Date.now()): "fallback" | "model" {
+  if (!BEDROCK_FALLBACK[sent]) return "model";
+  bedrockHeld.set(sent, nowMs + BEDROCK_HOLD_MS);
   return "fallback";
 }
 
@@ -72,7 +69,7 @@ export function bedrockKeyFrom(pasted: string): string | null {
 export async function bedrockMessages({ apiKey, body, headers }: ClaudePoolRequest): Promise<ClaudePoolUpstream> {
   // shortcut: Bedrock API keys only (no SigV4 signing of IAM access keys), add SigV4 if AWS issues only IAM credentials.
   const at = apiKey.indexOf(":");
-  const model = bedrockModel(String(body.model));
+  const model = String(body.model);
   const modelId = BEDROCK_IDS[model] ?? (model.startsWith("global.") ? model : `global.${model.startsWith("anthropic.") ? model : `anthropic.${model}`}`);
   return { url: `https://bedrock-runtime.${apiKey.slice(0, at)}.amazonaws.com/anthropic/v1/messages`,
     headers: { "x-api-key": apiKey.slice(at + 1), "anthropic-version": header(headers, "anthropic-version") ?? "2023-06-01", ...beta(headers) },
@@ -81,6 +78,7 @@ export async function bedrockMessages({ apiKey, body, headers }: ClaudePoolReque
 
 interface VertexAccount { project_id: string; client_email: string; private_key: string; location: string }
 /** Vertex's stored key: the service account's JSON cut to what signs a token, and where it calls (project in the path, location in the host). `-{5}`: the public export refuses the literal PEM header. */
+// format: secret-redaction
 export const VERTEX_KEY = /^\{"project_id":"[a-z][a-z0-9-]{4,28}[a-z0-9]","client_email":"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+","private_key":"-{5}BEGIN PRIVATE KEY-{5}[A-Za-z0-9+/=\\]+-{5}END PRIVATE KEY-{5}(?:\\n)?","location":"[a-z0-9-]{2,30}"\}$/;
 /** A pasted service-account key file (an optional `location`, default global); anything else: null. */
 export function vertexKeyFrom(pasted: string): string | null {

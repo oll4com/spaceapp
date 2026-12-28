@@ -1,6 +1,6 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText } from "../src/browser-webauthn.js";
+import { bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, withWebAuthnNote } from "../src/browser-webauthn.js";
 
 function page() {
   const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
@@ -33,6 +33,9 @@ describe("pane browser passkey requests", () => {
     const rejected = expect(request).rejects.toMatchObject({ name: "NotAllowedError" });
     expect(reports).toEqual([{ id: 1, kind: "get", state: "start" }]);
     expect(notice()).toBeNull();
+    await Promise.resolve();
+    // Chrome gets the request only after the host turned its dialog off again and showed the notice (23/12, Facebook).
+    expect(signals).toEqual([]);
     win.eval(webAuthnShowExpression(names.key, webAuthnText({ uiLanguage: "en" })));
     const button = roots[0]!.querySelector("button")!;
     expect(roots[0]!.querySelector("[role=alertdialog]")!.getAttribute("aria-label")).toMatch(/waiting for a passkey/);
@@ -46,17 +49,20 @@ describe("pane browser passkey requests", () => {
   });
 
   it("leaves conditional (autofill) and non-passkey requests alone and reports a settled create", async () => {
-    const { win, reports } = page();
+    const { win, names, reports } = page();
     void win.creds.get({ publicKey: {}, mediation: "conditional" });
     void win.creds.get({ password: true, signal: new win.AbortController().signal });
     expect(reports).toEqual([]);
-    await expect(win.creds.create({ publicKey: {} })).resolves.toBe("made");
+    const made = win.creds.create({ publicKey: {} });
+    win.eval(webAuthnShowExpression(names.key, webAuthnText({ uiLanguage: "en" })));
+    await expect(made).resolves.toBe("made");
     expect(reports).toEqual([{ id: 1, kind: "create", state: "start" }, { id: 1, kind: "create", state: "settled" }]);
   });
 
   it("bridges a request to the operator's device: options out as JSON, the answer back as a PublicKeyCredential, an error by name", async () => {
     const { win, names, reports, signals } = page();
     const request = win.creds.get({ publicKey: { challenge: new Uint8Array([251, 255, 0]), rpId: "facebook.com", allowCredentials: [{ type: "public-key", id: new Uint8Array([1]).buffer }] } });
+    win.eval(webAuthnShowExpression(names.key, webAuthnText({ uiLanguage: "en" })));
     const options = parseBridgedOptions(win.eval(`globalThis[${JSON.stringify(names.key)}].options(1)`));
     expect(options).toEqual({ challenge: "-_8A", rpId: "facebook.com", allowCredentials: [{ type: "public-key", id: "AQ" }] });
     const json = { id: "AQ", rawId: "AQ", type: "public-key", response: { clientDataJSON: "e30", authenticatorData: "AA", signature: "AQI", userHandle: null } };
@@ -81,6 +87,7 @@ describe("pane browser passkey requests", () => {
     expect(parseBridgedCredential({ id: "AQ", response: {} })).toEqual({ id: "AQ", response: {} });
     expect(parseBridgedCredential({ id: "AQ" })).toBeNull();
     expect(bridgedErrorName("NotAllowedError")).toBe("NotAllowedError");
+    expect(bridgedErrorName("MadeUpError")).toBe("NotAllowedError");
     expect(bridgedErrorName("x\"); alert(1); //Error")).toBe("NotAllowedError");
   });
 
@@ -93,5 +100,14 @@ describe("pane browser passkey requests", () => {
     expect(parseWebAuthnReport('{"id":1,"kind":"get","state":"start","challenge":"x"}')).toEqual({ id: 1, kind: "get", state: "start" });
     expect(parseWebAuthnReport('{"id":"1","kind":"get","state":"start"}')).toBeNull();
     expect(parseWebAuthnReport("not json")).toBeNull();
+  });
+
+  it("leaves a JSON result parseable and puts the note before any other text", () => {
+    const pending = { origin: "https://example.test", kind: "get" as const, since: "2026-12-14T00:00:00.000Z" };
+    expect(withWebAuthnNote("select_state", "null", pending)).toBe("null");
+    expect(withWebAuthnNote("masked_screenshot", '{"path":"/x"}', pending)).toBe('{"path":"/x"}');
+    expect(withWebAuthnNote("extract_text", "Hello", pending)).toBe(`${webAuthnAgentNote(pending)}\n\nHello`);
+    expect(withWebAuthnNote("click", null, pending)).toBe(webAuthnAgentNote(pending));
+    expect(withWebAuthnNote("extract_text", "Hello", undefined)).toBe("Hello");
   });
 });
