@@ -8,7 +8,7 @@
 npx --yes run-spaceapp@latest install
 ```
 
-<p align="center"><a href="https://spaceapp.dev/spaceappmock/?utm_source=github&utm_medium=readme"><b>Try the live demo</b></a> in your browser, no sign-up · <a href="https://spaceapp.dev/?utm_source=github&utm_medium=readme">spaceapp.dev</a></p>
+<p align="center"><b>Try the live demo</b> in your browser, no sign-up · <a href="https://spaceapp.dev/?utm_source=github&utm_medium=readme">spaceapp.dev</a></p>
 
 ---
 
@@ -56,7 +56,7 @@ Work in any pane yourself, or give Nous a goal and let it run the panes. Every C
 
 <p align="center">
   <img src="https://spaceapp.dev/product/v2/demo-copilots.webp" alt="The Copilots room in the interactive demo: Mail Copilot with a reply waiting for review, Job Copilot with its queue and Marketing Copilot with a LinkedIn post in review" width="900" />
-  <br><sub>The Copilots room in the <a href="https://spaceapp.dev/spaceappmock/?utm_source=github&utm_medium=readme">interactive demo</a>, with invented data. Every tool is described in the <a href="https://spaceapp.dev/docs/tools/?utm_source=github&utm_medium=readme">tools guide</a>.</sub>
+  <br><sub>The Copilots room in the interactive demo, with invented data. Every tool is described in the <a href="https://spaceapp.dev/docs/tools/?utm_source=github&utm_medium=readme">tools guide</a>.</sub>
 </p>
 
 ---
