@@ -6,7 +6,7 @@
     "role": "owner",
     "name": "OLL4 (INTRATRADE SINGLE MEMBER P.C.)",
     "email": "crew@spaceapp.dev",
-    "description": "OLL4 is the founder-led systems company of Nikolaos Theodoropoulos (INTRATRADE SINGLE MEMBER P.C., Greece; based in Jakarta). It builds and maintains SpaceApp, an open-source (MIT) self-hosted workspace where AI agent CLIs work side by side, with safety the system enforces rather than the prompt.",
+    "description": "OLL4 is the founder-led systems company of Nikolaos Theodoropoulos (INTRATRADE SINGLE MEMBER P.C., Greece). It builds and maintains SpaceApp, an open-source (MIT) self-hosted workspace where AI agent CLIs work side by side, with safety the system enforces rather than the prompt.",
     "webpageUrl": {
       "url": "https://github.com/oll4com"
     }
