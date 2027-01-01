@@ -14,8 +14,8 @@
     {
       "path": ".github/funding.json",
       "sourceObjectId": "e57028b2efc5f475707e9cdfdef381623fe75f63",
-      "sha256": "8aeb698cc44f3b51aa2d84f9256d46bce5306cebcae872ed15cf45f748e759f7",
-      "size": 2597
+      "sha256": "15a4808235b84d76adbf90145e0a8407351c8f2170bd7deadee5f00cb7b68d64",
+      "size": 2579
     },
     {
       "path": ".github/workflows/install-check.yml",
